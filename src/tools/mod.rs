@@ -1,0 +1,758 @@
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+use walkdir::WalkDir;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolCapability {
+    Read,
+    Bash,
+    Edit,
+    Write,
+    Ffgrep,
+    ParallelSubagents,
+}
+
+pub fn mvp_tools() -> Vec<ToolCapability> {
+    vec![
+        ToolCapability::Read,
+        ToolCapability::Bash,
+        ToolCapability::Edit,
+        ToolCapability::Write,
+        ToolCapability::Ffgrep,
+        ToolCapability::ParallelSubagents,
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolResult {
+    pub tool_name: String,
+    pub success: bool,
+    pub content: String,
+    pub metadata: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ReadArgs {
+    path: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct BashArgs {
+    command: Option<String>,
+    cmd: Option<String>,
+    timeout: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct WriteArgs {
+    path: String,
+    content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct EditArgs {
+    path: String,
+    edits: Vec<TextEdit>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct TextEdit {
+    #[serde(alias = "oldText")]
+    old_text: String,
+    #[serde(alias = "newText")]
+    new_text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct FfgrepArgs {
+    pattern: String,
+    path: Option<String>,
+    limit: Option<usize>,
+    context: Option<usize>,
+}
+
+#[derive(Clone)]
+pub struct ToolRuntime {
+    cwd: PathBuf,
+    cwd_canonical: PathBuf,
+    mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    parallel_subagents: Option<Arc<dyn Fn(Value) -> ToolResult + Send + Sync>>,
+}
+
+impl std::fmt::Debug for ToolRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ToolRuntime")
+            .field("cwd", &self.cwd)
+            .field("cwd_canonical", &self.cwd_canonical)
+            .field("has_parallel_subagents", &self.parallel_subagents.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ToolRuntime {
+    pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
+        let cwd = cwd.into();
+        let cwd_canonical = cwd.canonicalize()?;
+        Ok(Self {
+            cwd: cwd_canonical.clone(),
+            cwd_canonical,
+            mutation_locks: Arc::new(Mutex::new(HashMap::new())),
+            parallel_subagents: None,
+        })
+    }
+
+    pub fn with_parallel_subagents(
+        mut self,
+        runner: impl Fn(Value) -> ToolResult + Send + Sync + 'static,
+    ) -> Self {
+        self.parallel_subagents = Some(Arc::new(runner));
+        self
+    }
+
+    pub fn clone_for_cwd_with_subagent_depth(
+        &self,
+        cwd: &Path,
+        _depth: usize,
+    ) -> anyhow::Result<Self> {
+        let cwd_canonical = cwd.canonicalize()?;
+        Ok(Self {
+            cwd: cwd_canonical.clone(),
+            cwd_canonical,
+            mutation_locks: Arc::clone(&self.mutation_locks),
+            parallel_subagents: None,
+        })
+    }
+
+    pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
+        match self.dispatch_inner(name, arguments) {
+            Ok(result) => result,
+            Err(error) => ToolResult {
+                tool_name: name.to_string(),
+                success: false,
+                content: error.to_string(),
+                metadata: json!({}),
+            },
+        }
+    }
+
+    fn dispatch_inner(&self, name: &str, arguments: Value) -> anyhow::Result<ToolResult> {
+        match name {
+            "read" => self.read(serde_json::from_value(arguments)?),
+            "bash" | "shell" => self.bash(serde_json::from_value(arguments)?),
+            "edit" => self.edit(serde_json::from_value(arguments)?),
+            "write" => self.write_file(serde_json::from_value(arguments)?),
+            "ffgrep" => self.ffgrep(serde_json::from_value(arguments)?),
+            "parallel_subagents" => self
+                .parallel_subagents
+                .as_ref()
+                .map(|runner| runner(arguments))
+                .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured")),
+            other => anyhow::bail!("unknown tool '{other}'"),
+        }
+    }
+
+    fn resolve_existing(&self, path: &str) -> anyhow::Result<PathBuf> {
+        let candidate = self.join_user_path(path);
+        let canonical = candidate.canonicalize()?;
+        self.ensure_inside(&canonical)?;
+        Ok(canonical)
+    }
+
+    fn resolve_for_write(&self, path: &str) -> anyhow::Result<PathBuf> {
+        let candidate = self.join_user_path(path);
+        if fs::symlink_metadata(&candidate).is_ok() {
+            let canonical = candidate.canonicalize()?;
+            self.ensure_inside(&canonical)?;
+            return Ok(canonical);
+        }
+
+        let normalized = lexical_normalize(&candidate);
+        if !normalized.starts_with(&self.cwd_canonical) {
+            anyhow::bail!(
+                "path '{}' escapes cwd '{}'",
+                normalized.display(),
+                self.cwd_canonical.display()
+            );
+        }
+
+        let parent = normalized
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("path has no parent"))?;
+        let existing_parent = nearest_existing_ancestor(parent)?;
+        let parent_canonical = existing_parent.canonicalize()?;
+        self.ensure_inside(&parent_canonical)?;
+        Ok(normalized)
+    }
+
+    fn join_user_path(&self, path: &str) -> PathBuf {
+        let path = PathBuf::from(path);
+        if path.is_absolute() {
+            path
+        } else {
+            self.cwd.join(path)
+        }
+    }
+
+    fn ensure_inside(&self, canonical: &Path) -> anyhow::Result<()> {
+        if !canonical.starts_with(&self.cwd_canonical) {
+            anyhow::bail!(
+                "path '{}' escapes cwd '{}'",
+                canonical.display(),
+                self.cwd_canonical.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn file_lock(&self, path: &Path) -> Arc<Mutex<()>> {
+        let key = path
+            .canonicalize()
+            .unwrap_or_else(|_| lexical_normalize(path));
+        let mut locks = self.mutation_locks.lock().expect("mutation lock poisoned");
+        locks
+            .entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    fn read(&self, args: ReadArgs) -> anyhow::Result<ToolResult> {
+        let path = self.resolve_existing(&args.path)?;
+        let text = fs::read_to_string(&path)?;
+        let lines = text.lines().collect::<Vec<_>>();
+        let offset = args.offset.unwrap_or(1).max(1);
+        let start = offset.saturating_sub(1);
+        let limit = args.limit.unwrap_or(2000);
+        let selected = lines
+            .iter()
+            .skip(start)
+            .take(limit)
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let truncated = start + limit < lines.len();
+        Ok(ToolResult {
+            tool_name: "read".to_string(),
+            success: true,
+            content: selected,
+            metadata: json!({"path": path, "offset": offset, "limit": limit, "truncated": truncated, "total_lines": lines.len()}),
+        })
+    }
+
+    fn bash(&self, args: BashArgs) -> anyhow::Result<ToolResult> {
+        let command = args
+            .command
+            .or(args.cmd)
+            .ok_or_else(|| anyhow::anyhow!("missing command"))?;
+        if command.trim().is_empty() {
+            anyhow::bail!("command must not be empty");
+        }
+        self.preflight_bash_cwd_scope(&command)?;
+        let timeout = Duration::from_secs(args.timeout.unwrap_or(30).clamp(1, 300));
+        let mut child = Command::new("/bin/bash")
+            .arg("-lc")
+            .arg(&command)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let start = Instant::now();
+        let timed_out = loop {
+            if child.try_wait()?.is_some() {
+                break false;
+            }
+            if start.elapsed() >= timeout {
+                child.kill()?;
+                break true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let output = child.wait_with_output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        let exit_code = if timed_out {
+            None
+        } else {
+            output.status.code()
+        };
+        Ok(ToolResult {
+            tool_name: "bash".to_string(),
+            success: output.status.success() && !timed_out,
+            content: format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
+            metadata: json!({"exit_code": exit_code, "timed_out": timed_out, "stdout": stdout, "stderr": stderr}),
+        })
+    }
+
+    fn write_file(&self, args: WriteArgs) -> anyhow::Result<ToolResult> {
+        let path = self.resolve_for_write(&args.path)?;
+        let lock = self.file_lock(&path);
+        let _guard = lock.lock().expect("file mutation lock poisoned");
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut file = fs::File::create(&path)?;
+        file.write_all(args.content.as_bytes())?;
+        Ok(ToolResult {
+            tool_name: "write".to_string(),
+            success: true,
+            content: format!("wrote {} bytes", args.content.len()),
+            metadata: json!({"path": path, "bytes": args.content.len()}),
+        })
+    }
+
+    fn edit(&self, args: EditArgs) -> anyhow::Result<ToolResult> {
+        if args.edits.is_empty() {
+            anyhow::bail!("edits must not be empty");
+        }
+        let path = self.resolve_existing(&args.path)?;
+        let lock = self.file_lock(&path);
+        let _guard = lock.lock().expect("file mutation lock poisoned");
+        let original = fs::read_to_string(&path)?;
+        let mut ranges = Vec::new();
+        for (index, edit) in args.edits.iter().enumerate() {
+            if edit.old_text.is_empty() {
+                anyhow::bail!("edit {index} old_text must not be empty");
+            }
+            let matches = original.match_indices(&edit.old_text).collect::<Vec<_>>();
+            if matches.is_empty() {
+                anyhow::bail!("edit {index} old_text not found");
+            }
+            if matches.len() > 1 {
+                anyhow::bail!(
+                    "edit {index} old_text is ambiguous ({} matches)",
+                    matches.len()
+                );
+            }
+            let start = matches[0].0;
+            let end = start + edit.old_text.len();
+            ranges.push((start, end, index));
+        }
+        ranges.sort_by_key(|range| range.0);
+        for pair in ranges.windows(2) {
+            if pair[0].1 > pair[1].0 {
+                anyhow::bail!("edits {} and {} overlap", pair[0].2, pair[1].2);
+            }
+        }
+        let mut next = String::with_capacity(original.len());
+        let mut cursor = 0;
+        for (start, end, index) in ranges {
+            next.push_str(&original[cursor..start]);
+            next.push_str(&args.edits[index].new_text);
+            cursor = end;
+        }
+        next.push_str(&original[cursor..]);
+        fs::write(&path, next)?;
+        Ok(ToolResult {
+            tool_name: "edit".to_string(),
+            success: true,
+            content: format!("applied {} edits", args.edits.len()),
+            metadata: json!({"path": path, "edits": args.edits.len()}),
+        })
+    }
+
+    fn preflight_bash_cwd_scope(&self, command: &str) -> anyhow::Result<()> {
+        // Conservative MVP preflight, not a complete shell sandbox. Deny shell expansion
+        // and path escape forms before execution until an OS-level sandbox is available.
+        if let Some(denied) = command
+            .chars()
+            .find(|ch| matches!(ch, '$' | '~' | '`' | '{' | '}'))
+        {
+            anyhow::bail!(
+                "bash command rejected by cwd-scope preflight: denied shell expansion character '{denied}'"
+            );
+        }
+
+        for token in shell_like_tokens(command) {
+            if token == "cd" {
+                anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
+            }
+            if let Some(target) = token.strip_prefix("cd ") {
+                if target != "." {
+                    anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
+                }
+            }
+
+            for word in token.split_whitespace() {
+                if word == ".."
+                    || word.starts_with("../")
+                    || word.contains("/../")
+                    || word.ends_with("/..")
+                {
+                    anyhow::bail!(
+                        "bash command rejected by cwd-scope preflight: parent-directory path component"
+                    );
+                }
+                if word.starts_with('/') {
+                    anyhow::bail!("bash command rejected by cwd-scope preflight: absolute path");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn ffgrep(&self, args: FfgrepArgs) -> anyhow::Result<ToolResult> {
+        let path_arg = args.path.unwrap_or_else(|| ".".to_string());
+        let path = self.resolve_existing(&path_arg)?;
+        if let Some(result) = self.ffgrep_rg(&args.pattern, &path, args.limit, args.context)? {
+            return Ok(result);
+        }
+        self.ffgrep_fallback(
+            &args.pattern,
+            &path,
+            args.limit.unwrap_or(100),
+            args.context.unwrap_or(0),
+        )
+    }
+
+    fn ffgrep_rg(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: Option<usize>,
+        context: Option<usize>,
+    ) -> anyhow::Result<Option<ToolResult>> {
+        let mut command = Command::new("rg");
+        command.arg("--line-number").arg("--color").arg("never");
+        if let Some(context) = context {
+            command.arg("--context").arg(context.to_string());
+        }
+        command
+            .arg("--")
+            .arg(pattern)
+            .arg(path)
+            .current_dir(&self.cwd);
+        let Ok(output) = command.output() else {
+            return Ok(None);
+        };
+        let mut content = String::from_utf8_lossy(&output.stdout).to_string();
+        if let Some(limit) = limit {
+            content = content.lines().take(limit).collect::<Vec<_>>().join("\n");
+        }
+        Ok(Some(ToolResult {
+            tool_name: "ffgrep".to_string(),
+            success: output.status.success() || output.status.code() == Some(1),
+            content,
+            metadata: json!({"engine": "rg", "exit_code": output.status.code()}),
+        }))
+    }
+
+    fn ffgrep_fallback(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: usize,
+        context: usize,
+    ) -> anyhow::Result<ToolResult> {
+        let regex = Regex::new(pattern)?;
+        let mut matches = Vec::new();
+        let files = if path.is_file() {
+            vec![path.to_path_buf()]
+        } else {
+            WalkDir::new(path)
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_file())
+                .map(|entry| entry.into_path())
+                .collect()
+        };
+        'files: for file in files {
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let lines = text.lines().collect::<Vec<_>>();
+            for (index, line) in lines.iter().enumerate() {
+                if regex.is_match(line) {
+                    let start = index.saturating_sub(context);
+                    let end = (index + context + 1).min(lines.len());
+                    for (line_index, context_line) in lines.iter().enumerate().take(end).skip(start)
+                    {
+                        matches.push(format!(
+                            "{}:{}:{}",
+                            file.strip_prefix(&self.cwd_canonical)
+                                .unwrap_or(&file)
+                                .display(),
+                            line_index + 1,
+                            context_line
+                        ));
+                        if matches.len() >= limit {
+                            break 'files;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(ToolResult {
+            tool_name: "ffgrep".to_string(),
+            success: true,
+            content: matches.join("\n"),
+            metadata: json!({"engine": "rust", "matches_returned": matches.len()}),
+        })
+    }
+}
+
+fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
+    let mut cursor = path;
+    loop {
+        if cursor.exists() {
+            return Ok(cursor.to_path_buf());
+        }
+        cursor = cursor
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("no existing ancestor for '{}'", path.display()))?;
+    }
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn shell_like_tokens(command: &str) -> Vec<String> {
+    command
+        .split([';', '|', '&', '<', '>', '(', ')', '`'])
+        .map(|token| token.trim_matches(['\'', '"', ',', ' ', '\t']))
+        .filter(|token| !token.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    fn runtime() -> (TempDir, ToolRuntime) {
+        let temp = TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        (temp, runtime)
+    }
+
+    #[test]
+    fn read_supports_offset_limit_and_rejects_escape() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let result = runtime.dispatch("read", json!({"path":"a.txt","offset":2,"limit":2}));
+        assert!(result.success);
+        assert_eq!(result.content, "two\nthree");
+        assert_eq!(result.metadata["truncated"], true);
+
+        let escaped = runtime.dispatch("read", json!({"path":"../nope"}));
+        assert!(!escaped.success);
+    }
+
+    #[test]
+    fn write_creates_parents_and_edit_replaces_unique_text() {
+        let (temp, runtime) = runtime();
+        let written = runtime.dispatch(
+            "write",
+            json!({"path":"dir/file.txt","content":"alpha beta"}),
+        );
+        assert!(written.success, "{}", written.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("dir/file.txt")).unwrap(),
+            "alpha beta"
+        );
+
+        let nested = runtime.dispatch(
+            "write",
+            json!({"path":"new/nested/file.txt","content":"allowed"}),
+        );
+        assert!(nested.success, "{}", nested.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("new/nested/file.txt")).unwrap(),
+            "allowed"
+        );
+
+        let edited = runtime.dispatch(
+            "edit",
+            json!({"path":"dir/file.txt","edits":[{"oldText":"beta","newText":"gamma"}]}),
+        );
+        assert!(edited.success, "{}", edited.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("dir/file.txt")).unwrap(),
+            "alpha gamma"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_rejects_final_symlink_and_symlink_parent_escape() {
+        use std::os::unix::fs::symlink;
+
+        let (temp, runtime) = runtime();
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("target.txt"), "outside").unwrap();
+        symlink(
+            outside.path().join("target.txt"),
+            temp.path().join("link.txt"),
+        )
+        .unwrap();
+
+        let final_symlink =
+            runtime.dispatch("write", json!({"path":"link.txt","content":"escaped"}));
+        assert!(!final_symlink.success);
+        assert_eq!(
+            fs::read_to_string(outside.path().join("target.txt")).unwrap(),
+            "outside"
+        );
+
+        symlink(outside.path(), temp.path().join("outside-dir")).unwrap();
+        let parent_symlink = runtime.dispatch(
+            "write",
+            json!({"path":"outside-dir/new.txt","content":"escaped"}),
+        );
+        assert!(!parent_symlink.success);
+        assert!(!outside.path().join("new.txt").exists());
+    }
+
+    #[test]
+    fn non_existing_write_paths_share_normalized_mutation_lock() {
+        let (temp, runtime) = runtime();
+        fs::create_dir(temp.path().join("dir")).unwrap();
+        let direct = runtime.resolve_for_write("same.txt").unwrap();
+        let equivalent = runtime.resolve_for_write("dir/../same.txt").unwrap();
+        assert_eq!(direct, equivalent);
+        assert!(Arc::ptr_eq(
+            &runtime.file_lock(&direct),
+            &runtime.file_lock(&equivalent)
+        ));
+    }
+
+    #[test]
+    fn edit_rejects_ambiguous_missing_and_overlap() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "abc abc xyz").unwrap();
+        assert!(
+            !runtime
+                .dispatch(
+                    "edit",
+                    json!({"path":"a.txt","edits":[{"oldText":"abc","newText":"x"}]})
+                )
+                .success
+        );
+        assert!(
+            !runtime
+                .dispatch(
+                    "edit",
+                    json!({"path":"a.txt","edits":[{"oldText":"missing","newText":"x"}]})
+                )
+                .success
+        );
+        fs::write(temp.path().join("a.txt"), "abcdef").unwrap();
+        assert!(!runtime.dispatch("edit", json!({"path":"a.txt","edits":[{"oldText":"abc","newText":"x"},{"oldText":"bcd","newText":"y"}]})).success);
+    }
+
+    #[test]
+    fn bash_captures_stdout_stderr_and_exit_code() {
+        let (_temp, runtime) = runtime();
+        let result = runtime.dispatch("bash", json!({"command":"echo out; echo err >&2; exit 7"}));
+        assert!(!result.success);
+        assert_eq!(result.metadata["exit_code"], 7);
+        assert!(result.metadata["stdout"].as_str().unwrap().contains("out"));
+        assert!(result.metadata["stderr"].as_str().unwrap().contains("err"));
+    }
+
+    #[test]
+    fn bash_rejects_obvious_cwd_escape_constructs_before_execution() {
+        let (temp, runtime) = runtime();
+        let outside = temp
+            .path()
+            .parent()
+            .unwrap()
+            .join("magi-code-outside-marker");
+        let _ = fs::remove_file(&outside);
+
+        for command in [
+            "pwd > ../magi-code-outside-marker",
+            "cat ../magi-code-outside-marker",
+            "cd .. && pwd",
+            "cat /etc/passwd",
+            "echo escaped > /tmp/magi-code-outside-marker",
+            "cd $HOME && pwd",
+            "echo escaped > $HOME/magi-code-outside-marker",
+            "cd ${HOME} && pwd",
+            "echo $(pwd)",
+            "echo `pwd`",
+            "echo ~",
+            "echo {a,b}",
+            "cd subdir && pwd",
+        ] {
+            let result = runtime.dispatch("bash", json!({"command": command}));
+            assert!(!result.success, "accepted unsafe command: {command}");
+            assert!(
+                result.content.contains("cwd-scope preflight"),
+                "unexpected error for {command}: {}",
+                result.content
+            );
+        }
+        assert!(!outside.exists());
+    }
+
+    #[test]
+    fn bash_allows_safe_relative_commands() {
+        let (temp, runtime) = runtime();
+        let result = runtime.dispatch(
+            "bash",
+            json!({"command":"mkdir -p dir && printf ok > dir/file.txt && cat dir/file.txt"}),
+        );
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("dir/file.txt")).unwrap(),
+            "ok"
+        );
+        assert!(result.metadata["stdout"].as_str().unwrap().contains("ok"));
+
+        let cd_current = runtime.dispatch("bash", json!({"command":"cd . && pwd"}));
+        assert!(cd_current.success, "{}", cd_current.content);
+    }
+
+    #[test]
+    fn ffgrep_finds_matching_lines() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+        let result = runtime.dispatch("ffgrep", json!({"pattern":"beta","path":".","limit":10}));
+        assert!(result.success, "{}", result.content);
+        assert!(result.content.contains("beta"));
+    }
+
+    #[test]
+    fn cloned_runtimes_serialize_mutations_to_same_path() {
+        let (temp, runtime) = runtime();
+        let left = runtime.clone();
+        let right = runtime.clone();
+        let a = std::thread::spawn(move || {
+            left.dispatch("write", json!({"path":"same.txt","content":"a"}))
+        });
+        let b = std::thread::spawn(move || {
+            right.dispatch("write", json!({"path":"same.txt","content":"b"}))
+        });
+        assert!(a.join().unwrap().success);
+        assert!(b.join().unwrap().success);
+        let final_text = fs::read_to_string(temp.path().join("same.txt")).unwrap();
+        assert!(final_text == "a" || final_text == "b");
+    }
+}

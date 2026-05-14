@@ -1,0 +1,645 @@
+use crate::{
+    agent::AgentSession,
+    providers::Provider,
+    sessions::SessionManager,
+    tools::{mvp_tools, ToolCapability, ToolResult, ToolRuntime},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    thread,
+};
+
+pub const MAX_SUBAGENT_TASKS: usize = 10;
+pub const DEFAULT_SUBAGENT_CONCURRENCY: usize = 4;
+pub const MAX_SUBAGENT_DEPTH: usize = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentCapabilities {
+    pub tools: Vec<ToolCapability>,
+    pub skill_parity: bool,
+    pub agents_md_parity: bool,
+}
+
+impl Default for SubagentCapabilities {
+    fn default() -> Self {
+        Self {
+            tools: mvp_tools(),
+            skill_parity: true,
+            agents_md_parity: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct SubagentTask {
+    pub intent: String,
+    pub agent: Option<String>,
+    pub context: Option<String>,
+    pub cwd: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ParallelSubagentsArgs {
+    pub tasks: Vec<SubagentTask>,
+    pub concurrency: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SubagentTaskResult {
+    pub id: String,
+    pub status: SubagentStatus,
+    pub intent: String,
+    pub agent: Option<String>,
+    pub cwd: PathBuf,
+    pub session_id: Option<String>,
+    pub session_path: Option<PathBuf>,
+    pub changed_files: Vec<PathBuf>,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SubagentStatus {
+    Queued,
+    Active,
+    Completed,
+    Failed,
+    Canceled,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ParallelSubagentsSummary {
+    pub total: usize,
+    pub completed: usize,
+    pub failed: usize,
+    pub canceled: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ParallelSubagentsOutput {
+    pub summary: ParallelSubagentsSummary,
+    pub results: Vec<SubagentTaskResult>,
+}
+
+#[derive(Clone)]
+pub struct SubagentRunConfig {
+    pub parent_agent: AgentSession,
+    pub provider: Arc<dyn Provider>,
+    pub parent_tools: ToolRuntime,
+    pub parent_cwd: PathBuf,
+    pub sessions_root: Option<PathBuf>,
+    pub depth: usize,
+}
+
+pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
+    match serde_json::from_value::<ParallelSubagentsArgs>(arguments)
+        .map_err(anyhow::Error::from)
+        .and_then(|args| run_parallel_subagents(args, config))
+    {
+        Ok(output) => ToolResult {
+            tool_name: "parallel_subagents".to_string(),
+            success: output.summary.failed == 0 && output.summary.canceled == 0,
+            content: serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string()),
+            metadata: json!({"summary": output.summary}),
+        },
+        Err(error) => ToolResult {
+            tool_name: "parallel_subagents".to_string(),
+            success: false,
+            content: error.to_string(),
+            metadata: json!({}),
+        },
+    }
+}
+
+pub fn run_parallel_subagents(
+    args: ParallelSubagentsArgs,
+    config: SubagentRunConfig,
+) -> anyhow::Result<ParallelSubagentsOutput> {
+    if config.depth >= MAX_SUBAGENT_DEPTH {
+        anyhow::bail!("parallel_subagents nesting limit reached");
+    }
+    if args.tasks.is_empty() {
+        anyhow::bail!("parallel_subagents requires at least one task");
+    }
+    if args.tasks.len() > MAX_SUBAGENT_TASKS {
+        anyhow::bail!("parallel_subagents supports at most {MAX_SUBAGENT_TASKS} tasks per batch");
+    }
+    let concurrency = args
+        .concurrency
+        .unwrap_or(DEFAULT_SUBAGENT_CONCURRENCY)
+        .clamp(1, DEFAULT_SUBAGENT_CONCURRENCY)
+        .min(args.tasks.len());
+
+    let prepared = args
+        .tasks
+        .into_iter()
+        .enumerate()
+        .map(|(index, task)| {
+            let cwd = resolve_child_cwd(&config.parent_cwd, task.cwd.as_deref())?;
+            Ok((index, format!("g{}", index + 1), task, cwd))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+
+    let results: Arc<Mutex<Vec<Option<SubagentTaskResult>>>> =
+        Arc::new(Mutex::new(vec![None; prepared.len()]));
+    let queue = Arc::new(Mutex::new(prepared.into_iter()));
+    let mut workers = Vec::new();
+
+    for _ in 0..concurrency {
+        let queue = Arc::clone(&queue);
+        let results = Arc::clone(&results);
+        let config = config.clone();
+        workers.push(thread::spawn(move || loop {
+            let Some((index, id, task, cwd)) =
+                queue.lock().expect("subagent queue poisoned").next()
+            else {
+                break;
+            };
+            let result = run_one_subagent(id, task, cwd, &config);
+            results.lock().expect("subagent results poisoned")[index] = Some(result);
+        }));
+    }
+
+    for worker in workers {
+        worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("subagent worker panicked"))?;
+    }
+
+    let results = Arc::try_unwrap(results)
+        .map_err(|_| anyhow::anyhow!("subagent results still shared"))?
+        .into_inner()
+        .expect("subagent results poisoned")
+        .into_iter()
+        .map(|result| result.expect("subagent result missing"))
+        .collect::<Vec<_>>();
+    let completed = results
+        .iter()
+        .filter(|result| result.status == SubagentStatus::Completed)
+        .count();
+    let failed = results
+        .iter()
+        .filter(|result| result.status == SubagentStatus::Failed)
+        .count();
+    let canceled = results
+        .iter()
+        .filter(|result| result.status == SubagentStatus::Canceled)
+        .count();
+
+    Ok(ParallelSubagentsOutput {
+        summary: ParallelSubagentsSummary {
+            total: results.len(),
+            completed,
+            failed,
+            canceled,
+        },
+        results,
+    })
+}
+
+fn run_one_subagent(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    config: &SubagentRunConfig,
+) -> SubagentTaskResult {
+    let session = config
+        .sessions_root
+        .as_ref()
+        .and_then(|root| SessionManager::new(root.join("subagents")).create().ok());
+    let prompt = subagent_prompt(&id, &task);
+    let mut tools = match config
+        .parent_tools
+        .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1)
+    {
+        Ok(tools) => tools,
+        Err(error) => {
+            return failed_result(id, task, cwd, error.to_string());
+        }
+    };
+    let child_config = SubagentRunConfig {
+        parent_agent: config.parent_agent.clone(),
+        provider: Arc::clone(&config.provider),
+        parent_tools: tools.clone(),
+        parent_cwd: cwd.clone(),
+        sessions_root: config.sessions_root.clone(),
+        depth: config.depth + 1,
+    };
+    tools = tools.with_parallel_subagents(move |arguments| {
+        dispatch_parallel_subagents(arguments, child_config.clone())
+    });
+    match config.parent_agent.run_print_with_tools(
+        config.provider.as_ref(),
+        &prompt,
+        Some(&tools),
+        session.as_ref(),
+        &cwd,
+    ) {
+        Ok(output) => SubagentTaskResult {
+            id,
+            status: SubagentStatus::Completed,
+            intent: task.intent,
+            agent: task.agent,
+            cwd,
+            session_id: session.as_ref().map(|session| session.id.clone()),
+            session_path: session.as_ref().map(|session| session.path.clone()),
+            changed_files: changed_files_from_tool_results(&output.tool_results),
+            output: output.text,
+            error: None,
+        },
+        Err(error) => failed_result(id, task, cwd, error.to_string()),
+    }
+}
+
+fn subagent_prompt(id: &str, task: &SubagentTask) -> String {
+    let mut prompt = format!("Subagent {id} task intent:\n{}\n", task.intent);
+    if let Some(agent) = &task.agent {
+        prompt.push_str(&format!("\nAgent label/persona: {agent}\n"));
+    }
+    if let Some(context) = &task.context {
+        prompt.push_str("\nTask context:\n");
+        prompt.push_str(context);
+        prompt.push('\n');
+    }
+    prompt
+}
+
+fn failed_result(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    error: String,
+) -> SubagentTaskResult {
+    SubagentTaskResult {
+        id,
+        status: SubagentStatus::Failed,
+        intent: task.intent,
+        agent: task.agent,
+        cwd,
+        session_id: None,
+        session_path: None,
+        changed_files: Vec::new(),
+        output: String::new(),
+        error: Some(error),
+    }
+}
+
+fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> {
+    tool_results
+        .iter()
+        .filter(|result| result.success && matches!(result.tool_name.as_str(), "write" | "edit"))
+        .filter_map(|result| result.metadata.get("path").and_then(Value::as_str))
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn resolve_child_cwd(parent_cwd: &Path, child_cwd: Option<&Path>) -> anyhow::Result<PathBuf> {
+    let parent_canonical = parent_cwd.canonicalize()?;
+    if !parent_canonical.is_dir() {
+        anyhow::bail!(
+            "parent cwd is not a directory: {}",
+            parent_canonical.display()
+        );
+    }
+    let cwd = match child_cwd {
+        Some(path) if path.is_absolute() => path.to_path_buf(),
+        Some(path) => parent_canonical.join(path),
+        None => parent_canonical.clone(),
+    };
+    let canonical = cwd.canonicalize()?;
+    if !canonical.is_dir() {
+        anyhow::bail!("subagent cwd is not a directory: {}", canonical.display());
+    }
+    if !canonical.starts_with(&parent_canonical) {
+        anyhow::bail!(
+            "subagent cwd '{}' escapes parent cwd '{}'",
+            canonical.display(),
+            parent_canonical.display()
+        );
+    }
+    Ok(canonical)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{ProviderEvent, ProviderRequest, ToolCall};
+    use serde_json::json;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    struct CountingProvider {
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+        fail_on: String,
+        requests: Mutex<Vec<ProviderRequest>>,
+    }
+
+    impl CountingProvider {
+        fn new(fail_on: &str) -> Self {
+            Self {
+                active: AtomicUsize::new(0),
+                max_active: AtomicUsize::new(0),
+                fail_on: fail_on.to_string(),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for CountingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent),
+        ) -> anyhow::Result<()> {
+            self.requests.lock().unwrap().push(request.clone());
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(20));
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            let user = request
+                .messages
+                .last()
+                .map(|m| m.content.as_str())
+                .unwrap_or_default();
+            if user.contains(&self.fail_on) {
+                anyhow::bail!("planned failure");
+            }
+            on_event(ProviderEvent::TextDelta(
+                user.lines().next().unwrap_or_default().to_string(),
+            ));
+            on_event(ProviderEvent::Done);
+            Ok(())
+        }
+    }
+
+    fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
+        SubagentRunConfig {
+            parent_agent: AgentSession::new(
+                "model",
+                &[],
+                &crate::skills::SkillDiscovery::default(),
+            ),
+            provider,
+            parent_tools: ToolRuntime::new(cwd).unwrap(),
+            parent_cwd: cwd.to_path_buf(),
+            sessions_root: None,
+            depth: 0,
+        }
+    }
+
+    struct WritingProvider {
+        requests: Mutex<Vec<ProviderRequest>>,
+    }
+
+    impl WritingProvider {
+        fn new() -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for WritingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent),
+        ) -> anyhow::Result<()> {
+            let has_tool_result = !request.tool_results.is_empty();
+            self.requests.lock().unwrap().push(request);
+            if has_tool_result {
+                on_event(ProviderEvent::TextDelta("done".to_string()));
+            } else {
+                on_event(ProviderEvent::ToolCall(ToolCall {
+                    id: "write_1".to_string(),
+                    name: "write".to_string(),
+                    arguments: json!({"path":"child.txt","content":"made by child"}),
+                }));
+            }
+            on_event(ProviderEvent::Done);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn scheduler_preserves_order_and_isolates_failures() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("fail"));
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(2),
+                tasks: vec![
+                    SubagentTask {
+                        intent: "first".into(),
+                        agent: Some("a".into()),
+                        context: None,
+                        cwd: None,
+                    },
+                    SubagentTask {
+                        intent: "fail this".into(),
+                        agent: None,
+                        context: None,
+                        cwd: None,
+                    },
+                    SubagentTask {
+                        intent: "third".into(),
+                        agent: None,
+                        context: None,
+                        cwd: None,
+                    },
+                ],
+            },
+            config(provider.clone(), temp.path()),
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.total, 3);
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.failed, 1);
+        assert_eq!(output.results[0].id, "g1");
+        assert_eq!(output.results[1].id, "g2");
+        assert_eq!(output.results[2].id, "g3");
+        assert_eq!(output.results[1].status, SubagentStatus::Failed);
+        assert!(provider.max_active.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[test]
+    fn validates_max_ten_tasks() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let err = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: None,
+                tasks: (0..11)
+                    .map(|i| SubagentTask {
+                        intent: format!("t{i}"),
+                        agent: None,
+                        context: None,
+                        cwd: None,
+                    })
+                    .collect(),
+            },
+            config(provider, temp.path()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("at most 10"));
+    }
+
+    #[test]
+    fn child_prompt_reuses_parent_agents_skills_and_tools() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let agent = AgentSession {
+            model: "model".to_string(),
+            system_prompt: "AGENTS.md rules\nAvailable skills: test-skill\nAvailable built-in tools: read, bash, edit, write, ffgrep, parallel_subagents".to_string(),
+            context_budget: crate::context::ContextBudget { enabled: false, ..Default::default() },
+            context_cache_dir: None,
+        };
+        let cfg = SubagentRunConfig {
+            parent_agent: agent,
+            provider: provider.clone(),
+            parent_tools: ToolRuntime::new(temp.path()).unwrap(),
+            parent_cwd: temp.path().to_path_buf(),
+            sessions_root: None,
+            depth: 0,
+        };
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: None,
+                tasks: vec![SubagentTask {
+                    intent: "inspect".into(),
+                    agent: Some("label".into()),
+                    context: Some("ctx".into()),
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert!(requests[0].messages[0].content.contains("AGENTS.md rules"));
+        assert!(requests[0].messages[0].content.contains("test-skill"));
+        assert!(requests[0].messages[0]
+            .content
+            .contains("parallel_subagents"));
+        assert!(requests[0].messages[1]
+            .content
+            .contains("Agent label/persona: label"));
+    }
+
+    #[test]
+    fn dispatch_returns_structured_json() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let result = dispatch_parallel_subagents(
+            json!({"tasks":[{"intent":"one"}],"concurrency":1}),
+            config(provider, temp.path()),
+        );
+        assert!(result.success, "{}", result.content);
+        assert!(result.content.contains("\"id\": \"g1\""));
+    }
+
+    #[test]
+    fn resolve_child_cwd_rejects_absolute_outside_and_relative_escape() {
+        let parent = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+
+        let absolute_err = resolve_child_cwd(parent.path(), Some(outside.path()))
+            .unwrap_err()
+            .to_string();
+        assert!(absolute_err.contains("escapes parent cwd"));
+
+        let relative_err = resolve_child_cwd(parent.path(), Some(Path::new("..")))
+            .unwrap_err()
+            .to_string();
+        assert!(relative_err.contains("escapes parent cwd"));
+    }
+
+    #[test]
+    fn subagent_result_references_child_session_artifact() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider, temp.path());
+        cfg.sessions_root = Some(temp.path().join("sessions"));
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: None,
+                tasks: vec![SubagentTask {
+                    intent: "artifact".into(),
+                    agent: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let result = &output.results[0];
+        assert!(result.session_id.is_some());
+        let session_path = result.session_path.as_ref().unwrap();
+        assert!(session_path.starts_with(temp.path().join("sessions/subagents")));
+        assert!(session_path.exists());
+        assert!(std::fs::read_to_string(session_path)
+            .unwrap()
+            .contains("user_input"));
+    }
+
+    #[test]
+    fn subagent_result_includes_changed_files_from_child_write() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(WritingProvider::new());
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: None,
+                tasks: vec![SubagentTask {
+                    intent: "write child file".into(),
+                    agent: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            config(provider, temp.path()),
+        )
+        .unwrap();
+
+        let changed_file = temp.path().join("child.txt").canonicalize().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&changed_file).unwrap(),
+            "made by child"
+        );
+        assert_eq!(output.results[0].changed_files, vec![changed_file]);
+    }
+
+    #[test]
+    fn nesting_cap_rejects_recursive_batches() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider, temp.path());
+        cfg.depth = MAX_SUBAGENT_DEPTH;
+        let err = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: None,
+                tasks: vec![SubagentTask {
+                    intent: "one".into(),
+                    agent: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("nesting limit"));
+    }
+}

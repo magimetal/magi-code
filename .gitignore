@@ -1,0 +1,38 @@
+# Rust build artifacts
+/target/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+
+# Logs and crash dumps
+*.log
+*.pid
+*.seed
+*.stackdump
+
+# Test and coverage output
+/coverage/
+/tarpaulin-report.html
+
+# Editor and OS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local runtime/cache scratch
+/.mc/
+/tmp/
+/temp/
