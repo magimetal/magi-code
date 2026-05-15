@@ -5,13 +5,19 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +68,7 @@ impl ToolCapability {
     fn description(self) -> &'static str {
         match self {
             Self::Read => "Read a UTF-8 text file under the current working directory with optional 1-based line offset and limit.",
-            Self::Bash => "Run a non-interactive shell command in the current working directory and return stdout, stderr, and exit code.",
+            Self::Bash => "Run a non-interactive shell command from the current working directory with conservative cwd-scope preflight; this is not a complete filesystem sandbox.",
             Self::Edit => "Apply exact unique non-overlapping text replacements to one UTF-8 file under the current working directory.",
             Self::Write => "Create parent directories as needed and write full UTF-8 content to a file under the current working directory.",
             Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
@@ -279,6 +285,7 @@ impl ToolRuntime {
         })
     }
 
+    // Public compatibility helper; production dispatch adds output context explicitly.
     #[allow(dead_code)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
         self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
@@ -423,21 +430,28 @@ impl ToolRuntime {
         }
         self.preflight_bash_cwd_scope(&command)?;
         let timeout = Duration::from_secs(args.timeout.unwrap_or(30).clamp(1, 300));
-        let mut child = Command::new("/bin/bash")
+        let mut command_builder = Command::new("/bin/bash");
+        command_builder
             .arg("-lc")
             .arg(&command)
             .current_dir(&self.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            // Put bash in a new process group so timeout cleanup can signal descendants
+            // launched by this shell without touching unrelated process groups.
+            command_builder.process_group(0);
+        }
+        let mut child = command_builder.spawn()?;
         let start = Instant::now();
         let timed_out = loop {
             if child.try_wait()?.is_some() {
                 break false;
             }
             if start.elapsed() >= timeout {
-                child.kill()?;
+                terminate_child_tree(&mut child)?;
                 break true;
             }
             thread::sleep(Duration::from_millis(20));
@@ -590,7 +604,18 @@ impl ToolRuntime {
         limit: Option<usize>,
         context: Option<usize>,
     ) -> anyhow::Result<Option<ToolResult>> {
-        let mut command = Command::new("rg");
+        self.ffgrep_rg_with_bin(pattern, path, limit, context, Path::new("rg"))
+    }
+
+    fn ffgrep_rg_with_bin(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: Option<usize>,
+        context: Option<usize>,
+        rg_bin: &Path,
+    ) -> anyhow::Result<Option<ToolResult>> {
+        let mut command = Command::new(rg_bin);
         command.arg("--line-number").arg("--color").arg("never");
         if let Some(context) = context {
             command.arg("--context").arg(context.to_string());
@@ -599,19 +624,62 @@ impl ToolRuntime {
             .arg("--")
             .arg(pattern)
             .arg(path)
-            .current_dir(&self.cwd);
-        let Ok(output) = command.output() else {
+            .current_dir(&self.cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            command.process_group(0);
+        }
+        let Ok(mut child) = command.spawn() else {
             return Ok(None);
         };
-        let mut content = String::from_utf8_lossy(&output.stdout).to_string();
-        if let Some(limit) = limit {
-            content = content.lines().take(limit).collect::<Vec<_>>().join("\n");
-        }
+        let stdout = child.stdout.take().expect("stdout piped");
+        let stderr = child.stderr.take().expect("stderr piped");
+        let stdout_truncated = Arc::new(AtomicBool::new(false));
+        let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
+        let stdout_handle = thread::spawn(move || {
+            read_bounded_pipe(stdout, 64 * 1024, stdout_truncated_for_reader)
+        });
+        let stderr_truncated = Arc::new(AtomicBool::new(false));
+        let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
+        let stderr_handle = thread::spawn(move || {
+            read_bounded_pipe(stderr, 16 * 1024, stderr_truncated_for_reader)
+        });
+        let timeout = Duration::from_secs(5);
+        let start = Instant::now();
+        let mut timed_out = false;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if stdout_truncated.load(Ordering::Relaxed) {
+                // Performance-sensitive: bounded output plus termination avoids rg stalls; change only with a proven faster equivalent.
+                terminate_child_tree(&mut child)?;
+                break child.wait()?;
+            }
+            if start.elapsed() >= timeout {
+                timed_out = true;
+                terminate_child_tree(&mut child)?;
+                break child.wait()?;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let requested_limit = limit.unwrap_or(100);
+        let lines = stdout.lines().take(requested_limit).collect::<Vec<_>>();
+        let returned_lines = lines.len();
+        let content = lines.join("\n");
+        let locally_truncated = stdout_truncated.load(Ordering::Relaxed);
+        let truncated = stdout.lines().count() > returned_lines || locally_truncated;
+        let intentional_local_truncation = locally_truncated && returned_lines > 0;
         Ok(Some(ToolResult {
             tool_name: "ffgrep".to_string(),
-            success: output.status.success() || output.status.code() == Some(1),
+            success: !timed_out
+                && (status.success() || status.code() == Some(1) || intentional_local_truncation),
             content,
-            metadata: json!({"engine": "rg", "exit_code": output.status.code()}),
+            metadata: json!({"engine": "rg", "exit_code": status.code(), "matches_returned": returned_lines, "truncated": truncated, "timed_out": timed_out, "stderr": stderr}),
         }))
     }
 
@@ -695,6 +763,52 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     normalized
 }
 
+fn terminate_child_tree(child: &mut std::process::Child) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    {
+        let process_group = format!("-{}", child.id());
+        let _ = Command::new("/bin/kill")
+            .arg("-TERM")
+            .arg(&process_group)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        thread::sleep(Duration::from_millis(50));
+        if child.try_wait()?.is_none() {
+            let _ = Command::new("/bin/kill")
+                .arg("-KILL")
+                .arg(&process_group)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        child.kill()?;
+    }
+    Ok(())
+}
+
+fn read_bounded_pipe(mut pipe: impl Read, max_bytes: usize, truncated: Arc<AtomicBool>) -> String {
+    // Intentional bounded read: preserves truncation hardening; replace only with benchmarked faster behavior.
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 8192];
+    while bytes.len() < max_bytes {
+        let remaining = max_bytes - bytes.len();
+        let read_len = remaining.min(buffer.len());
+        match pipe.read(&mut buffer[..read_len]) {
+            Ok(0) => break,
+            Ok(count) => bytes.extend_from_slice(&buffer[..count]),
+            Err(_) => break,
+        }
+    }
+    if bytes.len() >= max_bytes {
+        truncated.store(true, Ordering::Relaxed);
+    }
+    String::from_utf8_lossy(&bytes).to_string()
+}
+
 fn shell_like_tokens(command: &str) -> Vec<String> {
     command
         .split([';', '|', '&', '<', '>', '(', ')', '`'])
@@ -709,6 +823,14 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[cfg(unix)]
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(path, permissions).unwrap();
+    }
 
     fn runtime() -> (TempDir, ToolRuntime) {
         let temp = TempDir::new().unwrap();
@@ -957,6 +1079,24 @@ mod tests {
         assert!(!outside.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn bash_timeout_terminates_process_tree() {
+        let (temp, runtime) = runtime();
+        let marker = temp.path().join("late-marker");
+        let result = runtime.dispatch(
+            "bash",
+            json!({"command":"(sleep 2; printf late > late-marker) & sleep 5", "timeout":1}),
+        );
+        assert!(!result.success);
+        assert_eq!(result.metadata["timed_out"], true);
+        thread::sleep(Duration::from_millis(1500));
+        assert!(
+            !marker.exists(),
+            "descendant survived timeout and wrote marker"
+        );
+    }
+
     #[test]
     fn bash_allows_safe_relative_commands() {
         let (temp, runtime) = runtime();
@@ -973,6 +1113,46 @@ mod tests {
 
         let cd_current = runtime.dispatch("bash", json!({"command":"cd . && pwd"}));
         assert!(cd_current.success, "{}", cd_current.content);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ffgrep_rg_with_fake_binary_bounds_high_output_as_successful_truncation() {
+        let (temp, runtime) = runtime();
+        let fake = temp.path().join("fake-rg");
+        fs::write(
+            &fake,
+            "#!/bin/sh\ntrap '' PIPE\ni=0\nwhile [ $i -lt 20000 ]; do\n  printf 'file:%s:match\\n' \"$i\" || true\n  i=$((i + 1))\ndone\nsleep 3\n",
+        )
+        .unwrap();
+        make_executable(&fake);
+        let start = Instant::now();
+        let result = runtime
+            .ffgrep_rg_with_bin("match", temp.path(), Some(5), None, &fake)
+            .unwrap()
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content.lines().count(), 5);
+        assert_eq!(result.metadata["matches_returned"], 5);
+        assert_eq!(result.metadata["truncated"], true);
+        assert_eq!(result.metadata["timed_out"], false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ffgrep_rg_with_fake_binary_times_out() {
+        let (temp, runtime) = runtime();
+        let fake = temp.path().join("fake-rg-sleep");
+        fs::write(&fake, "#!/bin/sh\necho file:1:match\nsleep 10\n").unwrap();
+        make_executable(&fake);
+        let result = runtime
+            .ffgrep_rg_with_bin("match", temp.path(), Some(10), None, &fake)
+            .unwrap()
+            .unwrap();
+        assert!(!result.success);
+        assert_eq!(result.metadata["timed_out"], true);
+        assert!(result.content.lines().count() <= 10);
     }
 
     #[test]

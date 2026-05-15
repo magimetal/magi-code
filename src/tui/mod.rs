@@ -129,25 +129,38 @@ fn handle_mouse_event(
 ) -> bool {
     use crossterm::event::MouseEventKind;
 
-    let pane = render::layout_for(terminal_area, state).pane_at(mouse.column, mouse.row);
+    let layout = render::layout_for(terminal_area, state);
+    let pane = layout.pane_at(mouse.column, mouse.row);
 
     match (pane, mouse.kind) {
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
-            state.scroll_transcript_up();
-            true
-        }
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => {
-            state.scroll_transcript_down();
-            true
-        }
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
-            state.scroll_detail_up();
-            true
-        }
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
-            state.scroll_detail_down();
-            true
-        }
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => layout
+            .pane_area(render::TuiPane::Transcript)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2);
+                let wrap_width = area.width.saturating_sub(2).max(1);
+                state.scroll_transcript_mouse_up(visible_rows, wrap_width)
+            }),
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => layout
+            .pane_area(render::TuiPane::Transcript)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2);
+                let wrap_width = area.width.saturating_sub(2).max(1);
+                state.scroll_transcript_mouse_down(visible_rows, wrap_width)
+            }),
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => layout
+            .pane_area(render::TuiPane::Detail)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2);
+                let wrap_width = area.width.saturating_sub(2).max(1);
+                state.scroll_detail_mouse_up(visible_rows, wrap_width)
+            }),
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => layout
+            .pane_area(render::TuiPane::Detail)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2);
+                let wrap_width = area.width.saturating_sub(2).max(1);
+                state.scroll_detail_mouse_down(visible_rows, wrap_width)
+            }),
         _ => false,
     }
 }
@@ -418,6 +431,25 @@ mod tests {
     fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         let area = ratatui::layout::Rect::new(0, 0, 100, 30);
         let mut state = state::MissionControlState::default();
+        for line in 0..30 {
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: format!("line {line}"),
+            });
+        }
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: crate::output::ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("long detail"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id: crate::output::ActivityId::new("tool-1"),
+            preview: (0..20)
+                .map(|line| format!("detail line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
 
         assert!(handle_mouse_event(
             crossterm::event::MouseEvent {
@@ -429,7 +461,7 @@ mod tests {
             area,
             &mut state,
         ));
-        assert_eq!(state.detail_scroll, 5);
+        assert_eq!(state.detail_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
 
         assert!(handle_mouse_event(
             crossterm::event::MouseEvent {
@@ -442,6 +474,16 @@ mod tests {
             &mut state,
         ));
         assert_eq!(state.detail_scroll, 0);
+        assert!(!handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: 61,
+                row: 18,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
 
         assert!(handle_mouse_event(
             crossterm::event::MouseEvent {
@@ -453,7 +495,7 @@ mod tests {
             area,
             &mut state,
         ));
-        assert_eq!(state.transcript_scroll, 5);
+        assert_eq!(state.transcript_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
 
         assert!(handle_mouse_event(
             crossterm::event::MouseEvent {
@@ -466,6 +508,16 @@ mod tests {
             &mut state,
         ));
         assert_eq!(state.transcript_scroll, 0);
+        assert!(!handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 1,
+                row: 4,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
 
         assert!(!handle_mouse_event(
             crossterm::event::MouseEvent {
@@ -477,7 +529,6 @@ mod tests {
             area,
             &mut state,
         ));
-        assert_eq!(state.detail_scroll, 0);
     }
 
     #[test]

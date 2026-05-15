@@ -2,8 +2,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     fs,
-    io::Write,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -70,13 +71,18 @@ impl SessionManager {
             .filter_map(Result::ok)
             .filter_map(|entry| session_from_entry(entry.path()))
             .filter_map(|(id, path)| validate_session_id(id).ok().map(|id| Session { id, path }))
+            .map(|session| {
+                // Performance-sensitive: compute activity once before sorting; only replace with a faster equivalent.
+                let activity_time = session_activity_time(&session);
+                (session, activity_time)
+            })
             .collect::<Vec<_>>();
-        sessions.sort_by(|left, right| {
-            session_activity_time(left)
-                .cmp(&session_activity_time(right))
+        sessions.sort_by(|(left, left_activity), (right, right_activity)| {
+            left_activity
+                .cmp(right_activity)
                 .then_with(|| left.id.cmp(&right.id))
         });
-        Ok(sessions)
+        Ok(sessions.into_iter().map(|(session, _)| session).collect())
     }
 
     pub fn most_recent(&self) -> anyhow::Result<Option<Session>> {
@@ -167,8 +173,7 @@ fn session_activity_time(session: &Session) -> SystemTime {
 }
 
 fn latest_event_timestamp(session: &Session) -> Option<SystemTime> {
-    let events = session.read_events().ok()?;
-    events.into_iter().map(|event| event.timestamp.into()).max()
+    session.latest_event_timestamp_bounded().ok().flatten()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,19 +209,77 @@ impl Session {
         if !self.path.exists() {
             return Ok(Vec::new());
         }
-        let text = fs::read_to_string(&self.path)?;
-        text.lines()
+        self.read_event_lines_streaming()?
+            .map(|event_line| event_line.map(|(event, _)| event))
+            .collect()
+    }
+
+    pub fn read_recent_events(
+        &self,
+        max_events: usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<Vec<SessionEvent>> {
+        validate_session_id(self.id.clone())?;
+        if !self.path.exists() || max_events == 0 || max_bytes == 0 {
+            return Ok(Vec::new());
+        }
+        let mut retained = VecDeque::new();
+        let mut retained_bytes = 0usize;
+        for event_line in self.read_event_lines_streaming()? {
+            let (event, line_bytes) = event_line?;
+            // Intentional: use original JSONL line bytes, not reserialized event size; preserve this hardening.
+            retained_bytes = retained_bytes.saturating_add(line_bytes);
+            retained.push_back((event, line_bytes));
+            while retained.len() > max_events || retained_bytes > max_bytes {
+                if let Some((_, bytes)) = retained.pop_front() {
+                    retained_bytes = retained_bytes.saturating_sub(bytes);
+                } else {
+                    break;
+                }
+            }
+        }
+        Ok(retained.into_iter().map(|(event, _)| event).collect())
+    }
+
+    pub fn latest_event_timestamp_bounded(&self) -> anyhow::Result<Option<SystemTime>> {
+        validate_session_id(self.id.clone())?;
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        let mut latest = None;
+        for event_line in self.read_event_lines_streaming()? {
+            let timestamp = SystemTime::from(event_line?.0.timestamp);
+            latest = Some(latest.map_or(timestamp, |current: SystemTime| current.max(timestamp)));
+        }
+        Ok(latest)
+    }
+
+    fn read_event_lines_streaming(
+        &self,
+    ) -> anyhow::Result<impl Iterator<Item = anyhow::Result<(SessionEvent, usize)>> + '_> {
+        let file = fs::File::open(&self.path)?;
+        Ok(BufReader::new(file)
+            .lines()
             .enumerate()
             .map(|(index, line)| {
-                serde_json::from_str::<SessionEvent>(line).map_err(|error| {
+                let line = line.map_err(|error| {
+                    anyhow::anyhow!(
+                        "failed to read session JSONL at {} line {}: {error}",
+                        self.path.display(),
+                        index + 1
+                    )
+                })?;
+                // Intentional accounting: retain the original line size to avoid per-event reserialization.
+                let line_bytes = line.len() + 1;
+                let event = serde_json::from_str::<SessionEvent>(&line).map_err(|error| {
                     anyhow::anyhow!(
                         "failed to parse session JSONL at {} line {}: {error}",
                         self.path.display(),
                         index + 1
                     )
-                })
-            })
-            .collect()
+                })?;
+                Ok((event, line_bytes))
+            }))
     }
 }
 
@@ -244,6 +307,60 @@ mod tests {
 
         assert!(error.to_string().contains("must not contain '..'"));
         assert!(!invalid_session.path.exists());
+    }
+
+    #[test]
+    fn recent_and_latest_session_reads_are_bounded_streaming_paths() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for index in 0..25 {
+            session
+                .append(&SessionEvent::new(
+                    "event",
+                    session.id.clone(),
+                    temp.path().to_path_buf(),
+                    json!({"index": index}),
+                ))
+                .unwrap();
+        }
+        let recent = session.read_recent_events(3, 4096).unwrap();
+        assert_eq!(recent.len(), 3);
+        assert_eq!(recent[0].payload["index"], 22);
+        assert!(session.latest_event_timestamp_bounded().unwrap().is_some());
+        assert_eq!(manager.most_recent().unwrap().unwrap().id, session.id);
+    }
+
+    #[test]
+    fn read_recent_events_uses_original_jsonl_line_bytes() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let padded = SessionEvent::new(
+            "event",
+            session.id.clone(),
+            temp.path().to_path_buf(),
+            json!({"index": 1}),
+        );
+        let recent = SessionEvent::new(
+            "event",
+            session.id.clone(),
+            temp.path().to_path_buf(),
+            json!({"index": 2}),
+        );
+        let padded_compact_len = serde_json::to_vec(&padded).unwrap().len();
+        let mut padded_line = serde_json::to_value(&padded).unwrap();
+        padded_line["padding"] = json!("x".repeat(2048));
+        let padded_line = serde_json::to_string(&padded_line).unwrap();
+        let recent_line = serde_json::to_string(&recent).unwrap();
+        fs::create_dir_all(session.path.parent().unwrap()).unwrap();
+        fs::write(&session.path, format!("{padded_line}\n{recent_line}\n")).unwrap();
+
+        let max_bytes = padded_compact_len + recent_line.as_bytes().len() + 2;
+        let events = session.read_recent_events(10, max_bytes).unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["index"], 2);
     }
 
     #[test]

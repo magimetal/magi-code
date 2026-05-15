@@ -808,6 +808,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));
         let agent = AgentSession {
+            provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             model: "model".to_string(),
             system_prompt: "AGENTS.md rules\nAvailable skills: test-skill\nAvailable built-in tools: read, bash, edit, write, ffgrep, parallel_subagents".to_string(),
             context_budget: crate::context::ContextBudget { enabled: false, ..Default::default() },

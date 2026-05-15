@@ -18,6 +18,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Batched persisted assistant streaming chunks, bounded recent session/context reads, and made context-cache keys provider-aware to reduce live-path filesystem and cache contention.
+- Bounded `ffgrep` output collection with timeout-safe process cleanup and sorted sessions using one activity scan per session.
 - Reconciled TUI assistant and tool final events with streamed previews so dropped best-effort deltas do not duplicate or lose the final readable transcript/result state (PRD-0005).
 - Namespaced activity ids per TUI prompt run so repeated tool calls render as distinct roots across sequential prompts (PRD-0005).
 - Adjusted the Mission Control TUI layout so the transcript has more horizontal space and the activity tree sits above selected activity details.
@@ -27,11 +29,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Terminated timed-out bash process groups on Unix so descendant commands do not survive tool timeout cleanup.
+- Smoothed Mission Control TUI mouse-wheel scrolling with viewport-aware wrapped-row clamping for transcript and detail panes.
 - Preserved TUI activity detail selection and reset detail scroll safely when visible activity rows change or collapse (PRD-0005).
 - Improved terminal readability around streamed answers so prompts and diagnostics do not attach to partial assistant text (PRD-0002).
 
 ### Documentation
 
+- Added implementation plans for Rust hardening repairs, live streaming smoothness repair, and smoother TUI mouse-wheel scrolling.
 - Added PRD-0005, "Live TUI Streaming for Assistant and Tool Events," and its implementation plan.
 - Updated README Mission Control TUI usage text with streaming, scrolling, mouse, and activity control behavior (PRD-0005).
 - Added PRD-0003, "Visible Tool Call Output," and marked it completed after implementation and review.

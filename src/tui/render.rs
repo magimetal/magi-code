@@ -46,6 +46,18 @@ impl TuiLayout {
         .into_iter()
         .find_map(|(pane, area)| contains(area, column, row).then_some(pane))
     }
+
+    pub(crate) fn pane_area(&self, pane: TuiPane) -> Option<Rect> {
+        match pane {
+            TuiPane::Header => Some(self.header),
+            TuiPane::Transcript => Some(self.transcript),
+            TuiPane::ActivityTree => Some(self.activity_tree),
+            TuiPane::Detail => Some(self.detail),
+            TuiPane::Prompt => Some(self.prompt),
+            TuiPane::Status => Some(self.status),
+            TuiPane::Help => self.help,
+        }
+    }
 }
 
 pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
@@ -175,6 +187,8 @@ fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
 }
 
 fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let visible_rows = area.height.saturating_sub(2);
+    let wrap_width = area.width.saturating_sub(2).max(1);
     frame.render_widget(
         Paragraph::new(state.selected_activity_text())
             .block(
@@ -183,7 +197,7 @@ fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
                     .title("Selected Activity Detail"),
             )
             .wrap(Wrap { trim: false })
-            .scroll((state.detail_scroll, 0)),
+            .scroll((state.detail_render_scroll(visible_rows, wrap_width), 0)),
         area,
     );
 }

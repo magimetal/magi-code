@@ -164,7 +164,7 @@ impl ContextCache {
 
 pub fn latest_compaction_summary(session: &Session) -> anyhow::Result<Option<String>> {
     Ok(session
-        .read_events()?
+        .read_recent_events(10_000, 2 * 1024 * 1024)?
         .into_iter()
         .rev()
         .find(|event| event.event_type == "context_compaction")
@@ -183,7 +183,11 @@ pub fn recent_events_context(
 ) -> anyhow::Result<String> {
     let mut selected = Vec::new();
     let mut tokens = 0;
-    for event in session.read_events()?.into_iter().rev() {
+    for event in session
+        .read_recent_events(10_000, 2 * 1024 * 1024)?
+        .into_iter()
+        .rev()
+    {
         if event.event_type == "context_compaction" {
             break;
         }
@@ -226,6 +230,7 @@ pub fn compact_session(
     cwd: &Path,
     budget: &ContextBudget,
 ) -> anyhow::Result<String> {
+    // Compaction intentionally reads the full source history to summarize it.
     let events = session.read_events()?;
     let source = events
         .iter()
@@ -349,6 +354,14 @@ mod tests {
     }
 
     #[test]
+    fn context_cache_key_is_provider_aware() {
+        let messages = vec![ChatMessage::user("hello")];
+        let openai = ContextCache::key("openai", "m", "sys", &messages, &[]);
+        let codex = ContextCache::key("openai-codex", "m", "sys", &messages, &[]);
+        assert_ne!(openai, codex);
+    }
+
+    #[test]
     fn cache_key_is_stable_and_invalidates_on_file_change() {
         let temp = TempDir::new().unwrap();
         let file = temp.path().join("a.txt");
@@ -401,6 +414,26 @@ mod tests {
         assert_eq!(events.last().unwrap().event_type, "context_compaction");
         let block = session_context_block(Some(&session), &budget).unwrap();
         assert!(block.contains("Latest compacted session summary"));
+    }
+
+    #[test]
+    fn bounded_context_reads_keep_recent_events() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for index in 0..50 {
+            session
+                .append(&SessionEvent::new(
+                    "user_input",
+                    session.id.clone(),
+                    temp.path().to_path_buf(),
+                    json!({"text": format!("event-{index}")}),
+                ))
+                .unwrap();
+        }
+        let recent = recent_events_context(&session, 8).unwrap();
+        assert!(recent.contains("event-49"));
+        assert!(!recent.contains("event-0"));
     }
 
     #[test]

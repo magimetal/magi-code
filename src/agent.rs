@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_TOOL_ITERATIONS: usize = 8;
 
+// Compatibility sink type for callers that stream assistant text without structured output.
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
@@ -51,6 +52,7 @@ pub trait AgentOutputSink {
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
 }
 
+// Adapter retained for compatibility streaming APIs.
 #[allow(dead_code)]
 struct AssistantOnlySink<'a> {
     on_text_delta: &'a mut AssistantTextSink<'a>,
@@ -68,6 +70,7 @@ impl AgentOutputSink for AssistantOnlySink<'_> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSession {
+    pub provider_id: String,
     pub model: String,
     pub system_prompt: String,
     pub context_budget: ContextBudget,
@@ -90,11 +93,17 @@ impl AgentSession {
         skills: &SkillDiscovery,
     ) -> Self {
         Self {
+            provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             model: model.into(),
             system_prompt: build_system_prompt(instructions, skills),
             context_budget: ContextBudget::default(),
             context_cache_dir: None,
         }
+    }
+
+    pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
+        self.provider_id = provider_id.into();
+        self
     }
 
     pub fn with_extra_context(mut self, extra_context: String) -> Self {
@@ -117,6 +126,7 @@ impl AgentSession {
         self
     }
 
+    // Compatibility wrapper used by external/simple callers; structured CLI uses output sinks.
     #[allow(dead_code)]
     pub fn run_print_with_tools<P: Provider + ?Sized>(
         &self,
@@ -129,6 +139,7 @@ impl AgentSession {
         self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
     }
 
+    // Compatibility wrapper for text-delta callbacks.
     #[allow(dead_code)]
     pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
         &self,
@@ -179,6 +190,8 @@ impl AgentSession {
 
         let mut output = AgentRunOutput::default();
         let mut current_assistant_segment = String::new();
+        // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
+        let mut assistant_chunk_batch = AssistantChunkBatch::new(session, cwd);
         let mut conversation_items = Vec::new();
         let mut continuation_results = Vec::new();
         for iteration in 0..=MAX_TOOL_ITERATIONS {
@@ -200,6 +213,8 @@ impl AgentSession {
                         text: diagnostic_text.clone(),
                     })?;
                 }
+                assistant_chunk_batch.push(&diagnostic_text);
+                assistant_chunk_batch.flush();
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: current_assistant_segment.clone(),
@@ -234,22 +249,21 @@ impl AgentSession {
                     ProviderEvent::TextDelta(delta) => {
                         output.text.push_str(&delta);
                         current_assistant_segment.push_str(&delta);
+                        assistant_chunk_batch.push(&delta);
                         if let Some(sink) = output_sink.as_deref_mut() {
                             if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
                                 text: delta.clone(),
                             }) {
+                                assistant_chunk_batch.flush();
                                 sink_error = Some(error);
                             }
                         }
-                        try_record_session_event(
-                            session,
-                            cwd,
-                            "assistant_chunk",
-                            json!({"text": delta}),
-                        );
+                        assistant_chunk_batch.flush_if_full();
                     }
                     ProviderEvent::Usage(usage) => output.usage = Some(usage),
                     ProviderEvent::ToolCall(call) => {
+                        // Intentional ordering: flush text before tool_call; do not simplify unless equally ordered and faster.
+                        assistant_chunk_batch.flush();
                         append_tool_call_event(session, cwd, &call);
                         tool_calls.push(call);
                     }
@@ -258,13 +272,18 @@ impl AgentSession {
                 }
             });
             if let Some(error) = sink_error {
+                assistant_chunk_batch.flush();
                 return Err(error);
             }
-            stream_result?;
+            if let Err(error) = stream_result {
+                assistant_chunk_batch.flush();
+                return Err(error);
+            }
 
             conversation_items.extend(turn_response_items);
 
             if tool_calls.is_empty() {
+                assistant_chunk_batch.flush();
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: current_assistant_segment.clone(),
@@ -280,6 +299,7 @@ impl AgentSession {
             }
 
             if !current_assistant_segment.is_empty() {
+                assistant_chunk_batch.flush();
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: current_assistant_segment.clone(),
@@ -421,7 +441,7 @@ impl AgentSession {
         };
         let cache = ContextCache::new(cache_dir.clone());
         let key = ContextCache::key(
-            "openai-codex",
+            &self.provider_id,
             &self.model,
             &self.system_prompt,
             messages,
@@ -543,7 +563,48 @@ fn append_tool_call_event(session: Option<&Session>, cwd: &Path, call: &ToolCall
     );
 }
 
-pub fn build_system_prompt(instructions: &[InstructionFile], skills: &SkillDiscovery) -> String {
+pub const ASSISTANT_CHUNK_BATCH_BYTES: usize = 4 * 1024;
+
+struct AssistantChunkBatch<'a> {
+    session: Option<&'a Session>,
+    cwd: &'a Path,
+    text: String,
+}
+
+impl<'a> AssistantChunkBatch<'a> {
+    fn new(session: Option<&'a Session>, cwd: &'a Path) -> Self {
+        Self {
+            session,
+            cwd,
+            text: String::new(),
+        }
+    }
+
+    fn push(&mut self, delta: &str) {
+        self.text.push_str(delta);
+    }
+
+    fn flush_if_full(&mut self) {
+        if self.text.len() >= ASSISTANT_CHUNK_BATCH_BYTES {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.text);
+        try_record_session_event(
+            self.session,
+            self.cwd,
+            "assistant_chunk",
+            json!({"text": text}),
+        );
+    }
+}
+
+fn build_system_prompt(instructions: &[InstructionFile], skills: &SkillDiscovery) -> String {
     let mut prompt = String::from(concat!(
         "You are magi-code, a local CLI coding agent. ",
         "Follow repository instructions, keep changes scoped, ",
@@ -660,6 +721,31 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    struct FailingProvider {
+        events: Vec<ProviderEvent>,
+    }
+
+    impl Provider for FailingProvider {
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent),
+        ) -> anyhow::Result<()> {
+            for event in self.events.clone() {
+                on_event(event);
+            }
+            anyhow::bail!("provider broke")
+        }
+    }
+
+    fn assistant_chunk_text(events: &[SessionEvent]) -> String {
+        events
+            .iter()
+            .filter(|event| event.event_type == "assistant_chunk")
+            .filter_map(|event| event.payload["text"].as_str())
+            .collect::<String>()
     }
 
     fn read_call(id: &str) -> ProviderEvent {
@@ -808,8 +894,9 @@ mod tests {
                 .iter()
                 .map(|event| event.event_type.as_str())
                 .collect::<Vec<_>>(),
-            vec!["user_input", "assistant_chunk", "assistant_chunk"]
+            vec!["user_input", "assistant_chunk"]
         );
+        assert_eq!(assistant_chunk_text(&events), "okfail");
     }
 
     #[test]
@@ -845,6 +932,115 @@ mod tests {
 
         assert_eq!(streamed, "hello");
         assert_eq!(output.usage.unwrap().total, 10);
+    }
+
+    #[test]
+    fn agent_streaming_batches_assistant_chunk_persistence() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let deltas = (0..100)
+            .map(|index| ProviderEvent::TextDelta(format!("{index},")))
+            .chain(std::iter::once(ProviderEvent::Done))
+            .collect::<Vec<_>>();
+        let provider = ScriptedProvider::new(vec![deltas]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "count",
+                None,
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        let expected = (0..100)
+            .map(|index| format!("{index},"))
+            .collect::<String>();
+        assert_eq!(output.text, expected);
+        let streamed = sink
+            .outputs
+            .iter()
+            .filter_map(|event| match event {
+                OutputEvent::AssistantDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(streamed.len(), 100);
+        assert_eq!(streamed.concat(), expected);
+        let events = session.read_events().unwrap();
+        let assistant_chunks = events
+            .iter()
+            .filter(|event| event.event_type == "assistant_chunk")
+            .count();
+        assert!(assistant_chunks < 100);
+        assert_eq!(assistant_chunk_text(&events), expected);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "assistant_output")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn text_then_tool_flushes_assistant_chunk_before_tool_call() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::TextDelta("before ".to_string()),
+                ProviderEvent::TextDelta("tool".to_string()),
+                read_call("call_1"),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        agent
+            .run_print_with_tools(&provider, "read", Some(&tools), Some(&session), temp.path())
+            .unwrap();
+
+        let event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(event_types[1], "assistant_chunk");
+        assert_eq!(event_types[2], "tool_call");
+    }
+
+    #[test]
+    fn provider_error_flushes_pending_assistant_chunk() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = FailingProvider {
+            events: vec![ProviderEvent::TextDelta("partial".to_string())],
+        };
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools(&provider, "say", None, Some(&session), temp.path())
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "provider broke");
+        let events = session.read_events().unwrap();
+        assert_eq!(assistant_chunk_text(&events), "partial");
+        assert!(!events
+            .iter()
+            .any(|event| event.event_type == "assistant_output"));
     }
 
     #[test]
@@ -894,7 +1090,6 @@ mod tests {
                 "user_input",
                 "tool_call",
                 "tool_result",
-                "assistant_chunk",
                 "assistant_chunk",
                 "assistant_output"
             ]
@@ -1494,6 +1689,64 @@ mod tests {
         let requests = provider.requests();
         assert!(requests[0].messages[0].content.contains("summary line"));
         assert!(requests[0].messages[0].content.contains("recent line"));
+    }
+
+    #[test]
+    fn context_cache_records_provider_aware_keys() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let openai_session = manager.create().unwrap();
+        let codex_session = manager.create().unwrap();
+        let cache_dir = temp.path().join("cache");
+        let openai_provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let codex_provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let openai_agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_provider_id("openai")
+            .with_context_cache_dir(cache_dir.clone());
+        let codex_agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_provider_id("openai-codex")
+            .with_context_cache_dir(cache_dir);
+
+        openai_agent
+            .run_print_with_tools(
+                &openai_provider,
+                "same",
+                None,
+                Some(&openai_session),
+                temp.path(),
+            )
+            .unwrap();
+        codex_agent
+            .run_print_with_tools(
+                &codex_provider,
+                "same",
+                None,
+                Some(&codex_session),
+                temp.path(),
+            )
+            .unwrap();
+
+        let openai_key = openai_session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_type == "context_cache")
+            .unwrap()
+            .payload["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let codex_key = codex_session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_type == "context_cache")
+            .unwrap()
+            .payload["key"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(openai_key, codex_key);
     }
 
     #[test]

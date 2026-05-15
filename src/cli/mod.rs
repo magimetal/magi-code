@@ -312,6 +312,7 @@ pub(crate) fn run_provider_once_streaming(
     let context_budget = load_context_budget(config)?;
     let model = selection.model.clone();
     let agent = AgentSession::new(model.clone(), instructions, skills)
+        .with_provider_id(selection.provider.clone())
         .with_extra_context(options.skill_context.unwrap_or_default())
         .with_context_budget(context_budget)
         .with_context_cache_dir(config.paths.cache.clone());

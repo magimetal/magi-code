@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 const MAX_PREVIEW_CHARS: usize = 4000;
+pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
+const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
@@ -73,31 +75,120 @@ impl MissionControlState {
         }
     }
 
-    pub(crate) fn scroll_transcript_up(&mut self) {
-        self.transcript_scroll = self.transcript_scroll.saturating_add(5);
+    pub(crate) fn scroll_transcript_mouse_up(
+        &mut self,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        self.scroll_transcript_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
     }
 
-    pub(crate) fn scroll_transcript_down(&mut self) {
-        self.transcript_scroll = self.transcript_scroll.saturating_sub(5);
+    pub(crate) fn scroll_transcript_mouse_down(
+        &mut self,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        self.scroll_transcript_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+    }
+
+    pub(crate) fn scroll_transcript_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.transcript_render_scroll(visible_rows, wrap_width);
+        let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
+        self.transcript_scroll = self.transcript_scroll.saturating_add(rows).min(overflow);
+        self.transcript_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_transcript_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.transcript_render_scroll(visible_rows, wrap_width);
+        let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
+        self.transcript_scroll = self.transcript_scroll.saturating_sub(rows).min(overflow);
+        self.transcript_render_scroll(visible_rows, wrap_width) != before
     }
 
     pub(crate) fn transcript_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        let overflow = self
-            .transcript_visual_rows(wrap_width)
-            .saturating_sub(visible_rows as usize) as u16;
+        let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
         overflow.saturating_sub(self.transcript_scroll.min(overflow))
+    }
+
+    pub(crate) fn transcript_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        usize_to_u16_saturating(
+            self.transcript_visual_rows(wrap_width)
+                .saturating_sub(visible_rows as usize),
+        )
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
         wrapped_visual_rows(&self.transcript_text(), wrap_width)
     }
 
+    pub(crate) fn scroll_detail_mouse_up(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
+        self.scroll_detail_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+    }
+
+    pub(crate) fn scroll_detail_mouse_down(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
+        self.scroll_detail_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+    }
+
+    pub(crate) fn scroll_detail_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.detail_render_scroll(visible_rows, wrap_width);
+        let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
+        self.detail_scroll = self.detail_scroll.saturating_sub(rows).min(overflow);
+        self.detail_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_detail_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.detail_render_scroll(visible_rows, wrap_width);
+        let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
+        self.detail_scroll = self.detail_scroll.saturating_add(rows).min(overflow);
+        self.detail_render_scroll(visible_rows, wrap_width) != before
+    }
+
     pub(crate) fn scroll_detail_up(&mut self) {
-        self.detail_scroll = self.detail_scroll.saturating_sub(5);
+        self.detail_scroll = self
+            .detail_scroll
+            .saturating_sub(KEYBOARD_DETAIL_SCROLL_ROWS);
     }
 
     pub(crate) fn scroll_detail_down(&mut self) {
-        self.detail_scroll = self.detail_scroll.saturating_add(5);
+        self.detail_scroll = self
+            .detail_scroll
+            .saturating_add(KEYBOARD_DETAIL_SCROLL_ROWS);
+    }
+
+    pub(crate) fn detail_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        self.detail_scroll
+            .min(self.detail_scroll_overflow(visible_rows, wrap_width))
+    }
+
+    pub(crate) fn detail_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        usize_to_u16_saturating(
+            self.detail_visual_rows(wrap_width)
+                .saturating_sub(visible_rows as usize),
+        )
+    }
+
+    pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
+        wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
     }
 
     pub(crate) fn reset_detail_scroll(&mut self) {
@@ -463,6 +554,10 @@ fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
         .sum()
 }
 
+fn usize_to_u16_saturating(value: usize) -> u16 {
+    u16::try_from(value).unwrap_or(u16::MAX)
+}
+
 fn final_preview_detail(tool_name: &str) -> String {
     match tool_name {
         "bash" | "shell" => "bash preview: final output only".to_string(),
@@ -670,11 +765,11 @@ mod tests {
 
         assert_eq!(state.transcript_render_scroll(4, 80), 6);
 
-        state.scroll_transcript_up();
-        assert_eq!(state.transcript_scroll, 5);
-        assert_eq!(state.transcript_render_scroll(4, 80), 1);
+        assert!(state.scroll_transcript_mouse_up(4, 80));
+        assert_eq!(state.transcript_scroll, MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(state.transcript_render_scroll(4, 80), 3);
 
-        state.scroll_transcript_down();
+        assert!(state.scroll_transcript_mouse_down(4, 80));
         assert_eq!(state.transcript_scroll, 0);
         assert_eq!(state.transcript_render_scroll(4, 80), 6);
     }
@@ -689,8 +784,69 @@ mod tests {
         assert_eq!(state.transcript_visual_rows(10), 6);
         assert_eq!(state.transcript_render_scroll(3, 10), 3);
 
-        state.scroll_transcript_up();
+        assert!(state.scroll_transcript_mouse_up(3, 10));
         assert_eq!(state.transcript_render_scroll(3, 10), 0);
+    }
+
+    #[test]
+    fn transcript_mouse_scroll_clamps_stored_scroll_and_reports_boundaries() {
+        let mut state = MissionControlState::default();
+        for line in 0..6 {
+            state.push_transcript(format!("line {line}"));
+        }
+
+        assert_eq!(state.transcript_scroll_overflow(4, 80), 2);
+        assert!(state.scroll_transcript_mouse_up(4, 80));
+        assert_eq!(state.transcript_scroll, 2);
+        assert!(!state.scroll_transcript_mouse_up(4, 80));
+        assert_eq!(state.transcript_scroll, 2);
+        assert!(state.scroll_transcript_mouse_down(4, 80));
+        assert_eq!(state.transcript_scroll, 0);
+        assert!(!state.scroll_transcript_mouse_down(4, 80));
+    }
+
+    #[test]
+    fn detail_mouse_scroll_clamps_to_wrapped_overflow() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("long detail"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("tool-1"),
+            preview: "abcdefghijabcdefghij".to_string(),
+        });
+
+        let overflow = state.detail_scroll_overflow(3, 10);
+        assert!(overflow >= MOUSE_WHEEL_SCROLL_ROWS);
+        assert!(state.scroll_detail_mouse_down(3, 10));
+        assert_eq!(state.detail_scroll, MOUSE_WHEEL_SCROLL_ROWS);
+        while state.scroll_detail_mouse_down(3, 10) {}
+        assert_eq!(state.detail_scroll, overflow);
+        assert!(!state.scroll_detail_mouse_down(3, 10));
+        assert_eq!(state.detail_render_scroll(3, 10), overflow);
+        assert!(state.scroll_detail_mouse_up(3, 10));
+    }
+
+    #[test]
+    fn keyboard_detail_scroll_keeps_five_row_step_and_render_clamps() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("detail"),
+        });
+
+        state.scroll_detail_down();
+        assert_eq!(state.detail_scroll, KEYBOARD_DETAIL_SCROLL_ROWS);
+        assert_eq!(state.detail_render_scroll(20, 80), 0);
+        state.scroll_detail_up();
+        assert_eq!(state.detail_scroll, 0);
     }
 
     #[test]

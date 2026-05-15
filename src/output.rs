@@ -69,6 +69,7 @@ pub(crate) enum ActivityKind {
     Diagnostic,
 }
 
+// Activity renderers support statuses emitted by live/TUI paths not exercised in every target.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActivityStatus {
