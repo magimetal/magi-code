@@ -43,7 +43,9 @@ pub trait AgentOutputSink {
         match event {
             OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
             OutputEvent::ToolResult { call, result, .. } => self.tool_result(&call, &result),
-            OutputEvent::SessionHeader { .. } | OutputEvent::UserPrompt { .. } => Ok(()),
+            OutputEvent::SessionHeader { .. }
+            | OutputEvent::UserPrompt { .. }
+            | OutputEvent::AssistantComplete { .. } => Ok(()),
         }
     }
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
@@ -176,6 +178,7 @@ impl AgentSession {
         }
 
         let mut output = AgentRunOutput::default();
+        let mut current_assistant_segment = String::new();
         let mut conversation_items = Vec::new();
         let mut continuation_results = Vec::new();
         for iteration in 0..=MAX_TOOL_ITERATIONS {
@@ -191,9 +194,15 @@ impl AgentSession {
                 }
                 diagnostic_text.push_str(&format!("[magi-code diagnostic: {message}]"));
                 output.text.push_str(&diagnostic_text);
+                current_assistant_segment.push_str(&diagnostic_text);
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantDelta {
                         text: diagnostic_text.clone(),
+                    })?;
+                }
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::AssistantComplete {
+                        text: current_assistant_segment.clone(),
                     })?;
                 }
                 try_record_session_event(
@@ -224,6 +233,7 @@ impl AgentSession {
                 match event {
                     ProviderEvent::TextDelta(delta) => {
                         output.text.push_str(&delta);
+                        current_assistant_segment.push_str(&delta);
                         if let Some(sink) = output_sink.as_deref_mut() {
                             if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
                                 text: delta.clone(),
@@ -255,6 +265,11 @@ impl AgentSession {
             conversation_items.extend(turn_response_items);
 
             if tool_calls.is_empty() {
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::AssistantComplete {
+                        text: current_assistant_segment.clone(),
+                    })?;
+                }
                 try_record_session_event(
                     session,
                     cwd,
@@ -264,6 +279,14 @@ impl AgentSession {
                 break;
             }
 
+            if !current_assistant_segment.is_empty() {
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::AssistantComplete {
+                        text: current_assistant_segment.clone(),
+                    })?;
+                }
+            }
+
             continuation_results = Vec::new();
             for (tool_index, call) in tool_calls.into_iter().enumerate() {
                 if !has_function_call_item(&conversation_items, &call.id) {
@@ -271,6 +294,10 @@ impl AgentSession {
                 }
                 let summary_preview_call = call.clone();
                 let activity_id = activity_id_for_call(iteration, tool_index, &call);
+                let mut display_call = call.clone();
+                if display_call.id.trim().is_empty() {
+                    display_call.id = activity_id.as_str().to_string();
+                }
                 let parent_activity_id = output_sink
                     .as_deref()
                     .and_then(AgentOutputSink::current_parent_activity_id);
@@ -311,12 +338,13 @@ impl AgentSession {
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(summary),
-                        call: Box::new(call.clone()),
+                        call: Box::new(display_call.clone()),
                         result: Box::new(tool_result.clone()),
                     })?;
                 }
                 continuation_results.push(provider_result);
             }
+            current_assistant_segment.clear();
         }
         Ok(output)
     }
@@ -580,6 +608,7 @@ mod tests {
         fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
             match &event {
                 OutputEvent::AssistantDelta { text } => self.text.push_str(text),
+                OutputEvent::AssistantComplete { .. } => {}
                 OutputEvent::ToolResult { call, result, .. } => {
                     self.blocks.push(format_tool_block(call, result));
                 }
@@ -873,6 +902,101 @@ mod tests {
     }
 
     #[test]
+    fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::TextDelta("I'll read.".to_string()),
+                read_call("call_1"),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("Done.".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "inspect file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(output.text, "I'll read.Done.");
+        assert_eq!(sink.text, "I'll read.Done.");
+        assert!(matches!(
+            sink.outputs.as_slice(),
+            [
+                OutputEvent::UserPrompt { .. },
+                OutputEvent::AssistantDelta { text: first },
+                OutputEvent::AssistantComplete { text: first_complete },
+                OutputEvent::ToolResult { .. },
+                OutputEvent::AssistantDelta { text: second },
+                OutputEvent::AssistantComplete { text: complete },
+            ] if first == "I'll read."
+                && first_complete == "I'll read."
+                && second == "Done."
+                && complete == "Done."
+        ));
+    }
+
+    #[test]
+    fn assistant_complete_emitted_before_tool_result_for_pre_tool_segment_recovery() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::TextDelta("I'll read.".to_string()),
+                read_call("call_1"),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("Done.".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "inspect file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(output.text, "I'll read.Done.");
+        assert!(matches!(
+            sink.outputs.as_slice(),
+            [
+                OutputEvent::UserPrompt { .. },
+                OutputEvent::AssistantDelta { text: first_delta },
+                OutputEvent::AssistantComplete { text: first_complete },
+                OutputEvent::ToolResult { .. },
+                OutputEvent::AssistantDelta { text: second_delta },
+                OutputEvent::AssistantComplete { text: second_complete },
+            ] if first_delta == "I'll read."
+                && first_complete == "I'll read."
+                && second_delta == "Done."
+                && second_complete == "Done."
+        ));
+    }
+
+    #[test]
     fn lifecycle_events_wrap_tool_result_without_persistence_or_provider_changes() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
@@ -907,6 +1031,7 @@ mod tests {
         assert!(
             matches!(sink.activities[1], ActivityEvent::Finished { ref id, status: ActivityStatus::Success, .. } if id.as_str() == "call_1")
         );
+        assert_eq!(sink.activities.len(), 2);
         assert!(matches!(
             sink.outputs
                 .iter()
@@ -932,6 +1057,70 @@ mod tests {
                 "assistant_output"
             ]
         );
+    }
+
+    #[test]
+    fn tool_result_reconciliation_does_not_emit_redundant_final_activity_delta() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert!(sink
+            .activities
+            .iter()
+            .all(|event| !matches!(event, ActivityEvent::Delta { .. })));
+        assert!(sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. })));
+    }
+
+    #[test]
+    fn fallback_tool_result_uses_display_activity_id_without_provider_continuation_change() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call(""), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            sink.outputs.iter().find(|event| matches!(event, OutputEvent::ToolResult { .. })),
+            Some(OutputEvent::ToolResult { call, .. }) if call.id == "turn-0/tool-0-read"
+        ));
+        let requests = provider.requests();
+        assert_eq!(requests[1].tool_results[0].call_id, "");
     }
 
     #[test]

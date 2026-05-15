@@ -16,7 +16,15 @@ use crate::{
 };
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
-use std::{path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 pub(crate) struct TuiSessionConfig {
     pub(crate) config: EffectiveConfig,
@@ -34,18 +42,34 @@ pub(crate) enum TuiEvent {
     Activity(ActivityEvent),
     Error(String),
     Done,
+    RunFinished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubmitDecision {
+    Accept,
+    IgnoreEmpty,
+    RejectActive,
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
+    // PRD-0005: user prompts, final assistant reconciliation, tool lifecycle,
+    // tool results, errors, and Done are critical display-state events. Use a
+    // bounded wait so the provider worker reports saturation instead of silently
+    // losing final state or deadlocking forever.
     sender
         .send_timeout(event, CRITICAL_EVENT_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("tui event channel blocked or closed: {error}"))
 }
 
 pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
+    // PRD-0005: high-volume assistant/tool preview deltas are allowed to drop
+    // under pressure. Critical final events reconcile readable state.
     match sender.try_send(event) {
         Ok(()) | Err(TrySendError::Full(_)) => {}
         Err(TrySendError::Disconnected(_)) => {}
@@ -59,18 +83,73 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
     app.run(receiver)
 }
 
-fn drain_tui_events(receiver: &Receiver<TuiEvent>, state: &mut state::MissionControlState) -> bool {
-    let mut changed = false;
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct DrainResult {
+    changed: bool,
+    run_finished: bool,
+}
+
+fn drain_tui_events(
+    receiver: &Receiver<TuiEvent>,
+    state: &mut state::MissionControlState,
+) -> DrainResult {
+    let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
         match event {
             TuiEvent::Output(event) => state.apply_output_event(&event),
             TuiEvent::Activity(event) => state.apply_activity_event(event),
             TuiEvent::Error(error) => state.status = error,
             TuiEvent::Done => state.status = "run complete".to_string(),
+            TuiEvent::RunFinished => result.run_finished = true,
         }
-        changed = true;
+        result.changed = true;
     }
-    changed
+    result
+}
+
+fn submit_decision(active_run: bool, prompt: &str) -> SubmitDecision {
+    if prompt.trim().is_empty() {
+        SubmitDecision::IgnoreEmpty
+    } else if active_run {
+        SubmitDecision::RejectActive
+    } else {
+        SubmitDecision::Accept
+    }
+}
+
+fn next_activity_namespace() -> String {
+    let run_id = NEXT_TUI_RUN_ID.fetch_add(1, Ordering::Relaxed);
+    format!("run-{run_id}/")
+}
+
+fn handle_mouse_event(
+    mouse: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &mut state::MissionControlState,
+) -> bool {
+    use crossterm::event::MouseEventKind;
+
+    let pane = render::layout_for(terminal_area, state).pane_at(mouse.column, mouse.row);
+
+    match (pane, mouse.kind) {
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
+            state.scroll_transcript_up();
+            true
+        }
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => {
+            state.scroll_transcript_down();
+            true
+        }
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
+            state.scroll_detail_up();
+            true
+        }
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
+            state.scroll_detail_down();
+            true
+        }
+        _ => false,
+    }
 }
 
 struct MissionControlApp {
@@ -80,6 +159,7 @@ struct MissionControlApp {
     commands: CommandRegistry,
     state: ShellState,
     events: Sender<TuiEvent>,
+    active_run: bool,
 }
 
 impl MissionControlApp {
@@ -104,6 +184,7 @@ impl MissionControlApp {
             commands: config.commands,
             state,
             events,
+            active_run: false,
         }
     }
 
@@ -112,47 +193,89 @@ impl MissionControlApp {
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
         let mut state = state::MissionControlState {
             status: format!(
-                "Mission Control · {} commands · live bash stdout/stderr: follow-up",
+                "Mission Control · {} commands · bash preview: final output only",
                 self.commands.list().len()
             ),
             focus_input: true,
+            prompt_cursor_visible: true,
             ..Default::default()
         };
         let mut needs_redraw = true;
+        let mut last_area = ratatui::layout::Rect::default();
+        let mut last_prompt_cursor_blink = Instant::now();
         loop {
-            if drain_tui_events(&receiver, &mut state) {
+            let drain_result = drain_tui_events(&receiver, &mut state);
+            if drain_result.run_finished {
+                self.active_run = false;
+            }
+            if drain_result.changed {
+                needs_redraw = true;
+            }
+            if last_prompt_cursor_blink.elapsed() >= PROMPT_CURSOR_BLINK_INTERVAL {
+                state.toggle_prompt_cursor();
+                last_prompt_cursor_blink = Instant::now();
                 needs_redraw = true;
             }
             if needs_redraw {
-                terminal.draw(|frame| render::draw(frame, &state))?;
+                terminal.draw(|frame| {
+                    last_area = frame.area();
+                    render::draw(frame, &state);
+                })?;
                 needs_redraw = false;
             }
             if !crossterm::event::poll(LOW_LATENCY_EVENT_POLL_INTERVAL)? {
                 continue;
             }
-            if let crossterm::event::Event::Key(key) = crossterm::event::read()? {
-                match input::handle_key(key, &mut state) {
-                    input::InputAction::Submit(prompt) => self.submit(prompt),
-                    input::InputAction::Exit => break,
-                    input::InputAction::None => {}
+            match crossterm::event::read()? {
+                crossterm::event::Event::Key(key) => {
+                    match input::handle_key(key, &mut state) {
+                        input::InputAction::Submit(prompt) => self.submit(prompt),
+                        input::InputAction::Exit => break,
+                        input::InputAction::None => {}
+                    }
+                    needs_redraw = true;
                 }
-                needs_redraw = true;
+                crossterm::event::Event::Mouse(mouse)
+                    if handle_mouse_event(mouse, last_area, &mut state) =>
+                {
+                    needs_redraw = true;
+                }
+                crossterm::event::Event::Mouse(_) => {}
+                crossterm::event::Event::Resize(_, _) => needs_redraw = true,
+                _ => {}
             }
         }
         Ok(())
     }
 
     fn submit(&mut self, prompt: String) {
-        if prompt.trim().is_empty() {
-            return;
+        match submit_decision(self.active_run, &prompt) {
+            SubmitDecision::Accept => {}
+            SubmitDecision::IgnoreEmpty => return,
+            SubmitDecision::RejectActive => {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("prompt already running; wait for completion".to_string()),
+                );
+                return;
+            }
         }
         let sender = self.events.clone();
+        let activity_namespace = next_activity_namespace();
         let activity_sender: ActivitySender = Arc::new({
             let sender = sender.clone();
-            move |event| match event {
-                ActivityEvent::Delta { .. } => send_best_effort(&sender, TuiEvent::Activity(event)),
-                ActivityEvent::Started { .. } | ActivityEvent::Finished { .. } => {
-                    let _ = send_critical(&sender, TuiEvent::Activity(event));
+            let activity_namespace = activity_namespace.clone();
+            move |event| {
+                let event = events::namespace_activity_event(event, &activity_namespace);
+                match event {
+                    ActivityEvent::Delta { .. } => {
+                        send_best_effort(&sender, TuiEvent::Activity(event))
+                    }
+                    ActivityEvent::Started { .. } | ActivityEvent::Finished { .. } => {
+                        if let Err(error) = send_critical(&sender, TuiEvent::Activity(event)) {
+                            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+                        }
+                    }
                 }
             }
         });
@@ -180,8 +303,10 @@ impl MissionControlApp {
             return;
         }
         let _ = send_critical(&sender, TuiEvent::Error("running prompt…".to_string()));
+        self.active_run = true;
         thread::spawn(move || {
-            let mut sink = events::TuiOutputSink::new(sender.clone(), activity_sender);
+            let mut sink =
+                events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             let result = run_provider_once_streaming(
                 &run_config,
                 &instructions,
@@ -197,6 +322,7 @@ impl MissionControlApp {
             match result {
                 Ok(_) => {
                     let _ = send_critical(&sender, TuiEvent::Done);
+                    let _ = send_critical(&sender, TuiEvent::RunFinished);
                 }
                 Err(error) => {
                     let _ = record_session_event(
@@ -206,6 +332,7 @@ impl MissionControlApp {
                         serde_json::json!({"level":"error", "message": error.to_string()}),
                     );
                     let _ = send_critical(&sender, TuiEvent::Error(error.to_string()));
+                    let _ = send_critical(&sender, TuiEvent::RunFinished);
                 }
             }
         });
@@ -250,14 +377,113 @@ mod tests {
                 },
             ))
             .unwrap();
+        sender
+            .send(TuiEvent::Output(
+                crate::output::OutputEvent::AssistantComplete {
+                    text: "fast enough".to_string(),
+                },
+            ))
+            .unwrap();
         sender.send(TuiEvent::Error("running".to_string())).unwrap();
         sender.send(TuiEvent::Done).unwrap();
 
         let mut state = state::MissionControlState::default();
-        assert!(drain_tui_events(&receiver, &mut state));
-        assert_eq!(state.transcript, vec!["assistant: fast".to_string()]);
+        let result = drain_tui_events(&receiver, &mut state);
+        assert!(result.changed);
+        assert!(!result.run_finished);
+        assert_eq!(state.transcript, vec!["assistant: fast enough".to_string()]);
         assert_eq!(state.status, "run complete");
         assert!(receiver.try_recv().is_err());
-        assert!(!drain_tui_events(&receiver, &mut state));
+        assert_eq!(
+            drain_tui_events(&receiver, &mut state),
+            DrainResult::default()
+        );
+    }
+
+    #[test]
+    fn drain_tui_events_reports_run_finished_without_overwriting_status() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        sender.send(TuiEvent::Error("failed".to_string())).unwrap();
+        sender.send(TuiEvent::RunFinished).unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.changed);
+        assert!(result.run_finished);
+        assert_eq!(state.status, "failed");
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_hovered_scrollable_pane() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState::default();
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 61,
+                row: 18,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.detail_scroll, 5);
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: 61,
+                row: 18,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.detail_scroll, 0);
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: 1,
+                row: 4,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.transcript_scroll, 5);
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 1,
+                row: 4,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.transcript_scroll, 0);
+
+        assert!(!handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 99,
+                row: 29,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.detail_scroll, 0);
+    }
+
+    #[test]
+    fn submit_decision_rejects_concurrent_prompt_but_keeps_input_available() {
+        assert_eq!(submit_decision(false, "hello"), SubmitDecision::Accept);
+        assert_eq!(submit_decision(false, "   "), SubmitDecision::IgnoreEmpty);
+        assert_eq!(submit_decision(true, "next"), SubmitDecision::RejectActive);
     }
 }

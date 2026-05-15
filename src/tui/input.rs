@@ -142,6 +142,20 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     KeyBinding {
         action: TuiAction::CollapseSelected,
         context: KeyContext::Activity,
+        key: KeyPattern::new(KeyCode::Left, KeyModifiers::NONE),
+        label: "Left",
+        description: "collapse selected activity",
+    },
+    KeyBinding {
+        action: TuiAction::ExpandSelected,
+        context: KeyContext::Activity,
+        key: KeyPattern::new(KeyCode::Right, KeyModifiers::NONE),
+        label: "Right",
+        description: "expand selected activity",
+    },
+    KeyBinding {
+        action: TuiAction::CollapseSelected,
+        context: KeyContext::Activity,
         key: KeyPattern::new(KeyCode::Char('h'), KeyModifiers::ALT),
         label: "Alt-H",
         description: "collapse selected activity",
@@ -195,6 +209,20 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         label: "PageDown",
         description: "scroll detail down",
     },
+    KeyBinding {
+        action: TuiAction::ScrollDetailUp,
+        context: KeyContext::Activity,
+        key: KeyPattern::new(KeyCode::Up, KeyModifiers::ALT),
+        label: "Alt-Up",
+        description: "scroll detail up",
+    },
+    KeyBinding {
+        action: TuiAction::ScrollDetailDown,
+        context: KeyContext::Activity,
+        key: KeyPattern::new(KeyCode::Down, KeyModifiers::ALT),
+        label: "Alt-Down",
+        description: "scroll detail down",
+    },
 ];
 
 pub(crate) enum InputAction {
@@ -244,11 +272,13 @@ pub(crate) fn handle_key(key: KeyEvent, state: &mut MissionControlState) -> Inpu
         match key.code {
             KeyCode::Backspace if key.modifiers == KeyModifiers::NONE => {
                 state.input.pop();
+                state.prompt_cursor_visible = true;
             }
             KeyCode::Char(ch)
                 if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
             {
                 state.input.push(ch);
+                state.prompt_cursor_visible = true;
             }
             _ => {}
         }
@@ -286,42 +316,70 @@ fn apply_action(action: TuiAction, state: &mut MissionControlState) -> InputActi
         }
         TuiAction::FocusPrompt => {
             state.focus_input = true;
+            state.prompt_cursor_visible = true;
             state.show_help = false;
         }
         TuiAction::FocusActivity => state.focus_input = false,
-        TuiAction::ToggleFocus => state.focus_input = !state.focus_input,
+        TuiAction::ToggleFocus => {
+            state.focus_input = !state.focus_input;
+            if state.focus_input {
+                state.prompt_cursor_visible = true;
+            }
+        }
         TuiAction::ToggleHelp => state.show_help = !state.show_help,
         TuiAction::MoveSelectionUp if has_activity => {
+            let previous = state.selected;
             state.selected = state.selected.saturating_sub(1);
+            if state.selected != previous {
+                state.reset_detail_scroll();
+            }
         }
         TuiAction::MoveSelectionDown if has_activity => {
+            let previous = state.selected;
             let max = state.visible_nodes().len().saturating_sub(1);
             state.selected = (state.selected + 1).min(max);
+            if state.selected != previous {
+                state.reset_detail_scroll();
+            }
         }
         TuiAction::CollapseSelected if has_activity => {
+            let previous_selection = state.selected_activity_id();
             if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned() {
-                state.expanded.remove(&id);
+                if state.has_activity_children(&id) {
+                    state.expanded.remove(&id);
+                }
             }
+            state.normalize_selection_after_visible_change(previous_selection);
         }
         TuiAction::ExpandSelected if has_activity => {
+            let previous_selection = state.selected_activity_id();
             if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned() {
-                state.expanded.insert(id);
+                if state.has_activity_children(&id) {
+                    state.expanded.insert(id);
+                }
             }
+            state.normalize_selection_after_visible_change(previous_selection);
         }
         TuiAction::ExpandAll if has_activity => {
+            let previous_selection = state.selected_activity_id();
             for (_, id) in state.visible_nodes() {
                 state.expanded.insert(id);
             }
+            state.normalize_selection_after_visible_change(previous_selection);
         }
-        TuiAction::CollapseAll if has_activity => state.expanded.clear(),
+        TuiAction::CollapseAll if has_activity => {
+            let previous_selection = state.selected_activity_id();
+            state.expanded.clear();
+            state.normalize_selection_after_visible_change(previous_selection);
+        }
         TuiAction::SelectFailed if has_activity => {
             select_status(state, crate::output::ActivityStatus::Failed)
         }
         TuiAction::SelectRunning if has_activity => {
             select_status(state, crate::output::ActivityStatus::Running)
         }
-        TuiAction::ScrollDetailUp => state.detail_scroll = state.detail_scroll.saturating_sub(5),
-        TuiAction::ScrollDetailDown => state.detail_scroll = state.detail_scroll.saturating_add(5),
+        TuiAction::ScrollDetailUp => state.scroll_detail_up(),
+        TuiAction::ScrollDetailDown => state.scroll_detail_down(),
         _ => {}
     }
     InputAction::None
@@ -330,7 +388,10 @@ fn apply_action(action: TuiAction, state: &mut MissionControlState) -> InputActi
 fn select_status(state: &mut MissionControlState, status: crate::output::ActivityStatus) {
     for (index, (_, id)) in state.visible_nodes().iter().enumerate() {
         if state.nodes.get(id).map(|node| node.status) == Some(status) {
-            state.selected = index;
+            if state.selected != index {
+                state.selected = index;
+                state.reset_detail_scroll();
+            }
             break;
         }
     }
@@ -367,6 +428,29 @@ mod tests {
             kind: ActivityKind::Tool,
             status: ActivityStatus::Failed,
             metadata: ActivityMetadata::new("failed"),
+        });
+        state
+    }
+
+    fn state_with_parent_and_child() -> MissionControlState {
+        let mut state = MissionControlState {
+            focus_input: false,
+            ..Default::default()
+        };
+        let parent = ActivityId::new("parent");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("parent activity"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("child"),
+            parent_id: Some(parent),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new("child activity"),
         });
         state
     }
@@ -529,6 +613,140 @@ mod tests {
                 binding.label
             );
         }
+    }
+
+    #[test]
+    fn left_and_right_collapse_and_expand_selected_activity() {
+        let mut state = state_with_parent_and_child();
+        assert_eq!(state.visible_nodes().len(), 2);
+        assert_eq!(state.selected, 0);
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Left), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.visible_nodes().len(), 1);
+        assert_eq!(state.selected, 0);
+        assert_eq!(state.selected_activity_id().unwrap().as_str(), "parent");
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Right), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.visible_nodes().len(), 2);
+        assert_eq!(state.selected, 0);
+        assert_eq!(state.selected_activity_id().unwrap().as_str(), "parent");
+    }
+
+    #[test]
+    fn left_right_on_leaf_are_no_ops() {
+        let mut state = state_with_parent_and_child();
+        state.selected = 1;
+        let child = state.selected_activity_id().unwrap();
+        let was_expanded = state.expanded.clone();
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Left), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.selected_activity_id().unwrap(), child);
+        assert_eq!(state.expanded, was_expanded);
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Right), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.selected_activity_id().unwrap(), child);
+        assert_eq!(state.expanded, was_expanded);
+    }
+
+    #[test]
+    fn alt_up_down_scroll_detail_like_page_keys() {
+        let mut state = state_with_activity();
+        state.focus_input = false;
+
+        assert!(matches!(
+            handle_key(modified_key(KeyCode::Down, KeyModifiers::ALT), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.detail_scroll, 5);
+
+        assert!(matches!(
+            handle_key(modified_key(KeyCode::Up, KeyModifiers::ALT), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.detail_scroll, 0);
+    }
+
+    #[test]
+    fn changing_activity_selection_resets_detail_scroll() {
+        let mut state = state_with_activity();
+        state.focus_input = false;
+        state.scroll_detail_down();
+        assert_eq!(state.detail_scroll, 5);
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Down), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.detail_scroll, 0);
+
+        state.scroll_detail_down();
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('r'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.selected, 0);
+        assert_eq!(state.detail_scroll, 0);
+    }
+
+    #[test]
+    fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
+        let mut state = MissionControlState {
+            focus_input: false,
+            ..Default::default()
+        };
+        let parent = ActivityId::new("parent");
+        let child = ActivityId::new("child");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("parent activity"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child,
+            parent_id: Some(parent),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new("child activity"),
+        });
+        assert_eq!(state.visible_nodes().len(), 2);
+        state.selected = 1;
+        state.scroll_detail_down();
+
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        ));
+
+        assert_eq!(state.visible_nodes().len(), 1);
+        assert_eq!(state.selected, 0);
+        assert_eq!(state.detail_scroll, 0);
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("id: parent"));
+        assert!(detail.contains("label: parent activity"));
+        assert!(!detail.contains("No activity selected"));
     }
 
     #[test]

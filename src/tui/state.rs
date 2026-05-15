@@ -14,6 +14,7 @@ pub(crate) struct ActivityNode {
     pub(crate) status: ActivityStatus,
     pub(crate) metadata: ActivityMetadata,
     pub(crate) preview: String,
+    pub(crate) preview_truncated: bool,
 }
 
 #[derive(Debug, Default)]
@@ -26,6 +27,8 @@ pub(crate) struct MissionControlState {
     pub(crate) selected: usize,
     pub(crate) input: String,
     pub(crate) focus_input: bool,
+    pub(crate) prompt_cursor_visible: bool,
+    pub(crate) transcript_scroll: u16,
     pub(crate) detail_scroll: u16,
     pub(crate) status: String,
     pub(crate) show_help: bool,
@@ -37,13 +40,27 @@ impl MissionControlState {
             .get(self.selected)
             .and_then(|(_, id)| self.nodes.get(id))
             .map(|node| {
-                format!(
-                    "id: {}\nstatus: {:?}\nkind: {:?}\n\n{}",
+                let mut text = format!(
+                    "id: {}\nstatus: {:?}\nkind: {:?}\nlabel: {}",
                     node.id.as_str(),
                     node.status,
                     node.kind,
-                    node.preview
-                )
+                    node.metadata.label
+                );
+                if let Some(detail) = &node.metadata.detail {
+                    text.push_str(&format!("\ndetail: {detail}"));
+                }
+                for (key, value) in &node.metadata.fields {
+                    text.push_str(&format!("\n{key}: {value}"));
+                }
+                if node.preview_truncated {
+                    text.push_str("\n\npreview truncated: showing latest output only");
+                }
+                if !node.preview.is_empty() {
+                    text.push_str("\n\n");
+                    text.push_str(&node.preview);
+                }
+                text
             })
             .unwrap_or_else(|| "No activity selected.".to_string())
     }
@@ -53,6 +70,78 @@ impl MissionControlState {
             "Transcript will appear here.".to_string()
         } else {
             self.transcript.join("\n")
+        }
+    }
+
+    pub(crate) fn scroll_transcript_up(&mut self) {
+        self.transcript_scroll = self.transcript_scroll.saturating_add(5);
+    }
+
+    pub(crate) fn scroll_transcript_down(&mut self) {
+        self.transcript_scroll = self.transcript_scroll.saturating_sub(5);
+    }
+
+    pub(crate) fn transcript_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        let overflow = self
+            .transcript_visual_rows(wrap_width)
+            .saturating_sub(visible_rows as usize) as u16;
+        overflow.saturating_sub(self.transcript_scroll.min(overflow))
+    }
+
+    pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
+        wrapped_visual_rows(&self.transcript_text(), wrap_width)
+    }
+
+    pub(crate) fn scroll_detail_up(&mut self) {
+        self.detail_scroll = self.detail_scroll.saturating_sub(5);
+    }
+
+    pub(crate) fn scroll_detail_down(&mut self) {
+        self.detail_scroll = self.detail_scroll.saturating_add(5);
+    }
+
+    pub(crate) fn reset_detail_scroll(&mut self) {
+        self.detail_scroll = 0;
+    }
+
+    pub(crate) fn selected_activity_id(&self) -> Option<ActivityId> {
+        self.visible_nodes()
+            .get(self.selected)
+            .map(|(_, id)| id.clone())
+    }
+
+    pub(crate) fn has_activity_children(&self, id: &ActivityId) -> bool {
+        self.children
+            .get(id)
+            .is_some_and(|children| !children.is_empty())
+    }
+
+    pub(crate) fn toggle_prompt_cursor(&mut self) {
+        if self.focus_input {
+            self.prompt_cursor_visible = !self.prompt_cursor_visible;
+        } else {
+            self.prompt_cursor_visible = false;
+        }
+    }
+
+    pub(crate) fn normalize_selection_after_visible_change(
+        &mut self,
+        previous_selection: Option<ActivityId>,
+    ) {
+        let visible = self.visible_nodes();
+        if visible.is_empty() {
+            if previous_selection.is_some() || self.selected != 0 {
+                self.reset_detail_scroll();
+            }
+            self.selected = 0;
+            return;
+        }
+
+        let previous_index = self.selected;
+        self.selected = self.selected.min(visible.len().saturating_sub(1));
+        let current_selection = visible.get(self.selected).map(|(_, id)| id.clone());
+        if previous_index != self.selected || previous_selection != current_selection {
+            self.reset_detail_scroll();
         }
     }
 }
@@ -65,8 +154,29 @@ impl MissionControlState {
             }
             OutputEvent::UserPrompt { text } => self.push_transcript(format!("you: {text}")),
             OutputEvent::AssistantDelta { text } => self.append_assistant_delta(text),
-            OutputEvent::ToolResult { summary, .. } => {
-                self.push_transcript(format!("tool: {}", summary.label))
+            OutputEvent::AssistantComplete { text } => self.reconcile_assistant_text(text),
+            OutputEvent::ToolResult {
+                call,
+                result,
+                summary,
+            } => {
+                self.push_transcript(format!("tool: {}", summary.label));
+                if !call.id.trim().is_empty() {
+                    self.upsert_tool_result_preview(
+                        ActivityId::new(call.id.clone()),
+                        result.content.as_str(),
+                        ActivityMetadata {
+                            label: summary.label.clone(),
+                            detail: Some(final_preview_detail(&summary.tool_name)),
+                            fields: summary.metadata.clone(),
+                        },
+                        if result.success {
+                            ActivityStatus::Success
+                        } else {
+                            ActivityStatus::Failed
+                        },
+                    );
+                }
             }
         }
     }
@@ -84,10 +194,10 @@ impl MissionControlState {
                     self.attach(&id, parent_id.as_ref());
                     self.expanded.insert(id.clone());
                 }
-                let preview = self
+                let (preview, preview_truncated) = self
                     .nodes
                     .get(&id)
-                    .map(|n| n.preview.clone())
+                    .map(|n| (n.preview.clone(), n.preview_truncated))
                     .unwrap_or_default();
                 self.nodes.insert(
                     id.clone(),
@@ -98,6 +208,7 @@ impl MissionControlState {
                         status,
                         metadata,
                         preview,
+                        preview_truncated,
                     },
                 );
             }
@@ -113,12 +224,12 @@ impl MissionControlState {
                             status: ActivityStatus::Running,
                             metadata: ActivityMetadata::new(id.as_str()),
                             preview: String::new(),
+                            preview_truncated: false,
                         },
                     );
                 }
                 if let Some(node) = self.nodes.get_mut(&id) {
-                    node.preview.push_str(&sanitize_preview(&preview));
-                    truncate_front(&mut node.preview, MAX_PREVIEW_CHARS);
+                    append_preview(node, &preview);
                 }
             }
             ActivityEvent::Finished {
@@ -138,6 +249,7 @@ impl MissionControlState {
                             metadata: metadata
                                 .unwrap_or_else(|| ActivityMetadata::new(id.as_str())),
                             preview: String::new(),
+                            preview_truncated: false,
                         },
                     );
                 } else if let Some(node) = self.nodes.get_mut(&id) {
@@ -201,6 +313,56 @@ impl MissionControlState {
         }
         self.transcript.push(format!("assistant: {text}"));
         self.truncate_transcript();
+    }
+
+    fn reconcile_assistant_text(&mut self, text: &str) {
+        let text = sanitize_preview(text);
+        if text.is_empty() {
+            return;
+        }
+        let final_line = format!("assistant: {text}");
+        if let Some(last) = self.transcript.last_mut() {
+            if last.starts_with("assistant: ") {
+                let streamed = last.trim_start_matches("assistant: ");
+                if text.starts_with(streamed) || !streamed.ends_with(&text) {
+                    *last = final_line;
+                }
+                return;
+            }
+        }
+        self.transcript.push(final_line);
+        self.truncate_transcript();
+    }
+
+    fn upsert_tool_result_preview(
+        &mut self,
+        id: ActivityId,
+        preview: &str,
+        metadata: ActivityMetadata,
+        status: ActivityStatus,
+    ) {
+        if !self.nodes.contains_key(&id) {
+            self.attach(&id, None);
+            self.nodes.insert(
+                id.clone(),
+                ActivityNode {
+                    id: id.clone(),
+                    parent_id: None,
+                    kind: ActivityKind::Tool,
+                    status,
+                    metadata: metadata.clone(),
+                    preview: String::new(),
+                    preview_truncated: false,
+                },
+            );
+        }
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.status = status;
+            node.metadata = metadata;
+            node.preview.clear();
+            node.preview_truncated = false;
+            append_preview(node, preview);
+        }
     }
 
     fn truncate_transcript(&mut self) {
@@ -284,9 +446,33 @@ fn push_redacted_token(out: &mut String, token: &str) {
     }
 }
 
-fn truncate_front(text: &mut String, max: usize) {
+fn append_preview(node: &mut ActivityNode, preview: &str) {
+    node.preview.push_str(&sanitize_preview(preview));
+    if truncate_front(&mut node.preview, MAX_PREVIEW_CHARS) {
+        node.preview_truncated = true;
+    }
+}
+
+fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
+    let wrap_width = usize::from(wrap_width.max(1));
+    text.lines()
+        .map(|line| {
+            let width = line.chars().count();
+            width.div_ceil(wrap_width).max(1)
+        })
+        .sum()
+}
+
+fn final_preview_detail(tool_name: &str) -> String {
+    match tool_name {
+        "bash" | "shell" => "bash preview: final output only".to_string(),
+        _ => "final tool output preview".to_string(),
+    }
+}
+
+fn truncate_front(text: &mut String, max: usize) -> bool {
     if text.len() <= max {
-        return;
+        return false;
     }
     let keep_from = text
         .char_indices()
@@ -294,6 +480,7 @@ fn truncate_front(text: &mut String, max: usize) {
         .find(|i| *i >= text.len() - max)
         .unwrap_or(text.len());
     text.replace_range(0..keep_from, "…");
+    true
 }
 
 #[cfg(test)]
@@ -316,6 +503,24 @@ mod tests {
         state.apply_activity_event(start);
         assert_eq!(state.roots, vec![id.clone()]);
         assert!(!state.expanded.contains(&id));
+    }
+
+    #[test]
+    fn namespaced_sequential_prompt_activity_ids_render_as_distinct_roots() {
+        let mut state = MissionControlState::default();
+        for id in ["run-1/turn-0/tool-0-read", "run-2/turn-0/tool-0-read"] {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(id),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("read"),
+            });
+        }
+
+        assert_eq!(state.roots.len(), 2);
+        assert_ne!(state.roots[0], state.roots[1]);
+        assert_eq!(state.visible_nodes().len(), 2);
     }
 
     #[test]
@@ -383,6 +588,254 @@ mod tests {
                 "assistant: First".to_string(),
                 "you: Next prompt".to_string(),
                 "assistant: Second".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn assistant_complete_reconciles_dropped_deltas_without_duplication() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "Hel".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "Hello world".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "Hello world".to_string(),
+        });
+
+        assert_eq!(state.transcript, vec!["assistant: Hello world".to_string()]);
+    }
+
+    #[test]
+    fn tool_result_reconciles_final_preview_and_metadata_when_delta_dropped() {
+        let call = crate::providers::ToolCall {
+            id: "call_bash".to_string(),
+            name: "bash".to_string(),
+            arguments: serde_json::json!({"command":"printf hi", "timeout": 5}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: "bash".to_string(),
+            success: true,
+            content: "hi\n".to_string(),
+            metadata: serde_json::json!({"exit_code":0,"timed_out":false}),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("call_bash"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash printf hi"),
+        });
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("status: Success"));
+        assert!(detail.contains("label: bash printf hi"));
+        assert!(detail.contains("detail: bash preview: final output only"));
+        assert!(detail.contains("exit_code: 0"));
+        assert!(detail.contains("hi"));
+    }
+
+    #[test]
+    fn prompt_cursor_toggle_only_blinks_when_prompt_focused() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            prompt_cursor_visible: true,
+            ..Default::default()
+        };
+        state.toggle_prompt_cursor();
+        assert!(!state.prompt_cursor_visible);
+        state.toggle_prompt_cursor();
+        assert!(state.prompt_cursor_visible);
+
+        state.focus_input = false;
+        state.toggle_prompt_cursor();
+        assert!(!state.prompt_cursor_visible);
+    }
+
+    #[test]
+    fn transcript_render_scroll_tails_overflow_and_supports_manual_scrollback() {
+        let mut state = MissionControlState::default();
+        for line in 0..10 {
+            state.push_transcript(format!("line {line}"));
+        }
+
+        assert_eq!(state.transcript_render_scroll(4, 80), 6);
+
+        state.scroll_transcript_up();
+        assert_eq!(state.transcript_scroll, 5);
+        assert_eq!(state.transcript_render_scroll(4, 80), 1);
+
+        state.scroll_transcript_down();
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.transcript_render_scroll(4, 80), 6);
+    }
+
+    #[test]
+    fn transcript_render_scroll_counts_wrapped_visual_rows() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "abcdefghijabcdefghijabcdefghijabcdefghij".to_string(),
+        });
+
+        assert_eq!(state.transcript_visual_rows(10), 6);
+        assert_eq!(state.transcript_render_scroll(3, 10), 3);
+
+        state.scroll_transcript_up();
+        assert_eq!(state.transcript_render_scroll(3, 10), 0);
+    }
+
+    #[test]
+    fn selected_activity_text_uses_namespaced_tool_result_id() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("run-1/call_bash"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash old"),
+        });
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "run-1/call_bash".to_string(),
+                name: "bash".to_string(),
+                arguments: serde_json::json!({"command":"printf hi"}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "bash".to_string(),
+                success: true,
+                content: "hi\n".to_string(),
+                metadata: serde_json::json!({"exit_code":0}),
+            }),
+            summary: Box::new(crate::output::ToolDisplaySummary {
+                tool_name: "bash".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "bash printf hi".to_string(),
+                metadata: vec![("exit_code".to_string(), "0".to_string())],
+            }),
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("id: run-1/call_bash"));
+        assert!(detail.contains("status: Success"));
+        assert!(detail.contains("label: bash printf hi"));
+        assert!(detail.contains("hi"));
+    }
+
+    #[test]
+    fn dropped_pre_tool_delta_complete_preserves_readable_ordering() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "inspect".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "I'll read.".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "call_read".to_string(),
+                name: "read".to_string(),
+                arguments: serde_json::json!({"path":"file.txt"}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "read".to_string(),
+                success: true,
+                content: "file contents".to_string(),
+                metadata: serde_json::json!({}),
+            }),
+            summary: Box::new(crate::output::ToolDisplaySummary {
+                tool_name: "read".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "read file.txt".to_string(),
+                metadata: vec![],
+            }),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "Done.".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "Done.".to_string(),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec![
+                "you: inspect".to_string(),
+                "assistant: I'll read.".to_string(),
+                "tool: read file.txt".to_string(),
+                "assistant: Done.".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn interleaved_assistant_tool_assistant_ordering_is_readable() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "inspect".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "I'll read.".to_string(),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("call_read"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read file.txt"),
+        });
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: ActivityId::new("call_read"),
+            status: ActivityStatus::Success,
+            metadata: None,
+        });
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "call_read".to_string(),
+                name: "read".to_string(),
+                arguments: serde_json::json!({"path":"file.txt"}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "read".to_string(),
+                success: true,
+                content: "file contents".to_string(),
+                metadata: serde_json::json!({}),
+            }),
+            summary: Box::new(crate::output::ToolDisplaySummary {
+                tool_name: "read".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "read file.txt".to_string(),
+                metadata: vec![],
+            }),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "Done.".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "Done.".to_string(),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec![
+                "you: inspect".to_string(),
+                "assistant: I'll read.".to_string(),
+                "tool: read file.txt".to_string(),
+                "assistant: Done.".to_string(),
             ]
         );
     }

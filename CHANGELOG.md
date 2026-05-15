@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Live Mission Control TUI streaming for assistant deltas, tool lifecycle events, final tool previews, and low-latency event draining (PRD-0005).
+- Mouse-wheel scrolling for TUI transcript and activity detail panes, activity expand/collapse controls, concurrent-prompt guardrails, and prompt cursor blinking (PRD-0005).
 - Opt-in Mission Control TUI with ratatui/crossterm rendering, dashboard activity tracking, keyboard input, and terminal lifecycle handling (PRD-0004; ADR-0007).
 - Visible per-tool-call output blocks for interactive prompts and one-shot print mode, including tool names, success/failure status, relevant metadata, and output sections (PRD-0003).
 - Immediate assistant response streaming for interactive prompts, `--print`, and trailing one-shot prompt mode, while preserving final accumulated assistant text for callers (PRD-0002).
@@ -16,6 +18,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reconciled TUI assistant and tool final events with streamed previews so dropped best-effort deltas do not duplicate or lose the final readable transcript/result state (PRD-0005).
+- Namespaced activity ids per TUI prompt run so repeated tool calls render as distinct roots across sequential prompts (PRD-0005).
 - Adjusted the Mission Control TUI layout so the transcript has more horizontal space and the activity tree sits above selected activity details.
 - Threaded a display-only tool-output sink through agent and CLI streaming paths while preserving raw provider tool continuations, session events, and `AgentRunOutput.tool_results` contents (PRD-0003).
 - Updated print-mode and interactive-shell output paths to avoid replaying the completed assistant answer after streamed deltas have already been displayed (PRD-0002).
@@ -23,10 +27,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Preserved TUI activity detail selection and reset detail scroll safely when visible activity rows change or collapse (PRD-0005).
 - Improved terminal readability around streamed answers so prompts and diagnostics do not attach to partial assistant text (PRD-0002).
 
 ### Documentation
 
+- Added PRD-0005, "Live TUI Streaming for Assistant and Tool Events," and its implementation plan.
+- Updated README Mission Control TUI usage text with streaming, scrolling, mouse, and activity control behavior (PRD-0005).
 - Added PRD-0003, "Visible Tool Call Output," and marked it completed after implementation and review.
 - Added the visible tool-call output implementation plan.
 - Updated README usage text to describe visible tool-call blocks and their metadata/output format (PRD-0003).

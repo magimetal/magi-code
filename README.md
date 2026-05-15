@@ -292,6 +292,7 @@ mc --model gpt-5.5         # override model
 mc --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
 mc --print "Prompt"        # one-shot prompt with streamed output
 mc "Prompt"                # same one-shot behavior using a trailing prompt
+mc --tui                   # opt-in Mission Control TUI
 ```
 
 Interactive slash commands:
@@ -309,6 +310,16 @@ Interactive slash commands:
 - `/quit` — exit the shell.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
+
+## Mission Control TUI
+
+`mc --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md).
+
+In TUI mode, assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
+
+Activity controls: `Ctrl-T` focuses the activity tree, `Up`/`Down` moves selection, and `Left`/`Right` collapses or expands the selected activity. Detail pane controls: `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling is enabled for the detail pane when the pointer is hovering over it. When the prompt is focused, a rendered blinking cursor marks the input position.
+
+v1 bash/shell behavior is running status plus final preview only: stdout/stderr are not streamed live while the process is running. Classic shell, `--print`, trailing prompt mode, provider payloads, and JSONL sessions keep their existing behavior.
 
 ## Sessions, context, and cache
 

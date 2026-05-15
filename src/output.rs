@@ -18,6 +18,12 @@ pub(crate) enum OutputEvent {
     AssistantDelta {
         text: String,
     },
+    /// Complete assistant text for display-only reconciliation when best-effort
+    /// deltas were dropped by a bounded TUI channel. Classic renderers ignore it
+    /// so streamed CLI output is not duplicated.
+    AssistantComplete {
+        text: String,
+    },
     ToolResult {
         call: Box<ToolCall>,
         result: Box<ToolResult>,
@@ -205,7 +211,9 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
 impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
     fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()> {
         match event {
-            OutputEvent::SessionHeader { .. } | OutputEvent::UserPrompt { .. } => Ok(()),
+            OutputEvent::SessionHeader { .. }
+            | OutputEvent::UserPrompt { .. }
+            | OutputEvent::AssistantComplete { .. } => Ok(()),
             OutputEvent::AssistantDelta { text } => {
                 self.writer.write_all(text.as_bytes())?;
                 self.writer.flush()?;
@@ -385,6 +393,7 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 self.render_indented_block(text)
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
+            OutputEvent::AssistantComplete { .. } => Ok(()),
             OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
         }
     }
@@ -481,6 +490,12 @@ fn tool_label(call: &ToolCall) -> String {
         "ffgrep" => string_arg(&call.arguments, "pattern")
             .map(|pattern| format!("{} {pattern}", call.name))
             .unwrap_or_else(|| call.name.clone()),
+        "parallel_subagents" => call
+            .arguments
+            .get("tasks")
+            .and_then(Value::as_array)
+            .map(|tasks| format!("parallel_subagents · {} tasks", tasks.len()))
+            .unwrap_or_else(|| call.name.clone()),
         _ => call.name.clone(),
     }
 }
@@ -564,6 +579,18 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 "output_lines".to_string(),
                 line_count(&result.content).to_string(),
             ));
+        }
+        "parallel_subagents" => {
+            if let Some(tasks) = call.arguments.get("tasks").and_then(Value::as_array) {
+                metadata.push(("tasks".to_string(), tasks.len().to_string()));
+            }
+            if let Some(summary) = result.metadata.get("summary") {
+                for key in ["total", "completed", "failed", "canceled"] {
+                    if let Some(value) = scalar_value(summary.get(key)) {
+                        metadata.push((key.to_string(), value));
+                    }
+                }
+            }
         }
         _ => {}
     }
@@ -834,6 +861,34 @@ mod tests {
                 ("limit".to_string(), "5".to_string()),
                 ("matches_returned".to_string(), "1".to_string()),
                 ("output_lines".to_string(), "1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_summary_uses_aggregate_safe_metadata() {
+        let summary = tool_display_summary(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect"},{"intent":"test"}],"concurrency":4}),
+            ),
+            &result(
+                "parallel_subagents",
+                true,
+                "{\"summary\":{}}",
+                json!({"summary":{"total":2,"completed":2,"failed":0,"canceled":0}}),
+            ),
+        );
+
+        assert_eq!(summary.label, "parallel_subagents · 2 tasks");
+        assert_eq!(
+            summary.metadata,
+            vec![
+                ("tasks".to_string(), "2".to_string()),
+                ("total".to_string(), "2".to_string()),
+                ("completed".to_string(), "2".to_string()),
+                ("failed".to_string(), "0".to_string()),
+                ("canceled".to_string(), "0".to_string()),
             ]
         );
     }

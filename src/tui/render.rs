@@ -8,7 +8,47 @@ use ratatui::{
     Frame,
 };
 
-pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TuiPane {
+    Header,
+    Transcript,
+    ActivityTree,
+    Detail,
+    Prompt,
+    Status,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TuiLayout {
+    header: Rect,
+    transcript: Rect,
+    activity_tree: Rect,
+    detail: Rect,
+    prompt: Rect,
+    status: Rect,
+    help: Option<Rect>,
+}
+
+impl TuiLayout {
+    pub(crate) fn pane_at(&self, column: u16, row: u16) -> Option<TuiPane> {
+        if self.help.is_some_and(|area| contains(area, column, row)) {
+            return Some(TuiPane::Help);
+        }
+        [
+            (TuiPane::Header, self.header),
+            (TuiPane::Transcript, self.transcript),
+            (TuiPane::ActivityTree, self.activity_tree),
+            (TuiPane::Detail, self.detail),
+            (TuiPane::Prompt, self.prompt),
+            (TuiPane::Status, self.status),
+        ]
+        .into_iter()
+        .find_map(|(pane, area)| contains(area, column, row).then_some(pane))
+    }
+}
+
+pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -17,10 +57,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
             Constraint::Length(3),
             Constraint::Length(1),
         ])
-        .split(frame.area());
-
-    draw_header(frame, root[0], state);
-
+        .split(area);
     let body = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
@@ -29,27 +66,44 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
         .split(body[1]);
-    draw_transcript(frame, body[0], state);
-    draw_tree(frame, activity[0], state);
-    draw_detail(frame, activity[1], state);
+    TuiLayout {
+        header: root[0],
+        transcript: body[0],
+        activity_tree: activity[0],
+        detail: activity[1],
+        prompt: root[2],
+        status: root[3],
+        help: state.show_help.then_some(centered_rect(70, 60, area)),
+    }
+}
 
-    let input = Paragraph::new(state.input.as_str()).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title("Prompt (Enter submit · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)"),
-    );
-    frame.render_widget(input, root[2]);
+pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
+    let layout = layout_for(frame.area(), state);
+
+    draw_header(frame, layout.header, state);
+    draw_transcript(frame, layout.transcript, state);
+    draw_tree(frame, layout.activity_tree, state);
+    draw_detail(frame, layout.detail, state);
+
+    draw_prompt(frame, layout.prompt, state);
     frame.render_widget(
         Paragraph::new(format!(
             "{} · F1 help · Ctrl-T activity · Esc prompt",
             state.status
         )),
-        root[3],
+        layout.status,
     );
 
-    if state.show_help {
-        draw_help(frame, centered_rect(70, 60, frame.area()));
+    if let Some(help) = layout.help {
+        draw_help(frame, help);
     }
+}
+
+fn contains(area: Rect, column: u16, row: u16) -> bool {
+    column >= area.x
+        && column < area.x.saturating_add(area.width)
+        && row >= area.y
+        && row < area.y.saturating_add(area.height)
 }
 
 fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -60,7 +114,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     };
     frame.render_widget(
         Paragraph::new(format!(
-            "Mission Control · focus: {focus} · activities: {} · live bash stdout/stderr: follow-up",
+            "Mission Control · focus: {focus} · activities: {} · bash preview: final output only",
             state.nodes.len()
         ))
         .block(Block::default().borders(Borders::ALL).title("Header")),
@@ -69,10 +123,13 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let visible_rows = area.height.saturating_sub(2);
+    let wrap_width = area.width.saturating_sub(2).max(1);
     frame.render_widget(
         Paragraph::new(state.transcript_text())
             .block(Block::default().borders(Borders::ALL).title("Transcript"))
-            .wrap(Wrap { trim: false }),
+            .wrap(Wrap { trim: false })
+            .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
         area,
     );
 }
@@ -82,7 +139,9 @@ fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let mut lines = Vec::new();
     for (index, (depth, id)) in visible.iter().enumerate() {
         if let Some(node) = state.nodes.get(id) {
-            let marker = if state.expanded.contains(id) {
+            let marker = if !state.has_activity_children(id) {
+                "•"
+            } else if state.expanded.contains(id) {
                 "▾"
             } else {
                 "▸"
@@ -127,6 +186,23 @@ fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
             .scroll((state.detail_scroll, 0)),
         area,
     );
+}
+
+fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let mut prompt = state.input.clone();
+    if state.focus_input {
+        prompt.push(if state.prompt_cursor_visible {
+            '▌'
+        } else {
+            ' '
+        });
+    }
+    let input = Paragraph::new(prompt).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title("Prompt (Enter submit · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)"),
+    );
+    frame.render_widget(input, area);
 }
 
 fn draw_help(frame: &mut Frame<'_>, area: Rect) {
@@ -257,6 +333,131 @@ mod tests {
         assert!(tree.1 < detail.1);
         assert!(transcript.0 < tree.0);
         assert!(tree.0 >= 60);
+    }
+
+    #[test]
+    fn render_transcript_tails_overflow_by_default() {
+        let mut state = MissionControlState::default();
+        for line in 0..8 {
+            state.apply_output_event(&OutputEvent::UserPrompt {
+                text: format!("line-{line}"),
+            });
+        }
+
+        let backend = TestBackend::new(80, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("line-7"));
+        assert!(!rendered.contains("line-0"));
+    }
+
+    #[test]
+    fn render_transcript_tails_single_long_wrapped_message() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: format!("HEAD {} TAIL-WRAPPED", "x".repeat(180)),
+        });
+
+        let backend = TestBackend::new(50, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("TAIL-WRAPPED"));
+        assert!(!rendered.contains("HEAD"));
+    }
+
+    #[test]
+    fn render_selected_activity_detail_when_activity_selected_after_scrolling() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("a1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash echo"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("a2"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new("read file"),
+        });
+        state.selected = 1;
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("id: a2"));
+        assert!(rendered.contains("status: Success"));
+        assert!(rendered.contains("label: read file"));
+    }
+
+    #[test]
+    fn render_shows_prompt_cursor_only_when_prompt_focused_and_blink_on() {
+        let mut state = MissionControlState {
+            input: "hello".to_string(),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            ..Default::default()
+        };
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "hello").is_some());
+        assert!(find_text(buffer, "▌").is_some());
+
+        state.prompt_cursor_visible = false;
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let blink_off_buffer = terminal.backend().buffer();
+        assert!(find_text(blink_off_buffer, "hello").is_some());
+        assert!(find_text(blink_off_buffer, "▌").is_none());
+
+        state.focus_input = false;
+        state.prompt_cursor_visible = true;
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let activity_focus_buffer = terminal.backend().buffer();
+        assert!(find_text(activity_focus_buffer, "hello").is_some());
+        assert!(find_text(activity_focus_buffer, "▌").is_none());
+    }
+
+    #[test]
+    fn layout_routes_mouse_coordinates_to_hovered_pane() {
+        let mut state = MissionControlState::default();
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+
+        assert_eq!(layout.pane_at(1, 4), Some(TuiPane::Transcript));
+        assert_eq!(layout.pane_at(61, 4), Some(TuiPane::ActivityTree));
+        assert_eq!(layout.pane_at(61, 18), Some(TuiPane::Detail));
+        assert_eq!(layout.pane_at(1, 27), Some(TuiPane::Prompt));
+
+        state.show_help = true;
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+        assert_eq!(layout.pane_at(50, 15), Some(TuiPane::Help));
     }
 
     fn find_text(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {

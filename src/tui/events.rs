@@ -8,14 +8,83 @@ use crossbeam_channel::Sender;
 pub(crate) struct TuiOutputSink {
     sender: Sender<TuiEvent>,
     activity_sender: ActivitySender,
+    activity_namespace: String,
 }
 
 impl TuiOutputSink {
-    pub(crate) fn new(sender: Sender<TuiEvent>, activity_sender: ActivitySender) -> Self {
+    pub(crate) fn new(
+        sender: Sender<TuiEvent>,
+        activity_sender: ActivitySender,
+        activity_namespace: String,
+    ) -> Self {
         Self {
             sender,
             activity_sender,
+            activity_namespace,
         }
+    }
+}
+
+pub(super) fn namespace_activity_event(
+    event: ActivityEvent,
+    activity_namespace: &str,
+) -> ActivityEvent {
+    match event {
+        ActivityEvent::Started {
+            id,
+            parent_id,
+            kind,
+            status,
+            metadata,
+        } => ActivityEvent::Started {
+            id: namespace_activity_id(id, activity_namespace),
+            parent_id: parent_id.map(|id| namespace_activity_id(id, activity_namespace)),
+            kind,
+            status,
+            metadata,
+        },
+        ActivityEvent::Delta { id, preview } => ActivityEvent::Delta {
+            id: namespace_activity_id(id, activity_namespace),
+            preview,
+        },
+        ActivityEvent::Finished {
+            id,
+            status,
+            metadata,
+        } => ActivityEvent::Finished {
+            id: namespace_activity_id(id, activity_namespace),
+            status,
+            metadata,
+        },
+    }
+}
+
+fn namespace_activity_id(id: ActivityId, activity_namespace: &str) -> ActivityId {
+    if activity_namespace.is_empty() || id.as_str().starts_with(activity_namespace) {
+        id
+    } else {
+        ActivityId::new(format!("{}{}", activity_namespace, id.as_str()))
+    }
+}
+
+fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> OutputEvent {
+    match event {
+        OutputEvent::ToolResult {
+            call,
+            result,
+            summary,
+        } => {
+            let mut call = *call;
+            if !call.id.trim().is_empty() {
+                call.id = namespace_activity_id(ActivityId::new(call.id), activity_namespace).0;
+            }
+            OutputEvent::ToolResult {
+                call: Box::new(call),
+                result,
+                summary,
+            }
+        }
+        event => event,
     }
 }
 
@@ -27,13 +96,18 @@ impl AgentOutputSink for TuiOutputSink {
     }
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        let event = namespace_output_event(event, &self.activity_namespace);
         match event {
+            // PRD-0005 delivery policy: high-volume streaming deltas are
+            // best-effort, while reconciliation and lifecycle/result events are
+            // critical so final readable state cannot disappear silently.
             OutputEvent::AssistantDelta { .. } => {
                 send_best_effort(&self.sender, TuiEvent::Output(event));
                 Ok(())
             }
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ToolResult { .. } => {
                 send_critical(&self.sender, TuiEvent::Output(event))
             }
@@ -41,8 +115,16 @@ impl AgentOutputSink for TuiOutputSink {
     }
 
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
-        (self.activity_sender)(event);
-        Ok(())
+        let event = namespace_activity_event(event, &self.activity_namespace);
+        match event {
+            ActivityEvent::Delta { .. } => {
+                send_best_effort(&self.sender, TuiEvent::Activity(event));
+                Ok(())
+            }
+            ActivityEvent::Started { .. } | ActivityEvent::Finished { .. } => {
+                send_critical(&self.sender, TuiEvent::Activity(event))
+            }
+        }
     }
 
     fn activity_sender(&self) -> Option<ActivitySender> {
@@ -55,5 +137,80 @@ impl AgentOutputSink for TuiOutputSink {
 
     fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        output::{ActivityKind, ActivityMetadata, ActivityStatus, ToolDisplaySummary, ToolStatus},
+        providers::ToolCall,
+        tools::ToolResult,
+    };
+
+    #[test]
+    fn namespaces_activity_ids_per_prompt_run() {
+        let first = namespace_activity_event(
+            ActivityEvent::Started {
+                id: ActivityId::new("turn-0/tool-0-read"),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("read"),
+            },
+            "run-1/",
+        );
+        let second = namespace_activity_event(
+            ActivityEvent::Started {
+                id: ActivityId::new("turn-0/tool-0-read"),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("read"),
+            },
+            "run-2/",
+        );
+
+        assert!(
+            matches!(first, ActivityEvent::Started { ref id, .. } if id.as_str() == "run-1/turn-0/tool-0-read")
+        );
+        assert!(
+            matches!(second, ActivityEvent::Started { ref id, .. } if id.as_str() == "run-2/turn-0/tool-0-read")
+        );
+    }
+
+    #[test]
+    fn tool_result_display_id_is_namespaced_without_mutating_raw_call() {
+        let raw_call = ToolCall {
+            id: "call_1".to_string(),
+            name: "read".to_string(),
+            arguments: serde_json::json!({"path":"file.txt"}),
+        };
+        let event = namespace_output_event(
+            OutputEvent::ToolResult {
+                call: Box::new(raw_call.clone()),
+                result: Box::new(ToolResult {
+                    tool_name: "read".to_string(),
+                    success: true,
+                    content: "hello".to_string(),
+                    metadata: serde_json::json!({}),
+                }),
+                summary: Box::new(ToolDisplaySummary {
+                    tool_name: "read".to_string(),
+                    status: ToolStatus::Success,
+                    unicode_mark: "✓",
+                    ascii_mark: "OK",
+                    label: "read file.txt".to_string(),
+                    metadata: vec![],
+                }),
+            },
+            "run-7/",
+        );
+
+        assert_eq!(raw_call.id, "call_1");
+        assert!(
+            matches!(event, OutputEvent::ToolResult { ref call, .. } if call.id == "run-7/call_1")
+        );
     }
 }

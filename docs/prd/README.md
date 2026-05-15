@@ -87,3 +87,4 @@ Maintain in `docs/prd/README.md`:
 | 0002 | Immediate Assistant Token Streaming | Completed | 2026-05-14 | User-visible assistant text streams as provider deltas arrive |
 | 0003 | Visible Tool Call Output | Completed | 2026-05-15 | Legible per-tool-call blocks with tool-specific metadata and output |
 | 0004 | Opt-in Mission Control TUI | Completed | 2026-05-15 | Phase 4 MVP implemented and reviewed PASS; live bash stdout/stderr streaming remains immediate follow-up |
+| 0005 | Live TUI Streaming for Assistant and Tool Events | Completed | 2026-05-15 | Implementation/review PASS; live assistant/tool updates delivered, manual real-TTY validation caveat preserved |
