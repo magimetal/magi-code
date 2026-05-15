@@ -1,16 +1,31 @@
 use chrono::{TimeZone, Utc};
 use magi_code::{
-    commands::{CommandKind, CommandRegistry},
+    commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::{CliConfigOverrides, EffectiveConfig, McPaths, ProviderCredential},
+    context::{estimate_messages_tokens, usage_input_tokens},
     instructions::{discover_agents, InstructionSourceKind},
     sessions::{SessionEvent, SessionManager},
     skills::{discover_skills, SkillRoots},
+    ChatMessage, Usage,
 };
 use serde_json::json;
 use std::{env, fs, sync::Mutex};
 use tempfile::TempDir;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn context_public_api_exposes_message_and_usage_types() {
+    let messages = vec![ChatMessage::user("hello")];
+    assert_eq!(estimate_messages_tokens(&messages), 6);
+    assert_eq!(
+        usage_input_tokens(&Usage {
+            input: 7,
+            ..Usage::default()
+        }),
+        7
+    );
+}
 
 #[test]
 fn config_precedence_cli_over_env_over_files() {
@@ -354,10 +369,21 @@ fn slash_command_registry_contains_mvp_and_skill_commands() {
     });
     let registry = CommandRegistry::mvp(&discovery.skills);
 
-    for command in [
-        "/model", "/login", "/logout", "/session", "/new", "/compact", "/resume", "/quit",
+    for (command, kind) in [
+        ("/model", BuiltInCommand::Model),
+        ("/login", BuiltInCommand::Login),
+        ("/logout", BuiltInCommand::Logout),
+        ("/session", BuiltInCommand::Session),
+        ("/new", BuiltInCommand::New),
+        ("/compact", BuiltInCommand::Compact),
+        ("/resume", BuiltInCommand::Resume),
+        ("/quit", BuiltInCommand::Quit),
     ] {
-        assert!(registry.get(command).is_some(), "missing {command}");
+        assert_eq!(
+            registry.get(command).map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(kind)),
+            "missing or mistyped {command}"
+        );
     }
     let skill_command = registry.get("/skill:review").unwrap();
     assert_eq!(

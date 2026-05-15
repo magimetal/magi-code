@@ -13,7 +13,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCapability {
     Read,
     Bash,
@@ -23,15 +23,156 @@ pub enum ToolCapability {
     ParallelSubagents,
 }
 
-pub fn mvp_tools() -> Vec<ToolCapability> {
-    vec![
-        ToolCapability::Read,
-        ToolCapability::Bash,
-        ToolCapability::Edit,
-        ToolCapability::Write,
-        ToolCapability::Ffgrep,
-        ToolCapability::ParallelSubagents,
-    ]
+const MVP_TOOL_CAPABILITIES: [ToolCapability; 6] = [
+    ToolCapability::Read,
+    ToolCapability::Bash,
+    ToolCapability::Edit,
+    ToolCapability::Write,
+    ToolCapability::Ffgrep,
+    ToolCapability::ParallelSubagents,
+];
+
+impl ToolCapability {
+    pub fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Bash => "bash",
+            Self::Edit => "edit",
+            Self::Write => "write",
+            Self::Ffgrep => "ffgrep",
+            Self::ParallelSubagents => "parallel_subagents",
+        }
+    }
+
+    pub fn aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::Bash => &["shell"],
+            _ => &[],
+        }
+    }
+
+    pub fn from_dispatch_name(name: &str) -> Option<Self> {
+        MVP_TOOL_CAPABILITIES
+            .iter()
+            .copied()
+            .find(|tool| tool.canonical_name() == name || tool.aliases().contains(&name))
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Read => "Read a UTF-8 text file under the current working directory with optional 1-based line offset and limit.",
+            Self::Bash => "Run a non-interactive shell command in the current working directory and return stdout, stderr, and exit code.",
+            Self::Edit => "Apply exact unique non-overlapping text replacements to one UTF-8 file under the current working directory.",
+            Self::Write => "Create parent directories as needed and write full UTF-8 content to a file under the current working directory.",
+            Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
+            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Results are returned in input order with stable ids g1..gN.",
+        }
+    }
+
+    fn parameters_json(self) -> Value {
+        match self {
+            Self::Read => json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "offset": {"type": "integer", "minimum": 1},
+                    "limit": {"type": "integer", "minimum": 1}
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }),
+            Self::Bash => json!({
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "timeout": {"type": "integer", "minimum": 1, "maximum": 300}
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            }),
+            Self::Edit => json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "oldText": {"type": "string"},
+                                "newText": {"type": "string"}
+                            },
+                            "required": ["oldText", "newText"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["path", "edits"],
+                "additionalProperties": false
+            }),
+            Self::Write => json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"}
+                },
+                "required": ["path", "content"],
+                "additionalProperties": false
+            }),
+            Self::Ffgrep => json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1},
+                    "context": {"type": "integer", "minimum": 0}
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+            Self::ParallelSubagents => json!({
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "maxItems": 10,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "intent": {"type": "string"},
+                                "agent": {"type": "string"},
+                                "context": {"type": "string"},
+                                "cwd": {"type": "string"}
+                            },
+                            "required": ["intent"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "concurrency": {"type": "integer", "minimum": 1, "maximum": 4}
+                },
+                "required": ["tasks"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn provider_definition_json(self) -> Value {
+        json!({
+            "type": "function",
+            "name": self.canonical_name(),
+            "description": self.description(),
+            "parameters": self.parameters_json()
+        })
+    }
+}
+
+pub fn mvp_tool_definitions_json() -> Value {
+    Value::Array(
+        MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| tool.provider_definition_json())
+            .collect(),
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -150,18 +291,19 @@ impl ToolRuntime {
     }
 
     fn dispatch_inner(&self, name: &str, arguments: Value) -> anyhow::Result<ToolResult> {
-        match name {
-            "read" => self.read(serde_json::from_value(arguments)?),
-            "bash" | "shell" => self.bash(serde_json::from_value(arguments)?),
-            "edit" => self.edit(serde_json::from_value(arguments)?),
-            "write" => self.write_file(serde_json::from_value(arguments)?),
-            "ffgrep" => self.ffgrep(serde_json::from_value(arguments)?),
-            "parallel_subagents" => self
+        let tool = ToolCapability::from_dispatch_name(name)
+            .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
+        match tool {
+            ToolCapability::Read => self.read(serde_json::from_value(arguments)?),
+            ToolCapability::Bash => self.bash(serde_json::from_value(arguments)?),
+            ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
+            ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
+            ToolCapability::Ffgrep => self.ffgrep(serde_json::from_value(arguments)?),
+            ToolCapability::ParallelSubagents => self
                 .parallel_subagents
                 .as_ref()
                 .map(|runner| runner(arguments))
                 .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured")),
-            other => anyhow::bail!("unknown tool '{other}'"),
         }
     }
 
@@ -218,15 +360,18 @@ impl ToolRuntime {
         Ok(())
     }
 
-    fn file_lock(&self, path: &Path) -> Arc<Mutex<()>> {
+    fn file_lock(&self, path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
         let key = path
             .canonicalize()
             .unwrap_or_else(|_| lexical_normalize(path));
-        let mut locks = self.mutation_locks.lock().expect("mutation lock poisoned");
-        locks
+        let mut locks = self
+            .mutation_locks
+            .lock()
+            .map_err(|_| anyhow::anyhow!("tool mutation lock registry mutex poisoned"))?;
+        Ok(locks
             .entry(key)
             .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
+            .clone())
     }
 
     fn read(&self, args: ReadArgs) -> anyhow::Result<ToolResult> {
@@ -299,8 +444,10 @@ impl ToolRuntime {
 
     fn write_file(&self, args: WriteArgs) -> anyhow::Result<ToolResult> {
         let path = self.resolve_for_write(&args.path)?;
-        let lock = self.file_lock(&path);
-        let _guard = lock.lock().expect("file mutation lock poisoned");
+        let lock = self.file_lock(&path)?;
+        let _guard = lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -319,8 +466,10 @@ impl ToolRuntime {
             anyhow::bail!("edits must not be empty");
         }
         let path = self.resolve_existing(&args.path)?;
-        let lock = self.file_lock(&path);
-        let _guard = lock.lock().expect("file mutation lock poisoned");
+        let lock = self.file_lock(&path)?;
+        let _guard = lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         let original = fs::read_to_string(&path)?;
         let mut ranges = Vec::new();
         for (index, edit) in args.edits.iter().enumerate() {
@@ -637,9 +786,48 @@ mod tests {
         let equivalent = runtime.resolve_for_write("dir/../same.txt").unwrap();
         assert_eq!(direct, equivalent);
         assert!(Arc::ptr_eq(
-            &runtime.file_lock(&direct),
-            &runtime.file_lock(&equivalent)
+            &runtime.file_lock(&direct).unwrap(),
+            &runtime.file_lock(&equivalent).unwrap()
         ));
+    }
+
+    #[test]
+    fn mutation_lock_poisoning_returns_tool_errors() {
+        let (temp, runtime) = runtime();
+        let registry = Arc::clone(&runtime.mutation_locks);
+        let _ = std::thread::spawn(move || {
+            let _guard = registry.lock().unwrap();
+            panic!("poison mutation lock registry");
+        })
+        .join();
+
+        let registry_error = runtime.dispatch("write", json!({"path":"a.txt","content":"x"}));
+        assert!(!registry_error.success);
+        assert!(
+            registry_error
+                .content
+                .contains("mutation lock registry mutex poisoned"),
+            "{}",
+            registry_error.content
+        );
+
+        let file_runtime = ToolRuntime::new(temp.path()).unwrap();
+        let target = file_runtime.resolve_for_write("b.txt").unwrap();
+        let lock = file_runtime.file_lock(&target).unwrap();
+        let poisoned = Arc::clone(&lock);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("poison file mutation lock");
+        })
+        .join();
+
+        let file_error = file_runtime.dispatch("write", json!({"path":"b.txt","content":"x"}));
+        assert!(!file_error.success);
+        assert!(
+            file_error.content.contains("file mutation lock poisoned"),
+            "{}",
+            file_error.content
+        );
     }
 
     #[test]
@@ -674,6 +862,47 @@ mod tests {
         assert_eq!(result.metadata["exit_code"], 7);
         assert!(result.metadata["stdout"].as_str().unwrap().contains("out"));
         assert!(result.metadata["stderr"].as_str().unwrap().contains("err"));
+    }
+
+    #[test]
+    fn shell_alias_dispatches_to_bash_and_unknown_tool_reports_original_name() {
+        let (_temp, runtime) = runtime();
+        let result = runtime.dispatch("shell", json!({"command":"echo alias"}));
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.tool_name, "bash");
+        assert!(result.metadata["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("alias"));
+
+        let unknown = runtime.dispatch("nope", json!({}));
+        assert!(!unknown.success);
+        assert_eq!(unknown.tool_name, "nope");
+        assert!(unknown.content.contains("unknown tool 'nope'"));
+    }
+
+    #[test]
+    fn mvp_tool_specs_define_provider_order_and_bash_alias() {
+        assert_eq!(
+            MVP_TOOL_CAPABILITIES
+                .iter()
+                .map(|tool| tool.canonical_name())
+                .collect::<Vec<_>>(),
+            vec![
+                "read",
+                "bash",
+                "edit",
+                "write",
+                "ffgrep",
+                "parallel_subagents"
+            ]
+        );
+        assert_eq!(
+            ToolCapability::from_dispatch_name("shell"),
+            Some(ToolCapability::Bash)
+        );
+        assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
+        assert_eq!(mvp_tool_definitions_json().as_array().unwrap().len(), 6);
     }
 
     #[test]

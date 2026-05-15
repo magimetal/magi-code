@@ -1,7 +1,12 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, io::Write, path::PathBuf, time::SystemTime};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -95,6 +100,40 @@ fn session_from_entry(path: PathBuf) -> Option<(String, PathBuf)> {
     Some((id, path))
 }
 
+/// Append a session event for paths where persistence is part of user-visible behavior.
+///
+/// Use this for CLI-managed user input, diagnostics, explicit session creation/resume flows,
+/// and manual context compaction where append failures should be returned to the caller.
+pub fn record_session_event(
+    session: Option<&Session>,
+    cwd: &Path,
+    event_type: &str,
+    payload: Value,
+) -> anyhow::Result<()> {
+    if let Some(session) = session {
+        session.append(&SessionEvent::new(
+            event_type,
+            session.id.clone(),
+            cwd.to_path_buf(),
+            payload,
+        ))?;
+    }
+    Ok(())
+}
+
+/// Best-effort session event recording for runtime telemetry.
+///
+/// Use this for provider streaming chunks, tool call/result telemetry, automatic context cache
+/// events, and other agent-internal events that must not abort an in-flight provider/tool run.
+pub fn try_record_session_event(
+    session: Option<&Session>,
+    cwd: &Path,
+    event_type: &str,
+    payload: Value,
+) {
+    let _ = record_session_event(session, cwd, event_type, payload);
+}
+
 pub fn validate_session_id(id: String) -> anyhow::Result<String> {
     if id.is_empty() {
         anyhow::bail!("session id must not be empty");
@@ -178,5 +217,50 @@ impl Session {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    #[test]
+    fn record_session_event_propagates_append_failure() {
+        let temp = TempDir::new().unwrap();
+        let invalid_session = Session {
+            id: "../unsafe".to_string(),
+            path: temp.path().join("unsafe.jsonl"),
+        };
+
+        let error = record_session_event(
+            Some(&invalid_session),
+            temp.path(),
+            "diagnostic",
+            json!({"message":"persist me"}),
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("must not contain '..'"));
+        assert!(!invalid_session.path.exists());
+    }
+
+    #[test]
+    fn try_record_session_event_ignores_append_failure() {
+        let temp = TempDir::new().unwrap();
+        let invalid_session = Session {
+            id: "../unsafe".to_string(),
+            path: temp.path().join("unsafe.jsonl"),
+        };
+
+        try_record_session_event(
+            Some(&invalid_session),
+            temp.path(),
+            "assistant_chunk",
+            json!({"text":"best effort"}),
+        );
+
+        assert!(!invalid_session.path.exists());
     }
 }

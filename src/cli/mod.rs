@@ -1,13 +1,15 @@
 use crate::{
     agent::AgentSession,
     commands::CommandRegistry,
-    config::{CliConfigOverrides, EffectiveConfig, McPaths, ProviderCredential},
+    config::{
+        load_context_budget, CliConfigOverrides, EffectiveConfig, McPaths, ProviderCredential,
+    },
     instructions::discover_agents,
     providers::{
         OpenAiCodexProvider, OpenAiResponsesProvider, ProviderSelection, ReqwestHttpTransport,
         OPENAI_CODEX_PROVIDER, OPENAI_PROVIDER,
     },
-    sessions::{Session, SessionEvent, SessionManager},
+    sessions::{record_session_event, Session, SessionManager},
     shell::{run_repl, ShellState},
     skills::{discover_skills, SkillRoots},
 };
@@ -111,23 +113,6 @@ pub fn run(args: CliArgs) -> Result<()> {
     )
 }
 
-fn append_session_event(
-    session: Option<&Session>,
-    cwd: &Path,
-    event_type: &str,
-    payload: serde_json::Value,
-) -> Result<()> {
-    if let Some(session) = session {
-        session.append(&SessionEvent::new(
-            event_type,
-            session.id.clone(),
-            cwd.to_path_buf(),
-            payload,
-        ))?;
-    }
-    Ok(())
-}
-
 fn run_print_mode(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
@@ -140,14 +125,11 @@ fn run_print_mode(
     if prompt.trim().is_empty() {
         anyhow::bail!("print mode requires a prompt");
     }
-    if config.auth.is_none() {
+    if !config.auth_state().is_ready() {
         let error = crate::config::ConfigError::MissingAuth {
-            provider: config
-                .provider
-                .clone()
-                .unwrap_or_else(|| OPENAI_CODEX_PROVIDER.to_string()),
+            provider: config.provider_id().to_string(),
         };
-        append_session_event(
+        record_session_event(
             session,
             cwd,
             "diagnostic",
@@ -169,7 +151,7 @@ fn run_print_mode_with_runner(
     match runner(session, cwd) {
         Ok(output) => Ok(output),
         Err(error) => {
-            append_session_event(
+            record_session_event(
                 session,
                 cwd,
                 "diagnostic",
@@ -201,23 +183,20 @@ fn run_provider_once(
             OPENAI_CODEX_PROVIDER
         );
     }
-    let auth = config
-        .auth
-        .clone()
-        .ok_or_else(|| crate::config::ConfigError::MissingAuth {
-            provider: selection.provider.clone(),
-        })?;
+    let auth = config.require_auth()?;
     let context_budget = load_context_budget(config)?;
     let agent = AgentSession::new(selection.model.clone(), instructions, skills)
         .with_extra_context(skill_context.unwrap_or_default())
         .with_context_budget(context_budget)
         .with_context_cache_dir(config.paths.cache.clone());
     let provider: Arc<dyn crate::providers::Provider> = match (selection.provider.as_str(), auth) {
-        (OPENAI_PROVIDER, ProviderCredential::ApiKey { key }) => Arc::new(OpenAiResponsesProvider::new(
-            selection.model,
-            key,
-            ReqwestHttpTransport,
-        )),
+        (OPENAI_PROVIDER, ProviderCredential::ApiKey { key }) => {
+            Arc::new(OpenAiResponsesProvider::new(
+                selection.model,
+                key,
+                ReqwestHttpTransport,
+            ))
+        }
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Arc::new(
             OpenAiCodexProvider::new(selection.model, access, account_id, ReqwestHttpTransport),
         ),
@@ -245,15 +224,6 @@ fn run_provider_once(
     agent.run_print_with_tools(provider.as_ref(), prompt, Some(&tools), session, cwd)
 }
 
-fn load_context_budget(config: &EffectiveConfig) -> Result<crate::context::ContextBudget> {
-    let settings: crate::config::Settings = if config.paths.settings_file.exists() {
-        serde_json::from_str(&std::fs::read_to_string(&config.paths.settings_file)?)?
-    } else {
-        crate::config::Settings::default()
-    };
-    Ok(settings.context.unwrap_or_default())
-}
-
 fn run_interactive(
     config: EffectiveConfig,
     instructions: Vec<crate::instructions::InstructionFile>,
@@ -276,7 +246,7 @@ fn run_interactive(
         active_session,
         cwd.clone(),
         model,
-        config.auth.is_some(),
+        config.auth_state(),
     )
     .with_config(config.clone());
     run_repl(
@@ -288,12 +258,12 @@ fn run_interactive(
         |state, prompt| {
             let mut config = state.config.clone().unwrap_or_else(|| config.clone());
             config.model = Some(state.model.clone());
-            if !state.api_key_configured {
+            if !state.auth_state.is_ready() {
                 let message = format!(
                     "provider not configured for '{}'; set --api-key/MC_API_KEY runtime override, provider-keyed ~/.mc/auth.json, or OPENAI_API_KEY for provider 'openai'",
-                    config.provider.as_deref().unwrap_or(OPENAI_CODEX_PROVIDER)
+                    state.auth_state.provider()
                 );
-                append_session_event(
+                record_session_event(
                     state.current_session.as_ref(),
                     &state.cwd,
                     "diagnostic",
@@ -313,7 +283,7 @@ fn run_interactive(
             ) {
                 Ok(output) => Ok(output.text),
                 Err(error) => {
-                    append_session_event(
+                    record_session_event(
                         state.current_session.as_ref(),
                         &state.cwd,
                         "diagnostic",
@@ -351,7 +321,7 @@ fn print_summary(
     );
     println!(
         "auth: {}",
-        if config.auth.is_some() {
+        if config.auth_state().is_ready() {
             "<set>"
         } else {
             "<unset>"

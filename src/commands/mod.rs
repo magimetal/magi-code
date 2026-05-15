@@ -1,9 +1,60 @@
 use crate::skills::Skill;
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltInCommand {
+    Model,
+    Login,
+    Logout,
+    Session,
+    New,
+    Compact,
+    Resume,
+    Quit,
+}
+
+impl BuiltInCommand {
+    pub const ALL: [Self; 8] = [
+        Self::Model,
+        Self::Login,
+        Self::Logout,
+        Self::Session,
+        Self::New,
+        Self::Compact,
+        Self::Resume,
+        Self::Quit,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Login => "login",
+            Self::Logout => "logout",
+            Self::Session => "session",
+            Self::New => "new",
+            Self::Compact => "compact",
+            Self::Resume => "resume",
+            Self::Quit => "quit",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Model => "show or change the active model",
+            Self::Login => "configure provider authentication",
+            Self::Logout => "clear provider authentication state",
+            Self::Session => "show current session details",
+            Self::New => "start a new session",
+            Self::Compact => "compact active context",
+            Self::Resume => "resume a saved session",
+            Self::Quit => "exit magi-code",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandKind {
-    BuiltIn,
+    BuiltIn(BuiltInCommand),
     Skill { skill_name: String },
 }
 
@@ -22,17 +73,8 @@ pub struct CommandRegistry {
 impl CommandRegistry {
     pub fn mvp(skills: &BTreeMap<String, Skill>) -> Self {
         let mut registry = Self::default();
-        for (name, description) in [
-            ("model", "show or change the active model"),
-            ("login", "configure provider authentication"),
-            ("logout", "clear provider authentication state"),
-            ("session", "show current session details"),
-            ("new", "start a new session"),
-            ("compact", "compact active context"),
-            ("resume", "resume a saved session"),
-            ("quit", "exit magi-code"),
-        ] {
-            registry.insert_builtin(name, description);
+        for command in BuiltInCommand::ALL {
+            registry.insert_builtin(command);
         }
         for name in skills.keys() {
             let command_name = format!("skill:{name}");
@@ -60,13 +102,14 @@ impl CommandRegistry {
         self.commands.values().collect()
     }
 
-    fn insert_builtin(&mut self, name: &str, description: &str) {
+    fn insert_builtin(&mut self, command: BuiltInCommand) {
+        let name = command.name().to_string();
         self.commands.insert(
-            name.to_string(),
+            name.clone(),
             SlashCommand {
-                name: name.to_string(),
-                description: description.to_string(),
-                kind: CommandKind::BuiltIn,
+                name,
+                description: command.description().to_string(),
+                kind: CommandKind::BuiltIn(command),
             },
         );
     }

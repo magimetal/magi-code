@@ -101,6 +101,59 @@ impl ProviderCredential {
             Self::OAuth { access, .. } => !access.is_empty(),
         }
     }
+
+    pub fn is_supported_for_provider(&self, provider: &str) -> bool {
+        matches!(
+            (provider, self),
+            (crate::providers::OPENAI_PROVIDER, Self::ApiKey { .. })
+                | (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
+        )
+    }
+}
+
+fn is_auth_ready_for_provider(provider: &str, credential: &ProviderCredential) -> bool {
+    credential.is_configured() && credential.is_supported_for_provider(provider)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthState {
+    Ready {
+        provider: String,
+        credential: ProviderCredential,
+    },
+    Missing {
+        provider: String,
+    },
+}
+
+impl AuthState {
+    pub fn for_provider(provider: impl Into<String>, auth: Option<&ProviderCredential>) -> Self {
+        let provider = provider.into();
+        match auth {
+            Some(credential) if is_auth_ready_for_provider(&provider, credential) => Self::Ready {
+                provider,
+                credential: credential.clone(),
+            },
+            _ => Self::Missing { provider },
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    pub fn provider(&self) -> &str {
+        match self {
+            Self::Ready { provider, .. } | Self::Missing { provider } => provider,
+        }
+    }
+
+    pub fn credential(&self) -> Option<&ProviderCredential> {
+        match self {
+            Self::Ready { credential, .. } => Some(credential),
+            Self::Missing { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,8 +175,8 @@ pub struct EffectiveConfig {
 
 impl EffectiveConfig {
     pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
-        let settings: Settings = read_json_if_exists(&paths.settings_file)?.unwrap_or_default();
-        let auth_file: Auth = read_json_if_exists(&paths.auth_file)?.unwrap_or_default();
+        let settings = read_settings(&paths)?;
+        let auth_file = read_auth(&paths)?;
 
         let provider = cli
             .provider
@@ -158,12 +211,27 @@ impl EffectiveConfig {
         if self.model.as_deref().unwrap_or_default().is_empty() {
             return Err(ConfigError::MissingModel);
         }
-        if self.auth.as_ref().is_none_or(|auth| !auth.is_configured()) {
-            return Err(ConfigError::MissingAuth {
-                provider: self.provider.clone().unwrap_or_default(),
-            });
-        }
+        self.require_auth()?;
         Ok(())
+    }
+
+    pub fn auth_state(&self) -> AuthState {
+        AuthState::for_provider(self.provider_id(), self.auth.as_ref())
+    }
+
+    pub fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
+        self.auth_state()
+            .credential()
+            .cloned()
+            .ok_or_else(|| ConfigError::MissingAuth {
+                provider: self.provider_id().to_string(),
+            })
+    }
+
+    pub fn provider_id(&self) -> &str {
+        self.provider
+            .as_deref()
+            .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER)
     }
 }
 
@@ -220,10 +288,134 @@ pub enum ConfigError {
     MissingAuth { provider: String },
 }
 
+pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
+    read_json_if_exists(&paths.settings_file).map(|settings| settings.unwrap_or_default())
+}
+
+pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    fs::write(
+        &paths.settings_file,
+        serde_json::to_string_pretty(settings)?,
+    )?;
+    Ok(())
+}
+
+pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
+    read_json_if_exists(&paths.auth_file).map(|auth| auth.unwrap_or_default())
+}
+
+pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    fs::write(&paths.auth_file, serde_json::to_string_pretty(auth)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&paths.auth_file, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+pub fn write_provider_api_key(config: &EffectiveConfig, api_key: &str) -> anyhow::Result<Auth> {
+    let provider = config.provider_id();
+    if provider != crate::providers::OPENAI_PROVIDER {
+        anyhow::bail!(
+            "/login <api-key> is supported only for provider 'openai'; import provider-keyed OAuth auth for 'openai-codex'"
+        );
+    }
+    let mut auth = read_auth(&config.paths)?;
+    auth.providers.insert(
+        provider.to_string(),
+        AuthProviderRecord::ApiKey {
+            key: api_key.to_string(),
+        },
+    );
+    auth.api_key = None;
+    write_auth(&config.paths, &auth)?;
+    Ok(auth)
+}
+
+pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
+    let provider = config.provider_id();
+    let mut auth = read_auth(&config.paths)?;
+    auth.providers.remove(provider);
+    if provider == crate::providers::OPENAI_PROVIDER {
+        auth.api_key = None;
+    }
+    write_auth(&config.paths, &auth)?;
+    Ok(auth)
+}
+
+pub fn load_context_budget(
+    config: &EffectiveConfig,
+) -> anyhow::Result<crate::context::ContextBudget> {
+    Ok(read_settings(&config.paths)?.context.unwrap_or_default())
+}
+
 fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(path)?;
     Ok(Some(serde_json::from_str(&text)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_api_key_is_not_auth_ready() {
+        let state = AuthState::for_provider(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            Some(&ProviderCredential::ApiKey {
+                key: "not-for-codex".to_string(),
+            }),
+        );
+
+        assert_eq!(
+            state,
+            AuthState::Missing {
+                provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn codex_oauth_and_openai_api_key_are_auth_ready() {
+        assert!(AuthState::for_provider(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            Some(&ProviderCredential::OAuth {
+                access: "codex-access".to_string(),
+                account_id: Some("acct".to_string()),
+            }),
+        )
+        .is_ready());
+
+        assert!(AuthState::for_provider(
+            crate::providers::OPENAI_PROVIDER,
+            Some(&ProviderCredential::ApiKey {
+                key: "openai-key".to_string(),
+            }),
+        )
+        .is_ready());
+    }
+
+    #[test]
+    fn openai_oauth_is_not_auth_ready() {
+        let state = AuthState::for_provider(
+            crate::providers::OPENAI_PROVIDER,
+            Some(&ProviderCredential::OAuth {
+                access: "codex-access".to_string(),
+                account_id: Some("acct".to_string()),
+            }),
+        );
+
+        assert_eq!(
+            state,
+            AuthState::Missing {
+                provider: crate::providers::OPENAI_PROVIDER.to_string()
+            }
+        );
+    }
 }

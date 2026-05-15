@@ -1,0 +1,138 @@
+use crate::{
+    config::{ConfigError, EffectiveConfig},
+    providers::{DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderSelection {
+    pub provider: String,
+    pub model: String,
+}
+
+impl ProviderSelection {
+    pub fn from_config(config: &EffectiveConfig) -> Result<Self, ConfigError> {
+        let provider = config
+            .provider
+            .clone()
+            .unwrap_or_else(|| OPENAI_CODEX_PROVIDER.to_string());
+        let model = config
+            .model
+            .clone()
+            .unwrap_or_else(|| DEFAULT_CODEX_MODEL.to_string());
+        if !config.auth_state().is_ready() {
+            return Err(ConfigError::MissingAuth {
+                provider: provider.clone(),
+            });
+        }
+        Ok(Self { provider, model })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum MessageRole {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+impl MessageRole {
+    pub(crate) fn as_api_str(&self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub role: MessageRole,
+    pub content: String,
+}
+
+impl ChatMessage {
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: MessageRole::System,
+            content: content.into(),
+        }
+    }
+
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: MessageRole::User,
+            content: content.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProviderToolResult {
+    pub call_id: String,
+    pub tool_name: String,
+    pub success: bool,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRequest {
+    pub model: String,
+    pub messages: Vec<ChatMessage>,
+    pub response_items: Vec<Value>,
+    pub tool_results: Vec<ProviderToolResult>,
+    pub stream: bool,
+}
+
+impl ProviderRequest {
+    pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
+        Self {
+            model: model.into(),
+            messages,
+            response_items: Vec::new(),
+            tool_results: Vec::new(),
+            stream: true,
+        }
+    }
+
+    pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
+        self.response_items = response_items;
+        self
+    }
+
+    pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
+        self.tool_results = tool_results;
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{McPaths, ProviderCredential};
+
+    #[test]
+    fn provider_selection_rejects_codex_api_key() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some(DEFAULT_CODEX_MODEL.to_string()),
+            api_key: Some("not-for-codex".to_string()),
+            auth: Some(ProviderCredential::ApiKey {
+                key: "not-for-codex".to_string(),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+
+        assert_eq!(
+            ProviderSelection::from_config(&config),
+            Err(ConfigError::MissingAuth {
+                provider: OPENAI_CODEX_PROVIDER.to_string()
+            })
+        );
+    }
+}

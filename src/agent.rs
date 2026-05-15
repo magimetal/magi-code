@@ -7,7 +7,7 @@ use crate::{
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
     },
-    sessions::{Session, SessionEvent},
+    sessions::{try_record_session_event, Session},
     skills::SkillDiscovery,
     tools::{ToolResult, ToolRuntime},
 };
@@ -67,14 +67,6 @@ impl AgentSession {
         self
     }
 
-    pub fn run_print<P: Provider + ?Sized>(
-        &self,
-        provider: &P,
-        prompt: &str,
-    ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools(provider, prompt, None, None, Path::new("."))
-    }
-
     pub fn run_print_with_tools<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -86,14 +78,7 @@ impl AgentSession {
         let mut messages = self.build_messages(prompt, session)?;
         self.ensure_context_fits(&mut messages, session, cwd)?;
         self.record_context_cache(&messages, session, cwd);
-        if let Some(session) = session {
-            let _ = session.append(&SessionEvent::new(
-                "user_input",
-                session.id.clone(),
-                cwd.to_path_buf(),
-                json!({"text": prompt}),
-            ));
-        }
+        try_record_session_event(session, cwd, "user_input", json!({"text": prompt}));
 
         let mut output = AgentRunOutput::default();
         let mut conversation_items = Vec::new();
@@ -111,13 +96,13 @@ impl AgentSession {
                 output
                     .text
                     .push_str(&format!("[magi-code diagnostic: {message}]"));
-                append_session_event(
+                try_record_session_event(
                     session,
                     cwd,
                     "assistant_output",
                     json!({"text": output.text, "usage": output.usage}),
                 );
-                append_session_event(
+                try_record_session_event(
                     session,
                     cwd,
                     "diagnostic",
@@ -134,7 +119,12 @@ impl AgentSession {
             provider.stream(request, &mut |event| match event {
                 ProviderEvent::TextDelta(delta) => {
                     output.text.push_str(&delta);
-                    append_session_event(session, cwd, "assistant_chunk", json!({"text": delta}));
+                    try_record_session_event(
+                        session,
+                        cwd,
+                        "assistant_chunk",
+                        json!({"text": delta}),
+                    );
                 }
                 ProviderEvent::Usage(usage) => output.usage = Some(usage),
                 ProviderEvent::ToolCall(call) => {
@@ -148,7 +138,7 @@ impl AgentSession {
             conversation_items.extend(turn_response_items);
 
             if tool_calls.is_empty() {
-                append_session_event(
+                try_record_session_event(
                     session,
                     cwd,
                     "assistant_output",
@@ -223,7 +213,7 @@ impl AgentSession {
                 self.context_budget.threshold_tokens()
             );
         }
-        append_session_event(
+        try_record_session_event(
             Some(session),
             cwd,
             "context_cache",
@@ -262,7 +252,7 @@ impl AgentSession {
             }
             Err(_) => "error",
         };
-        append_session_event(
+        try_record_session_event(
             session,
             cwd,
             "context_cache",
@@ -318,7 +308,7 @@ fn execute_tool_call(
         },
         |tools| tools.dispatch(&call.name, call.arguments),
     );
-    append_session_event(
+    try_record_session_event(
         session,
         cwd,
         "tool_result",
@@ -334,28 +324,12 @@ fn execute_tool_call(
 }
 
 fn append_tool_call_event(session: Option<&Session>, cwd: &Path, call: &ToolCall) {
-    append_session_event(
+    try_record_session_event(
         session,
         cwd,
         "tool_call",
         json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
     );
-}
-
-fn append_session_event(
-    session: Option<&Session>,
-    cwd: &Path,
-    event_type: &str,
-    payload: serde_json::Value,
-) {
-    if let Some(session) = session {
-        let _ = session.append(&SessionEvent::new(
-            event_type,
-            session.id.clone(),
-            cwd.to_path_buf(),
-            payload,
-        ));
-    }
 }
 
 pub fn build_system_prompt(instructions: &[InstructionFile], skills: &SkillDiscovery) -> String {
@@ -398,7 +372,7 @@ pub fn build_system_prompt(instructions: &[InstructionFile], skills: &SkillDisco
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::Skill;
+    use crate::{sessions::SessionEvent, skills::Skill};
     use serde_json::{json, Value};
     use std::{
         collections::BTreeMap,
@@ -455,7 +429,9 @@ mod tests {
         ]]);
         let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
-        let output = agent.run_print(&provider, "say hi").unwrap();
+        let output = agent
+            .run_print_with_tools(&provider, "say hi", None, None, Path::new("."))
+            .unwrap();
 
         assert_eq!(output.text, "hello");
         assert!(!output.stopped_after_tool_call);

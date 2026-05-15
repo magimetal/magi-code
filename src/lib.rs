@@ -1,15 +1,24 @@
-pub mod agent;
-pub mod cli;
+mod agent;
+mod cli;
 pub mod commands;
 pub mod config;
 pub mod context;
 pub mod instructions;
-pub mod providers;
+mod providers;
 pub mod sessions;
-pub mod shell;
+mod shell;
 pub mod skills;
-pub mod subagents;
-pub mod tools;
+mod subagents;
+mod tools;
+
+// Intentional public API surface for the MVP library crate:
+// - `run_from_env()` is used by both shipped binaries.
+// - `commands`, `config`, `context`, `instructions`, `sessions`, and `skills` are
+//   kept public because integration tests exercise them as crate-level behavior.
+// Provider, agent, shell, subagent, and tool runtime internals stay private to the
+// crate; binaries reach them through `run_from_env()`.
+
+pub use providers::{ChatMessage, MessageRole, Usage};
 
 use anyhow::Result;
 use clap::Parser;

@@ -2,7 +2,7 @@ use crate::{
     agent::AgentSession,
     providers::Provider,
     sessions::SessionManager,
-    tools::{mvp_tools, ToolCapability, ToolResult, ToolRuntime},
+    tools::{ToolResult, ToolRuntime},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,23 +15,6 @@ use std::{
 pub const MAX_SUBAGENT_TASKS: usize = 10;
 pub const DEFAULT_SUBAGENT_CONCURRENCY: usize = 4;
 pub const MAX_SUBAGENT_DEPTH: usize = 1;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubagentCapabilities {
-    pub tools: Vec<ToolCapability>,
-    pub skill_parity: bool,
-    pub agents_md_parity: bool,
-}
-
-impl Default for SubagentCapabilities {
-    fn default() -> Self {
-        Self {
-            tools: mvp_tools(),
-            skill_parity: true,
-            agents_md_parity: true,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct SubagentTask {
@@ -64,8 +47,6 @@ pub struct SubagentTaskResult {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SubagentStatus {
-    Queued,
-    Active,
     Completed,
     Failed,
     Canceled,
@@ -134,49 +115,146 @@ pub fn run_parallel_subagents(
         .clamp(1, DEFAULT_SUBAGENT_CONCURRENCY)
         .min(args.tasks.len());
 
-    let prepared = args
-        .tasks
-        .into_iter()
-        .enumerate()
-        .map(|(index, task)| {
-            let cwd = resolve_child_cwd(&config.parent_cwd, task.cwd.as_deref())?;
-            Ok((index, format!("g{}", index + 1), task, cwd))
+    SubagentScheduler::new(args.tasks, concurrency, config)?.run()
+}
+
+#[derive(Debug)]
+struct PreparedSubagentTask {
+    index: usize,
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+}
+
+type SharedTaskQueue = Arc<Mutex<std::vec::IntoIter<PreparedSubagentTask>>>;
+type SharedTaskResults = Arc<Mutex<Vec<Option<SubagentTaskResult>>>>;
+
+struct SubagentScheduler {
+    queue: SharedTaskQueue,
+    results: SharedTaskResults,
+    concurrency: usize,
+    config: SubagentRunConfig,
+}
+
+impl SubagentScheduler {
+    fn new(
+        tasks: Vec<SubagentTask>,
+        concurrency: usize,
+        config: SubagentRunConfig,
+    ) -> anyhow::Result<Self> {
+        let prepared = tasks
+            .into_iter()
+            .enumerate()
+            .map(|(index, task)| {
+                let cwd = resolve_child_cwd(&config.parent_cwd, task.cwd.as_deref())?;
+                Ok(PreparedSubagentTask {
+                    index,
+                    id: format!("g{}", index + 1),
+                    task,
+                    cwd,
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+
+        Ok(Self {
+            concurrency,
+            results: Arc::new(Mutex::new(vec![None; prepared.len()])),
+            queue: Arc::new(Mutex::new(prepared.into_iter())),
+            config,
         })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+    }
 
-    let results: Arc<Mutex<Vec<Option<SubagentTaskResult>>>> =
-        Arc::new(Mutex::new(vec![None; prepared.len()]));
-    let queue = Arc::new(Mutex::new(prepared.into_iter()));
-    let mut workers = Vec::new();
+    fn run(self) -> anyhow::Result<ParallelSubagentsOutput> {
+        let mut workers = Vec::new();
 
-    for _ in 0..concurrency {
-        let queue = Arc::clone(&queue);
-        let results = Arc::clone(&results);
-        let config = config.clone();
-        workers.push(thread::spawn(move || loop {
-            let Some((index, id, task, cwd)) =
-                queue.lock().expect("subagent queue poisoned").next()
-            else {
+        for _ in 0..self.concurrency {
+            workers.push(Self::spawn_worker(
+                Arc::clone(&self.queue),
+                Arc::clone(&self.results),
+                self.config.clone(),
+            ));
+        }
+
+        let mut worker_error = None;
+        for worker in workers {
+            let result = match worker.join() {
+                Ok(result) => result,
+                Err(_) => Err(anyhow::anyhow!("subagent worker panicked")),
+            };
+            if let Err(error) = result {
+                if worker_error.is_none() {
+                    worker_error = Some(error);
+                }
+            }
+        }
+        if let Some(error) = worker_error {
+            return Err(error);
+        }
+
+        let results = Self::finish_results(self.results)?;
+        Ok(output_from_results(results))
+    }
+
+    fn spawn_worker(
+        queue: SharedTaskQueue,
+        results: SharedTaskResults,
+        config: SubagentRunConfig,
+    ) -> thread::JoinHandle<anyhow::Result<()>> {
+        thread::spawn(move || Self::run_worker(queue, results, config))
+    }
+
+    fn run_worker(
+        queue: SharedTaskQueue,
+        results: SharedTaskResults,
+        config: SubagentRunConfig,
+    ) -> anyhow::Result<()> {
+        loop {
+            let Some(prepared) = Self::next_task(&queue)? else {
                 break;
             };
-            let result = run_one_subagent(id, task, cwd, &config);
-            results.lock().expect("subagent results poisoned")[index] = Some(result);
-        }));
+            let result = run_one_subagent(prepared.id, prepared.task, prepared.cwd, &config);
+            Self::record_result(&results, prepared.index, result)?;
+        }
+        Ok(())
     }
 
-    for worker in workers {
-        worker
-            .join()
-            .map_err(|_| anyhow::anyhow!("subagent worker panicked"))?;
+    fn next_task(queue: &SharedTaskQueue) -> anyhow::Result<Option<PreparedSubagentTask>> {
+        queue
+            .lock()
+            .map_err(|_| anyhow::anyhow!("subagent queue mutex poisoned"))
+            .map(|mut queue| queue.next())
     }
 
-    let results = Arc::try_unwrap(results)
-        .map_err(|_| anyhow::anyhow!("subagent results still shared"))?
-        .into_inner()
-        .expect("subagent results poisoned")
-        .into_iter()
-        .map(|result| result.expect("subagent result missing"))
-        .collect::<Vec<_>>();
+    fn record_result(
+        results: &SharedTaskResults,
+        index: usize,
+        result: SubagentTaskResult,
+    ) -> anyhow::Result<()> {
+        let mut results = results
+            .lock()
+            .map_err(|_| anyhow::anyhow!("subagent results mutex poisoned"))?;
+        let slot = results
+            .get_mut(index)
+            .ok_or_else(|| anyhow::anyhow!("subagent result index out of bounds: {index}"))?;
+        *slot = Some(result);
+        Ok(())
+    }
+
+    fn finish_results(results: SharedTaskResults) -> anyhow::Result<Vec<SubagentTaskResult>> {
+        Arc::try_unwrap(results)
+            .map_err(|_| anyhow::anyhow!("subagent results still shared"))?
+            .into_inner()
+            .map_err(|_| anyhow::anyhow!("subagent results mutex poisoned"))?
+            .into_iter()
+            .enumerate()
+            .map(|(index, result)| {
+                result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
+            })
+            .collect()
+    }
+}
+
+fn output_from_results(results: Vec<SubagentTaskResult>) -> ParallelSubagentsOutput {
     let completed = results
         .iter()
         .filter(|result| result.status == SubagentStatus::Completed)
@@ -190,7 +268,7 @@ pub fn run_parallel_subagents(
         .filter(|result| result.status == SubagentStatus::Canceled)
         .count();
 
-    Ok(ParallelSubagentsOutput {
+    ParallelSubagentsOutput {
         summary: ParallelSubagentsSummary {
             total: results.len(),
             completed,
@@ -198,7 +276,7 @@ pub fn run_parallel_subagents(
             canceled,
         },
         results,
-    })
+    }
 }
 
 fn run_one_subagent(
@@ -468,6 +546,67 @@ mod tests {
         assert_eq!(output.results[2].id, "g3");
         assert_eq!(output.results[1].status, SubagentStatus::Failed);
         assert!(provider.max_active.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[test]
+    fn scheduler_mutex_poisoning_returns_errors() {
+        let task = PreparedSubagentTask {
+            index: 0,
+            id: "g1".to_string(),
+            task: SubagentTask {
+                intent: "one".to_string(),
+                agent: None,
+                context: None,
+                cwd: None,
+            },
+            cwd: PathBuf::from("."),
+        };
+        let queue: SharedTaskQueue = Arc::new(Mutex::new(vec![task].into_iter()));
+        let poisoned_queue = Arc::clone(&queue);
+        let _ = thread::spawn(move || {
+            let _guard = poisoned_queue.lock().unwrap();
+            panic!("poison queue");
+        })
+        .join();
+        let queue_error = SubagentScheduler::next_task(&queue)
+            .unwrap_err()
+            .to_string();
+        assert!(queue_error.contains("subagent queue mutex poisoned"));
+
+        let results: SharedTaskResults = Arc::new(Mutex::new(vec![None]));
+        let poisoned_results = Arc::clone(&results);
+        let _ = thread::spawn(move || {
+            let _guard = poisoned_results.lock().unwrap();
+            panic!("poison results");
+        })
+        .join();
+        let result_error = SubagentScheduler::record_result(
+            &results,
+            0,
+            failed_result(
+                "g1".to_string(),
+                SubagentTask {
+                    intent: "one".to_string(),
+                    agent: None,
+                    context: None,
+                    cwd: None,
+                },
+                PathBuf::from("."),
+                "failed".to_string(),
+            ),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(result_error.contains("subagent results mutex poisoned"));
+    }
+
+    #[test]
+    fn scheduler_missing_result_guard_returns_error() {
+        let results: SharedTaskResults = Arc::new(Mutex::new(vec![None]));
+        let error = SubagentScheduler::finish_results(results)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("subagent result missing at index 0"));
     }
 
     #[test]

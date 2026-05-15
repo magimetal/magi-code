@@ -1,6 +1,6 @@
 use crate::{
-    providers::{ChatMessage, Usage},
-    sessions::{Session, SessionEvent},
+    sessions::{record_session_event, Session, SessionEvent},
+    ChatMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -266,16 +266,16 @@ pub fn compact_session(
     let Some((summary, summary_tokens)) = reduced_summary else {
         anyhow::bail!("context compaction cannot produce reduced context within target budget");
     };
-    session.append(&SessionEvent::new(
+    record_session_event(
+        Some(session),
+        cwd,
         "context_compaction",
-        session.id.clone(),
-        cwd.to_path_buf(),
         json!({
             "summary": summary,
             "source_tokens": source_tokens,
             "summary_tokens": summary_tokens,
         }),
-    ))?;
+    )?;
     Ok(summary)
 }
 
@@ -333,7 +333,6 @@ fn stable_hash(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::ChatMessage;
     use tempfile::TempDir;
 
     #[test]
