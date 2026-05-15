@@ -2,37 +2,40 @@
 # docs KNOWLEDGE BASE
 
 ## OVERVIEW
-Project governance and design history: PRDs define product scope, ADRs record accepted architecture decisions, RFCs capture broader design proposals, and plans are execution artifacts.
+Governance and design record. PRDs define product scope, ADRs record architecture decisions, RFCs capture larger design narrative, and plans are execution history.
 
 ## STRUCTURE
 ```
 docs/
-├── prd/    # product requirements, numbered and indexed
-├── adr/    # architecture decisions, numbered and indexed
-├── rfc/    # design proposals and architecture narrative
-└── plans/  # implementation plans; not governance status records
+├── prd/    # product requirements; numbered and indexed
+├── adr/    # architecture decisions; numbered and indexed
+├── rfc/    # design proposals / architecture narrative
+└── plans/  # implementation plans; verify against source
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| MVP scope | `prd/0001-magi-code-cli-coding-agent-mvp.md` | Product baseline; marked complete in README context. |
+| MVP scope | `prd/0001-magi-code-cli-coding-agent-mvp.md` | Completed product baseline. |
+| Streaming/TUI scope | `prd/0002-*` through `prd/0005-*` | Completed follow-up feature slices. |
 | Runtime architecture | `rfc/0001-magi-code-mvp-architecture.md` | High-level module/flow rationale. |
-| Accepted decisions | `adr/0001-*` through `adr/0006-*` | Rust runtime, `~/.mc`, providers/tools/subagents, context, auth split. |
-| Doc indexes | `prd/README.md`, `adr/README.md`, `rfc/README.md` | Keep tables synchronized with document status. |
-| Execution details | `plans/*.md` | Historical implementation sequencing, not always current truth. |
+| Accepted decisions | `adr/0001-*` through `adr/0007-*` | Rust runtime, `~/.mc`, providers/tools/subagents, context, auth split, TUI. |
+| Indexes | `prd/README.md`, `adr/README.md`, `rfc/README.md` | Keep status rows synchronized. |
+| Execution plans | `plans/*.md` | Useful sequencing; not guaranteed current truth. |
 
 ## CONVENTIONS
-- Number governance docs with four digits and a slug: `0006-example-title.md`.
-- Keep ADR/PRD indexes current when changing statuses or adding documents.
-- Cross-link related PRDs, ADRs, and RFCs when one decision implements or constrains another.
-- Treat README plus source as current behavior when plans disagree.
+- Governance filenames: `NNNN-short-slug.md`.
+- PRDs start Draft, move Active on implementation, Completed when acceptance criteria ship.
+- ADRs are Accepted on creation; material reversals get a new ADR and supersede the old one.
+- Cross-link related PRDs/ADRs/RFCs when scope and decision touch the same work.
+- README plus source beats stale plan text.
 
 ## ANTI-PATTERNS
-- Do not edit governance status without updating the matching index table.
-- Do not put new production requirements only in `docs/plans`; promote durable scope into PRD/ADR/RFC.
-- Do not use live secrets in examples; placeholders only.
+- Do not change governance status without updating the matching README index.
+- Do not bury durable product requirements only in `docs/plans`.
+- Do not add live secrets, account ids, auth output, or real tokens to examples.
+- Do not treat plan guardrails as implemented behavior without source verification.
 
 ## NOTES
-- `docs/plans/magi-code-mvp-implementation-plan.md` is large historical context; verify against source before following it.
-- ADR-0006 is the key reference for OpenAI API-key vs Codex OAuth separation.
+- ADR-0006 controls OpenAI API-key vs Codex OAuth separation.
+- ADR-0007 controls opt-in ratatui Mission Control TUI boundaries.
