@@ -84,3 +84,4 @@ Maintain in `docs/prd/README.md`:
 | ---- | ----- | ------ | ---- | ----- |
 | 0000 | Template | Active | 2026-05-13 | — |
 | 0001 | magi-code CLI Coding Agent MVP | Completed | 2026-05-13 | Provider auth/transport amendment active 2026-05-13 |
+| 0002 | Immediate Assistant Token Streaming | Completed | 2026-05-14 | User-visible assistant text streams as provider deltas arrive |

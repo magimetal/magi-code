@@ -104,7 +104,7 @@ pub fn run_repl<R: BufRead, W: Write>(
     commands: &CommandRegistry,
     state: &mut ShellState,
     skills: &SkillDiscovery,
-    mut on_prompt: impl FnMut(&mut ShellState, &str) -> anyhow::Result<String>,
+    mut on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
 ) -> anyhow::Result<()> {
     writeln!(writer, "magi-code interactive shell. Type /quit to exit.")?;
     loop {
@@ -151,7 +151,7 @@ pub fn run_repl<R: BufRead, W: Write>(
                 writeln!(writer, "{message}")?;
             }
             ShellAction::Prompt(prompt) => {
-                let response = on_prompt(state, &prompt)?;
+                let response = on_prompt(state, &prompt, writer)?;
                 if !response.is_empty() {
                     writeln!(writer, "{response}")?;
                 }
@@ -448,6 +448,68 @@ mod tests {
     }
 
     #[test]
+    fn repl_streams_prompt_output_without_duplicate_final_response() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let discovery = SkillDiscovery::default();
+        let commands = CommandRegistry::mvp(&discovery.skills);
+        let input = b"hello\n/quit\n";
+        let mut reader = &input[..];
+        let mut output = Vec::new();
+
+        run_repl(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            &discovery,
+            |_state, _prompt, writer| {
+                write!(writer, "hel")?;
+                writer.flush()?;
+                write!(writer, "lo")?;
+                writer.flush()?;
+                writeln!(writer)?;
+                Ok(String::new())
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(text.matches("hello").count(), 1);
+        assert!(text.contains("hello\n> bye\n"));
+    }
+
+    #[test]
+    fn repl_streaming_error_keeps_next_prompt_readable() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let discovery = SkillDiscovery::default();
+        let commands = CommandRegistry::mvp(&discovery.skills);
+        let input = b"hello\n/quit\n";
+        let mut reader = &input[..];
+        let mut output = Vec::new();
+
+        run_repl(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            &discovery,
+            |_state, _prompt, writer| {
+                write!(writer, "partial")?;
+                writer.flush()?;
+                writeln!(writer)?;
+                Ok("stream failed".to_string())
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("partial\nstream failed\n> bye\n"));
+        assert_eq!(text.matches("partial").count(), 1);
+    }
+
+    #[test]
     fn repl_login_and_logout_update_config_seen_by_next_prompt() {
         let temp = TempDir::new().unwrap();
         let config = EffectiveConfig {
@@ -469,7 +531,7 @@ mod tests {
             &commands,
             &mut state,
             &discovery,
-            |state, _prompt| {
+            |state, _prompt, _writer| {
                 Ok(state
                     .config
                     .as_ref()
@@ -511,7 +573,7 @@ mod tests {
             &commands,
             &mut state,
             &discovery,
-            |state, prompt| {
+            |state, prompt, _writer| {
                 let skill = state.take_skill_context().unwrap();
                 Ok(format!("{prompt}: {skill}"))
             },

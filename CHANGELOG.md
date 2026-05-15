@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections. No release tags were found in the repository, so the history below is backfilled under `Unreleased` instead of inventing versions or release dates.
+
+## [Unreleased]
+
+### Added
+
+- Immediate assistant response streaming for interactive prompts, `--print`, and trailing one-shot prompt mode, while preserving final accumulated assistant text for callers (PRD-0002).
+- Streaming session semantics that continue to record assistant chunks and one final assistant output for completed turns (PRD-0002).
+- Explicit stdout/shell flushing for visible assistant text deltas as provider events arrive (PRD-0002).
+
+### Changed
+
+- Updated print-mode and interactive-shell output paths to avoid replaying the completed assistant answer after streamed deltas have already been displayed (PRD-0002).
+- Preserved provider tool continuation, usage accounting, diagnostics, and JSONL transcript behavior during streamed assistant output (PRD-0002; ADR-0003; ADR-0006).
+
+### Fixed
+
+- Improved terminal readability around streamed answers so prompts and diagnostics do not attach to partial assistant text (PRD-0002).
+
+### Documentation
+
+- Added PRD-0002, "Immediate Assistant Token Streaming," and marked it completed after implementation and review.
+- Added the immediate assistant token streaming implementation plan.
+- Updated README feature and usage text to describe assistant responses streaming as they are generated (PRD-0002).
+
+### Backfilled Project History
+
+#### Added
+
+- Rust CLI coding-agent MVP with both `mc` and `magi-code` binaries invoking the same runtime (PRD-0001; ADR-0001).
+- Interactive terminal coding-agent sessions scoped to the current working directory (PRD-0001).
+- One-shot print mode for single prompts (PRD-0001).
+- Provider selection and model override through CLI flags, environment variables, and `~/.mc` configuration (PRD-0001; ADR-0002).
+- Standard OpenAI Responses API support through provider `openai` with API-key authentication (PRD-0001; ADR-0006).
+- Codex-compatible backend support through provider `openai-codex` with provider-keyed OAuth/access-token authentication (PRD-0001; ADR-0006).
+- User and repository instruction discovery through `AGENTS.md` (PRD-0001).
+- Skill discovery from supported user and repository skill roots, invokable through `/skill:<name>` (PRD-0001).
+- Built-in slash commands for model, login/logout, session lifecycle, compaction, resume, quit, and skill workflows (PRD-0001).
+- Built-in tools: `read`, `bash`, `edit`, `write`, and ripgrep-backed `ffgrep` (PRD-0001; ADR-0003).
+- JSONL session persistence under `~/.mc/sessions` (PRD-0001; ADR-0002).
+- Token-aware context assembly, local context/cache behavior under `~/.mc/cache`, and manual plus automatic compaction (PRD-0001; ADR-0004).
+- Parallel subagents with tool, skill, instruction, provider, context, and configuration parity with parent sessions, bounded by concurrency and nesting controls (PRD-0001; ADR-0005).
+- Active-working-directory safety boundaries for mutating tools and transcript-visible tool effects (PRD-0001; ADR-0005).
+
+#### Changed
+
+- Established `~/.mc` as the user-level root for configuration, credentials, caches, sessions, and runtime state (ADR-0002).
+- Established deterministic configuration precedence: CLI flags, then environment variables, then `~/.mc/auth.json` and `~/.mc/settings.json` (PRD-0001; ADR-0002).
+- Separated provider/auth/transport handling for `openai` API-key Responses and `openai-codex` Codex OAuth transport so Codex tokens are not routed to the standard OpenAI endpoint (PRD-0001; ADR-0006).
+- Superseded the initial provider/tool/subagent boundary decision with full-parity subagents plus scoped, transcripted, coordinated execution (ADR-0003; ADR-0005).
+
+#### Fixed
+
+- Added auth/transport mismatch protections and diagnostics for OpenAI-family providers, including preventing Codex OAuth tokens from being silently sent as standard OpenAI API keys (PRD-0001; ADR-0006).
+- Added provider-keyed credential handling while preserving compatibility for legacy flat OpenAI API-key auth where applicable (PRD-0001; ADR-0006).
+
+#### Documentation
+
+- Added PRD-0001, "magi-code CLI Coding Agent MVP," and marked the MVP completed with implementation and verification notes.
+- Added RFC-0001 documenting the MVP architecture and component boundaries.
+- Added ADR-0001 through ADR-0006 covering the Rust runtime, `~/.mc` configuration/caches, provider/tool/subagent boundaries, token-aware context caching, subagent parity/tool safety, and separated OpenAI/Codex transports.
+- Added implementation plans for MVP delivery, OpenAI/Codex-compatible auth transport, and Rust maintainability resolutions.

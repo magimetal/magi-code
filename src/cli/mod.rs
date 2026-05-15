@@ -16,7 +16,12 @@ use crate::{
 use anyhow::Result;
 use clap::Parser;
 use serde_json::json;
-use std::{env, io, path::Path, sync::Arc};
+use std::{
+    env,
+    io::{self, Write},
+    path::Path,
+    sync::Arc,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "magi-code", about = "Local CLI coding agent MVP foundation")]
@@ -137,10 +142,51 @@ fn run_print_mode(
         )?;
         return Err(error.into());
     }
-    run_print_mode_with_runner(session, cwd, |session, cwd| {
-        run_provider_once(config, instructions, skills, &prompt, None, session, cwd)
+    let stdout = io::stdout();
+    let mut writer = stdout.lock();
+    run_print_mode_streaming_with_runner(&mut writer, session, cwd, |session, cwd, sink| {
+        run_provider_once_streaming(
+            config,
+            instructions,
+            skills,
+            ProviderRunOptions {
+                prompt: &prompt,
+                skill_context: None,
+                session,
+                cwd,
+                on_text_delta: Some(sink),
+            },
+        )
     })
-    .map(|output| print!("{}", output.text))
+    .map(|_| ())
+}
+
+fn run_print_mode_streaming_with_runner<W: Write>(
+    writer: &mut W,
+    session: Option<&Session>,
+    cwd: &Path,
+    runner: impl FnOnce(
+        Option<&Session>,
+        &Path,
+        &mut crate::agent::AssistantTextSink<'_>,
+    ) -> Result<crate::agent::AgentRunOutput>,
+) -> Result<crate::agent::AgentRunOutput> {
+    let mut wrote_stream = false;
+    let mut stream_ended_with_newline = true;
+    let result = {
+        let mut sink = |delta: &str| {
+            writer.write_all(delta.as_bytes())?;
+            writer.flush()?;
+            wrote_stream = true;
+            stream_ended_with_newline = delta.ends_with('\n');
+            Ok(())
+        };
+        run_print_mode_with_runner(session, cwd, |session, cwd| runner(session, cwd, &mut sink))
+    };
+    if wrote_stream && !stream_ended_with_newline {
+        writeln!(writer)?;
+    }
+    result
 }
 
 fn run_print_mode_with_runner(
@@ -162,14 +208,19 @@ fn run_print_mode_with_runner(
     }
 }
 
-fn run_provider_once(
+struct ProviderRunOptions<'a, 'sink> {
+    prompt: &'a str,
+    skill_context: Option<String>,
+    session: Option<&'a Session>,
+    cwd: &'a Path,
+    on_text_delta: Option<&'sink mut crate::agent::AssistantTextSink<'sink>>,
+}
+
+fn run_provider_once_streaming(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
     skills: &crate::skills::SkillDiscovery,
-    prompt: &str,
-    skill_context: Option<String>,
-    session: Option<&Session>,
-    cwd: &Path,
+    options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
     let selection = ProviderSelection::from_config(config)?;
     if !matches!(
@@ -186,7 +237,7 @@ fn run_provider_once(
     let auth = config.require_auth()?;
     let context_budget = load_context_budget(config)?;
     let agent = AgentSession::new(selection.model.clone(), instructions, skills)
-        .with_extra_context(skill_context.unwrap_or_default())
+        .with_extra_context(options.skill_context.unwrap_or_default())
         .with_context_budget(context_budget)
         .with_context_cache_dir(config.paths.cache.clone());
     let provider: Arc<dyn crate::providers::Provider> = match (selection.provider.as_str(), auth) {
@@ -208,20 +259,28 @@ fn run_provider_once(
         ),
         _ => unreachable!("provider support checked above"),
     };
-    let base_tools = crate::tools::ToolRuntime::new(cwd)?;
+    let base_tools = crate::tools::ToolRuntime::new(options.cwd)?;
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
         provider: Arc::clone(&provider),
         parent_tools: base_tools.clone(),
-        parent_cwd: cwd.to_path_buf(),
-        sessions_root: session
+        parent_cwd: options.cwd.to_path_buf(),
+        sessions_root: options
+            .session
             .and_then(|active| active.path.parent().map(std::path::Path::to_path_buf)),
         depth: 0,
     };
     let tools = base_tools.with_parallel_subagents(move |arguments| {
         crate::subagents::dispatch_parallel_subagents(arguments, subagent_config.clone())
     });
-    agent.run_print_with_tools(provider.as_ref(), prompt, Some(&tools), session, cwd)
+    agent.run_print_with_tools_streaming(
+        provider.as_ref(),
+        options.prompt,
+        Some(&tools),
+        options.session,
+        options.cwd,
+        options.on_text_delta,
+    )
 }
 
 fn run_interactive(
@@ -255,7 +314,7 @@ fn run_interactive(
         &commands,
         &mut state,
         &skills,
-        |state, prompt| {
+        |state, prompt, writer| {
             let mut config = state.config.clone().unwrap_or_else(|| config.clone());
             config.model = Some(state.model.clone());
             if !state.auth_state.is_ready() {
@@ -272,16 +331,34 @@ fn run_interactive(
                 return Ok(message);
             }
             let skill_context = state.take_skill_context();
-            match run_provider_once(
-                &config,
-                &instructions,
-                &skills,
-                prompt,
-                skill_context,
-                state.current_session.as_ref(),
-                &state.cwd,
-            ) {
-                Ok(output) => Ok(output.text),
+            let mut wrote_stream = false;
+            let mut stream_ended_with_newline = true;
+            let result = {
+                let mut sink = |delta: &str| {
+                    writer.write_all(delta.as_bytes())?;
+                    writer.flush()?;
+                    wrote_stream = true;
+                    stream_ended_with_newline = delta.ends_with('\n');
+                    Ok(())
+                };
+                run_provider_once_streaming(
+                    &config,
+                    &instructions,
+                    &skills,
+                    ProviderRunOptions {
+                        prompt,
+                        skill_context,
+                        session: state.current_session.as_ref(),
+                        cwd: &state.cwd,
+                        on_text_delta: Some(&mut sink),
+                    },
+                )
+            };
+            if wrote_stream && !stream_ended_with_newline {
+                writeln!(writer)?;
+            }
+            match result {
+                Ok(_) => Ok(String::new()),
                 Err(error) => {
                     record_session_event(
                         state.current_session.as_ref(),
@@ -340,7 +417,7 @@ fn print_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{Provider, ProviderEvent, ProviderRequest};
+    use crate::providers::{Provider, ProviderEvent, ProviderRequest, ToolCall};
     use std::sync::Mutex;
     use tempfile::TempDir;
 
@@ -400,6 +477,108 @@ mod tests {
         assert_eq!(assistant_outputs, 1);
         assert_eq!(events[0].event_type, "user_input");
         assert_eq!(events.last().unwrap().event_type, "assistant_output");
+    }
+
+    #[test]
+    fn print_mode_streams_without_duplicate_final_output() {
+        let temp = TempDir::new().unwrap();
+        let provider = ScriptedProvider::new(vec![vec![
+            ProviderEvent::TextDelta("hel".to_string()),
+            ProviderEvent::TextDelta("lo".to_string()),
+            ProviderEvent::Done,
+        ]]);
+        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
+        let mut output = Vec::new();
+
+        let run_output = run_print_mode_streaming_with_runner(
+            &mut output,
+            None,
+            temp.path(),
+            |session, cwd, sink| {
+                agent.run_print_with_tools_streaming(
+                    &provider,
+                    "say hi",
+                    None,
+                    session,
+                    cwd,
+                    Some(sink),
+                )
+            },
+        )
+        .unwrap();
+
+        assert_eq!(run_output.text, "hello");
+        assert_eq!(String::from_utf8(output).unwrap(), "hello\n");
+    }
+
+    #[test]
+    fn print_mode_streams_max_tool_iteration_diagnostic_without_replay() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let responses = (0..crate::agent::MAX_TOOL_ITERATIONS)
+            .map(|index| {
+                vec![
+                    ProviderEvent::ToolCall(ToolCall {
+                        id: format!("call_{index}"),
+                        name: "read".to_string(),
+                        arguments: json!({"path":"file.txt"}),
+                    }),
+                    ProviderEvent::Done,
+                ]
+            })
+            .collect::<Vec<_>>();
+        let provider = ScriptedProvider::new(responses);
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
+        let mut output = Vec::new();
+
+        let run_output = run_print_mode_streaming_with_runner(
+            &mut output,
+            None,
+            temp.path(),
+            |session, cwd, sink| {
+                agent.run_print_with_tools_streaming(
+                    &provider,
+                    "loop",
+                    Some(&tools),
+                    session,
+                    cwd,
+                    Some(sink),
+                )
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(run_output.max_tool_iterations_reached);
+        assert!(text.contains("[magi-code diagnostic: stopped after 8 provider tool iterations"));
+        assert_eq!(text.matches("magi-code diagnostic").count(), 1);
+    }
+
+    #[test]
+    fn print_mode_streaming_error_uses_newline_hygiene_without_replay() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let mut output = Vec::new();
+
+        let error = run_print_mode_streaming_with_runner(
+            &mut output,
+            Some(&session),
+            temp.path(),
+            |_session, _cwd, sink| {
+                sink("partial")?;
+                anyhow::bail!("provider failed")
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(error, "provider failed");
+        assert_eq!(String::from_utf8(output).unwrap(), "partial\n");
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "diagnostic");
     }
 
     #[test]

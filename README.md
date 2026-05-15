@@ -18,8 +18,8 @@ Known transport/auth constraints are listed in [Known limitations](#known-limita
 
 ## Features
 
-- Interactive terminal coding-agent session scoped to the current working directory.
-- One-shot `--print` mode for single prompts.
+- Interactive terminal coding-agent session scoped to the current working directory, with assistant responses streamed as they are generated.
+- One-shot `--print` mode for single prompts, with streamed assistant response text.
 - Provider selection and model override through CLI flags, environment variables, and `~/.mc` config.
 - User and repository instruction discovery via `AGENTS.md`.
 - Skill discovery from user and repository skill roots, invokable through `/skill:<name>`.
@@ -182,7 +182,7 @@ From a repository:
 cargo run --bin mc
 ```
 
-The shell prints a startup summary, creates or attaches to a session unless `--no-session` is used, then accepts normal prompts and slash commands.
+The shell prints a startup summary, creates or attaches to a session unless `--no-session` is used, then accepts normal prompts and slash commands. Assistant response text streams during normal prompts as provider deltas arrive.
 
 Useful startup flags:
 
@@ -195,13 +195,13 @@ cargo run --bin mc -- --no-session
 
 ### One-shot print mode
 
-`--print` sends one prompt and prints the assistant response:
+`--print` sends one prompt and streams the assistant response as it is generated:
 
 ```sh
 cargo run --bin mc -- --print "Find the main entrypoints."
 ```
 
-A trailing prompt without `--print` also runs print mode:
+A trailing prompt without `--print` also runs the same streaming print mode:
 
 ```sh
 cargo run --bin mc -- "Find the main entrypoints."
