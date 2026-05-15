@@ -1,5 +1,8 @@
 use crate::{
-    agent::AgentSession,
+    agent::{AgentOutputSink, AgentSession},
+    output::{
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
+    },
     providers::Provider,
     sessions::SessionManager,
     tools::{ToolResult, ToolRuntime},
@@ -74,6 +77,8 @@ pub struct SubagentRunConfig {
     pub parent_cwd: PathBuf,
     pub sessions_root: Option<PathBuf>,
     pub depth: usize,
+    pub parent_activity_id: Option<ActivityId>,
+    pub activity_sender: Option<ActivitySender>,
 }
 
 pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
@@ -115,7 +120,45 @@ pub fn run_parallel_subagents(
         .clamp(1, DEFAULT_SUBAGENT_CONCURRENCY)
         .min(args.tasks.len());
 
-    SubagentScheduler::new(args.tasks, concurrency, config)?.run()
+    let synthetic_batch = config.parent_activity_id.is_none();
+    let batch_id = config
+        .parent_activity_id
+        .clone()
+        .unwrap_or_else(|| ActivityId::new("subagents"));
+    if synthetic_batch {
+        emit_activity(
+            &config,
+            ActivityEvent::Started {
+                id: batch_id.clone(),
+                parent_id: None,
+                kind: ActivityKind::SubagentBatch,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!(
+                    "parallel_subagents · {} tasks",
+                    args.tasks.len()
+                )),
+            },
+        );
+    }
+    let result =
+        SubagentScheduler::new(args.tasks, concurrency, config.clone(), batch_id.clone())?.run();
+    if synthetic_batch {
+        emit_activity(
+            &config,
+            ActivityEvent::Finished {
+                id: batch_id,
+                status: match &result {
+                    Ok(output) if output.summary.failed == 0 && output.summary.canceled == 0 => {
+                        ActivityStatus::Success
+                    }
+                    Ok(_) => ActivityStatus::Failed,
+                    Err(_) => ActivityStatus::Failed,
+                },
+                metadata: None,
+            },
+        );
+    }
+    result
 }
 
 #[derive(Debug)]
@@ -134,6 +177,7 @@ struct SubagentScheduler {
     results: SharedTaskResults,
     concurrency: usize,
     config: SubagentRunConfig,
+    batch_id: ActivityId,
 }
 
 impl SubagentScheduler {
@@ -141,6 +185,7 @@ impl SubagentScheduler {
         tasks: Vec<SubagentTask>,
         concurrency: usize,
         config: SubagentRunConfig,
+        batch_id: ActivityId,
     ) -> anyhow::Result<Self> {
         let prepared = tasks
             .into_iter()
@@ -161,6 +206,7 @@ impl SubagentScheduler {
             results: Arc::new(Mutex::new(vec![None; prepared.len()])),
             queue: Arc::new(Mutex::new(prepared.into_iter())),
             config,
+            batch_id,
         })
     }
 
@@ -172,6 +218,7 @@ impl SubagentScheduler {
                 Arc::clone(&self.queue),
                 Arc::clone(&self.results),
                 self.config.clone(),
+                self.batch_id.clone(),
             ));
         }
 
@@ -199,20 +246,23 @@ impl SubagentScheduler {
         queue: SharedTaskQueue,
         results: SharedTaskResults,
         config: SubagentRunConfig,
+        batch_id: ActivityId,
     ) -> thread::JoinHandle<anyhow::Result<()>> {
-        thread::spawn(move || Self::run_worker(queue, results, config))
+        thread::spawn(move || Self::run_worker(queue, results, config, batch_id))
     }
 
     fn run_worker(
         queue: SharedTaskQueue,
         results: SharedTaskResults,
         config: SubagentRunConfig,
+        batch_id: ActivityId,
     ) -> anyhow::Result<()> {
         loop {
             let Some(prepared) = Self::next_task(&queue)? else {
                 break;
             };
-            let result = run_one_subagent(prepared.id, prepared.task, prepared.cwd, &config);
+            let result =
+                run_one_subagent(prepared.id, prepared.task, prepared.cwd, &config, &batch_id);
             Self::record_result(&results, prepared.index, result)?;
         }
         Ok(())
@@ -284,7 +334,19 @@ fn run_one_subagent(
     task: SubagentTask,
     cwd: PathBuf,
     config: &SubagentRunConfig,
+    batch_id: &ActivityId,
 ) -> SubagentTaskResult {
+    let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
+    emit_activity(
+        config,
+        ActivityEvent::Started {
+            id: task_activity_id.clone(),
+            parent_id: Some(batch_id.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(format!("{} · {}", id, task.intent)),
+        },
+    );
     let session = config
         .sessions_root
         .as_ref()
@@ -296,7 +358,16 @@ fn run_one_subagent(
     {
         Ok(tools) => tools,
         Err(error) => {
-            return failed_result(id, task, cwd, error.to_string());
+            let result = failed_result(id, task, cwd, error.to_string());
+            emit_activity(
+                config,
+                ActivityEvent::Finished {
+                    id: task_activity_id,
+                    status: ActivityStatus::Failed,
+                    metadata: None,
+                },
+            );
+            return result;
         }
     };
     let child_config = SubagentRunConfig {
@@ -306,30 +377,128 @@ fn run_one_subagent(
         parent_cwd: cwd.clone(),
         sessions_root: config.sessions_root.clone(),
         depth: config.depth + 1,
+        parent_activity_id: Some(task_activity_id.clone()),
+        activity_sender: config.activity_sender.clone(),
     };
-    tools = tools.with_parallel_subagents(move |arguments| {
-        dispatch_parallel_subagents(arguments, child_config.clone())
+    tools = tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = child_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        dispatch_parallel_subagents(arguments, config)
     });
-    match config.parent_agent.run_print_with_tools(
+    let mut child_sink = SubagentActivitySink {
+        parent_id: task_activity_id.clone(),
+        activity_sender: config.activity_sender.clone(),
+        assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
+        assistant_started: false,
+    };
+    let run_result = config.parent_agent.run_print_with_tools_streaming_output(
         config.provider.as_ref(),
         &prompt,
         Some(&tools),
         session.as_ref(),
         &cwd,
-    ) {
-        Ok(output) => SubagentTaskResult {
-            id,
-            status: SubagentStatus::Completed,
-            intent: task.intent,
-            agent: task.agent,
-            cwd,
-            session_id: session.as_ref().map(|session| session.id.clone()),
-            session_path: session.as_ref().map(|session| session.path.clone()),
-            changed_files: changed_files_from_tool_results(&output.tool_results),
-            output: output.text,
-            error: None,
-        },
-        Err(error) => failed_result(id, task, cwd, error.to_string()),
+        Some(&mut child_sink),
+    );
+    match run_result {
+        Ok(output) => {
+            child_sink.finish_assistant(ActivityStatus::Success);
+            emit_activity(
+                config,
+                ActivityEvent::Finished {
+                    id: task_activity_id,
+                    status: ActivityStatus::Success,
+                    metadata: None,
+                },
+            );
+            SubagentTaskResult {
+                id,
+                status: SubagentStatus::Completed,
+                intent: task.intent,
+                agent: task.agent,
+                cwd,
+                session_id: session.as_ref().map(|session| session.id.clone()),
+                session_path: session.as_ref().map(|session| session.path.clone()),
+                changed_files: changed_files_from_tool_results(&output.tool_results),
+                output: output.text,
+                error: None,
+            }
+        }
+        Err(error) => {
+            child_sink.finish_assistant(ActivityStatus::Failed);
+            emit_activity(
+                config,
+                ActivityEvent::Finished {
+                    id: task_activity_id,
+                    status: ActivityStatus::Failed,
+                    metadata: None,
+                },
+            );
+            failed_result(id, task, cwd, error.to_string())
+        }
+    }
+}
+
+fn emit_activity(config: &SubagentRunConfig, event: ActivityEvent) {
+    if let Some(sender) = &config.activity_sender {
+        sender(event);
+    }
+}
+
+struct SubagentActivitySink {
+    parent_id: ActivityId,
+    activity_sender: Option<ActivitySender>,
+    assistant_id: ActivityId,
+    assistant_started: bool,
+}
+
+impl SubagentActivitySink {
+    fn finish_assistant(&mut self, status: ActivityStatus) {
+        if self.assistant_started {
+            let _ = self.activity_event(ActivityEvent::Finished {
+                id: self.assistant_id.clone(),
+                status,
+                metadata: None,
+            });
+        }
+    }
+}
+
+impl AgentOutputSink for SubagentActivitySink {
+    fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        if !self.assistant_started {
+            self.assistant_started = true;
+            self.activity_event(ActivityEvent::Started {
+                id: self.assistant_id.clone(),
+                parent_id: Some(self.parent_id.clone()),
+                kind: ActivityKind::Assistant,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new("assistant"),
+            })?;
+        }
+        self.activity_event(ActivityEvent::Delta {
+            id: self.assistant_id.clone(),
+            preview: text.to_string(),
+        })
+    }
+
+    fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        if let Some(sender) = &self.activity_sender {
+            sender(event);
+        }
+        Ok(())
+    }
+
+    fn activity_sender(&self) -> Option<ActivitySender> {
+        self.activity_sender.clone()
+    }
+
+    fn current_parent_activity_id(&self) -> Option<ActivityId> {
+        Some(self.parent_id.clone())
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
     }
 }
 
@@ -469,6 +638,8 @@ mod tests {
             parent_cwd: cwd.to_path_buf(),
             sessions_root: None,
             depth: 0,
+            parent_activity_id: None,
+            activity_sender: None,
         }
     }
 
@@ -649,6 +820,8 @@ mod tests {
             parent_cwd: temp.path().to_path_buf(),
             sessions_root: None,
             depth: 0,
+            parent_activity_id: None,
+            activity_sender: None,
         };
         run_parallel_subagents(
             ParallelSubagentsArgs {
@@ -757,6 +930,43 @@ mod tests {
             "made by child"
         );
         assert_eq!(output.results[0].changed_files, vec![changed_file]);
+    }
+
+    #[test]
+    fn child_tasks_attach_directly_to_parent_activity_without_synthetic_batch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let mut cfg = config(provider, temp.path());
+        cfg.parent_activity_id = Some(ActivityId::new("tool-parent"));
+        cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "one".into(),
+                    agent: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            ActivityEvent::Started {
+                kind: ActivityKind::SubagentBatch,
+                ..
+            }
+        )));
+        assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, parent_id: Some(parent), kind: ActivityKind::SubagentTask, .. } if id.as_str() == "tool-parent/g1" && parent.as_str() == "tool-parent")));
+        assert!(events.iter().any(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Success, .. } if id.as_str() == "tool-parent/g1")));
+        assert!(events.iter().any(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Success, .. } if id.as_str() == "tool-parent/g1/assistant")));
     }
 
     #[test]

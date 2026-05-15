@@ -4,6 +4,7 @@ pub mod commands;
 pub mod config;
 pub mod context;
 pub mod instructions;
+mod output;
 mod providers;
 pub mod sessions;
 mod shell;
@@ -11,6 +12,7 @@ pub mod skills;
 mod subagents;
 mod tool_display;
 mod tools;
+mod tui;
 
 // Intentional public API surface for the MVP library crate:
 // - `run_from_env()` is used by both shipped binaries.

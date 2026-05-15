@@ -7,6 +7,7 @@ use crate::{
     sessions::{record_session_event, validate_session_id, Session, SessionManager},
     skills::SkillDiscovery,
 };
+use rustyline::{error::ReadlineError, Config, DefaultEditor};
 use serde_json::json;
 use std::{
     io::{BufRead, Write},
@@ -98,8 +99,97 @@ pub fn handle_line(line: &str, commands: &CommandRegistry) -> ShellAction {
     ShellAction::Prompt(trimmed.to_string())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineRead {
+    Line(String),
+    Eof,
+    Interrupted,
+}
+
+pub trait LineReader {
+    fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead>;
+}
+
+pub struct BufReadLineReader<'a, R: BufRead> {
+    reader: &'a mut R,
+}
+
+impl<'a, R: BufRead> BufReadLineReader<'a, R> {
+    pub fn new(reader: &'a mut R) -> Self {
+        Self { reader }
+    }
+}
+
+impl<R: BufRead> LineReader for BufReadLineReader<'_, R> {
+    fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead> {
+        write!(writer, "{prompt}")?;
+        writer.flush()?;
+        let mut line = String::new();
+        if self.reader.read_line(&mut line)? == 0 {
+            return Ok(LineRead::Eof);
+        }
+        Ok(LineRead::Line(line))
+    }
+}
+
+pub struct RustylineLineReader {
+    editor: DefaultEditor,
+}
+
+impl RustylineLineReader {
+    pub fn new() -> anyhow::Result<Self> {
+        let config = Config::builder()
+            .auto_add_history(false)
+            .history_ignore_space(true)
+            .build();
+        Ok(Self {
+            editor: DefaultEditor::with_config(config)?,
+        })
+    }
+}
+
+impl LineReader for RustylineLineReader {
+    fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead> {
+        writer.flush()?;
+        match self.editor.readline(prompt) {
+            Ok(line) => {
+                if !line.trim().is_empty() {
+                    self.editor.add_history_entry(line.as_str())?;
+                }
+                Ok(LineRead::Line(line))
+            }
+            Err(ReadlineError::Eof) => Ok(LineRead::Eof),
+            Err(ReadlineError::Interrupted) => Ok(LineRead::Interrupted),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
 pub fn run_repl<R: BufRead, W: Write>(
     reader: &mut R,
+    writer: &mut W,
+    commands: &CommandRegistry,
+    state: &mut ShellState,
+    skills: &SkillDiscovery,
+    on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
+) -> anyhow::Result<()> {
+    let mut line_reader = BufReadLineReader::new(reader);
+    run_repl_with_line_reader(&mut line_reader, writer, commands, state, skills, on_prompt)
+}
+
+pub fn run_tty_repl<W: Write>(
+    writer: &mut W,
+    commands: &CommandRegistry,
+    state: &mut ShellState,
+    skills: &SkillDiscovery,
+    on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
+) -> anyhow::Result<()> {
+    let mut line_reader = RustylineLineReader::new()?;
+    run_repl_with_line_reader(&mut line_reader, writer, commands, state, skills, on_prompt)
+}
+
+pub fn run_repl_with_line_reader<W: Write>(
+    line_reader: &mut dyn LineReader,
     writer: &mut W,
     commands: &CommandRegistry,
     state: &mut ShellState,
@@ -108,12 +198,17 @@ pub fn run_repl<R: BufRead, W: Write>(
 ) -> anyhow::Result<()> {
     writeln!(writer, "magi-code interactive shell. Type /quit to exit.")?;
     loop {
-        write!(writer, "> ")?;
-        writer.flush()?;
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
+        let line = match line_reader.read_line("> ", writer)? {
+            LineRead::Line(line) => line,
+            LineRead::Eof => {
+                writeln!(writer, "bye")?;
+                break;
+            }
+            LineRead::Interrupted => {
+                writeln!(writer, "^C")?;
+                continue;
+            }
+        };
         match handle_line(&line, commands) {
             ShellAction::Empty => {}
             ShellAction::Quit => {
@@ -546,6 +641,76 @@ mod tests {
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("partial\nstream failed\n> bye\n"));
         assert_eq!(text.matches("partial").count(), 1);
+    }
+
+    #[test]
+    fn repl_eof_exits_cleanly() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let discovery = SkillDiscovery::default();
+        let commands = CommandRegistry::mvp(&discovery.skills);
+        let input = b"";
+        let mut reader = &input[..];
+        let mut output = Vec::new();
+
+        run_repl(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            &discovery,
+            |_state, _prompt, _writer| Ok(String::new()),
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(
+            text,
+            "magi-code interactive shell. Type /quit to exit.\n> bye\n"
+        );
+    }
+
+    struct ScriptedLineReader {
+        lines: std::collections::VecDeque<LineRead>,
+    }
+
+    impl ScriptedLineReader {
+        fn new(lines: Vec<LineRead>) -> Self {
+            Self {
+                lines: lines.into(),
+            }
+        }
+    }
+
+    impl LineReader for ScriptedLineReader {
+        fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead> {
+            write!(writer, "{prompt}")?;
+            Ok(self.lines.pop_front().unwrap_or(LineRead::Eof))
+        }
+    }
+
+    #[test]
+    fn repl_ctrl_c_clears_line_and_continues() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let discovery = SkillDiscovery::default();
+        let commands = CommandRegistry::mvp(&discovery.skills);
+        let mut reader =
+            ScriptedLineReader::new(vec![LineRead::Interrupted, LineRead::Line("/quit".into())]);
+        let mut output = Vec::new();
+
+        run_repl_with_line_reader(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            &discovery,
+            |_state, _prompt, _writer| Ok(String::new()),
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("> ^C\n> bye\n"));
     }
 
     #[test]

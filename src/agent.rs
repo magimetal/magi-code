@@ -4,6 +4,10 @@ use crate::{
         ContextCache, ContextCacheEntry,
     },
     instructions::{InstructionFile, InstructionSourceKind},
+    output::{
+        tool_display_summary, ActivityEvent, ActivityId, ActivityKind, ActivityMetadata,
+        ActivitySender, ActivityStatus, OutputEvent, ToolDispatchContext,
+    },
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
     },
@@ -17,13 +21,35 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_TOOL_ITERATIONS: usize = 8;
 
+#[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    fn activity_event(&mut self, _event: ActivityEvent) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn activity_sender(&self) -> Option<ActivitySender> {
+        None
+    }
+    fn current_parent_activity_id(&self) -> Option<ActivityId> {
+        None
+    }
+    fn tool_result(&mut self, call: &ToolCall, result: &ToolResult) -> anyhow::Result<()> {
+        let block = format_tool_block(call, result);
+        self.tool_block(&block)
+    }
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        match event {
+            OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
+            OutputEvent::ToolResult { call, result, .. } => self.tool_result(&call, &result),
+            OutputEvent::SessionHeader { .. } | OutputEvent::UserPrompt { .. } => Ok(()),
+        }
+    }
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
 }
 
+#[allow(dead_code)]
 struct AssistantOnlySink<'a> {
     on_text_delta: &'a mut AssistantTextSink<'a>,
 }
@@ -89,6 +115,7 @@ impl AgentSession {
         self
     }
 
+    #[allow(dead_code)]
     pub fn run_print_with_tools<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -100,6 +127,7 @@ impl AgentSession {
         self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
     }
 
+    #[allow(dead_code)]
     pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -141,6 +169,11 @@ impl AgentSession {
         self.ensure_context_fits(&mut messages, session, cwd)?;
         self.record_context_cache(&messages, session, cwd);
         try_record_session_event(session, cwd, "user_input", json!({"text": prompt}));
+        if let Some(sink) = output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::UserPrompt {
+                text: prompt.to_string(),
+            })?;
+        }
 
         let mut output = AgentRunOutput::default();
         let mut conversation_items = Vec::new();
@@ -159,7 +192,9 @@ impl AgentSession {
                 diagnostic_text.push_str(&format!("[magi-code diagnostic: {message}]"));
                 output.text.push_str(&diagnostic_text);
                 if let Some(sink) = output_sink.as_deref_mut() {
-                    sink.assistant_delta(&diagnostic_text)?;
+                    sink.output_event(OutputEvent::AssistantDelta {
+                        text: diagnostic_text.clone(),
+                    })?;
                 }
                 try_record_session_event(
                     session,
@@ -189,17 +224,19 @@ impl AgentSession {
                 match event {
                     ProviderEvent::TextDelta(delta) => {
                         output.text.push_str(&delta);
+                        if let Some(sink) = output_sink.as_deref_mut() {
+                            if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
+                                text: delta.clone(),
+                            }) {
+                                sink_error = Some(error);
+                            }
+                        }
                         try_record_session_event(
                             session,
                             cwd,
                             "assistant_chunk",
                             json!({"text": delta}),
                         );
-                        if let Some(sink) = output_sink.as_deref_mut() {
-                            if let Err(error) = sink.assistant_delta(&delta) {
-                                sink_error = Some(error);
-                            }
-                        }
                     }
                     ProviderEvent::Usage(usage) => output.usage = Some(usage),
                     ProviderEvent::ToolCall(call) => {
@@ -228,17 +265,55 @@ impl AgentSession {
             }
 
             continuation_results = Vec::new();
-            for call in tool_calls {
+            for (tool_index, call) in tool_calls.into_iter().enumerate() {
                 if !has_function_call_item(&conversation_items, &call.id) {
                     conversation_items.push(function_call_item(&call));
                 }
+                let summary_preview_call = call.clone();
+                let activity_id = activity_id_for_call(iteration, tool_index, &call);
+                let parent_activity_id = output_sink
+                    .as_deref()
+                    .and_then(AgentOutputSink::current_parent_activity_id);
+                let activity_sender = output_sink
+                    .as_deref()
+                    .and_then(AgentOutputSink::activity_sender);
+                let metadata = tool_activity_metadata(&summary_preview_call, None);
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.activity_event(ActivityEvent::Started {
+                        id: activity_id.clone(),
+                        parent_id: parent_activity_id.clone(),
+                        kind: ActivityKind::Tool,
+                        status: ActivityStatus::Running,
+                        metadata,
+                    })?;
+                }
+                let dispatch_context =
+                    ToolDispatchContext::new(Some(activity_id.clone()), activity_sender.clone());
                 let (provider_result, tool_result) =
-                    execute_tool_call(tools, session, cwd, call.clone());
+                    execute_tool_call(tools, session, cwd, call.clone(), dispatch_context);
+                let summary = tool_display_summary(&call, &tool_result);
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.activity_event(ActivityEvent::Finished {
+                        id: activity_id,
+                        status: if tool_result.success {
+                            ActivityStatus::Success
+                        } else {
+                            ActivityStatus::Failed
+                        },
+                        metadata: Some(tool_activity_metadata(
+                            &summary_preview_call,
+                            Some(&tool_result),
+                        )),
+                    })?;
+                }
                 conversation_items.push(function_call_output_item(&provider_result));
                 output.tool_results.push(tool_result.clone());
                 if let Some(sink) = output_sink.as_deref_mut() {
-                    let block = format_tool_block(&call, &tool_result);
-                    sink.tool_block(&block)?;
+                    sink.output_event(OutputEvent::ToolResult {
+                        summary: Box::new(summary),
+                        call: Box::new(call.clone()),
+                        result: Box::new(tool_result.clone()),
+                    })?;
                 }
                 continuation_results.push(provider_result);
             }
@@ -378,11 +453,34 @@ fn arguments_json_text(arguments: &serde_json::Value) -> String {
     }
 }
 
+fn activity_id_for_call(iteration: usize, tool_index: usize, call: &ToolCall) -> ActivityId {
+    if call.id.trim().is_empty() {
+        ActivityId::new(format!("turn-{iteration}/tool-{tool_index}-{}", call.name))
+    } else {
+        ActivityId::new(call.id.clone())
+    }
+}
+
+fn tool_activity_metadata(call: &ToolCall, result: Option<&ToolResult>) -> ActivityMetadata {
+    let summary = result.map(|result| tool_display_summary(call, result));
+    let mut metadata = ActivityMetadata::new(
+        summary
+            .as_ref()
+            .map(|summary| summary.label.clone())
+            .unwrap_or_else(|| call.name.clone()),
+    );
+    if let Some(summary) = summary {
+        metadata.fields = summary.metadata;
+    }
+    metadata
+}
+
 fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     session: Option<&Session>,
     cwd: &Path,
     call: ToolCall,
+    context: ToolDispatchContext,
 ) -> (ProviderToolResult, ToolResult) {
     let result = tools.map_or_else(
         || ToolResult {
@@ -391,7 +489,7 @@ fn execute_tool_call(
             content: "tool runtime is not configured".to_string(),
             metadata: json!({"call_id": call.id.clone()}),
         },
-        |tools| tools.dispatch(&call.name, call.arguments),
+        |tools| tools.dispatch_with_context(&call.name, call.arguments, context),
     );
     try_record_session_event(
         session,
@@ -469,11 +567,30 @@ mod tests {
     struct CapturingOutputSink {
         text: String,
         blocks: Vec<String>,
+        outputs: Vec<OutputEvent>,
+        activities: Vec<ActivityEvent>,
     }
 
     impl AgentOutputSink for CapturingOutputSink {
         fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
             self.text.push_str(text);
+            Ok(())
+        }
+
+        fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+            match &event {
+                OutputEvent::AssistantDelta { text } => self.text.push_str(text),
+                OutputEvent::ToolResult { call, result, .. } => {
+                    self.blocks.push(format_tool_block(call, result));
+                }
+                OutputEvent::SessionHeader { .. } | OutputEvent::UserPrompt { .. } => {}
+            }
+            self.outputs.push(event);
+            Ok(())
+        }
+
+        fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+            self.activities.push(event);
             Ok(())
         }
 
@@ -569,6 +686,53 @@ mod tests {
         assert_eq!(streamed, vec!["hel", "lo"]);
         assert_eq!(output.text, "hello");
         assert_eq!(provider.requests().len(), 1);
+    }
+
+    #[test]
+    fn assistant_delta_reaches_sink_before_best_effort_session_chunk_recording() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = ScriptedProvider::new(vec![vec![
+            ProviderEvent::TextDelta("hello".to_string()),
+            ProviderEvent::Done,
+        ]]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut event_types_seen_by_sink = Vec::new();
+        let mut sink = |delta: &str| {
+            assert_eq!(delta, "hello");
+            event_types_seen_by_sink = session
+                .read_events()
+                .unwrap()
+                .into_iter()
+                .map(|event| event.event_type)
+                .collect::<Vec<_>>();
+            Ok(())
+        };
+
+        let output = agent
+            .run_print_with_tools_streaming(
+                &provider,
+                "say hi",
+                None,
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(output.text, "hello");
+        assert_eq!(event_types_seen_by_sink, vec!["user_input"]);
+        let final_event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            final_event_types,
+            vec!["user_input", "assistant_chunk", "assistant_output"]
+        );
     }
 
     #[test]
@@ -705,6 +869,90 @@ mod tests {
                 "assistant_chunk",
                 "assistant_output"
             ]
+        );
+    }
+
+    #[test]
+    fn lifecycle_events_wrap_tool_result_without_persistence_or_provider_changes() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert!(matches!(sink.outputs[0], OutputEvent::UserPrompt { .. }));
+        assert!(
+            matches!(sink.activities[0], ActivityEvent::Started { ref id, .. } if id.as_str() == "call_1")
+        );
+        assert!(
+            matches!(sink.activities[1], ActivityEvent::Finished { ref id, status: ActivityStatus::Success, .. } if id.as_str() == "call_1")
+        );
+        assert!(matches!(
+            sink.outputs
+                .iter()
+                .find(|event| matches!(event, OutputEvent::ToolResult { .. })),
+            Some(OutputEvent::ToolResult { .. })
+        ));
+
+        let requests = provider.requests();
+        assert_eq!(requests[1].tool_results[0].output, "hello");
+        let event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            event_types,
+            vec![
+                "user_input",
+                "tool_call",
+                "tool_result",
+                "assistant_chunk",
+                "assistant_output"
+            ]
+        );
+    }
+
+    #[test]
+    fn fallback_activity_ids_include_per_call_index() {
+        let first = ToolCall {
+            id: String::new(),
+            name: "read".to_string(),
+            arguments: json!({}),
+        };
+        let second = ToolCall {
+            id: String::new(),
+            name: "read".to_string(),
+            arguments: json!({}),
+        };
+        assert_eq!(
+            activity_id_for_call(2, 0, &first).as_str(),
+            "turn-2/tool-0-read"
+        );
+        assert_eq!(
+            activity_id_for_call(2, 1, &second).as_str(),
+            "turn-2/tool-1-read"
         );
     }
 
@@ -946,7 +1194,7 @@ mod tests {
         let captured_args_for_runner = Arc::clone(&captured_args);
         let tools = ToolRuntime::new(temp.path())
             .unwrap()
-            .with_parallel_subagents(move |arguments| {
+            .with_parallel_subagents(move |arguments, _context| {
                 captured_args_for_runner.lock().unwrap().push(arguments);
                 ToolResult {
                     tool_name: "parallel_subagents".to_string(),

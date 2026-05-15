@@ -1,3 +1,4 @@
+use crate::output::ToolDispatchContext;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -230,7 +231,7 @@ pub struct ToolRuntime {
     cwd: PathBuf,
     cwd_canonical: PathBuf,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    parallel_subagents: Option<Arc<dyn Fn(Value) -> ToolResult + Send + Sync>>,
+    parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -258,7 +259,7 @@ impl ToolRuntime {
 
     pub fn with_parallel_subagents(
         mut self,
-        runner: impl Fn(Value) -> ToolResult + Send + Sync + 'static,
+        runner: impl Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync + 'static,
     ) -> Self {
         self.parallel_subagents = Some(Arc::new(runner));
         self
@@ -278,8 +279,18 @@ impl ToolRuntime {
         })
     }
 
+    #[allow(dead_code)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
-        match self.dispatch_inner(name, arguments) {
+        self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
+    }
+
+    pub(crate) fn dispatch_with_context(
+        &self,
+        name: &str,
+        arguments: Value,
+        context: ToolDispatchContext,
+    ) -> ToolResult {
+        match self.dispatch_inner(name, arguments, context) {
             Ok(result) => result,
             Err(error) => ToolResult {
                 tool_name: name.to_string(),
@@ -290,7 +301,12 @@ impl ToolRuntime {
         }
     }
 
-    fn dispatch_inner(&self, name: &str, arguments: Value) -> anyhow::Result<ToolResult> {
+    fn dispatch_inner(
+        &self,
+        name: &str,
+        arguments: Value,
+        context: ToolDispatchContext,
+    ) -> anyhow::Result<ToolResult> {
         let tool = ToolCapability::from_dispatch_name(name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
         match tool {
@@ -302,7 +318,7 @@ impl ToolRuntime {
             ToolCapability::ParallelSubagents => self
                 .parallel_subagents
                 .as_ref()
-                .map(|runner| runner(arguments))
+                .map(|runner| runner(arguments, context))
                 .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured")),
         }
     }

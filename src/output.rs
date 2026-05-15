@@ -1,0 +1,882 @@
+use crate::{providers::ToolCall, tool_display::format_tool_block, tools::ToolResult};
+use serde_json::Value;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum OutputEvent {
+    SessionHeader {
+        session_id: Option<String>,
+        model: String,
+        cwd: PathBuf,
+    },
+    UserPrompt {
+        text: String,
+    },
+    AssistantDelta {
+        text: String,
+    },
+    ToolResult {
+        call: Box<ToolCall>,
+        result: Box<ToolResult>,
+        summary: Box<ToolDisplaySummary>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolDisplaySummary {
+    pub tool_name: String,
+    pub status: ToolStatus,
+    pub unicode_mark: &'static str,
+    pub ascii_mark: &'static str,
+    pub label: String,
+    pub metadata: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolStatus {
+    Success,
+    Failure,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ActivityId(pub(crate) String);
+
+impl ActivityId {
+    pub(crate) fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ActivityKind {
+    Tool,
+    SubagentBatch,
+    SubagentTask,
+    Assistant,
+    Diagnostic,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActivityStatus {
+    Queued,
+    Running,
+    Success,
+    Failed,
+    Canceled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActivityMetadata {
+    pub(crate) label: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) fields: Vec<(String, String)>,
+}
+
+impl ActivityMetadata {
+    pub(crate) fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            detail: None,
+            fields: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ActivityEvent {
+    Started {
+        id: ActivityId,
+        parent_id: Option<ActivityId>,
+        kind: ActivityKind,
+        status: ActivityStatus,
+        metadata: ActivityMetadata,
+    },
+    Delta {
+        id: ActivityId,
+        preview: String,
+    },
+    Finished {
+        id: ActivityId,
+        status: ActivityStatus,
+        metadata: Option<ActivityMetadata>,
+    },
+}
+
+pub(crate) type ActivitySender = std::sync::Arc<dyn Fn(ActivityEvent) + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ToolDispatchContext {
+    pub(crate) parent_activity_id: Option<ActivityId>,
+    pub(crate) activity_sender: Option<ActivitySender>,
+}
+
+impl ToolDispatchContext {
+    pub(crate) fn new(
+        parent_activity_id: Option<ActivityId>,
+        activity_sender: Option<ActivitySender>,
+    ) -> Self {
+        Self {
+            parent_activity_id,
+            activity_sender,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputMode {
+    Plain,
+    Rich(RichStyle),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RichStyle {
+    pub color: bool,
+    pub unicode: bool,
+}
+
+pub(crate) fn output_mode(is_tty: bool, no_color: bool) -> OutputMode {
+    if is_tty {
+        OutputMode::Rich(RichStyle {
+            color: !no_color,
+            unicode: !no_color,
+        })
+    } else {
+        OutputMode::Plain
+    }
+}
+
+fn unicode_mark(status: ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Success => "✓",
+        ToolStatus::Failure => "✗",
+    }
+}
+
+fn ascii_mark(status: ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Success => "OK",
+        ToolStatus::Failure => "FAIL",
+    }
+}
+
+pub(crate) trait OutputRenderer {
+    fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()>;
+    fn finish(&mut self) -> anyhow::Result<()>;
+}
+
+pub(crate) struct PlainOutputRenderer<'a, W: Write> {
+    writer: &'a mut W,
+    wrote_stream: bool,
+    at_line_start: bool,
+}
+
+impl<'a, W: Write> PlainOutputRenderer<'a, W> {
+    pub(crate) fn new(writer: &'a mut W) -> Self {
+        Self {
+            writer,
+            wrote_stream: false,
+            at_line_start: true,
+        }
+    }
+
+    pub(crate) fn render_tool_block(&mut self, block: &str) -> anyhow::Result<()> {
+        if !self.at_line_start {
+            writeln!(self.writer)?;
+        }
+        self.writer.write_all(block.as_bytes())?;
+        if !block.ends_with('\n') {
+            writeln!(self.writer)?;
+        }
+        self.writer.flush()?;
+        self.wrote_stream = true;
+        self.at_line_start = true;
+        Ok(())
+    }
+}
+
+impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
+    fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()> {
+        match event {
+            OutputEvent::SessionHeader { .. } | OutputEvent::UserPrompt { .. } => Ok(()),
+            OutputEvent::AssistantDelta { text } => {
+                self.writer.write_all(text.as_bytes())?;
+                self.writer.flush()?;
+                self.wrote_stream = true;
+                self.at_line_start = text.ends_with('\n');
+                Ok(())
+            }
+            OutputEvent::ToolResult { call, result, .. } => {
+                let block = format_tool_block(call, result);
+                self.render_tool_block(&block)
+            }
+        }
+    }
+
+    fn finish(&mut self) -> anyhow::Result<()> {
+        if self.wrote_stream && !self.at_line_start {
+            writeln!(self.writer)?;
+            self.at_line_start = true;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RichSection {
+    User,
+    Assistant,
+    Tool,
+}
+
+pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
+    writer: &'a mut W,
+    style: RichStyle,
+    header_rendered: bool,
+    current_section: Option<RichSection>,
+    at_line_start: bool,
+    assistant_indent_pending: bool,
+}
+
+impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
+    pub(crate) fn new(writer: &'a mut W, style: RichStyle) -> Self {
+        Self {
+            writer,
+            style,
+            header_rendered: false,
+            current_section: None,
+            at_line_start: true,
+            assistant_indent_pending: false,
+        }
+    }
+
+    fn render_header(
+        &mut self,
+        session_id: Option<&str>,
+        model: &str,
+        cwd: &Path,
+    ) -> anyhow::Result<()> {
+        if self.header_rendered {
+            return Ok(());
+        }
+        writeln!(
+            self.writer,
+            "magi-code · session {} · model {} · cwd {}",
+            session_id.unwrap_or("<disabled>"),
+            model,
+            cwd.display()
+        )?;
+        self.header_rendered = true;
+        self.at_line_start = true;
+        Ok(())
+    }
+
+    fn begin_section(&mut self, section: RichSection, title: &str) -> anyhow::Result<()> {
+        if !self.at_line_start {
+            writeln!(self.writer)?;
+        }
+        if self.current_section.is_some() {
+            writeln!(self.writer)?;
+        }
+        writeln!(self.writer, "{}", self.title(title))?;
+        self.current_section = Some(section);
+        self.at_line_start = true;
+        self.assistant_indent_pending = matches!(section, RichSection::Assistant);
+        Ok(())
+    }
+
+    fn title(&self, text: &str) -> String {
+        if self.style.color {
+            format!("\x1b[1m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
+    }
+
+    fn status_mark(&self, summary: &ToolDisplaySummary) -> &'static str {
+        if self.style.unicode {
+            summary.unicode_mark
+        } else {
+            summary.ascii_mark
+        }
+    }
+
+    fn status_colored(&self, summary: &ToolDisplaySummary) -> String {
+        let mark = self.status_mark(summary);
+        if !self.style.color {
+            return mark.to_string();
+        }
+        match summary.status {
+            ToolStatus::Success => format!("\x1b[32m{mark}\x1b[0m"),
+            ToolStatus::Failure => format!("\x1b[31m{mark}\x1b[0m"),
+        }
+    }
+
+    fn render_indented_block(&mut self, text: &str) -> anyhow::Result<()> {
+        for line in text.lines() {
+            writeln!(self.writer, "  {line}")?;
+        }
+        self.at_line_start = true;
+        Ok(())
+    }
+
+    fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        if self.current_section != Some(RichSection::Assistant) {
+            self.begin_section(RichSection::Assistant, "Assistant")?;
+        }
+        for ch in text.chars() {
+            if self.assistant_indent_pending {
+                write!(self.writer, "  ")?;
+                self.assistant_indent_pending = false;
+                self.at_line_start = false;
+            }
+            write!(self.writer, "{ch}")?;
+            if ch == '\n' {
+                self.at_line_start = true;
+                self.assistant_indent_pending = true;
+            } else {
+                self.at_line_start = false;
+            }
+        }
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    fn render_tool(&mut self, summary: &ToolDisplaySummary) -> anyhow::Result<()> {
+        self.begin_section(RichSection::Tool, "Tool")?;
+        writeln!(
+            self.writer,
+            "  {} {}",
+            self.status_colored(summary),
+            summary.label
+        )?;
+        if !summary.metadata.is_empty() {
+            let metadata = summary
+                .metadata
+                .iter()
+                .map(|(key, value)| format!("{} {}", display_metadata_key(key), value))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            writeln!(self.writer, "    {metadata}")?;
+        }
+        self.writer.flush()?;
+        self.at_line_start = true;
+        Ok(())
+    }
+}
+
+impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
+    fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()> {
+        match event {
+            OutputEvent::SessionHeader {
+                session_id,
+                model,
+                cwd,
+            } => self.render_header(session_id.as_deref(), model, cwd),
+            OutputEvent::UserPrompt { text } => {
+                self.begin_section(RichSection::User, "You")?;
+                self.render_indented_block(text)
+            }
+            OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
+            OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
+        }
+    }
+
+    fn finish(&mut self) -> anyhow::Result<()> {
+        if !self.at_line_start {
+            writeln!(self.writer)?;
+            self.at_line_start = true;
+        }
+        self.writer.flush()?;
+        Ok(())
+    }
+}
+
+pub(crate) enum CliRenderer<'a, W: Write> {
+    Plain(PlainOutputRenderer<'a, W>),
+    Rich(RichTranscriptRenderer<'a, W>),
+}
+
+impl<'a, W: Write> CliRenderer<'a, W> {
+    pub(crate) fn new(writer: &'a mut W, mode: OutputMode) -> Self {
+        match mode {
+            OutputMode::Plain => Self::Plain(PlainOutputRenderer::new(writer)),
+            OutputMode::Rich(style) => Self::Rich(RichTranscriptRenderer::new(writer, style)),
+        }
+    }
+
+    pub(crate) fn render_tool_block(&mut self, block: &str) -> anyhow::Result<()> {
+        match self {
+            Self::Plain(renderer) => renderer.render_tool_block(block),
+            Self::Rich(renderer) => {
+                if !renderer.at_line_start {
+                    writeln!(renderer.writer)?;
+                }
+                renderer.begin_section(RichSection::Tool, "Tool")?;
+                for line in block.lines() {
+                    writeln!(renderer.writer, "  {line}")?;
+                }
+                renderer.writer.flush()?;
+                Ok(())
+            }
+        }
+    }
+}
+
+impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
+    fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()> {
+        match self {
+            Self::Plain(renderer) => renderer.render(event),
+            Self::Rich(renderer) => renderer.render(event),
+        }
+    }
+
+    fn finish(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Plain(renderer) => renderer.finish(),
+            Self::Rich(renderer) => renderer.finish(),
+        }
+    }
+}
+
+pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> ToolDisplaySummary {
+    let tool_name = if result.tool_name.is_empty() {
+        call.name.clone()
+    } else {
+        result.tool_name.clone()
+    };
+    let status = if result.success {
+        ToolStatus::Success
+    } else {
+        ToolStatus::Failure
+    };
+    let label = tool_label(call);
+    let metadata = tool_metadata(call, result);
+    ToolDisplaySummary {
+        tool_name,
+        status,
+        unicode_mark: unicode_mark(status),
+        ascii_mark: ascii_mark(status),
+        label,
+        metadata,
+    }
+}
+
+fn tool_label(call: &ToolCall) -> String {
+    match call.name.as_str() {
+        "bash" | "shell" => string_arg(&call.arguments, "command")
+            .or_else(|| string_arg(&call.arguments, "cmd"))
+            .map(|command| format!("{} {command}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
+        "edit" | "write" | "read" => string_arg(&call.arguments, "path")
+            .map(|path| format!("{} {path}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
+        "ffgrep" => string_arg(&call.arguments, "pattern")
+            .map(|pattern| format!("{} {pattern}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
+        _ => call.name.clone(),
+    }
+}
+
+fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> {
+    let mut metadata = Vec::new();
+    match call.name.as_str() {
+        "bash" | "shell" => {
+            push_arg_or_meta(
+                &mut metadata,
+                "timeout",
+                &call.arguments,
+                &result.metadata,
+                "timeout",
+            );
+            push_meta(&mut metadata, "exit_code", &result.metadata, "exit_code");
+            push_meta(&mut metadata, "timed_out", &result.metadata, "timed_out");
+            metadata.push((
+                "output_lines".to_string(),
+                line_count(&result.content).to_string(),
+            ));
+        }
+        "edit" => {
+            if let Some(count) = call
+                .arguments
+                .get("edits")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+            {
+                metadata.push(("edit_count".to_string(), count.to_string()));
+            } else {
+                push_meta(&mut metadata, "edit_count", &result.metadata, "edits");
+            }
+        }
+        "write" => {
+            push_meta(&mut metadata, "bytes", &result.metadata, "bytes");
+        }
+        "read" => {
+            push_arg_or_meta(
+                &mut metadata,
+                "offset",
+                &call.arguments,
+                &result.metadata,
+                "offset",
+            );
+            push_arg_or_meta(
+                &mut metadata,
+                "limit",
+                &call.arguments,
+                &result.metadata,
+                "limit",
+            );
+            metadata.push((
+                "output_lines".to_string(),
+                line_count(&result.content).to_string(),
+            ));
+        }
+        "ffgrep" => {
+            push_arg_or_meta(
+                &mut metadata,
+                "path",
+                &call.arguments,
+                &result.metadata,
+                "path",
+            );
+            push_arg_or_meta(
+                &mut metadata,
+                "limit",
+                &call.arguments,
+                &result.metadata,
+                "limit",
+            );
+            push_meta(
+                &mut metadata,
+                "matches_returned",
+                &result.metadata,
+                "matches_returned",
+            );
+            push_meta(&mut metadata, "exit_code", &result.metadata, "exit_code");
+            metadata.push((
+                "output_lines".to_string(),
+                line_count(&result.content).to_string(),
+            ));
+        }
+        _ => {}
+    }
+    metadata
+}
+
+fn display_metadata_key(key: &str) -> String {
+    match key {
+        "exit_code" => "exit".to_string(),
+        "output_lines" => "lines".to_string(),
+        "edit_count" => "edits".to_string(),
+        "timed_out" => "timed_out".to_string(),
+        "matches_returned" => "matches".to_string(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn string_arg(args: &Value, key: &str) -> Option<String> {
+    args.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn push_arg_or_meta(
+    metadata: &mut Vec<(String, String)>,
+    label: &str,
+    args: &Value,
+    meta: &Value,
+    key: &str,
+) {
+    if let Some(value) = scalar_value(args.get(key)) {
+        metadata.push((label.to_string(), value));
+    } else {
+        push_meta(metadata, label, meta, key);
+    }
+}
+
+fn push_meta(metadata: &mut Vec<(String, String)>, label: &str, meta: &Value, key: &str) {
+    if let Some(value) = scalar_value(meta.get(key)) {
+        metadata.push((label.to_string(), value));
+    }
+}
+
+fn scalar_value(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(value) => Some(value.to_string()),
+        Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn line_count(content: &str) -> usize {
+    content.lines().count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(name: &str, arguments: Value) -> ToolCall {
+        ToolCall {
+            id: "call_1".to_string(),
+            name: name.to_string(),
+            arguments,
+        }
+    }
+
+    fn result(name: &str, success: bool, content: &str, metadata: Value) -> ToolResult {
+        ToolResult {
+            tool_name: name.to_string(),
+            success,
+            content: content.to_string(),
+            metadata,
+        }
+    }
+
+    #[test]
+    fn output_mode_uses_rich_only_for_tty() {
+        assert_eq!(output_mode(false, false), OutputMode::Plain);
+        assert_eq!(output_mode(false, true), OutputMode::Plain);
+        assert_eq!(
+            output_mode(true, false),
+            OutputMode::Rich(RichStyle {
+                color: true,
+                unicode: true,
+            })
+        );
+        assert_eq!(
+            output_mode(true, true),
+            OutputMode::Rich(RichStyle {
+                color: false,
+                unicode: false,
+            })
+        );
+    }
+
+    #[test]
+    fn rich_renderer_outputs_transcript_sections_without_duplicate_assistant() {
+        let call = call("bash", json!({"command":"cargo test parser"}));
+        let result = result("bash", false, "error\n", json!({"exit_code":101}));
+        let summary = tool_display_summary(&call, &result);
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::SessionHeader {
+                session_id: Some("abc123".to_string()),
+                model: "gpt-test".to_string(),
+                cwd: PathBuf::from("/repo"),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::UserPrompt {
+                text: "Fix test".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "I'll check".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: " it.\nDone".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("magi-code · session abc123 · model gpt-test · cwd /repo\n"));
+        assert!(text.contains("You\n  Fix test\n\nAssistant\n  I'll check it.\n  Done\n\nTool\n  FAIL bash cargo test parser\n    exit 101 · lines 1\n"));
+        assert_eq!(text.matches("Assistant").count(), 1);
+        assert!(!text.contains("\x1b["));
+    }
+
+    #[test]
+    fn rich_renderer_can_emit_color_for_tty_policy() {
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: true,
+                unicode: true,
+            },
+        );
+        renderer
+            .render(&OutputEvent::SessionHeader {
+                session_id: None,
+                model: "gpt-test".to_string(),
+                cwd: PathBuf::from("/repo"),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "hello".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("\x1b[1mAssistant\x1b[0m"));
+    }
+
+    #[test]
+    fn bash_summary_is_deterministic() {
+        let summary = tool_display_summary(
+            &call(
+                "bash",
+                json!({"command":"cargo test parser", "timeout": 10}),
+            ),
+            &result(
+                "bash",
+                false,
+                "one\ntwo\n",
+                json!({"exit_code":101,"timed_out":false}),
+            ),
+        );
+
+        assert_eq!(summary.tool_name, "bash");
+        assert_eq!(summary.status, ToolStatus::Failure);
+        assert_eq!(summary.unicode_mark, "✗");
+        assert_eq!(summary.ascii_mark, "FAIL");
+        assert_eq!(summary.label, "bash cargo test parser");
+        assert_eq!(
+            summary.metadata,
+            vec![
+                ("timeout".to_string(), "10".to_string()),
+                ("exit_code".to_string(), "101".to_string()),
+                ("timed_out".to_string(), "false".to_string()),
+                ("output_lines".to_string(), "2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn edit_summary_uses_path_and_edit_count_without_payloads() {
+        let summary = tool_display_summary(
+            &call(
+                "edit",
+                json!({"path":"src/lib.rs","edits":[{"oldText":"secret","newText":"other"}]}),
+            ),
+            &result("edit", true, "applied", json!({})),
+        );
+
+        assert_eq!(summary.status, ToolStatus::Success);
+        assert_eq!(summary.unicode_mark, "✓");
+        assert_eq!(summary.ascii_mark, "OK");
+        assert_eq!(summary.label, "edit src/lib.rs");
+        assert_eq!(
+            summary.metadata,
+            vec![("edit_count".to_string(), "1".to_string())]
+        );
+    }
+
+    #[test]
+    fn read_summary_uses_path_and_range_metadata() {
+        let summary = tool_display_summary(
+            &call("read", json!({"path":"src/main.rs","offset":2,"limit":4})),
+            &result("read", true, "a\nb\nc", json!({})),
+        );
+
+        assert_eq!(summary.label, "read src/main.rs");
+        assert_eq!(
+            summary.metadata,
+            vec![
+                ("offset".to_string(), "2".to_string()),
+                ("limit".to_string(), "4".to_string()),
+                ("output_lines".to_string(), "3".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn write_and_ffgrep_summaries_use_safe_metadata() {
+        let write = tool_display_summary(
+            &call("write", json!({"path":"src/lib.rs","content":"secret"})),
+            &result("write", true, "wrote", json!({"bytes":6})),
+        );
+        assert_eq!(write.label, "write src/lib.rs");
+        assert_eq!(write.metadata, vec![("bytes".to_string(), "6".to_string())]);
+
+        let grep = tool_display_summary(
+            &call("ffgrep", json!({"pattern":"TODO","path":"src","limit":5})),
+            &result(
+                "ffgrep",
+                true,
+                "src/lib.rs:1:TODO\n",
+                json!({"matches_returned":1}),
+            ),
+        );
+        assert_eq!(grep.label, "ffgrep TODO");
+        assert_eq!(
+            grep.metadata,
+            vec![
+                ("path".to_string(), "src".to_string()),
+                ("limit".to_string(), "5".to_string()),
+                ("matches_returned".to_string(), "1".to_string()),
+                ("output_lines".to_string(), "1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_summary_keeps_minimal_tool_identity() {
+        let summary = tool_display_summary(
+            &call("custom", json!({"path":"safe.txt","token":"secret"})),
+            &result("custom", true, "ok", json!({"exit_code":0})),
+        );
+
+        assert_eq!(summary.tool_name, "custom");
+        assert_eq!(summary.label, "custom");
+        assert!(summary.metadata.is_empty());
+    }
+
+    #[test]
+    fn plain_renderer_preserves_current_visible_tool_block() {
+        let call = call("read", json!({"path":"file.txt"}));
+        let result = result("read", true, "hello", json!({}));
+        let summary = tool_display_summary(&call, &result);
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "done".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("--- TOOL START: read ---"));
+        assert!(text.contains("STATUS: success"));
+        assert!(text.contains("PATH: file.txt"));
+        assert!(text.contains("OUTPUT:\nhello"));
+        assert!(text.contains("--- TOOL END: read ---\ndone\n"));
+    }
+}

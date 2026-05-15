@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Opt-in Mission Control TUI with ratatui/crossterm rendering, dashboard activity tracking, keyboard input, and terminal lifecycle handling (PRD-0004; ADR-0007).
 - Visible per-tool-call output blocks for interactive prompts and one-shot print mode, including tool names, success/failure status, relevant metadata, and output sections (PRD-0003).
 - Immediate assistant response streaming for interactive prompts, `--print`, and trailing one-shot prompt mode, while preserving final accumulated assistant text for callers (PRD-0002).
 - Streaming session semantics that continue to record assistant chunks and one final assistant output for completed turns (PRD-0002).

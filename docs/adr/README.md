@@ -73,3 +73,4 @@ Maintain in `docs/adr/README.md`:
 | 0004 | Use Token-Aware Context and Local Caching  | Accepted | 2026-05-13 |
 | 0005 | Subagent Parity and Tool Safety Boundaries | Accepted | 2026-05-13 |
 | 0006 | Separate OpenAI API-Key and Codex OAuth Transports | Accepted | 2026-05-13 |
+| 0007 | Opt-in Ratatui Mission Control TUI | Accepted | 2026-05-15 |
