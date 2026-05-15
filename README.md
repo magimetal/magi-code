@@ -1,73 +1,202 @@
 # magi-code
 
-`magi-code` is a local Rust CLI coding-agent MVP. It runs from a repository, loads local/user instructions, talks to OpenAI-compatible provider transports, executes a bounded tool set, records JSONL sessions, and can delegate independent work to parallel subagents.
+`magi-code` is a local Rust CLI coding-agent MVP. It runs inside a repository, loads user/repository instructions, calls OpenAI-compatible provider transports, exposes a bounded set of file/shell tools, records JSONL sessions, and can delegate independent work to bounded parallel subagents.
 
-Two binaries are built from the same runtime:
+The crate builds two command-line binaries from the same runtime in `src/lib.rs`:
 
-- `mc`
-- `magi-code`
+- `mc` — short launcher, recommended for day-to-day use.
+- `magi-code` — long launcher with the same behavior.
 
-## Status
+## Current status
 
-MVP implementation is complete per [PRD-0001](docs/prd/0001-magi-code-cli-coding-agent-mvp.md). The current provider surface supports:
+The MVP implementation is complete per [PRD-0001](docs/prd/0001-magi-code-cli-coding-agent-mvp.md). Supported providers are:
 
-- `openai-codex`: Codex backend transport with provider-keyed OAuth/access-token auth.
-- `openai`: standard OpenAI Responses API with API-key auth.
+- `openai-codex` — Codex backend responses transport with provider-keyed OAuth/access-token auth.
+- `openai` — standard OpenAI Responses API with API-key auth.
 
-Known transport/auth constraints are listed in [Known limitations](#known-limitations).
+See [Known limitations](#known-limitations) before relying on this in sensitive or automated environments. This CLI is useful, but it is not an OS sandbox. Comforting lie removed.
 
 ## Features
 
-- Interactive terminal coding-agent session scoped to the current working directory, with assistant responses streamed as they are generated.
-- One-shot `--print` mode for single prompts, with streamed assistant response text.
-- Provider selection and model override through CLI flags, environment variables, and `~/.mc` config.
-- User and repository instruction discovery via `AGENTS.md`.
-- Skill discovery from user and repository skill roots, invokable through `/skill:<name>`.
-- Built-in slash commands for session, auth, model, compaction, and skill workflows.
-- Built-in tools: `read`, `bash`, `edit`, `write`, `ffgrep`, and `parallel_subagents` when configured by the agent runtime.
+- Interactive terminal coding-agent sessions scoped to the current working directory.
+- One-shot prompt mode with streamed assistant output via `--print` or a trailing prompt.
+- Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
+- User and repo instruction discovery through `AGENTS.md`.
+- Skill discovery from supported skill roots and one-prompt skill injection with `/skill:<name>`.
+- Built-in slash commands for model, auth, sessions, compaction, skills, and exit.
+- Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly, local context cache, and manual/automatic compaction.
-- Parallel subagents with the same tool/skill/instruction surface as the parent, bounded by concurrency and nesting limits.
+- Parallel subagents with bounded task count, concurrency, and nesting.
 
-## Install, build, and run
+## Prerequisites
 
-Requirements:
+Install these before building from a fresh clone:
 
-- Rust toolchain with Cargo.
-- Network access for live provider calls.
-- `rg`/ripgrep on PATH for the `ffgrep` tool.
+- Rust toolchain with Cargo: <https://rustup.rs/>
+- Optional but recommended: `rg`/ripgrep on `PATH` for fastest `ffgrep` searches. If `rg` is unavailable, the runtime falls back to a Rust regex walker.
 
-Build locally:
+For live provider calls after the CLI is built or launched, also prepare:
+
+- Network access.
+- Provider credentials for either `openai` or `openai-codex`.
+
+Check your local toolchain:
 
 ```sh
+rustc --version
+cargo --version
+rg --version   # optional
+```
+
+## Clone and build
+
+```sh
+git clone <REPO_URL> magi-code
+cd magi-code
 cargo build
 ```
 
-Run the short binary:
+Run local verification checks when changing the project:
+
+```sh
+cargo fmt --check
+cargo check
+cargo test
+cargo clippy -- -D warnings
+```
+
+Show CLI help:
+
+```sh
+cargo run --bin mc -- --help
+cargo run --bin magi-code -- --help
+```
+
+## Install or run locally
+
+### Run through Cargo
+
+Interactive shell:
 
 ```sh
 cargo run --bin mc
 ```
 
-Run the long binary:
+Long binary, same runtime:
 
 ```sh
 cargo run --bin magi-code
 ```
 
-After building, direct binary examples also work:
+One-shot prompt:
+
+```sh
+cargo run --bin mc -- --print "Summarize this repository."
+```
+
+A trailing prompt without `--print` also runs one-shot print mode:
+
+```sh
+cargo run --bin mc -- "Find the main entrypoints."
+```
+
+### Run built binaries directly
+
+After `cargo build`:
 
 ```sh
 ./target/debug/mc
 ./target/debug/magi-code
 ```
 
-## Quickstart
+For an optimized local binary:
 
-1. Choose a provider.
-2. Create `~/.mc/settings.json`.
-3. Create `~/.mc/auth.json` with placeholder-free real credentials on your machine only.
-4. Start `mc` from a repository.
+```sh
+cargo build --release
+./target/release/mc
+```
+
+### Install from the clone
+
+To place the binaries in Cargo's bin directory, usually `~/.cargo/bin`:
+
+```sh
+cargo install --path .
+```
+
+Then run:
+
+```sh
+mc
+magi-code
+```
+
+Make sure Cargo's bin directory is on `PATH`:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+```
+
+Add that line to your shell profile if needed.
+
+## Recommended aliases
+
+If you do not want to install the binaries, add aliases that launch the checked-out project through Cargo.
+
+For `zsh` (`~/.zshrc`) or `bash` (`~/.bashrc`):
+
+```sh
+alias mc-dev='cargo run --manifest-path /absolute/path/to/magi-code/Cargo.toml --bin mc --'
+alias magi-code-dev='cargo run --manifest-path /absolute/path/to/magi-code/Cargo.toml --bin magi-code --'
+```
+
+Use them from any repository:
+
+```sh
+mc-dev
+mc-dev --print "Summarize this repo."
+mc-dev --provider openai --model gpt-5.5
+```
+
+If you ran `cargo install --path .`, aliases are optional. You may still want short task aliases:
+
+```sh
+alias mcp='mc --print'
+alias mco='mc --provider openai'
+alias mcc='mc --continue'
+```
+
+Reload your shell after editing the profile:
+
+```sh
+source ~/.zshrc   # or: source ~/.bashrc
+```
+
+## Runtime files and configuration
+
+Runtime state lives under `~/.mc` by default. Set `MC_HOME` to isolate runs for testing or separate profiles:
+
+```sh
+MC_HOME=.mc-local cargo run --bin mc -- --no-session
+```
+
+Important paths:
+
+- `~/.mc/settings.json` — provider, model, and context budget settings.
+- `~/.mc/auth.json` — provider-keyed credentials. Keep this private; Unix writes use mode `0600` when written by the CLI.
+- `~/.mc/AGENTS.md` — user-level instructions.
+- `~/.mc/skills/<skill-name>/SKILL.md` — user-level skills.
+- `~/.mc/cache` — local context/cache data.
+- `~/.mc/sessions` — JSONL session artifacts.
+- `~/.mc/state` — runtime state.
+
+Configuration precedence:
+
+1. CLI flags: `--provider`, `--model`, `--api-key`.
+2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `MC_API_KEY`; `OPENAI_API_KEY` only applies when provider is `openai`.
+3. Provider-keyed `~/.mc/auth.json` and `~/.mc/settings.json`.
+4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, and reasoning effort `medium` for reasoning-capable OpenAI requests.
 
 Example `~/.mc/settings.json`:
 
@@ -84,44 +213,48 @@ Example `~/.mc/settings.json`:
 }
 ```
 
-Start an interactive session:
+## Provider authentication
+
+Never commit real credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets.
+
+### OpenAI API-key provider: `openai`
+
+`openai` uses the standard OpenAI Responses API at `https://api.openai.com/v1/responses`.
+
+Option A: use an environment variable for a short-lived run:
 
 ```sh
-cargo run --bin mc
+OPENAI_API_KEY="<OPENAI_API_KEY>" cargo run --bin mc -- --provider openai --print "Reply with only: ok"
 ```
 
-Run a one-shot prompt:
+Option B: use provider-keyed `~/.mc/auth.json`:
+
+```json
+{
+  "openai": {
+    "type": "api_key",
+    "key": "<OPENAI_API_KEY>"
+  }
+}
+```
+
+Option C: launch or configure the interactive shell with provider `openai`, then save an API key:
 
 ```sh
-cargo run --bin mc -- --print "Summarize this repository."
+mc --provider openai
 ```
 
-## Configuration
+```text
+/login <OPENAI_API_KEY>
+```
 
-Runtime files live under `~/.mc` by default. Set `MC_HOME` to use a different root for tests or isolated runs.
+Provider selection follows the normal CLI/env/settings precedence. `/login <api-key>` is intentionally supported only when the active provider is `openai`.
 
-Important paths:
+### Codex backend provider: `openai-codex`
 
-- `~/.mc/settings.json`: provider, model, and context budget settings.
-- `~/.mc/auth.json`: provider-keyed credentials. Keep mode `0600` on Unix-like systems.
-- `~/.mc/AGENTS.md`: user-level instructions.
-- `~/.mc/skills/<skill-name>/SKILL.md`: user-level skills.
-- `~/.mc/cache`: local context/cache data.
-- `~/.mc/sessions`: JSONL session artifacts.
-- `~/.mc/state`: runtime state.
+`openai-codex` uses the Codex backend responses endpoint at `https://chatgpt.com/backend-api/codex/responses`.
 
-Configuration precedence:
-
-1. CLI flags: `--provider`, `--model`, `--api-key`.
-2. Environment: `MC_PROVIDER`, `MC_MODEL`, `MC_API_KEY`; `OPENAI_API_KEY` only applies to provider `openai`.
-3. `~/.mc/auth.json` and `~/.mc/settings.json`.
-4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, reasoning effort `medium` for reasoning-capable models.
-
-## Provider setup
-
-### `openai-codex`
-
-`openai-codex` uses the Codex backend transport at `https://chatgpt.com/backend-api/codex/responses`. It requires provider-keyed OAuth/access-token credentials and a ChatGPT account id either in `accountId` or derivable from the access token.
+It requires provider-keyed OAuth/access-token credentials and a ChatGPT account id either in `accountId` or derivable from the access token.
 
 Example `~/.mc/auth.json` shape with redacted values:
 
@@ -137,98 +270,76 @@ Example `~/.mc/auth.json` shape with redacted values:
 }
 ```
 
-Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY`. The runtime intentionally refuses API-key/runtime-token auth for `openai-codex` to avoid sending the wrong secret to the wrong transport.
+Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY`. The runtime refuses API-key/runtime-token auth for `openai-codex` to avoid sending the wrong secret to the wrong transport.
 
-Live Codex smoke, after `~/.mc/auth.json` is configured with a real token:
+Live smoke after `~/.mc/auth.json` contains real Codex credentials:
 
 ```sh
 cargo run --bin mc -- --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
 ```
 
-### `openai`
+## Common commands
 
-`openai` uses the standard OpenAI Responses API at `https://api.openai.com/v1/responses` and requires an API key.
-
-Provider-keyed `~/.mc/auth.json` example:
-
-```json
-{
-  "openai": {
-    "type": "api_key",
-    "key": "<OPENAI_API_KEY>"
-  }
-}
-```
-
-Environment override example:
+Startup flags:
 
 ```sh
-OPENAI_API_KEY="<OPENAI_API_KEY>" cargo run --bin mc -- --provider openai --print "Reply with only: ok"
+mc                         # start a new interactive session
+mc --no-session            # interactive shell without session persistence
+mc --continue              # continue the most recent session, or create one if none exists
+mc --resume <SESSION_ID>   # resume a specific session
+mc --provider openai       # override provider
+mc --model gpt-5.5         # override model
+mc --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
+mc --print "Prompt"        # one-shot prompt with streamed output
+mc "Prompt"                # same one-shot behavior using a trailing prompt
 ```
 
-Interactive login currently writes API-key auth only for provider `openai`:
+Interactive slash commands:
+
+- `/model` — show current model.
+- `/model <name>` — set current model and persist it to `~/.mc/settings.json`.
+- `/login` — show auth state.
+- `/login <api-key>` — save API-key auth for provider `openai` only.
+- `/logout` — remove auth for the active provider.
+- `/session` — show active session id.
+- `/new` — create and switch to a new session.
+- `/resume <session-id>` — switch to an existing session.
+- `/compact` — compact/summarize active session context.
+- `/skill:<name>` — load a discovered skill for the next prompt.
+- `/quit` — exit the shell.
+
+Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
+
+## Sessions, context, and cache
+
+Sessions are JSONL files under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, slash command output, and subagent summaries where applicable.
+
+The context manager assembles system, developer, user, `AGENTS.md`, skill, tool, conversation, and session context within a token budget.
+
+Default context budget:
+
+- `max_tokens`: `128000`
+- `reserve_tokens`: `16384`
+- `keep_recent_tokens`: `20000`
+
+If assembled context exceeds budget, the runtime attempts compaction/summarization. If compaction cannot produce valid context under budget, the request fails with an actionable diagnostic rather than silently truncating.
+
+Reusable context segments may be cached under `~/.mc/cache`. Cache keys include model, provider, prompt/context fingerprints, and relevant source file fingerprints; cache entries invalidate when keyed inputs change.
+
+Manual compaction inside the shell:
 
 ```text
-/login <OPENAI_API_KEY>
+/compact
 ```
 
-## Usage
-
-### Interactive shell
-
-From a repository:
-
-```sh
-cargo run --bin mc
-```
-
-The shell prints a startup summary, creates or attaches to a session unless `--no-session` is used, then accepts normal prompts and slash commands. Assistant response text streams during normal prompts as provider deltas arrive. When the agent executes a tool, the shell also prints a clearly delimited tool block with the tool name, status, relevant metadata, and output before continuing the assistant response.
-
-Useful startup flags:
-
-```sh
-cargo run --bin mc -- --provider openai --model gpt-5.5
-cargo run --bin mc -- --continue
-cargo run --bin mc -- --resume <SESSION_ID>
-cargo run --bin mc -- --no-session
-```
-
-### One-shot print mode
-
-`--print` sends one prompt and streams the assistant response as it is generated. Tool calls are shown in stdout in the same delimited block format used by the interactive shell:
-
-```sh
-cargo run --bin mc -- --print "Find the main entrypoints."
-```
-
-A trailing prompt without `--print` also runs the same streaming print mode:
-
-```sh
-cargo run --bin mc -- "Find the main entrypoints."
-```
-
-## Sessions
-
-Sessions are JSONL artifacts under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, slash command output, and subagent summaries where applicable.
-
-Session controls:
-
-- Start a new default session: `mc`
-- Do not create or attach a session: `mc --no-session`
-- Continue the most recent session: `mc --continue`
-- Resume a specific session at startup: `mc --resume <SESSION_ID>`
-- Show current session inside the shell: `/session`
-- Create a new session inside the shell: `/new`
-- Resume inside the shell: `/resume <SESSION_ID>`
-
-## Instructions: `AGENTS.md`
+## Instructions and skills
 
 Instruction files are discovered from:
 
 - `~/.mc/AGENTS.md`
 - repo-root `AGENTS.md`
 
-Instruction precedence is:
+Instruction precedence:
 
 ```text
 product/system defaults < ~/.mc/AGENTS.md < repo-root AGENTS.md < loaded skill instructions < current user prompt
@@ -236,13 +347,13 @@ product/system defaults < ~/.mc/AGENTS.md < repo-root AGENTS.md < loaded skill i
 
 Missing `AGENTS.md` files are not fatal.
 
-## Skills
-
 Skills are discovered from these roots:
 
 - `~/.mc/skills/<skill-name>/SKILL.md`
 - repo-root `.agents/skills/<skill-name>/SKILL.md`
 - `~/.agents/skills/<skill-name>/SKILL.md`
+
+Repo skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills.
 
 Invoke a skill for the next prompt:
 
@@ -250,38 +361,20 @@ Invoke a skill for the next prompt:
 /skill:<skill-name>
 ```
 
-The skill body is injected as additional task context for the next model request. Malformed or unreadable skill files are reported or skipped without crashing startup.
+Malformed or unreadable skill files are reported or skipped without crashing startup.
 
-## Slash commands
+## Tools and safety model
 
-Built-in MVP commands:
+The model can request these built-in tools:
 
-- `/model`: show current model.
-- `/model <name>`: set model and persist it to `~/.mc/settings.json`.
-- `/login`: show auth state.
-- `/login <api-key>`: save API-key auth for provider `openai` only.
-- `/logout`: remove auth for the active provider.
-- `/session`: show active session id.
-- `/new`: create and switch to a new session.
-- `/compact`: compact/summarize active session context.
-- `/resume <session-id>`: switch to an existing session.
-- `/quit`: exit the shell.
-- `/skill:<name>`: load a discovered skill for the next prompt.
+- `read` — read a scoped UTF-8 text file with optional line offset/limit.
+- `bash` / `shell` — run a non-interactive command in the active working directory and return stdout, stderr, and exit status.
+- `edit` — apply exact unique non-overlapping text replacements.
+- `write` — create/overwrite a file and create parent directories as needed.
+- `ffgrep` — search with ripgrep when available, otherwise a Rust regex walker.
+- `parallel_subagents` — run independent delegated tasks in bounded parallel child sessions.
 
-Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
-
-## Tools and safety notes
-
-The agent can request these tools:
-
-- `read`: read a scoped text file, with optional line offset/limit.
-- `bash`/`shell`: run a command in the active working directory and return stdout, stderr, and exit status.
-- `edit`: apply exact text replacements; rejects missing or non-unique matches.
-- `write`: create or overwrite a file; creates parent directories as needed.
-- `ffgrep`: ripgrep-backed content search from the active repository.
-- `parallel_subagents`: run independent delegated tasks in bounded parallel child sessions.
-
-Visible tool-call blocks:
+Visible tool-call blocks appear in both interactive and one-shot modes:
 
 ```text
 --- TOOL START: read ---
@@ -292,19 +385,18 @@ OUTPUT:
 --- TOOL END: read ---
 ```
 
-Blocks appear in both interactive mode and one-shot print mode. Metadata is specific to each tool, such as `PATH`, `COMMAND`, `PATTERN`, edit/write sizes, exit status, or subagent task counts. Sessions still record tool calls/results separately using the raw tool result content. Visible output mirrors existing tool result content, so avoid asking tools to read or print secrets unless you are comfortable with those secrets appearing in terminal output.
-
-Safety model:
+Safety notes:
 
 - Tool calls and effects are represented in the session transcript.
-- `read` and `ffgrep` are read-only and auto-executable.
+- `read` and `ffgrep` are read-only.
 - `edit` and `write` reject paths outside the active working directory.
-- `bash` runs commands in the active working directory and uses conservative preflight checks for obvious escape attempts, but it is not an operating-system sandbox and cannot guarantee containment of all command side effects.
+- `bash` runs in the active working directory and uses conservative preflight checks for obvious escape attempts. It is not a complete OS sandbox.
+- Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 
 ## Parallel subagents
 
-`parallel_subagents` lets the model delegate independent tasks to child agent sessions.
+`parallel_subagents` delegates independent tasks to child agent sessions.
 
 Behavior and limits:
 
@@ -313,65 +405,51 @@ Behavior and limits:
 - Requested concurrency is clamped to the default maximum.
 - Nesting depth limit: 1; subagents cannot recursively launch more subagents.
 - Each child receives bounded inherited context and explicit task instructions.
-- Children use the same provider, tools, skills, `AGENTS.md` discovery, and cwd safety rules as the parent unless narrowed by task context.
+- Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and cwd safety rules as the parent unless narrowed by task context.
 - Results include status, output/error, session id/path, and changed-file summaries.
 
-## Context, cache, and compaction
+## Troubleshooting
 
-The context manager assembles system, developer, user, `AGENTS.md`, skill, tool, conversation, and session context within a token budget.
+### Build or launch problems
 
-Default budget settings:
+- `cargo: command not found`: install Rust from <https://rustup.rs/> and restart your shell.
+- `mc: command not found`: run through Cargo, install with `cargo install --path .`, or add `~/.cargo/bin` to `PATH`.
+- Alias runs in the wrong project: use `--manifest-path /absolute/path/to/magi-code/Cargo.toml` in the alias and keep the trailing `--` before CLI flags.
+- `rg: command not found`: install ripgrep for faster `ffgrep`; the fallback search still works without it.
 
-- `max_tokens`: `128000`
-- `reserve_tokens`: `16384`
-- `keep_recent_tokens`: `20000`
-
-If assembled context exceeds budget, the runtime attempts compaction/summarization. If compaction cannot produce valid context under budget, the request fails with an actionable diagnostic instead of silently truncating.
-
-Reusable context segments may be cached under `~/.mc/cache`. Cache keys include model, provider, prompt/context fingerprint, and relevant source file fingerprints; cache entries invalidate when keyed inputs change.
-
-Manual compaction:
-
-```text
-/compact
-```
-
-## Testing and verification
-
-Common local checks:
-
-```sh
-cargo fmt --check
-cargo check
-cargo test
-cargo clippy -- -D warnings
-cargo run --bin mc -- --help
-cargo run --bin magi-code -- --help
-```
-
-Interactive no-auth/no-session smoke:
-
-```sh
-cargo run --bin mc -- --no-session
-```
-
-Live provider smoke examples use placeholders only. Replace placeholders locally; never commit real secrets.
-
-```sh
-OPENAI_API_KEY="<OPENAI_API_KEY>" cargo run --bin mc -- --provider openai --print "Reply with only: ok"
-
-cargo run --bin mc -- --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
-```
-
-## Troubleshooting live auth
+### Auth and provider problems
 
 - `missing auth for provider 'openai-codex'`: add provider-keyed OAuth credentials under `~/.mc/auth.json`.
 - `missing ChatGPT account id`: add `accountId` to the `openai-codex` auth record or use an access token that carries the account id claim.
 - `provider 'openai-codex' requires provider-keyed OAuth auth`: do not use `--api-key` or `MC_API_KEY` for Codex OAuth.
-- `provider 'openai' requires an API key`: use `OPENAI_API_KEY`, `MC_API_KEY`, `--api-key`, or provider-keyed `openai` auth.
-- 401/403 from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-import credentials; do not paste tokens into logs.
+- `provider 'openai' requires an API key`: use `OPENAI_API_KEY`, `MC_API_KEY`, `--api-key`, `/login <api-key>`, or provider-keyed `openai` auth.
+- `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-import credentials; do not paste tokens into logs.
 - Wrong provider selected: check `--provider`, `MC_PROVIDER`, and `~/.mc/settings.json` in precedence order.
+
+### Session, context, and skill problems
+
+- `/compact requires an active session`: start without `--no-session` or create a new session with `/new`.
+- Resume fails: verify the session id exists under `~/.mc/sessions`.
 - Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
+- Unexpected instructions: check both `~/.mc/AGENTS.md` and the repo-root `AGENTS.md`.
+
+## Known limitations
+
+- No built-in OAuth browser login or refresh-token renewal flow for `openai-codex`.
+- No Codex WebSocket transport; Codex calls use the Codex backend responses endpoint.
+- Providers are limited to `openai-codex` and `openai`.
+- No extension/package/plugin marketplace or runtime plugin system.
+- `bash` is guarded by conservative preflight and cwd scoping, not by a full OS sandbox.
+- Context token estimation is approximate.
+- Subagent concurrency is bounded and nesting is disabled beyond one child level.
+
+## Security notes
+
+- Do not commit `~/.mc/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
+- Use provider-keyed auth records so OpenAI API keys and Codex OAuth tokens cannot be confused.
+- Prefer environment variables for short-lived local smoke tests and `~/.mc/auth.json` with restrictive permissions for longer-lived local use.
+- Review tool calls and transcript output when working in sensitive repositories.
+- Set `MC_HOME` to an isolated directory when testing with disposable config/state.
 
 ## Project docs
 
@@ -382,21 +460,3 @@ cargo run --bin mc -- --provider openai-codex --model gpt-5.5 --print "Reply wit
 - [ADR-0004: Use token-aware context and local caching](docs/adr/0004-use-token-aware-context-and-local-caching.md)
 - [ADR-0005: Subagent parity and tool safety boundaries](docs/adr/0005-subagent-parity-and-tool-safety-boundaries.md)
 - [ADR-0006: Separate OpenAI API-key and Codex OAuth transports](docs/adr/0006-separate-openai-api-key-and-codex-oauth-transports.md)
-
-## Known limitations
-
-- No built-in OAuth browser login or refresh-token renewal flow for `openai-codex`.
-- No Codex WebSocket transport; Codex calls use the Codex backend responses endpoint.
-- Providers are limited to `openai-codex` and `openai`.
-- No extensions/packages/plugin marketplace or runtime plugin system.
-- `bash` is guarded by conservative preflight and cwd scoping, not by a full OS sandbox.
-- `ffgrep` depends on local ripgrep availability.
-- Context token estimation is approximate.
-- Subagent concurrency is bounded and nesting is disabled beyond one child level.
-
-## Security notes
-
-- Do not commit `~/.mc/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
-- Use provider-keyed auth records so `openai` API keys and `openai-codex` OAuth tokens cannot be confused.
-- Prefer environment variables for short-lived local smoke tests and `~/.mc/auth.json` with restrictive permissions for longer-lived local use.
-- Review tool calls and transcript output when working in sensitive repositories.
