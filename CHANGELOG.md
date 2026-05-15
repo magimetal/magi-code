@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Adjusted the Mission Control TUI layout so the transcript has more horizontal space and the activity tree sits above selected activity details.
 - Threaded a display-only tool-output sink through agent and CLI streaming paths while preserving raw provider tool continuations, session events, and `AgentRunOutput.tool_results` contents (PRD-0003).
 - Updated print-mode and interactive-shell output paths to avoid replaying the completed assistant answer after streamed deltas have already been displayed (PRD-0002).
 - Preserved provider tool continuation, usage accounting, diagnostics, and JSONL transcript behavior during streamed assistant output (PRD-0002; ADR-0003; ADR-0006).

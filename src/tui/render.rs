@@ -23,15 +23,15 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
 
     let body = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage(38),
-            Constraint::Percentage(32),
-            Constraint::Percentage(30),
-        ])
+        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
         .split(root[1]);
+    let activity = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+        .split(body[1]);
     draw_transcript(frame, body[0], state);
-    draw_tree(frame, body[1], state);
-    draw_detail(frame, body[2], state);
+    draw_tree(frame, activity[0], state);
+    draw_detail(frame, activity[1], state);
 
     let input = Paragraph::new(state.input.as_str()).block(
         Block::default()
@@ -184,13 +184,12 @@ mod tests {
     use crate::output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
     };
-    use ratatui::backend::TestBackend;
+    use ratatui::{backend::TestBackend, buffer::Buffer};
 
     #[test]
     fn render_has_header_transcript_tree_detail_prompt_and_help() {
         let mut state = MissionControlState {
             status: "ready".to_string(),
-            show_help: true,
             ..Default::default()
         };
         state.apply_output_event(&OutputEvent::AssistantDelta {
@@ -218,6 +217,64 @@ mod tests {
         assert!(rendered.contains("Activity Tree"));
         assert!(rendered.contains("Selected Activity Detail"));
         assert!(rendered.contains("Prompt"));
-        assert!(rendered.contains("Help"));
+
+        state.show_help = true;
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered_with_help = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn render_places_activity_tree_above_detail_with_wider_transcript() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "hello".to_string(),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("a1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash echo"),
+        });
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let transcript = find_text(buffer, "Transcript").unwrap();
+        let tree = find_text(buffer, "Activity Tree").unwrap();
+        let detail = find_text(buffer, "Selected Activity Detail").unwrap();
+
+        assert_eq!(tree.0, detail.0);
+        assert!(tree.1 < detail.1);
+        assert!(transcript.0 < tree.0);
+        assert!(tree.0 >= 60);
+    }
+
+    fn find_text(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
+        let area = buffer.area;
+        let needle = needle
+            .chars()
+            .map(|character| character.to_string())
+            .collect::<Vec<_>>();
+        for y in area.y..area.y + area.height {
+            for x in area.x..area.x + area.width {
+                if needle.iter().enumerate().all(|(offset, symbol)| {
+                    let x = x + offset as u16;
+                    x < area.x + area.width && buffer[(x, y)].symbol() == symbol
+                }) {
+                    return Some((x, y));
+                }
+            }
+        }
+        None
     }
 }
