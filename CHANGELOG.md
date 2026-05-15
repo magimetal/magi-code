@@ -8,12 +8,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Visible per-tool-call output blocks for interactive prompts and one-shot print mode, including tool names, success/failure status, relevant metadata, and output sections (PRD-0003).
 - Immediate assistant response streaming for interactive prompts, `--print`, and trailing one-shot prompt mode, while preserving final accumulated assistant text for callers (PRD-0002).
 - Streaming session semantics that continue to record assistant chunks and one final assistant output for completed turns (PRD-0002).
 - Explicit stdout/shell flushing for visible assistant text deltas as provider events arrive (PRD-0002).
 
 ### Changed
 
+- Threaded a display-only tool-output sink through agent and CLI streaming paths while preserving raw provider tool continuations, session events, and `AgentRunOutput.tool_results` contents (PRD-0003).
 - Updated print-mode and interactive-shell output paths to avoid replaying the completed assistant answer after streamed deltas have already been displayed (PRD-0002).
 - Preserved provider tool continuation, usage accounting, diagnostics, and JSONL transcript behavior during streamed assistant output (PRD-0002; ADR-0003; ADR-0006).
 
@@ -23,6 +25,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added PRD-0003, "Visible Tool Call Output," and marked it completed after implementation and review.
+- Added the visible tool-call output implementation plan.
+- Updated README usage text to describe visible tool-call blocks and their metadata/output format (PRD-0003).
 - Added PRD-0002, "Immediate Assistant Token Streaming," and marked it completed after implementation and review.
 - Added the immediate assistant token streaming implementation plan.
 - Updated README feature and usage text to describe assistant responses streaming as they are generated (PRD-0002).

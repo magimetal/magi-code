@@ -9,6 +9,7 @@ pub mod sessions;
 mod shell;
 pub mod skills;
 mod subagents;
+mod tool_display;
 mod tools;
 
 // Intentional public API surface for the MVP library crate:

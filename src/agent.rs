@@ -9,6 +9,7 @@ use crate::{
     },
     sessions::{try_record_session_event, Session},
     skills::SkillDiscovery,
+    tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;
@@ -17,6 +18,25 @@ use std::path::{Path, PathBuf};
 pub const MAX_TOOL_ITERATIONS: usize = 8;
 
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
+
+pub trait AgentOutputSink {
+    fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
+}
+
+struct AssistantOnlySink<'a> {
+    on_text_delta: &'a mut AssistantTextSink<'a>,
+}
+
+impl AgentOutputSink for AssistantOnlySink<'_> {
+    fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        (self.on_text_delta)(text)
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSession {
@@ -87,7 +107,35 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
         session: Option<&Session>,
         cwd: &Path,
-        mut on_text_delta: Option<&mut AssistantTextSink<'_>>,
+        on_text_delta: Option<&mut AssistantTextSink<'_>>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        match on_text_delta {
+            Some(sink) => {
+                let mut sink = AssistantOnlySink {
+                    on_text_delta: sink,
+                };
+                self.run_print_with_tools_streaming_output(
+                    provider,
+                    prompt,
+                    tools,
+                    session,
+                    cwd,
+                    Some(&mut sink),
+                )
+            }
+            None => self
+                .run_print_with_tools_streaming_output(provider, prompt, tools, session, cwd, None),
+        }
+    }
+
+    pub fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+        mut output_sink: Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<AgentRunOutput> {
         let mut messages = self.build_messages(prompt, session)?;
         self.ensure_context_fits(&mut messages, session, cwd)?;
@@ -110,8 +158,8 @@ impl AgentSession {
                 }
                 diagnostic_text.push_str(&format!("[magi-code diagnostic: {message}]"));
                 output.text.push_str(&diagnostic_text);
-                if let Some(sink) = on_text_delta.as_deref_mut() {
-                    sink(&diagnostic_text)?;
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.assistant_delta(&diagnostic_text)?;
                 }
                 try_record_session_event(
                     session,
@@ -147,8 +195,8 @@ impl AgentSession {
                             "assistant_chunk",
                             json!({"text": delta}),
                         );
-                        if let Some(sink) = on_text_delta.as_deref_mut() {
-                            if let Err(error) = sink(&delta) {
+                        if let Some(sink) = output_sink.as_deref_mut() {
+                            if let Err(error) = sink.assistant_delta(&delta) {
                                 sink_error = Some(error);
                             }
                         }
@@ -184,9 +232,14 @@ impl AgentSession {
                 if !has_function_call_item(&conversation_items, &call.id) {
                     conversation_items.push(function_call_item(&call));
                 }
-                let (provider_result, tool_result) = execute_tool_call(tools, session, cwd, call);
+                let (provider_result, tool_result) =
+                    execute_tool_call(tools, session, cwd, call.clone());
                 conversation_items.push(function_call_output_item(&provider_result));
-                output.tool_results.push(tool_result);
+                output.tool_results.push(tool_result.clone());
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    let block = format_tool_block(&call, &tool_result);
+                    sink.tool_block(&block)?;
+                }
                 continuation_results.push(provider_result);
             }
         }
@@ -411,6 +464,24 @@ mod tests {
         path::PathBuf,
         sync::{Arc, Mutex},
     };
+
+    #[derive(Default)]
+    struct CapturingOutputSink {
+        text: String,
+        blocks: Vec<String>,
+    }
+
+    impl AgentOutputSink for CapturingOutputSink {
+        fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+            self.text.push_str(text);
+            Ok(())
+        }
+
+        fn tool_block(&mut self, block: &str) -> anyhow::Result<()> {
+            self.blocks.push(block.to_string());
+            Ok(())
+        }
+    }
 
     struct ScriptedProvider {
         responses: Mutex<Vec<Vec<ProviderEvent>>>,
@@ -695,6 +766,163 @@ mod tests {
                 "assistant_output"
             ]
         );
+    }
+
+    #[test]
+    fn visible_tool_blocks_do_not_change_provider_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(sink.blocks.len(), 1);
+        assert!(sink.blocks[0].contains("--- TOOL START: read ---"));
+        assert!(sink.blocks[0].contains("OUTPUT:\nhello"));
+        assert_eq!(output.tool_results[0].content, "hello");
+        assert!(!output.tool_results[0].content.contains("TOOL START"));
+        let requests = provider.requests();
+        assert_eq!(requests[1].tool_results[0].output, "hello");
+        assert_eq!(requests[1].response_items[1]["output"], "hello");
+        assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    }
+
+    #[test]
+    fn visible_tool_blocks_capture_two_iterations_in_order() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        std::fs::write(temp.path().join("other.txt"), "world").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_2".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"other.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read twice",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(sink.blocks.len(), 2);
+        assert!(sink.blocks[0].contains("PATH: file.txt"));
+        assert!(sink.blocks[1].contains("PATH: other.txt"));
+        assert!(sink.blocks[0].contains("OUTPUT:\nhello"));
+        assert!(sink.blocks[1].contains("OUTPUT:\nworld"));
+    }
+
+    #[test]
+    fn visible_tool_blocks_display_failures_and_preserve_raw_failure_content() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_bad".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"missing.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("handled".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read missing",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(sink.blocks.len(), 1);
+        assert!(sink.blocks[0].contains("STATUS: failure"));
+        assert!(sink.blocks[0].contains("OUTPUT:"));
+        assert_eq!(output.tool_results.len(), 1);
+        let requests = provider.requests();
+        assert_eq!(
+            requests[1].tool_results[0].output,
+            output.tool_results[0].content
+        );
+        assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    }
+
+    #[test]
+    fn visible_tool_blocks_preserve_session_tool_result_content() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        let events = session.read_events().unwrap();
+        let tool_result = events
+            .iter()
+            .find(|event| event.event_type == "tool_result")
+            .unwrap();
+        assert_eq!(tool_result.payload["result"]["content"], "hello");
+        assert!(!tool_result.payload.to_string().contains("TOOL START"));
     }
 
     #[test]

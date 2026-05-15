@@ -1,0 +1,344 @@
+use crate::{providers::ToolCall, tools::ToolResult};
+use serde_json::Value;
+
+pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
+    let tool_name = if result.tool_name.is_empty() {
+        call.name.as_str()
+    } else {
+        result.tool_name.as_str()
+    };
+    let mut lines = Vec::new();
+    lines.push(format!("--- TOOL START: {tool_name} ---"));
+    lines.push(format!(
+        "STATUS: {}",
+        if result.success { "success" } else { "failure" }
+    ));
+    append_metadata_lines(&mut lines, call, result);
+    lines.push("OUTPUT:".to_string());
+
+    let mut block = lines.join("\n");
+    block.push('\n');
+    block.push_str(&result.content);
+    if !result.content.ends_with('\n') {
+        block.push('\n');
+    }
+    block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
+    block
+}
+
+fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &ToolResult) {
+    match call.name.as_str() {
+        "read" => {
+            push_arg_string(lines, "PATH", &call.arguments, "path");
+            push_arg_or_meta_usize(lines, "OFFSET", &call.arguments, &result.metadata, "offset");
+            push_arg_or_meta_usize(lines, "LIMIT", &call.arguments, &result.metadata, "limit");
+        }
+        "bash" | "shell" => {
+            push_arg_string(lines, "COMMAND", &call.arguments, "command");
+            push_arg_string(lines, "COMMAND", &call.arguments, "cmd");
+            push_arg_or_meta_u64(
+                lines,
+                "TIMEOUT",
+                &call.arguments,
+                &result.metadata,
+                "timeout",
+            );
+            push_meta_value(lines, "EXIT_CODE", &result.metadata, "exit_code");
+            push_meta_value(lines, "TIMED_OUT", &result.metadata, "timed_out");
+        }
+        "edit" => {
+            push_arg_string(lines, "PATH", &call.arguments, "path");
+            if let Some(count) = call
+                .arguments
+                .get("edits")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+            {
+                lines.push(format!("EDIT_COUNT: {count}"));
+            } else {
+                push_meta_value(lines, "EDIT_COUNT", &result.metadata, "edits");
+            }
+        }
+        "write" => {
+            push_arg_string(lines, "PATH", &call.arguments, "path");
+            if let Some(content) = call.arguments.get("content").and_then(Value::as_str) {
+                lines.push(format!("CONTENT_BYTES: {}", content.len()));
+            } else {
+                push_meta_value(lines, "CONTENT_BYTES", &result.metadata, "bytes");
+            }
+        }
+        "ffgrep" => {
+            push_arg_string(lines, "PATTERN", &call.arguments, "pattern");
+            push_arg_string(lines, "PATH", &call.arguments, "path");
+            push_arg_or_meta_usize(lines, "LIMIT", &call.arguments, &result.metadata, "limit");
+            push_arg_or_meta_usize(
+                lines,
+                "CONTEXT",
+                &call.arguments,
+                &result.metadata,
+                "context",
+            );
+            push_meta_value(lines, "ENGINE", &result.metadata, "engine");
+            push_meta_value(lines, "EXIT_CODE", &result.metadata, "exit_code");
+        }
+        "parallel_subagents" => {
+            if let Some(tasks) = call.arguments.get("tasks").and_then(Value::as_array) {
+                lines.push(format!("TASK_COUNT: {}", tasks.len()));
+                let ids = (1..=tasks.len())
+                    .map(|index| format!("g{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if !ids.is_empty() {
+                    lines.push(format!("TASK_IDS: {ids}"));
+                }
+            }
+            push_arg_or_meta_usize(
+                lines,
+                "CONCURRENCY",
+                &call.arguments,
+                &result.metadata,
+                "concurrency",
+            );
+        }
+        _ => append_safe_scalar_arguments(lines, &call.arguments),
+    }
+}
+
+fn push_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
+    if let Some(value) = args.get(key).and_then(Value::as_str) {
+        lines.push(format!("{label}: {value}"));
+    }
+}
+
+fn push_arg_or_meta_usize(
+    lines: &mut Vec<String>,
+    label: &str,
+    args: &Value,
+    meta: &Value,
+    key: &str,
+) {
+    if let Some(value) = args.get(key).and_then(Value::as_u64) {
+        lines.push(format!("{label}: {value}"));
+    } else {
+        push_meta_value(lines, label, meta, key);
+    }
+}
+
+fn push_arg_or_meta_u64(
+    lines: &mut Vec<String>,
+    label: &str,
+    args: &Value,
+    meta: &Value,
+    key: &str,
+) {
+    push_arg_or_meta_usize(lines, label, args, meta, key);
+}
+
+fn push_meta_value(lines: &mut Vec<String>, label: &str, meta: &Value, key: &str) {
+    let Some(value) = meta.get(key) else {
+        return;
+    };
+    if value.is_null() {
+        return;
+    }
+    match value {
+        Value::String(text) => lines.push(format!("{label}: {text}")),
+        Value::Bool(value) => lines.push(format!("{label}: {value}")),
+        Value::Number(value) => lines.push(format!("{label}: {value}")),
+        _ => {}
+    }
+}
+
+fn append_safe_scalar_arguments(lines: &mut Vec<String>, args: &Value) {
+    let Some(object) = args.as_object() else {
+        return;
+    };
+    for (key, value) in object {
+        if is_redacted_metadata_key(key) {
+            continue;
+        }
+        match value {
+            Value::String(text) => lines.push(format!("{}: {text}", key.to_uppercase())),
+            Value::Bool(value) => lines.push(format!("{}: {value}", key.to_uppercase())),
+            Value::Number(value) => lines.push(format!("{}: {value}", key.to_uppercase())),
+            _ => {}
+        }
+    }
+}
+
+fn is_redacted_metadata_key(key: &str) -> bool {
+    let normalized = key
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    if matches!(normalized.as_str(), "content" | "oldtext" | "newtext") {
+        return true;
+    }
+    [
+        "authorization",
+        "apikey",
+        "accesstoken",
+        "token",
+        "secret",
+        "password",
+        "bearer",
+        "credential",
+    ]
+    .iter()
+    .any(|sensitive| normalized.contains(sensitive))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(name: &str, arguments: Value) -> ToolCall {
+        ToolCall {
+            id: "call_1".to_string(),
+            name: name.to_string(),
+            arguments,
+        }
+    }
+
+    fn result(name: &str, success: bool, content: &str, metadata: Value) -> ToolResult {
+        ToolResult {
+            tool_name: name.to_string(),
+            success,
+            content: content.to_string(),
+            metadata,
+        }
+    }
+
+    #[test]
+    fn formats_read_tool_block_with_path_offset_limit_and_output() {
+        let block = format_tool_block(
+            &call("read", json!({"path":"file.txt","offset":2,"limit":3})),
+            &result("read", true, "hello", json!({})),
+        );
+        assert!(block.contains("--- TOOL START: read ---"));
+        assert!(block.contains("STATUS: success"));
+        assert!(block.contains("PATH: file.txt"));
+        assert!(block.contains("OFFSET: 2"));
+        assert!(block.contains("LIMIT: 3"));
+        assert!(block.contains("OUTPUT:\nhello\n--- TOOL END: read ---"));
+    }
+
+    #[test]
+    fn formats_bash_tool_block_with_command_timeout_exit_status_stdout_stderr() {
+        let block = format_tool_block(
+            &call("bash", json!({"command":"echo hi","timeout":9})),
+            &result(
+                "bash",
+                true,
+                "stdout:\nhi\nstderr:\n",
+                json!({"exit_code":0,"timed_out":false}),
+            ),
+        );
+        assert!(block.contains("COMMAND: echo hi"));
+        assert!(block.contains("TIMEOUT: 9"));
+        assert!(block.contains("EXIT_CODE: 0"));
+        assert!(block.contains("TIMED_OUT: false"));
+        assert!(block.contains("stdout:\nhi"));
+    }
+
+    #[test]
+    fn formats_failed_tool_block_with_failure_status() {
+        let block = format_tool_block(
+            &call("unknown", json!({"path":"x"})),
+            &result("unknown", false, "boom", json!({})),
+        );
+        assert!(block.contains("STATUS: failure"));
+        assert!(block.contains("OUTPUT:\nboom"));
+    }
+
+    #[test]
+    fn formats_write_and_edit_without_argument_payloads() {
+        let write = format_tool_block(
+            &call("write", json!({"path":"a.txt","content":"secret payload"})),
+            &result("write", true, "wrote 14 bytes", json!({})),
+        );
+        assert!(write.contains("CONTENT_BYTES: 14"));
+        assert!(!write.contains("secret payload"));
+        let edit = format_tool_block(
+            &call(
+                "edit",
+                json!({"path":"a.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+            ),
+            &result("edit", true, "applied 1 edits", json!({})),
+        );
+        assert!(edit.contains("EDIT_COUNT: 1"));
+        assert!(!edit.contains("oldText"));
+        assert!(!edit.contains("secret"));
+    }
+
+    #[test]
+    fn formats_ffgrep_and_parallel_subagents_metadata() {
+        let grep = format_tool_block(
+            &call(
+                "ffgrep",
+                json!({"pattern":"fn main","path":"src","limit":5,"context":2}),
+            ),
+            &result(
+                "ffgrep",
+                true,
+                "src/main.rs:1:fn main",
+                json!({"engine":"rg","exit_code":0}),
+            ),
+        );
+        assert!(grep.contains("PATTERN: fn main"));
+        assert!(grep.contains("CONTEXT: 2"));
+        assert!(grep.contains("ENGINE: rg"));
+        let sub = format_tool_block(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"a"},{"intent":"b"}],"concurrency":2}),
+            ),
+            &result("parallel_subagents", true, "done", json!({})),
+        );
+        assert!(sub.contains("TASK_COUNT: 2"));
+        assert!(sub.contains("TASK_IDS: g1, g2"));
+        assert!(sub.contains("CONCURRENCY: 2"));
+    }
+
+    #[test]
+    fn unknown_tool_metadata_filters_credential_like_scalar_keys_case_insensitively() {
+        let block = format_tool_block(
+            &call(
+                "custom_tool",
+                json!({
+                    "path": "safe.txt",
+                    "count": 3,
+                    "Authorization": "Bearer secret-1",
+                    "apiKey": "secret-2",
+                    "accessToken": "secret-3",
+                    "ACCESS_TOKEN": "secret-4",
+                    "token": "secret-5",
+                    "secret": "secret-6",
+                    "password": "secret-7",
+                    "bearer": "secret-8",
+                    "credential": "secret-9"
+                }),
+            ),
+            &result("custom_tool", true, "ok", json!({})),
+        );
+
+        assert!(block.contains("PATH: safe.txt"));
+        assert!(block.contains("COUNT: 3"));
+        for leaked in [
+            "AUTHORIZATION:",
+            "APIKEY:",
+            "ACCESSTOKEN:",
+            "ACCESS_TOKEN:",
+            "TOKEN:",
+            "SECRET:",
+            "PASSWORD:",
+            "BEARER:",
+            "CREDENTIAL:",
+            "secret-",
+        ] {
+            assert!(!block.contains(leaked), "leaked {leaked} in {block}");
+        }
+    }
+}

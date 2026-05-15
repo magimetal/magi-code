@@ -480,6 +480,45 @@ mod tests {
     }
 
     #[test]
+    fn repl_streams_tool_block_once_and_keeps_next_prompt_readable() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let discovery = SkillDiscovery::default();
+        let commands = CommandRegistry::mvp(&discovery.skills);
+        let input = b"hello\n/quit\n";
+        let mut reader = &input[..];
+        let mut output = Vec::new();
+
+        run_repl(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            &discovery,
+            |_state, _prompt, writer| {
+                write!(writer, "before")?;
+                writeln!(writer)?;
+                writeln!(writer, "--- TOOL START: read ---")?;
+                writeln!(writer, "STATUS: success")?;
+                writeln!(writer, "PATH: file.txt")?;
+                writeln!(writer, "OUTPUT:")?;
+                writeln!(writer, "hello")?;
+                writeln!(writer, "--- TOOL END: read ---")?;
+                write!(writer, "after")?;
+                writeln!(writer)?;
+                Ok(String::new())
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(text.matches("--- TOOL START: read ---").count(), 1);
+        assert_eq!(text.matches("before").count(), 1);
+        assert_eq!(text.matches("after").count(), 1);
+        assert!(text.contains("--- TOOL END: read ---\nafter\n> bye\n"));
+    }
+
+    #[test]
     fn repl_streaming_error_keeps_next_prompt_readable() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);

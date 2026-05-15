@@ -23,6 +23,54 @@ use std::{
     sync::Arc,
 };
 
+struct CliOutputSink<'a, W: Write> {
+    writer: &'a mut W,
+    wrote_stream: bool,
+    at_line_start: bool,
+}
+
+impl<'a, W: Write> CliOutputSink<'a, W> {
+    fn new(writer: &'a mut W) -> Self {
+        Self {
+            writer,
+            wrote_stream: false,
+            at_line_start: true,
+        }
+    }
+
+    fn finish_line(&mut self) -> Result<()> {
+        if self.wrote_stream && !self.at_line_start {
+            writeln!(self.writer)?;
+            self.at_line_start = true;
+        }
+        Ok(())
+    }
+}
+
+impl<W: Write> crate::agent::AgentOutputSink for CliOutputSink<'_, W> {
+    fn assistant_delta(&mut self, text: &str) -> Result<()> {
+        self.writer.write_all(text.as_bytes())?;
+        self.writer.flush()?;
+        self.wrote_stream = true;
+        self.at_line_start = text.ends_with('\n');
+        Ok(())
+    }
+
+    fn tool_block(&mut self, block: &str) -> Result<()> {
+        if !self.at_line_start {
+            writeln!(self.writer)?;
+        }
+        self.writer.write_all(block.as_bytes())?;
+        if !block.ends_with('\n') {
+            writeln!(self.writer)?;
+        }
+        self.writer.flush()?;
+        self.wrote_stream = true;
+        self.at_line_start = true;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "magi-code", about = "Local CLI coding agent MVP foundation")]
 pub struct CliArgs {
@@ -154,7 +202,7 @@ fn run_print_mode(
                 skill_context: None,
                 session,
                 cwd,
-                on_text_delta: Some(sink),
+                output_sink: Some(sink),
             },
         )
     })
@@ -168,24 +216,13 @@ fn run_print_mode_streaming_with_runner<W: Write>(
     runner: impl FnOnce(
         Option<&Session>,
         &Path,
-        &mut crate::agent::AssistantTextSink<'_>,
+        &mut dyn crate::agent::AgentOutputSink,
     ) -> Result<crate::agent::AgentRunOutput>,
 ) -> Result<crate::agent::AgentRunOutput> {
-    let mut wrote_stream = false;
-    let mut stream_ended_with_newline = true;
-    let result = {
-        let mut sink = |delta: &str| {
-            writer.write_all(delta.as_bytes())?;
-            writer.flush()?;
-            wrote_stream = true;
-            stream_ended_with_newline = delta.ends_with('\n');
-            Ok(())
-        };
-        run_print_mode_with_runner(session, cwd, |session, cwd| runner(session, cwd, &mut sink))
-    };
-    if wrote_stream && !stream_ended_with_newline {
-        writeln!(writer)?;
-    }
+    let mut sink = CliOutputSink::new(writer);
+    let result =
+        run_print_mode_with_runner(session, cwd, |session, cwd| runner(session, cwd, &mut sink));
+    sink.finish_line()?;
     result
 }
 
@@ -213,7 +250,7 @@ struct ProviderRunOptions<'a, 'sink> {
     skill_context: Option<String>,
     session: Option<&'a Session>,
     cwd: &'a Path,
-    on_text_delta: Option<&'sink mut crate::agent::AssistantTextSink<'sink>>,
+    output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
 }
 
 fn run_provider_once_streaming(
@@ -273,13 +310,13 @@ fn run_provider_once_streaming(
     let tools = base_tools.with_parallel_subagents(move |arguments| {
         crate::subagents::dispatch_parallel_subagents(arguments, subagent_config.clone())
     });
-    agent.run_print_with_tools_streaming(
+    agent.run_print_with_tools_streaming_output(
         provider.as_ref(),
         options.prompt,
         Some(&tools),
         options.session,
         options.cwd,
-        options.on_text_delta,
+        options.output_sink,
     )
 }
 
@@ -331,32 +368,20 @@ fn run_interactive(
                 return Ok(message);
             }
             let skill_context = state.take_skill_context();
-            let mut wrote_stream = false;
-            let mut stream_ended_with_newline = true;
-            let result = {
-                let mut sink = |delta: &str| {
-                    writer.write_all(delta.as_bytes())?;
-                    writer.flush()?;
-                    wrote_stream = true;
-                    stream_ended_with_newline = delta.ends_with('\n');
-                    Ok(())
-                };
-                run_provider_once_streaming(
-                    &config,
-                    &instructions,
-                    &skills,
-                    ProviderRunOptions {
-                        prompt,
-                        skill_context,
-                        session: state.current_session.as_ref(),
-                        cwd: &state.cwd,
-                        on_text_delta: Some(&mut sink),
-                    },
-                )
-            };
-            if wrote_stream && !stream_ended_with_newline {
-                writeln!(writer)?;
-            }
+            let mut sink = CliOutputSink::new(writer);
+            let result = run_provider_once_streaming(
+                &config,
+                &instructions,
+                &skills,
+                ProviderRunOptions {
+                    prompt,
+                    skill_context,
+                    session: state.current_session.as_ref(),
+                    cwd: &state.cwd,
+                    output_sink: Some(&mut sink),
+                },
+            );
+            sink.finish_line()?;
             match result {
                 Ok(_) => Ok(String::new()),
                 Err(error) => {
@@ -495,7 +520,7 @@ mod tests {
             None,
             temp.path(),
             |session, cwd, sink| {
-                agent.run_print_with_tools_streaming(
+                agent.run_print_with_tools_streaming_output(
                     &provider,
                     "say hi",
                     None,
@@ -509,6 +534,156 @@ mod tests {
 
         assert_eq!(run_output.text, "hello");
         assert_eq!(String::from_utf8(output).unwrap(), "hello\n");
+    }
+
+    #[test]
+    fn print_mode_streams_visible_read_tool_block() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
+        let mut output = Vec::new();
+
+        let run_output = run_print_mode_streaming_with_runner(
+            &mut output,
+            None,
+            temp.path(),
+            |session, cwd, sink| {
+                agent.run_print_with_tools_streaming_output(
+                    &provider,
+                    "read file",
+                    Some(&tools),
+                    session,
+                    cwd,
+                    Some(sink),
+                )
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(run_output.text, "done");
+        assert!(text.contains("--- TOOL START: read ---"));
+        assert!(text.contains("STATUS: success"));
+        assert!(text.contains("PATH: file.txt"));
+        assert!(text.contains("OUTPUT:\nhello"));
+        assert!(text.contains("--- TOOL END: read ---\ndone\n"));
+        assert_eq!(text.matches("--- TOOL START: read ---").count(), 1);
+    }
+
+    #[test]
+    fn print_mode_keeps_newlines_around_tool_blocks_without_duplicate_final_answer() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::TextDelta("before".to_string()),
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("after".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
+        let mut output = Vec::new();
+
+        run_print_mode_streaming_with_runner(
+            &mut output,
+            None,
+            temp.path(),
+            |session, cwd, sink| {
+                agent.run_print_with_tools_streaming_output(
+                    &provider,
+                    "read file",
+                    Some(&tools),
+                    session,
+                    cwd,
+                    Some(sink),
+                )
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("before\n--- TOOL START: read ---"));
+        assert!(text.contains("--- TOOL END: read ---\nafter\n"));
+        assert_eq!(text.matches("after").count(), 1);
+    }
+
+    #[test]
+    fn print_mode_streams_multiple_tool_blocks_in_order() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        std::fs::write(temp.path().join("other.txt"), "world").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_2".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"other.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
+        let mut output = Vec::new();
+
+        run_print_mode_streaming_with_runner(
+            &mut output,
+            None,
+            temp.path(),
+            |session, cwd, sink| {
+                agent.run_print_with_tools_streaming_output(
+                    &provider,
+                    "read twice",
+                    Some(&tools),
+                    session,
+                    cwd,
+                    Some(sink),
+                )
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        let first = text.find("PATH: file.txt").unwrap();
+        let second = text.find("PATH: other.txt").unwrap();
+        assert!(first < second);
+        assert_eq!(text.matches("--- TOOL START: read ---").count(), 2);
     }
 
     #[test]
@@ -537,7 +712,7 @@ mod tests {
             None,
             temp.path(),
             |session, cwd, sink| {
-                agent.run_print_with_tools_streaming(
+                agent.run_print_with_tools_streaming_output(
                     &provider,
                     "loop",
                     Some(&tools),
@@ -567,7 +742,7 @@ mod tests {
             Some(&session),
             temp.path(),
             |_session, _cwd, sink| {
-                sink("partial")?;
+                sink.assistant_delta("partial")?;
                 anyhow::bail!("provider failed")
             },
         )
@@ -579,6 +754,73 @@ mod tests {
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "diagnostic");
+    }
+
+    #[test]
+    fn interactive_repl_wires_agent_tool_blocks_to_shell_writer() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt"}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
+        let discovery = crate::skills::SkillDiscovery::default();
+        let commands = CommandRegistry::mvp(&discovery.skills);
+        let mut state = ShellState::new(
+            SessionManager::new(temp.path().join("sessions")),
+            None,
+            temp.path().to_path_buf(),
+            "model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: OPENAI_CODEX_PROVIDER.to_string(),
+            },
+        );
+        let input = b"read file\n/quit\n";
+        let mut reader = &input[..];
+        let mut output = Vec::new();
+
+        run_repl(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            &discovery,
+            |_state, prompt, writer| {
+                let mut sink = CliOutputSink::new(writer);
+                let result = agent.run_print_with_tools_streaming_output(
+                    &provider,
+                    prompt,
+                    Some(&tools),
+                    None,
+                    temp.path(),
+                    Some(&mut sink),
+                );
+                sink.finish_line()?;
+                result.map(|_| String::new())
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("--- TOOL START: read ---"));
+        assert!(text.contains("STATUS: success"));
+        assert!(text.contains("PATH: file.txt"));
+        assert!(text.contains("OUTPUT:\nhello"));
+        assert!(text.contains("--- TOOL END: read ---\ndone\n> bye\n"));
+        assert_eq!(text.matches("--- TOOL START: read ---").count(), 1);
+        assert_eq!(text.matches("done").count(), 1);
     }
 
     #[test]

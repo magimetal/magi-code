@@ -182,7 +182,7 @@ From a repository:
 cargo run --bin mc
 ```
 
-The shell prints a startup summary, creates or attaches to a session unless `--no-session` is used, then accepts normal prompts and slash commands. Assistant response text streams during normal prompts as provider deltas arrive.
+The shell prints a startup summary, creates or attaches to a session unless `--no-session` is used, then accepts normal prompts and slash commands. Assistant response text streams during normal prompts as provider deltas arrive. When the agent executes a tool, the shell also prints a clearly delimited tool block with the tool name, status, relevant metadata, and output before continuing the assistant response.
 
 Useful startup flags:
 
@@ -195,7 +195,7 @@ cargo run --bin mc -- --no-session
 
 ### One-shot print mode
 
-`--print` sends one prompt and streams the assistant response as it is generated:
+`--print` sends one prompt and streams the assistant response as it is generated. Tool calls are shown in stdout in the same delimited block format used by the interactive shell:
 
 ```sh
 cargo run --bin mc -- --print "Find the main entrypoints."
@@ -280,6 +280,19 @@ The agent can request these tools:
 - `write`: create or overwrite a file; creates parent directories as needed.
 - `ffgrep`: ripgrep-backed content search from the active repository.
 - `parallel_subagents`: run independent delegated tasks in bounded parallel child sessions.
+
+Visible tool-call blocks:
+
+```text
+--- TOOL START: read ---
+STATUS: success
+PATH: README.md
+OUTPUT:
+<tool output>
+--- TOOL END: read ---
+```
+
+Blocks appear in both interactive mode and one-shot print mode. Metadata is specific to each tool, such as `PATH`, `COMMAND`, `PATTERN`, edit/write sizes, exit status, or subagent task counts. Sessions still record tool calls/results separately using the raw tool result content. Visible output mirrors existing tool result content, so avoid asking tools to read or print secrets unless you are comfortable with those secrets appearing in terminal output.
 
 Safety model:
 
