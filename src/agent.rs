@@ -17,9 +17,11 @@ use crate::{
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
-// Compatibility sink type for callers that stream assistant text without structured output.
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
@@ -50,7 +52,6 @@ pub trait AgentOutputSink {
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
 }
 
-// Adapter retained for compatibility streaming APIs.
 #[allow(dead_code)]
 struct AssistantOnlySink<'a> {
     on_text_delta: &'a mut AssistantTextSink<'a>,
@@ -68,11 +69,11 @@ impl AgentOutputSink for AssistantOnlySink<'_> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSession {
-    pub provider_id: String,
-    pub model: String,
-    pub system_prompt: String,
-    pub context_budget: ContextBudget,
-    pub context_cache_dir: Option<PathBuf>,
+    provider_id: String,
+    model: String,
+    system_prompt: String,
+    context_budget: ContextBudget,
+    context_cache_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -88,9 +89,10 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
     ) -> Self {
+        let model = normalize_agent_identifier(model.into(), "model");
         Self {
             provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            model: model.into(),
+            model,
             system_prompt: build_system_prompt(instructions, skills),
             context_budget: ContextBudget::default(),
             context_cache_dir: None,
@@ -98,7 +100,7 @@ impl AgentSession {
     }
 
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
-        self.provider_id = provider_id.into();
+        self.provider_id = normalize_agent_identifier(provider_id.into(), "provider");
         self
     }
 
@@ -190,6 +192,7 @@ impl AgentSession {
         let mut assistant_chunk_batch = AssistantChunkBatch::new(session, cwd);
         let mut conversation_items = Vec::new();
         let mut continuation_results = Vec::new();
+        let mut seen_tool_calls = HashSet::new();
         let mut iteration = 0;
         loop {
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
@@ -219,9 +222,8 @@ impl AgentSession {
                     }
                     ProviderEvent::Usage(usage) => output.usage = Some(usage),
                     ProviderEvent::ToolCall(call) => {
-                        // Intentional ordering: flush text before tool_call; do not simplify unless equally ordered and faster.
+                        // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.
                         assistant_chunk_batch.flush();
-                        append_tool_call_event(session, cwd, &call);
                         tool_calls.push(call);
                     }
                     ProviderEvent::ResponseItem(item) => turn_response_items.push(item),
@@ -266,10 +268,13 @@ impl AgentSession {
 
             continuation_results = Vec::new();
             for (tool_index, call) in tool_calls.into_iter().enumerate() {
+                if !seen_tool_calls.insert(ToolCallFingerprint::from(&call)) {
+                    anyhow::bail!("duplicate tool call suppressed");
+                }
+                append_tool_call_event(session, cwd, &call);
                 if !has_function_call_item(&conversation_items, &call.id) {
                     conversation_items.push(function_call_item(&call));
                 }
-                let summary_preview_call = call.clone();
                 let activity_id = activity_id_for_call(iteration, tool_index, &call);
                 let mut display_call = call.clone();
                 if display_call.id.trim().is_empty() {
@@ -281,7 +286,7 @@ impl AgentSession {
                 let activity_sender = output_sink
                     .as_deref()
                     .and_then(AgentOutputSink::activity_sender);
-                let metadata = tool_activity_metadata(&summary_preview_call, None);
+                let metadata = tool_activity_metadata(&call, None);
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.activity_event(ActivityEvent::Started {
                         id: activity_id.clone(),
@@ -304,10 +309,7 @@ impl AgentSession {
                         } else {
                             ActivityStatus::Failed
                         },
-                        metadata: Some(tool_activity_metadata(
-                            &summary_preview_call,
-                            Some(&tool_result),
-                        )),
+                        metadata: Some(tool_activity_metadata(&call, Some(&tool_result))),
                     })?;
                 }
                 conversation_items.push(function_call_output_item(&provider_result));
@@ -315,7 +317,7 @@ impl AgentSession {
                 if let Some(sink) = output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(summary),
-                        call: Box::new(display_call.clone()),
+                        call: Box::new(display_call),
                         result: Box::new(tool_result.clone()),
                     })?;
                 }
@@ -406,25 +408,58 @@ impl AgentSession {
             &[],
         );
         let token_estimate = estimate_messages_tokens(messages);
-        let status = match cache.read(&key) {
-            Ok(Some(_)) => "hit",
-            Ok(None) => {
-                let _ = cache.write(&ContextCacheEntry {
-                    key: key.clone(),
-                    token_estimate,
-                    messages: messages.to_vec(),
-                });
-                "miss_write"
-            }
-            Err(_) => "error",
+        let (status, error) = match cache.read(&key) {
+            Ok(Some(_)) => ("hit", None),
+            Ok(None) => match cache.write(&ContextCacheEntry {
+                key: key.clone(),
+                token_estimate,
+                messages: messages.to_vec(),
+            }) {
+                Ok(()) => ("miss_write", None),
+                Err(error) => ("write_error", Some(safe_error_message(&error))),
+            },
+            Err(error) => ("read_error", Some(safe_error_message(&error))),
         };
-        try_record_session_event(
-            session,
-            cwd,
-            "context_cache",
-            json!({"status": status, "key": key, "token_estimate": token_estimate}),
-        );
+        let mut payload = json!({"status": status, "key": key, "token_estimate": token_estimate});
+        if let Some(error) = error {
+            payload["error"] = json!(error);
+        }
+        try_record_session_event(session, cwd, "context_cache", payload);
     }
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+struct ToolCallFingerprint {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+impl From<&ToolCall> for ToolCallFingerprint {
+    fn from(call: &ToolCall) -> Self {
+        Self {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: call.arguments.to_string(),
+        }
+    }
+}
+
+fn normalize_agent_identifier(value: String, fallback: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn safe_error_message(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .next()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "unknown error".to_string())
 }
 
 fn has_function_call_item(items: &[serde_json::Value], call_id: &str) -> bool {
@@ -644,6 +679,67 @@ mod tests {
 
         fn tool_block(&mut self, block: &str) -> anyhow::Result<()> {
             self.blocks.push(block.to_string());
+            Ok(())
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum SinkFailurePoint {
+        ActivityStarted,
+        ActivityFinished,
+        ToolResult,
+    }
+
+    struct FailingOutputSink {
+        failure_point: SinkFailurePoint,
+        activities: Vec<ActivityEvent>,
+        outputs: Vec<OutputEvent>,
+    }
+
+    impl FailingOutputSink {
+        fn new(failure_point: SinkFailurePoint) -> Self {
+            Self {
+                failure_point,
+                activities: Vec::new(),
+                outputs: Vec::new(),
+            }
+        }
+    }
+
+    impl AgentOutputSink for FailingOutputSink {
+        fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+            if matches!(
+                (&self.failure_point, &event),
+                (SinkFailurePoint::ToolResult, OutputEvent::ToolResult { .. })
+            ) {
+                anyhow::bail!("sink tool result broke");
+            }
+            self.outputs.push(event);
+            Ok(())
+        }
+
+        fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+            if matches!(
+                (&self.failure_point, &event),
+                (
+                    SinkFailurePoint::ActivityStarted,
+                    ActivityEvent::Started { .. }
+                ) | (
+                    SinkFailurePoint::ActivityFinished,
+                    ActivityEvent::Finished { .. }
+                )
+            ) {
+                anyhow::bail!("sink activity broke");
+            }
+            self.activities.push(event);
+            Ok(())
+        }
+
+        fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
             Ok(())
         }
     }
@@ -1051,6 +1147,117 @@ mod tests {
                 "assistant_output"
             ]
         );
+    }
+
+    #[test]
+    fn sink_error_during_activity_started_stops_before_dispatch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = FailingOutputSink::new(SinkFailurePoint::ActivityStarted);
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "sink activity broke");
+        assert_eq!(provider.requests().len(), 1);
+        let event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(event_types, vec!["user_input", "tool_call"]);
+    }
+
+    #[test]
+    fn sink_error_during_activity_finished_stops_without_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = FailingOutputSink::new(SinkFailurePoint::ActivityFinished);
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "sink activity broke");
+        assert_eq!(provider.requests().len(), 1);
+        let event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
+    }
+
+    #[test]
+    fn sink_error_during_tool_result_stops_without_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = FailingOutputSink::new(SinkFailurePoint::ToolResult);
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "sink tool result broke");
+        assert_eq!(provider.requests().len(), 1);
+        let event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
     }
 
     #[test]
@@ -1561,6 +1768,148 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_tool_call_is_blocked_before_second_dispatch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::TextDelta("unreachable".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read twice",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "duplicate tool call suppressed");
+        assert_eq!(provider.requests().len(), 2);
+        assert_eq!(sink.activities.len(), 2);
+        assert_eq!(sink.blocks.len(), 1);
+        let events = session.read_events().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "tool_call")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "tool_result")
+                .count(),
+            1
+        );
+        assert!(!error.contains("file.txt"));
+        assert!(!error.contains("hello"));
+    }
+
+    #[test]
+    fn same_turn_duplicate_tool_call_is_blocked() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![vec![
+            read_call("call_1"),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ]]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read twice",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "duplicate tool call suppressed");
+        assert_eq!(provider.requests().len(), 1);
+        assert_eq!(sink.activities.len(), 2);
+        let events = session.read_events().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "tool_call")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "tool_result")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn tool_calls_with_different_arguments_are_not_duplicates() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "same_id".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt","offset":0}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "same_id".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt","offset":1}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "other_id".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt","offset":1}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let output = agent
+            .run_print_with_tools(&provider, "read offsets", Some(&tools), None, temp.path())
+            .unwrap();
+
+        assert_eq!(output.tool_results.len(), 3);
+        assert_eq!(provider.requests().len(), 4);
+    }
+
+    #[test]
     fn agent_supports_multiple_tool_iterations() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
@@ -1643,6 +1992,78 @@ mod tests {
         let requests = provider.requests();
         assert!(requests[0].messages[0].content.contains("summary line"));
         assert!(requests[0].messages[0].content.contains("recent line"));
+    }
+
+    #[test]
+    fn context_cache_records_write_error_status() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let cache_file = temp.path().join("cache-file");
+        std::fs::write(&cache_file, "not a directory").unwrap();
+        let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_context_cache_dir(cache_file);
+
+        agent
+            .run_print_with_tools(&provider, "same", None, Some(&session), temp.path())
+            .unwrap();
+
+        let cache_event = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_type == "context_cache")
+            .unwrap();
+        assert_eq!(cache_event.payload["status"], "write_error");
+        assert!(cache_event.payload["key"].as_str().is_some());
+        assert!(cache_event.payload["token_estimate"].as_u64().is_some());
+        let diagnostic = cache_event.payload.to_string();
+        assert!(!diagnostic.contains("same"));
+        assert!(!diagnostic.contains("not a directory"));
+    }
+
+    #[test]
+    fn context_cache_records_read_error_status() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let cache_dir = temp.path().join("cache");
+        std::fs::create_dir(&cache_dir).unwrap();
+        let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_context_cache_dir(cache_dir.clone());
+        let messages = agent.build_messages("same", Some(&session)).unwrap();
+        let key = ContextCache::key(
+            &agent.provider_id,
+            &agent.model,
+            &agent.system_prompt,
+            &messages,
+            &[],
+        );
+        std::fs::write(cache_dir.join(format!("{key}.json")), "not json").unwrap();
+
+        agent
+            .run_print_with_tools(&provider, "same", None, Some(&session), temp.path())
+            .unwrap();
+
+        let cache_event = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_type == "context_cache")
+            .unwrap();
+        assert_eq!(cache_event.payload["status"], "read_error");
+        assert_eq!(cache_event.payload["key"], key);
+        assert!(!cache_event.payload.to_string().contains("same"));
+    }
+
+    #[test]
+    fn agent_session_normalizes_empty_provider_and_model() {
+        let agent = AgentSession::new("  ", &[], &SkillDiscovery::default()).with_provider_id("  ");
+
+        assert_eq!(agent.model, "model");
+        assert_eq!(agent.provider_id, "provider");
     }
 
     #[test]

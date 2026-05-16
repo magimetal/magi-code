@@ -40,6 +40,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Blocked exact duplicate agent tool calls before repeated persistence, activity emission, or dispatch while preserving distinct tool continuations.
+- Hardened agent sink-failure handling and context-cache diagnostics without exposing prompt or tool payload contents.
 - Hardened `parallel_subagents` result reporting by surfacing child session creation failures, redacting child payloads from rendered tool output, and making changed-file summaries deterministic.
 - Bounded the Rust `ffgrep` fallback with scan limits, timeout metadata, and stricter runtime argument validation for tool calls.
 - Fixed Mission Control TUI transcript scroll calculations so wrapped transcript overflow tails remain reachable.
@@ -53,6 +55,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the agent Rust quality plan for exact duplicate tool-call prevention, sink failure handling, and cache diagnostics.
 - Added the `src/subagents` audit repair implementation plan and updated README subagent behavior notes.
 - Added the `src/tools` audit findings repair implementation plan.
 - Added the `src/tui` audit repairs implementation plan.

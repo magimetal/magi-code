@@ -611,9 +611,14 @@ fn resolve_child_cwd(parent_cwd: &Path, child_cwd: Option<&Path>) -> anyhow::Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{ProviderEvent, ProviderRequest, ToolCall};
+    use crate::{
+        instructions::{InstructionFile, InstructionSourceKind},
+        providers::{ProviderEvent, ProviderRequest, ToolCall},
+        skills::{Skill, SkillDiscovery},
+    };
     use serde_json::json;
     use std::{
+        collections::BTreeMap,
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
@@ -889,13 +894,27 @@ mod tests {
     fn child_prompt_reuses_parent_agents_skills_and_tools() {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));
-        let agent = AgentSession {
-            provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            model: "model".to_string(),
-            system_prompt: "AGENTS.md rules\nAvailable skills: test-skill\nAvailable built-in tools: read, bash, edit, write, ffgrep, parallel_subagents".to_string(),
-            context_budget: crate::context::ContextBudget { enabled: false, ..Default::default() },
-            context_cache_dir: None,
-        };
+        let instructions = vec![InstructionFile {
+            kind: InstructionSourceKind::Repository,
+            path: PathBuf::from("AGENTS.md"),
+            content: "AGENTS.md rules".to_string(),
+        }];
+        let mut skills = SkillDiscovery::default();
+        skills.skills.insert(
+            "test-skill".to_string(),
+            Skill {
+                name: "test-skill".to_string(),
+                path: PathBuf::from(".agents/skills/test-skill/SKILL.md"),
+                frontmatter: BTreeMap::new(),
+                body: String::new(),
+            },
+        );
+        let agent = AgentSession::new("model", &instructions, &skills).with_context_budget(
+            crate::context::ContextBudget {
+                enabled: false,
+                ..Default::default()
+            },
+        );
         let cfg = SubagentRunConfig {
             parent_agent: agent,
             provider: provider.clone(),
