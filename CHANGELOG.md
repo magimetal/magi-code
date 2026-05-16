@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Built-in Matrix-green Mission Control TUI theming across panes, prompt, status line, help overlay, autocomplete, and activity status/kind styling (PRD-0009).
 - Mission Control TUI `/new` command execution that creates a fresh session, clears transcript/activity/detail UI, rejects active-run execution, and bypasses provider submission (PRD-0008).
 - Mission Control TUI slash-command autocomplete with registry-sourced prefix suggestions, keyboard navigation/accept/dismiss controls, and bounded popup rendering near the prompt (PRD-0007).
 - Mission Control TUI prompt editor navigation and scrolling with cursor-aware insertion/deletion, wrapped-row movement, manual prompt scroll, stable thin cursor rendering, and Shift-Enter newline insertion (PRD-0006).
@@ -56,6 +57,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added PRD-0009 and the Matrix Mission Control TUI theming implementation plan, preserving the manual real-TTY visual validation caveat.
 - Added the agent Rust quality plan for exact duplicate tool-call prevention, sink failure handling, and cache diagnostics.
 - Added the `src/subagents` audit repair implementation plan and updated README subagent behavior notes.
 - Added the `src/tools` audit findings repair implementation plan.

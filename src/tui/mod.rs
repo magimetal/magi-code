@@ -3,6 +3,7 @@ mod input;
 mod render;
 pub(crate) mod state;
 mod terminal;
+mod theme;
 
 use crate::{
     agent_runner::{run_provider_once_streaming, ProviderRunOptions},
@@ -188,59 +189,61 @@ fn handle_mouse_event(
         (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => layout
             .pane_area(render::TuiPane::Transcript)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2);
-                let wrap_width = area.width.saturating_sub(2).max(1);
-                state.scroll_transcript_mouse_up(visible_rows, wrap_width)
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::Transcript, area);
+                state.scroll_transcript_mouse_up(text_area.height, text_area.width.max(1))
             }),
         (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => layout
             .pane_area(render::TuiPane::Transcript)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2);
-                let wrap_width = area.width.saturating_sub(2).max(1);
-                state.scroll_transcript_mouse_down(visible_rows, wrap_width)
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::Transcript, area);
+                state.scroll_transcript_mouse_down(text_area.height, text_area.width.max(1))
             }),
         (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp) => layout
             .pane_area(render::TuiPane::ActivityTree)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2);
-                state.scroll_activity_tree_mouse_up(visible_rows)
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
+                state.scroll_activity_tree_mouse_up(text_area.height)
             }),
         (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => layout
             .pane_area(render::TuiPane::ActivityTree)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2);
-                state.scroll_activity_tree_mouse_down(visible_rows)
+                let text_area =
+                    render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
+                state.scroll_activity_tree_mouse_down(text_area.height)
             }),
         (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => layout
             .pane_area(render::TuiPane::Detail)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2);
-                let wrap_width = area.width.saturating_sub(2).max(1);
-                state.scroll_detail_mouse_up(visible_rows, wrap_width)
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
+                state.scroll_detail_mouse_up(text_area.height, text_area.width.max(1))
             }),
         (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => layout
             .pane_area(render::TuiPane::Detail)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2);
-                let wrap_width = area.width.saturating_sub(2).max(1);
-                state.scroll_detail_mouse_down(visible_rows, wrap_width)
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
+                state.scroll_detail_mouse_down(text_area.height, text_area.width.max(1))
             }),
         (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => layout
             .pane_area(render::TuiPane::Prompt)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2).max(1);
-                let wrap_width = area.width.saturating_sub(2).max(1);
-                state.scroll_prompt_up_by(state::MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                state.scroll_prompt_up_by(
+                    state::MOUSE_WHEEL_SCROLL_ROWS,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                )
             }),
         (Some(render::TuiPane::Prompt), MouseEventKind::ScrollDown) => layout
             .pane_area(render::TuiPane::Prompt)
             .is_some_and(|area| {
-                let visible_rows = area.height.saturating_sub(2).max(1);
-                let wrap_width = area.width.saturating_sub(2).max(1);
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
                 state.scroll_prompt_down_by(
                     state::MOUSE_WHEEL_SCROLL_ROWS,
-                    visible_rows,
-                    wrap_width,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
                 )
             }),
         _ => false,
@@ -345,9 +348,13 @@ impl MissionControlApp {
                 crossterm::event::Event::Key(key) => {
                     let prompt_viewport = render::layout_for(last_area, &state)
                         .pane_area(render::TuiPane::Prompt)
-                        .map(|area| input::PromptViewport {
-                            visible_rows: area.height.saturating_sub(2).max(1),
-                            wrap_width: area.width.saturating_sub(2).max(1),
+                        .map(|area| {
+                            let text_area =
+                                render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                            input::PromptViewport {
+                                visible_rows: text_area.height.max(1),
+                                wrap_width: text_area.width.max(1),
+                            }
                         });
                     match input::handle_key_with_viewport(
                         key,
