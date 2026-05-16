@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Durable atomic persistence helper for config, auth, context cache, and file mutation paths, with same-directory temp writes and Unix auth-file permission preservation.
 - Live Mission Control TUI streaming for assistant deltas, tool lifecycle events, final tool previews, and low-latency event draining (PRD-0005).
 - Mouse-wheel scrolling for TUI transcript and activity detail panes, activity expand/collapse controls, concurrent-prompt guardrails, and prompt cursor blinking (PRD-0005).
 - Opt-in Mission Control TUI with ratatui/crossterm rendering, dashboard activity tracking, keyboard input, and terminal lifecycle handling (PRD-0004; ADR-0007).
@@ -18,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Hardened provider streaming, auth diagnostics, context cache confinement, session encapsulation, TUI worker lifecycle, redaction boundaries, skill diagnostics, and `ffgrep` fallback behavior from the Rust audit findings plan.
 - Batched persisted assistant streaming chunks, bounded recent session/context reads, and made context-cache keys provider-aware to reduce live-path filesystem and cache contention.
 - Bounded `ffgrep` output collection with timeout-safe process cleanup and sorted sessions using one activity scan per session.
 - Reconciled TUI assistant and tool final events with streamed previews so dropped best-effort deltas do not duplicate or lose the final readable transcript/result state (PRD-0005).
@@ -36,6 +38,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the Rust audit findings resolution plan covering provider reliability, atomic persistence, path confinement, runtime robustness, redaction, skill diagnostics, and search fallback hardening.
 - Added implementation plans for Rust hardening repairs, live streaming smoothness repair, and smoother TUI mouse-wheel scrolling.
 - Added PRD-0005, "Live TUI Streaming for Assistant and Tool Events," and its implementation plan.
 - Updated README Mission Control TUI usage text with streaming, scrolling, mouse, and activity control behavior (PRD-0005).

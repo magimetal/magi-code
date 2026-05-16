@@ -1,11 +1,12 @@
-use crate::output::ToolDispatchContext;
+use crate::{output::ToolDispatchContext, persistence::atomic_write};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    collections::VecDeque,
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -481,8 +482,7 @@ impl ToolRuntime {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut file = fs::File::create(&path)?;
-        file.write_all(args.content.as_bytes())?;
+        atomic_write(&path, args.content.as_bytes())?;
         Ok(ToolResult {
             tool_name: "write".to_string(),
             success: true,
@@ -534,7 +534,7 @@ impl ToolRuntime {
             cursor = end;
         }
         next.push_str(&original[cursor..]);
-        fs::write(&path, next)?;
+        atomic_write(&path, next.as_bytes())?;
         Ok(ToolResult {
             tool_name: "edit".to_string(),
             success: true,
@@ -692,39 +692,69 @@ impl ToolRuntime {
     ) -> anyhow::Result<ToolResult> {
         let regex = Regex::new(pattern)?;
         let mut matches = Vec::new();
-        let files = if path.is_file() {
-            vec![path.to_path_buf()]
-        } else {
-            WalkDir::new(path)
-                .into_iter()
-                .filter_map(Result::ok)
-                .filter(|entry| entry.file_type().is_file())
-                .map(|entry| entry.into_path())
-                .collect()
-        };
-        'files: for file in files {
-            let Ok(text) = fs::read_to_string(&file) else {
-                continue;
+        if limit == 0 {
+            return Ok(ToolResult {
+                tool_name: "ffgrep".to_string(),
+                success: true,
+                content: String::new(),
+                metadata: json!({"engine": "rust", "matches_returned": 0}),
+            });
+        }
+        let mut process_file = |file: PathBuf| -> anyhow::Result<bool> {
+            let Ok(handle) = fs::File::open(&file) else {
+                return Ok(false);
             };
-            let lines = text.lines().collect::<Vec<_>>();
-            for (index, line) in lines.iter().enumerate() {
-                if regex.is_match(line) {
-                    let start = index.saturating_sub(context);
-                    let end = (index + context + 1).min(lines.len());
-                    for (line_index, context_line) in lines.iter().enumerate().take(end).skip(start)
-                    {
-                        matches.push(format!(
-                            "{}:{}:{}",
-                            file.strip_prefix(&self.cwd_canonical)
-                                .unwrap_or(&file)
-                                .display(),
-                            line_index + 1,
-                            context_line
-                        ));
+            let file_start = matches.len();
+            let mut previous: VecDeque<(usize, String)> = VecDeque::new();
+            let mut after_remaining = 0usize;
+            for (index, line) in BufReader::new(handle).lines().enumerate() {
+                let Ok(line) = line else {
+                    matches.truncate(file_start);
+                    return Ok(false);
+                };
+                if line.contains('\0') {
+                    matches.truncate(file_start);
+                    return Ok(false);
+                }
+                let line_no = index + 1;
+                if regex.is_match(&line) {
+                    for (ctx_no, ctx_line) in &previous {
+                        push_ffgrep_match(
+                            &mut matches,
+                            &self.cwd_canonical,
+                            &file,
+                            *ctx_no,
+                            ctx_line,
+                        );
                         if matches.len() >= limit {
-                            break 'files;
+                            return Ok(true);
                         }
                     }
+                    push_ffgrep_match(&mut matches, &self.cwd_canonical, &file, line_no, &line);
+                    if matches.len() >= limit {
+                        return Ok(true);
+                    }
+                    after_remaining = context;
+                } else if after_remaining > 0 {
+                    push_ffgrep_match(&mut matches, &self.cwd_canonical, &file, line_no, &line);
+                    if matches.len() >= limit {
+                        return Ok(true);
+                    }
+                    after_remaining -= 1;
+                }
+                previous.push_back((line_no, line));
+                while previous.len() > context {
+                    previous.pop_front();
+                }
+            }
+            Ok(matches.len() >= limit)
+        };
+        if path.is_file() {
+            let _ = process_file(path.to_path_buf())?;
+        } else {
+            for entry in WalkDir::new(path).into_iter().filter_map(Result::ok) {
+                if entry.file_type().is_file() && process_file(entry.into_path())? {
+                    break;
                 }
             }
         }
@@ -735,6 +765,21 @@ impl ToolRuntime {
             metadata: json!({"engine": "rust", "matches_returned": matches.len()}),
         })
     }
+}
+
+fn push_ffgrep_match(
+    matches: &mut Vec<String>,
+    cwd: &Path,
+    file: &Path,
+    line_no: usize,
+    line: &str,
+) {
+    matches.push(format!(
+        "{}:{}:{}",
+        file.strip_prefix(cwd).unwrap_or(file).display(),
+        line_no,
+        line
+    ));
 }
 
 fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
@@ -1153,6 +1198,42 @@ mod tests {
         assert!(!result.success);
         assert_eq!(result.metadata["timed_out"], true);
         assert!(result.content.lines().count() <= 10);
+    }
+
+    #[test]
+    fn ffgrep_fallback_preserves_context_output() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "one\nmatch\nthree\n").unwrap();
+        let result = runtime
+            .ffgrep_fallback("match", temp.path(), 10, 1)
+            .unwrap();
+        assert!(result.content.contains("a.txt:1:one"));
+        assert!(result.content.contains("a.txt:2:match"));
+        assert!(result.content.contains("a.txt:3:three"));
+    }
+
+    #[test]
+    fn ffgrep_fallback_stops_at_limit_without_scanning_all_matches() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), b"match\nmatch\n\0later match\n").unwrap();
+        let result = runtime.ffgrep_fallback("match", temp.path(), 2, 0).unwrap();
+        assert_eq!(result.content.lines().count(), 2);
+        assert_eq!(result.metadata["matches_returned"], 2);
+        assert!(result.content.contains("a.txt:1:match"));
+        assert!(result.content.contains("a.txt:2:match"));
+    }
+
+    #[test]
+    fn ffgrep_fallback_skips_binary_and_unreadable_files() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("bin.dat"), b"early match\n\0hidden").unwrap();
+        fs::write(temp.path().join("a.txt"), "visible match\n").unwrap();
+        let result = runtime
+            .ffgrep_fallback("match", temp.path(), 10, 0)
+            .unwrap();
+        assert!(result.content.contains("visible match"));
+        assert!(!result.content.contains("early match"));
+        assert!(!result.content.contains("hidden"));
     }
 
     #[test]

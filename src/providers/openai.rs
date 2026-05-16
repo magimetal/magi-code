@@ -108,12 +108,24 @@ fn stream_with_transport<T: HttpTransport>(
     on_event: &mut dyn FnMut(ProviderEvent),
 ) -> anyhow::Result<()> {
     let mut parser = StreamParser::default();
+    let mut parse_error = None;
     transport.stream_json(http_request, &mut |chunk| {
-        for event in parser.push_chunk(chunk) {
-            on_event(event);
+        if parse_error.is_some() {
+            return;
+        }
+        match parser.push_chunk(chunk) {
+            Ok(events) => {
+                for event in events {
+                    on_event(event);
+                }
+            }
+            Err(error) => parse_error = Some(error),
         }
     })?;
-    for event in parser.finish() {
+    if let Some(error) = parse_error {
+        return Err(error);
+    }
+    for event in parser.finish()? {
         on_event(event);
     }
     Ok(())

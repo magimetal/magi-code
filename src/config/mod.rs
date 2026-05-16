@@ -1,3 +1,4 @@
+use crate::persistence::{atomic_write, atomic_write_with_permissions};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -223,15 +224,33 @@ impl EffectiveConfig {
         self.auth_state()
             .credential()
             .cloned()
-            .ok_or_else(|| ConfigError::MissingAuth {
-                provider: self.provider_id().to_string(),
-            })
+            .ok_or_else(|| missing_auth_error(self.provider_id()))
     }
 
     pub fn provider_id(&self) -> &str {
         self.provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER)
+    }
+}
+
+impl ConfigError {
+    pub(crate) fn missing_auth(provider: &str) -> Self {
+        missing_auth_error(provider)
+    }
+}
+
+fn missing_auth_error(provider: &str) -> ConfigError {
+    let message = if provider == crate::providers::OPENAI_PROVIDER {
+        "missing auth: missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json".to_string()
+    } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+        "missing auth: missing OAuth auth for provider 'openai-codex'; import provider-keyed OAuth auth with access token and accountId in ~/.mc/auth.json".to_string()
+    } else {
+        format!("missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json")
+    };
+    ConfigError::MissingAuth {
+        provider: provider.to_string(),
+        message,
     }
 }
 
@@ -281,11 +300,11 @@ pub enum ConfigError {
     #[error("missing model; set --model, MC_MODEL, or model in ~/.mc/settings.json")]
     MissingModel,
     #[error(
-        "missing API key; set --api-key, MC_API_KEY, OPENAI_API_KEY, or api_key in ~/.mc/auth.json"
+        "missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json"
     )]
     MissingApiKey,
-    #[error("missing auth for provider '{provider}'; set --api-key/MC_API_KEY for runtime override, provider-keyed ~/.mc/auth.json, or OPENAI_API_KEY only for provider 'openai'")]
-    MissingAuth { provider: String },
+    #[error("{message}")]
+    MissingAuth { provider: String, message: String },
 }
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
@@ -294,9 +313,9 @@ pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
 
 pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
-    fs::write(
+    atomic_write(
         &paths.settings_file,
-        serde_json::to_string_pretty(settings)?,
+        serde_json::to_string_pretty(settings)?.as_bytes(),
     )?;
     Ok(())
 }
@@ -307,12 +326,11 @@ pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
 
 pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
-    fs::write(&paths.auth_file, serde_json::to_string_pretty(auth)?)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&paths.auth_file, fs::Permissions::from_mode(0o600))?;
-    }
+    atomic_write_with_permissions(
+        &paths.auth_file,
+        serde_json::to_string_pretty(auth)?.as_bytes(),
+        Some(0o600),
+    )?;
     Ok(())
 }
 
@@ -396,6 +414,31 @@ mod tests {
             crate::providers::OPENAI_PROVIDER,
             Some(&ProviderCredential::ApiKey {
                 key: "openai-key".to_string(),
+            }),
+        )
+        .is_ready());
+    }
+
+    #[test]
+    fn openai_missing_api_key_message_is_actionable() {
+        let error = ConfigError::missing_auth(crate::providers::OPENAI_PROVIDER).to_string();
+        assert!(error.contains("missing API key"));
+        assert!(error.contains("OPENAI_API_KEY"));
+    }
+
+    #[test]
+    fn codex_missing_oauth_message_is_actionable() {
+        let error = ConfigError::missing_auth(crate::providers::OPENAI_CODEX_PROVIDER).to_string();
+        assert!(error.contains("missing OAuth auth"));
+        assert!(error.contains("accountId"));
+    }
+
+    #[test]
+    fn codex_rejects_api_key_as_ready_auth() {
+        assert!(!AuthState::for_provider(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            Some(&ProviderCredential::ApiKey {
+                key: "sk-test".to_string(),
             }),
         )
         .is_ready());

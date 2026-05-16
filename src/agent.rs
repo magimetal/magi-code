@@ -1666,7 +1666,7 @@ mod tests {
         session
             .append(&SessionEvent::new(
                 "context_compaction",
-                session.id.clone(),
+                session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"summary":"summary line"}),
             ))
@@ -1674,7 +1674,7 @@ mod tests {
         session
             .append(&SessionEvent::new(
                 "user_input",
-                session.id.clone(),
+                session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"recent line"}),
             ))
@@ -1757,7 +1757,7 @@ mod tests {
         session
             .append(&SessionEvent::new(
                 "user_input",
-                session.id.clone(),
+                session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"x".repeat(1200)}),
             ))
@@ -1793,7 +1793,7 @@ mod tests {
         session
             .append(&SessionEvent::new(
                 "user_input",
-                session.id.clone(),
+                session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"tiny"}),
             ))

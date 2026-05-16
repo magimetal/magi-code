@@ -44,38 +44,57 @@ struct PendingToolCall {
 }
 
 impl StreamParser {
-    pub(crate) fn push_chunk(&mut self, chunk: &str) -> Vec<ProviderEvent> {
+    pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
         self.event_buffer.push_str(chunk);
         let mut events = Vec::new();
         while let Some(boundary) = self.event_buffer.find("\n\n") {
             let raw_event = self.event_buffer[..boundary].to_string();
             self.event_buffer.drain(..boundary + 2);
             if let Some(data) = sse_data(&raw_event) {
-                events.extend(self.parse_data_event(&data));
+                events.extend(self.parse_data_event(&data)?);
             }
         }
-        events
+        Ok(events)
     }
 
-    pub(crate) fn finish(&mut self) -> Vec<ProviderEvent> {
-        if self.event_buffer.trim().is_empty() {
-            return Vec::new();
+    pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        if !self.event_buffer.trim().is_empty() {
+            let raw_event = std::mem::take(&mut self.event_buffer);
+            if let Some(data) = sse_data(&raw_event) {
+                if data == "[DONE]" {
+                    return Ok(vec![ProviderEvent::Done]);
+                }
+            }
+            anyhow::bail!(
+                "provider SSE stream ended with incomplete event buffer: {}",
+                diagnostic_snippet(&raw_event)
+            );
         }
-        let raw_event = std::mem::take(&mut self.event_buffer);
-        sse_data(&raw_event)
-            .map(|data| self.parse_data_event(&data))
-            .unwrap_or_default()
+        for (key, pending) in &self.tool_calls {
+            if !pending.emitted && !pending.arguments_text.trim().is_empty() {
+                serde_json::from_str::<Value>(&pending.arguments_text).map_err(|error| {
+                    anyhow::anyhow!(
+                        "provider SSE stream ended with incomplete tool call arguments for {key}: {error}: {}",
+                        diagnostic_snippet(&pending.arguments_text)
+                    )
+                })?;
+            }
+        }
+        Ok(Vec::new())
     }
 
-    fn parse_data_event(&mut self, data: &str) -> Vec<ProviderEvent> {
+    fn parse_data_event(&mut self, data: &str) -> anyhow::Result<Vec<ProviderEvent>> {
         let mut events = Vec::new();
         if data == "[DONE]" {
             events.push(ProviderEvent::Done);
-            return events;
+            return Ok(events);
         }
-        let Ok(value) = serde_json::from_str::<Value>(data) else {
-            return events;
-        };
+        let value = serde_json::from_str::<Value>(data).map_err(|error| {
+            anyhow::anyhow!(
+                "malformed provider SSE data JSON: {error}: {}",
+                diagnostic_snippet(data)
+            )
+        })?;
         let item_type = value
             .get("type")
             .and_then(Value::as_str)
@@ -99,7 +118,7 @@ impl StreamParser {
         if let Some(usage) = parse_usage(&value) {
             events.push(ProviderEvent::Usage(usage));
         }
-        events
+        Ok(events)
     }
 
     fn text_delta_from_event<'a>(&self, value: &'a Value, item_type: &str) -> Option<&'a str> {
@@ -294,6 +313,15 @@ fn parse_arguments_text(text: &str) -> Option<Value> {
         .or_else(|| Some(json!({"raw": text})))
 }
 
+fn diagnostic_snippet(text: &str) -> String {
+    let redacted = crate::output::redact_sensitive_text(text);
+    let mut snippet = redacted.chars().take(200).collect::<String>();
+    if redacted.chars().count() > 200 {
+        snippet.push_str("...");
+    }
+    snippet.replace('\n', "\\n")
+}
+
 fn parse_usage(value: &Value) -> Option<Usage> {
     let usage = value
         .pointer("/usage")
@@ -328,4 +356,46 @@ fn parse_usage(value: &Value) -> Option<Usage> {
         cache_write,
         total,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_parser_reports_malformed_json() {
+        let mut parser = StreamParser::default();
+        let error = parser
+            .push_chunk("data: {bad}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("malformed provider SSE data JSON"));
+    }
+
+    #[test]
+    fn stream_parser_reports_incomplete_event_buffer() {
+        let mut parser = StreamParser::default();
+        parser.push_chunk("data: {\"type\"").unwrap();
+        let error = parser.finish().unwrap_err().to_string();
+        assert!(error.contains("incomplete event buffer"));
+    }
+
+    #[test]
+    fn stream_parser_accepts_done_event() {
+        let mut parser = StreamParser::default();
+        assert_eq!(
+            parser.push_chunk("data: [DONE]\n\n").unwrap(),
+            vec![ProviderEvent::Done]
+        );
+    }
+
+    #[test]
+    fn stream_parser_reports_incomplete_tool_call_arguments() {
+        let mut parser = StreamParser::default();
+        parser
+            .push_chunk("data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"call_1\",\"delta\":\"{bad\"}\n\n")
+            .unwrap();
+        let error = parser.finish().unwrap_err().to_string();
+        assert!(error.contains("incomplete tool call arguments"));
+    }
 }

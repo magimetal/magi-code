@@ -64,9 +64,7 @@ impl ShellState {
     }
 
     pub fn active_session_id(&self) -> Option<&str> {
-        self.current_session
-            .as_ref()
-            .map(|session| session.id.as_str())
+        self.current_session.as_ref().map(|session| session.id())
     }
 
     pub fn take_skill_context(&mut self) -> Option<String> {
@@ -277,7 +275,7 @@ pub fn handle_builtin(
         )),
         BuiltInCommand::New => {
             let session = state.session_manager.create()?;
-            let id = session.id.clone();
+            let id = session.id().to_string();
             state.current_session = Some(session);
             Ok(format!("new session: {id}"))
         }
@@ -287,10 +285,10 @@ pub fn handle_builtin(
             };
             let id = validate_session_id(id.to_string())?;
             let session = state.session_manager.open(id)?;
-            if !session.path.exists() {
-                anyhow::bail!("session does not exist: {}", session.id);
+            if !session.path().exists() {
+                anyhow::bail!("session does not exist: {}", session.id());
             }
-            let id = session.id.clone();
+            let id = session.id().to_string();
             state.current_session = Some(session);
             Ok(format!("resumed session: {id}"))
         }
@@ -429,7 +427,7 @@ mod tests {
         let new_output = handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
         assert!(new_output.starts_with("new session: "));
         assert!(state.active_session_id().is_some());
-        assert!(!state.current_session.as_ref().unwrap().path.exists());
+        assert!(!state.current_session.as_ref().unwrap().path().exists());
         assert_eq!(
             handle_builtin(BuiltInCommand::Model, Some("gpt-next"), &mut state).unwrap(),
             "model set: gpt-next"
@@ -441,7 +439,7 @@ mod tests {
             .unwrap()
             .append(&crate::sessions::SessionEvent::new(
                 "user_input",
-                state.current_session.as_ref().unwrap().id.clone(),
+                state.current_session.as_ref().unwrap().id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"x".repeat(200)}),
             ))

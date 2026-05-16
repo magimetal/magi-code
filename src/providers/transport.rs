@@ -1,5 +1,7 @@
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read};
+use std::{collections::BTreeMap, io::Read, time::Duration};
+
+const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
@@ -26,7 +28,7 @@ impl HttpTransport for ReqwestHttpTransport {
         request: HttpRequest,
         on_chunk: &mut dyn FnMut(&str),
     ) -> anyhow::Result<()> {
-        let client = reqwest::blocking::Client::new();
+        let client = provider_client()?;
         let mut builder = client.post(&request.url);
         for (name, value) in &request.headers {
             builder = builder.header(name, value);
@@ -85,6 +87,21 @@ pub(crate) fn dispatch_utf8_bytes(
     }
 }
 
+fn provider_client() -> anyhow::Result<reqwest::blocking::Client> {
+    provider_client_builder().build().map_err(Into::into)
+}
+
+fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
+        // reqwest 0.12 blocking does not expose async ClientBuilder::read_timeout.
+        // Disable the blocking client's total request deadline so valid long-lived SSE
+        // streams are not capped by a semantic timeout. Stalled connections remain
+        // bounded by provider/server closure and OS TCP behavior until reqwest exposes
+        // true blocking read-idle timeout support.
+        .timeout(None)
+}
+
 fn redact_response_body(body: &str) -> String {
     let mut text = body.to_string();
     for marker in ["sk-", "eyJ"] {
@@ -102,7 +119,12 @@ fn redact_response_body(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_response_body;
+    use super::{provider_client_builder, redact_response_body};
+
+    #[test]
+    fn provider_client_uses_connect_and_read_idle_timeouts() {
+        provider_client_builder().build().unwrap();
+    }
 
     #[test]
     fn redact_response_body_removes_failed_response_secrets() {

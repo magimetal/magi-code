@@ -5,6 +5,7 @@ pub mod config;
 pub mod context;
 pub mod instructions;
 mod output;
+mod persistence;
 mod providers;
 pub mod sessions;
 mod shell;

@@ -1,4 +1,8 @@
-use crate::{providers::ToolCall, tools::ToolResult};
+use crate::{
+    output::{is_credential_like_key, redact_sensitive_text},
+    providers::ToolCall,
+    tools::ToolResult,
+};
 use serde_json::Value;
 
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
@@ -18,8 +22,9 @@ pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String 
 
     let mut block = lines.join("\n");
     block.push('\n');
-    block.push_str(&result.content);
-    if !result.content.ends_with('\n') {
+    let redacted_content = redact_sensitive_text(&result.content);
+    block.push_str(&redacted_content);
+    if !redacted_content.ends_with('\n') {
         block.push('\n');
     }
     block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
@@ -106,7 +111,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
 
 fn push_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
     if let Some(value) = args.get(key).and_then(Value::as_str) {
-        lines.push(format!("{label}: {value}"));
+        lines.push(format!("{label}: {}", redact_sensitive_text(value)));
     }
 }
 
@@ -142,7 +147,7 @@ fn push_meta_value(lines: &mut Vec<String>, label: &str, meta: &Value, key: &str
         return;
     }
     match value {
-        Value::String(text) => lines.push(format!("{label}: {text}")),
+        Value::String(text) => lines.push(format!("{label}: {}", redact_sensitive_text(text))),
         Value::Bool(value) => lines.push(format!("{label}: {value}")),
         Value::Number(value) => lines.push(format!("{label}: {value}")),
         _ => {}
@@ -169,24 +174,15 @@ fn append_safe_scalar_arguments(lines: &mut Vec<String>, args: &Value) {
 fn is_redacted_metadata_key(key: &str) -> bool {
     let normalized = key
         .chars()
-        .filter(|character| character.is_ascii_alphanumeric())
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || *character == '_' || *character == '-'
+        })
         .flat_map(char::to_lowercase)
         .collect::<String>();
-    if matches!(normalized.as_str(), "content" | "oldtext" | "newtext") {
-        return true;
-    }
-    [
-        "authorization",
-        "apikey",
-        "accesstoken",
-        "token",
-        "secret",
-        "password",
-        "bearer",
-        "credential",
-    ]
-    .iter()
-    .any(|sensitive| normalized.contains(sensitive))
+    matches!(
+        normalized.as_str(),
+        "content" | "oldtext" | "newtext" | "bearer" | "credential"
+    ) || is_credential_like_key(&normalized)
 }
 
 #[cfg(test)]
@@ -300,6 +296,22 @@ mod tests {
         assert!(sub.contains("TASK_COUNT: 2"));
         assert!(sub.contains("TASK_IDS: g1, g2"));
         assert!(sub.contains("CONCURRENCY: 2"));
+    }
+
+    #[test]
+    fn tool_display_redacts_secret_values() {
+        let secret = "sk-testSecret123456";
+        let block = format_tool_block(
+            &call("bash", json!({"command": format!("echo {secret}")})),
+            &result(
+                "bash",
+                true,
+                &format!("stdout:\n{secret}\nstderr:\n"),
+                json!({}),
+            ),
+        );
+        assert!(block.contains("<redacted>"));
+        assert!(!block.contains(secret));
     }
 
     #[test]

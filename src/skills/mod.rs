@@ -63,14 +63,31 @@ fn discover_root(root: &Path, discovery: &mut SkillDiscovery) {
     if !root.exists() {
         return;
     }
-    let mut skill_files = WalkDir::new(root)
-        .min_depth(2)
-        .max_depth(2)
-        .into_iter()
-        .filter_map(Result::ok)
-        .map(|entry| entry.into_path())
-        .filter(|path| path.file_name().is_some_and(|name| name == "SKILL.md"))
-        .collect::<Vec<_>>();
+    let mut skill_files = Vec::new();
+    for entry in WalkDir::new(root).min_depth(2).max_depth(2).into_iter() {
+        match entry {
+            Ok(entry) => {
+                let path = entry.into_path();
+                if path.file_name().is_some_and(|name| name == "SKILL.md") {
+                    if path.parent().and_then(Path::file_name).is_none() {
+                        discovery.diagnostics.push(SkillDiagnostic {
+                            path,
+                            message: "invalid skill path shape".to_string(),
+                        });
+                    } else {
+                        skill_files.push(path);
+                    }
+                }
+            }
+            Err(error) => discovery.diagnostics.push(SkillDiagnostic {
+                path: error
+                    .path()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| root.to_path_buf()),
+                message: error.to_string(),
+            }),
+        }
+    }
     skill_files.sort();
 
     for path in skill_files {

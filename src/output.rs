@@ -1,9 +1,68 @@
 use crate::{providers::ToolCall, tool_display::format_tool_block, tools::ToolResult};
+use regex::Regex;
 use serde_json::Value;
 use std::{
     io::Write,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
+
+pub(crate) fn redact_sensitive_text(text: &str) -> String {
+    let out = secret_token_regex().replace_all(text, "<redacted>");
+    let out = bearer_regex().replace_all(&out, "${prefix}<redacted>");
+    assignment_regex()
+        .replace_all(&out, "${key}${sep}<redacted>")
+        .into_owned()
+}
+
+pub(crate) fn is_credential_like_key(key: &str) -> bool {
+    let normalized = key.to_ascii_lowercase().replace('-', "_");
+    matches!(
+        normalized.as_str(),
+        "authorization"
+            | "api_key"
+            | "apikey"
+            | "password"
+            | "passwd"
+            | "secret"
+            | "token"
+            | "access_token"
+            | "accesstoken"
+            | "refresh_token"
+            | "refreshtoken"
+            | "auth_token"
+            | "authtoken"
+            | "id_token"
+            | "idtoken"
+            | "client_secret"
+            | "clientsecret"
+    ) || normalized.ends_with("_api_key")
+        || normalized.ends_with("_secret")
+}
+
+fn secret_token_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\b(?:sk-[A-Za-z0-9_.-]+|eyJ[A-Za-z0-9_.-]+)\b").unwrap())
+}
+
+fn bearer_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"(?i)(?P<prefix>\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}").unwrap())
+}
+
+fn assignment_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?ix)
+            (?P<key>\b(?:authorization|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret)\b)
+            (?P<sep>\s*[:=]\s*)
+            (?P<value>"[^"]*"|'[^']*'|[^\s,;}]+)
+            "#,
+        )
+        .unwrap()
+    })
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum OutputEvent {
@@ -467,8 +526,11 @@ pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> Tool
     } else {
         ToolStatus::Failure
     };
-    let label = tool_label(call);
-    let metadata = tool_metadata(call, result);
+    let label = redact_sensitive_text(&tool_label(call));
+    let metadata = tool_metadata(call, result)
+        .into_iter()
+        .map(|(key, value)| (key, redact_sensitive_text(&value)))
+        .collect();
     ToolDisplaySummary {
         tool_name,
         status,
@@ -892,6 +954,43 @@ mod tests {
                 ("canceled".to_string(), "0".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn activity_renderer_redacts_secret_values() {
+        let secret = "sk-testSecret123456";
+        let summary = tool_display_summary(
+            &call("bash", json!({"command": format!("echo {secret}")})),
+            &result("bash", true, "ok", json!({})),
+        );
+        assert!(summary.label.contains("<redacted>"));
+        assert!(!summary.label.contains(secret));
+    }
+
+    #[test]
+    fn redact_sensitive_text_handles_common_secret_shapes_without_counts() {
+        let redacted = redact_sensitive_text(
+            "Bearer abcdefghijk password = \"open sesame\" token=tokensecret input_tokens=42 token_estimate: 9 cwd=/tmp/project id=call_123",
+        );
+        assert!(redacted.contains("Bearer <redacted>"));
+        assert!(redacted.contains("password = <redacted>"));
+        assert!(redacted.contains("token=<redacted>"));
+        assert!(redacted.contains("input_tokens=42"));
+        assert!(redacted.contains("token_estimate: 9"));
+        assert!(redacted.contains("cwd=/tmp/project"));
+        assert!(!redacted.contains("abcdefghijk"));
+        assert!(!redacted.contains("open sesame"));
+        assert!(!redacted.contains("tokensecret"));
+    }
+
+    #[test]
+    fn credential_like_key_does_not_match_usage_counts() {
+        assert!(!is_credential_like_key("input_tokens"));
+        assert!(!is_credential_like_key("output_token_count"));
+        assert!(!is_credential_like_key("token_estimate"));
+        assert!(is_credential_like_key("access_token"));
+        assert!(is_credential_like_key("api_key"));
+        assert!(!is_credential_like_key("key"));
     }
 
     #[test]

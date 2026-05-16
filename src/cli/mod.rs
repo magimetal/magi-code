@@ -128,8 +128,8 @@ pub fn run(args: CliArgs) -> Result<()> {
         None
     } else if let Some(id) = args.resume {
         let session = manager.open(id)?;
-        if !session.path.exists() {
-            anyhow::bail!("session does not exist: {}", session.id);
+        if !session.path().exists() {
+            anyhow::bail!("session does not exist: {}", session.id());
         }
         Some(session)
     } else if args.continue_session {
@@ -171,7 +171,7 @@ pub fn run(args: CliArgs) -> Result<()> {
         &instructions,
         &skills,
         &commands,
-        active_session.as_ref().map(|session| session.id.as_str()),
+        active_session.as_ref().map(|session| session.id()),
         &args.prompt,
     );
     run_interactive(
@@ -216,9 +216,7 @@ fn run_print_mode(
         anyhow::bail!("print mode requires a prompt");
     }
     if !config.auth_state().is_ready() {
-        let error = crate::config::ConfigError::MissingAuth {
-            provider: config.provider_id().to_string(),
-        };
+        let error = crate::config::ConfigError::missing_auth(config.provider_id());
         record_session_event(
             session,
             cwd,
@@ -318,7 +316,7 @@ pub(crate) fn run_provider_once_streaming(
         .with_context_cache_dir(config.paths.cache.clone());
     if let Some(sink) = options.output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::SessionHeader {
-            session_id: options.session.map(|session| session.id.clone()),
+            session_id: options.session.map(|session| session.id().to_string()),
             model,
             cwd: options.cwd.to_path_buf(),
         })?;
@@ -350,7 +348,7 @@ pub(crate) fn run_provider_once_streaming(
         parent_cwd: options.cwd.to_path_buf(),
         sessions_root: options
             .session
-            .and_then(|active| active.path.parent().map(std::path::Path::to_path_buf)),
+            .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
@@ -985,7 +983,7 @@ mod tests {
                         session_id: state
                             .current_session
                             .as_ref()
-                            .map(|session| session.id.clone()),
+                            .map(|session| session.id().to_string()),
                         model: "model".to_string(),
                         cwd: temp.path().to_path_buf(),
                     },

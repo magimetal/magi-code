@@ -19,10 +19,10 @@ use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -173,6 +173,12 @@ struct MissionControlApp {
     state: ShellState,
     events: Sender<TuiEvent>,
     active_run: bool,
+    worker: Option<WorkerState>,
+}
+
+struct WorkerState {
+    handle: JoinHandle<()>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl MissionControlApp {
@@ -198,6 +204,7 @@ impl MissionControlApp {
             state,
             events,
             active_run: false,
+            worker: None,
         }
     }
 
@@ -219,7 +226,7 @@ impl MissionControlApp {
         loop {
             let drain_result = drain_tui_events(&receiver, &mut state);
             if drain_result.run_finished {
-                self.active_run = false;
+                self.join_completed_worker();
             }
             if drain_result.changed {
                 needs_redraw = true;
@@ -243,7 +250,10 @@ impl MissionControlApp {
                 crossterm::event::Event::Key(key) => {
                     match input::handle_key(key, &mut state) {
                         input::InputAction::Submit(prompt) => self.submit(prompt),
-                        input::InputAction::Exit => break,
+                        input::InputAction::Exit => {
+                            self.cancel_active_worker();
+                            break;
+                        }
                         input::InputAction::None => {}
                     }
                     needs_redraw = true;
@@ -258,7 +268,27 @@ impl MissionControlApp {
                 _ => {}
             }
         }
+        self.cancel_active_worker();
         Ok(())
+    }
+
+    fn join_completed_worker(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.handle.join();
+        }
+        self.active_run = false;
+    }
+
+    fn cancel_active_worker(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            worker.cancel.store(true, Ordering::SeqCst);
+            if worker.handle.is_finished() {
+                let _ = worker.handle.join();
+            } else {
+                self.worker = Some(worker);
+            }
+        }
+        self.active_run = false;
     }
 
     fn submit(&mut self, prompt: String) {
@@ -272,6 +302,20 @@ impl MissionControlApp {
                 );
                 return;
             }
+        }
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.handle.is_finished())
+        {
+            self.join_completed_worker();
+        }
+        if self.worker.is_some() {
+            let _ = send_critical(
+                &self.events,
+                TuiEvent::Error("previous prompt worker still shutting down".to_string()),
+            );
+            return;
         }
         let sender = self.events.clone();
         let activity_namespace = next_activity_namespace();
@@ -317,7 +361,13 @@ impl MissionControlApp {
         }
         let _ = send_critical(&sender, TuiEvent::Error("running prompt…".to_string()));
         self.active_run = true;
-        thread::spawn(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let handle = thread::spawn(move || {
+            if worker_cancel.load(Ordering::SeqCst) {
+                let _ = send_critical(&sender, TuiEvent::RunFinished);
+                return;
+            }
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             let result = run_provider_once_streaming(
@@ -332,6 +382,10 @@ impl MissionControlApp {
                     output_sink: Some(&mut sink),
                 },
             );
+            if worker_cancel.load(Ordering::SeqCst) {
+                let _ = send_critical(&sender, TuiEvent::RunFinished);
+                return;
+            }
             match result {
                 Ok(_) => {
                     let _ = send_critical(&sender, TuiEvent::Done);
@@ -349,6 +403,7 @@ impl MissionControlApp {
                 }
             }
         });
+        self.worker = Some(WorkerState { handle, cancel });
     }
 }
 
@@ -529,6 +584,64 @@ mod tests {
             area,
             &mut state,
         ));
+    }
+
+    #[test]
+    fn submit_decision_rejects_while_run_active() {
+        assert_eq!(submit_decision(true, "next"), SubmitDecision::RejectActive);
+    }
+
+    #[test]
+    fn submit_decision_accepts_after_run_finished() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        sender.send(TuiEvent::RunFinished).unwrap();
+        let mut state = state::MissionControlState::default();
+        assert!(drain_tui_events(&receiver, &mut state).run_finished);
+        assert_eq!(submit_decision(false, "next"), SubmitDecision::Accept);
+    }
+
+    #[test]
+    fn worker_handle_is_joined_after_run_finished() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = crate::config::McPaths {
+            root: temp.path().join("mc"),
+            cache: temp.path().join("mc/cache"),
+            state: temp.path().join("mc/state"),
+            sessions: temp.path().join("mc/sessions"),
+            skills: temp.path().join("mc/skills"),
+            user_agents: temp.path().join("mc/agents"),
+            settings_file: temp.path().join("mc/settings.toml"),
+            auth_file: temp.path().join("mc/auth.json"),
+        };
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = MissionControlApp::new(
+            TuiSessionConfig {
+                config: EffectiveConfig {
+                    provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+                    model: Some("test-model".to_string()),
+                    api_key: None,
+                    auth: None,
+                    paths,
+                },
+                instructions: Vec::new(),
+                skills: SkillDiscovery::default(),
+                commands: CommandRegistry::default(),
+                manager: SessionManager::new(temp.path().join("sessions")),
+                active_session: None,
+                cwd: temp.path().to_path_buf(),
+            },
+            sender,
+        );
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(|| {}),
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+
+        app.join_completed_worker();
+
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
     }
 
     #[test]

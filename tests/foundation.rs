@@ -272,7 +272,7 @@ fn session_jsonl_append_and_read_round_trip() {
     let session = manager.create().unwrap();
     let event = SessionEvent::new(
         "user_input",
-        session.id.clone(),
+        session.id().to_string(),
         temp.path().to_path_buf(),
         json!({"text":"hello"}),
     );
@@ -335,7 +335,7 @@ fn continue_uses_most_recent_session_by_latest_event_timestamp() {
 
     let mut old_event = SessionEvent::new(
         "diagnostic",
-        z_old.id.clone(),
+        z_old.id().to_string(),
         temp.path().to_path_buf(),
         json!({}),
     );
@@ -344,7 +344,7 @@ fn continue_uses_most_recent_session_by_latest_event_timestamp() {
 
     let mut new_event = SessionEvent::new(
         "diagnostic",
-        a_new.id.clone(),
+        a_new.id().to_string(),
         temp.path().to_path_buf(),
         json!({}),
     );
@@ -352,8 +352,8 @@ fn continue_uses_most_recent_session_by_latest_event_timestamp() {
     a_new.append(&new_event).unwrap();
 
     let sessions = manager.list().unwrap();
-    assert_eq!(sessions.last().unwrap().id, "aaaa");
-    assert_eq!(manager.most_recent().unwrap().unwrap().id, "aaaa");
+    assert_eq!(sessions.last().unwrap().id(), "aaaa");
+    assert_eq!(manager.most_recent().unwrap().unwrap().id(), "aaaa");
 }
 
 #[test]

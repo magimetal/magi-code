@@ -1,4 +1,5 @@
 use crate::{
+    persistence::atomic_write,
     sessions::{record_session_event, Session, SessionEvent},
     ChatMessage, Usage,
 };
@@ -141,7 +142,7 @@ impl ContextCache {
     }
 
     pub fn read(&self, key: &str) -> anyhow::Result<Option<ContextCacheEntry>> {
-        let path = self.path_for_key(key);
+        let path = self.path_for_key(key)?;
         if !path.exists() {
             return Ok(None);
         }
@@ -150,16 +151,42 @@ impl ContextCache {
 
     pub fn write(&self, entry: &ContextCacheEntry) -> anyhow::Result<()> {
         fs::create_dir_all(&self.root)?;
-        fs::write(
-            self.path_for_key(&entry.key),
-            serde_json::to_string_pretty(entry)?,
-        )?;
+        let path = self.path_for_key(&entry.key)?;
+        atomic_write(&path, serde_json::to_string_pretty(entry)?.as_bytes())?;
         Ok(())
     }
 
-    fn path_for_key(&self, key: &str) -> PathBuf {
-        self.root.join(format!("{key}.json"))
+    fn path_for_key(&self, key: &str) -> anyhow::Result<PathBuf> {
+        validate_cache_key(key)?;
+        let path = self.root.join(format!("{key}.json"));
+        let normalized_root = lexical_normalize(&self.root);
+        let normalized_path = lexical_normalize(&path);
+        if !normalized_path.starts_with(&normalized_root) {
+            anyhow::bail!("context cache key escapes cache root");
+        }
+        Ok(path)
     }
+}
+
+fn validate_cache_key(key: &str) -> anyhow::Result<()> {
+    if key.len() != 16 || !key.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        anyhow::bail!("invalid context cache key");
+    }
+    Ok(())
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 pub fn latest_compaction_summary(session: &Session) -> anyhow::Result<Option<String>> {
@@ -382,13 +409,45 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let cache = ContextCache::new(temp.path().join("cache"));
         let entry = ContextCacheEntry {
-            key: "abc".to_string(),
+            key: "0123456789abcdef".to_string(),
             token_estimate: 3,
             messages: vec![ChatMessage::user("hi")],
         };
-        assert!(cache.read("abc").unwrap().is_none());
+        assert!(cache.read("0123456789abcdef").unwrap().is_none());
         cache.write(&entry).unwrap();
-        assert_eq!(cache.read("abc").unwrap(), Some(entry));
+        assert_eq!(cache.read("0123456789abcdef").unwrap(), Some(entry));
+    }
+
+    #[test]
+    fn cache_accepts_valid_generated_key_round_trip() {
+        let temp = TempDir::new().unwrap();
+        let cache = ContextCache::new(temp.path().join("cache"));
+        let key = ContextCache::key("p", "m", "sys", &[ChatMessage::user("hi")], &[]);
+        let entry = ContextCacheEntry {
+            key: key.clone(),
+            token_estimate: 1,
+            messages: vec![ChatMessage::user("hi")],
+        };
+        cache.write(&entry).unwrap();
+        assert_eq!(cache.read(&key).unwrap(), Some(entry));
+    }
+
+    #[test]
+    fn cache_rejects_traversal_keys() {
+        let temp = TempDir::new().unwrap();
+        let cache = ContextCache::new(temp.path().join("cache"));
+        for key in ["", "..", "../escape", "abc/def", "not-hex-value"] {
+            assert!(cache.read(key).is_err(), "accepted {key}");
+        }
+    }
+
+    #[test]
+    fn cache_rejects_absolute_or_prefixed_keys() {
+        let temp = TempDir::new().unwrap();
+        let cache = ContextCache::new(temp.path().join("cache"));
+        for key in ["/tmp/escape", "C:\\escape", "0123456789abcdeg"] {
+            assert!(cache.read(key).is_err(), "accepted {key}");
+        }
     }
 
     #[test]
@@ -399,7 +458,7 @@ mod tests {
         session
             .append(&SessionEvent::new(
                 "user_input",
-                session.id.clone(),
+                session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"x".repeat(200)}),
             ))
@@ -425,7 +484,7 @@ mod tests {
             session
                 .append(&SessionEvent::new(
                     "user_input",
-                    session.id.clone(),
+                    session.id().to_string(),
                     temp.path().to_path_buf(),
                     json!({"text": format!("event-{index}")}),
                 ))
@@ -444,7 +503,7 @@ mod tests {
         session
             .append(&SessionEvent::new(
                 "user_input",
-                session.id.clone(),
+                session.id().to_string(),
                 temp.path().to_path_buf(),
                 json!({"text":"short"}),
             ))

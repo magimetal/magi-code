@@ -22,9 +22,7 @@ impl ProviderSelection {
             .clone()
             .unwrap_or_else(|| DEFAULT_CODEX_MODEL.to_string());
         if !config.auth_state().is_ready() {
-            return Err(ConfigError::MissingAuth {
-                provider: provider.clone(),
-            });
+            return Err(ConfigError::missing_auth(&provider));
         }
         Ok(Self { provider, model })
     }
@@ -130,9 +128,7 @@ mod tests {
 
         assert_eq!(
             ProviderSelection::from_config(&config),
-            Err(ConfigError::MissingAuth {
-                provider: OPENAI_CODEX_PROVIDER.to_string()
-            })
+            Err(ConfigError::missing_auth(OPENAI_CODEX_PROVIDER))
         );
     }
 }

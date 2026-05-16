@@ -1,3 +1,4 @@
+use crate::output::{is_credential_like_key, redact_sensitive_text};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -119,7 +120,7 @@ pub fn record_session_event(
     if let Some(session) = session {
         session.append(&SessionEvent::new(
             event_type,
-            session.id.clone(),
+            session.id().to_string(),
             cwd.to_path_buf(),
             payload,
         ))?;
@@ -162,6 +163,29 @@ pub fn validate_session_id(id: String) -> anyhow::Result<String> {
     Ok(id)
 }
 
+fn redact_json_value(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact_sensitive_text(&text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_json_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| {
+                    let redacted = if is_credential_like_key(&key) {
+                        match value {
+                            Value::String(_) => Value::String("<redacted>".to_string()),
+                            other => redact_json_value(other),
+                        }
+                    } else {
+                        redact_json_value(value)
+                    };
+                    (key, redacted)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 fn session_activity_time(session: &Session) -> SystemTime {
     latest_event_timestamp(session).unwrap_or_else(|| {
         session
@@ -178,11 +202,24 @@ fn latest_event_timestamp(session: &Session) -> Option<SystemTime> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
-    pub id: String,
-    pub path: PathBuf,
+    id: String,
+    path: PathBuf,
 }
 
 impl Session {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    #[cfg(test)]
+    fn unchecked_for_test(id: String, path: PathBuf) -> Self {
+        Self { id, path }
+    }
+
     pub fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
         validate_session_id(self.id.clone())?;
         validate_session_id(event.session_id.clone())?;
@@ -200,7 +237,9 @@ impl Session {
             .create(true)
             .append(true)
             .open(&self.path)?;
-        writeln!(file, "{}", serde_json::to_string(event)?)?;
+        let mut event = event.clone();
+        event.payload = redact_json_value(event.payload);
+        writeln!(file, "{}", serde_json::to_string(&event)?)?;
         Ok(())
     }
 
@@ -292,10 +331,8 @@ mod tests {
     #[test]
     fn record_session_event_propagates_append_failure() {
         let temp = TempDir::new().unwrap();
-        let invalid_session = Session {
-            id: "../unsafe".to_string(),
-            path: temp.path().join("unsafe.jsonl"),
-        };
+        let invalid_session =
+            Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
 
         let error = record_session_event(
             Some(&invalid_session),
@@ -306,7 +343,7 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("must not contain '..'"));
-        assert!(!invalid_session.path.exists());
+        assert!(!invalid_session.path().exists());
     }
 
     #[test]
@@ -318,7 +355,7 @@ mod tests {
             session
                 .append(&SessionEvent::new(
                     "event",
-                    session.id.clone(),
+                    session.id().to_string(),
                     temp.path().to_path_buf(),
                     json!({"index": index}),
                 ))
@@ -328,7 +365,7 @@ mod tests {
         assert_eq!(recent.len(), 3);
         assert_eq!(recent[0].payload["index"], 22);
         assert!(session.latest_event_timestamp_bounded().unwrap().is_some());
-        assert_eq!(manager.most_recent().unwrap().unwrap().id, session.id);
+        assert_eq!(manager.most_recent().unwrap().unwrap().id(), session.id());
     }
 
     #[test]
@@ -338,13 +375,13 @@ mod tests {
         let session = manager.create().unwrap();
         let padded = SessionEvent::new(
             "event",
-            session.id.clone(),
+            session.id().to_string(),
             temp.path().to_path_buf(),
             json!({"index": 1}),
         );
         let recent = SessionEvent::new(
             "event",
-            session.id.clone(),
+            session.id().to_string(),
             temp.path().to_path_buf(),
             json!({"index": 2}),
         );
@@ -353,8 +390,8 @@ mod tests {
         padded_line["padding"] = json!("x".repeat(2048));
         let padded_line = serde_json::to_string(&padded_line).unwrap();
         let recent_line = serde_json::to_string(&recent).unwrap();
-        fs::create_dir_all(session.path.parent().unwrap()).unwrap();
-        fs::write(&session.path, format!("{padded_line}\n{recent_line}\n")).unwrap();
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(session.path(), format!("{padded_line}\n{recent_line}\n")).unwrap();
 
         let max_bytes = padded_compact_len + recent_line.as_bytes().len() + 2;
         let events = session.read_recent_events(10, max_bytes).unwrap();
@@ -364,12 +401,58 @@ mod tests {
     }
 
     #[test]
+    fn redacted_session_events_remain_readable_for_resume() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let secret = "sk-testSecret123456";
+        session
+            .append(&SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"tool":"bash", "success": true, "output": secret}),
+            ))
+            .unwrap();
+        let events = session.read_events().unwrap();
+        assert_eq!(events[0].event_type, "tool_result");
+        assert_eq!(events[0].payload["tool"], "bash");
+        assert_eq!(events[0].payload["success"], true);
+        assert!(!events[0].payload.to_string().contains(secret));
+    }
+
+    #[test]
+    fn redaction_preserves_numeric_token_usage_fields() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "usage",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({
+                    "input_tokens": 12,
+                    "output_tokens": 34,
+                    "cache_creation_input_tokens": 56,
+                    "token_estimate": 78,
+                    "access_token": "secret-token",
+                }),
+            ))
+            .unwrap();
+        let payload = session.read_events().unwrap().remove(0).payload;
+        assert_eq!(payload["input_tokens"], 12);
+        assert_eq!(payload["output_tokens"], 34);
+        assert_eq!(payload["cache_creation_input_tokens"], 56);
+        assert_eq!(payload["token_estimate"], 78);
+        assert_eq!(payload["access_token"], "<redacted>");
+    }
+
+    #[test]
     fn try_record_session_event_ignores_append_failure() {
         let temp = TempDir::new().unwrap();
-        let invalid_session = Session {
-            id: "../unsafe".to_string(),
-            path: temp.path().join("unsafe.jsonl"),
-        };
+        let invalid_session =
+            Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
 
         try_record_session_event(
             Some(&invalid_session),
@@ -378,6 +461,6 @@ mod tests {
             json!({"text":"best effort"}),
         );
 
-        assert!(!invalid_session.path.exists());
+        assert!(!invalid_session.path().exists());
     }
 }
