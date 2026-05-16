@@ -1,13 +1,17 @@
 # OpenAI API-Key and Codex-Compatible Auth/Transport Plan
 
-- **Status:** Ready for implementation after document-governance check
+- **Status:** Implemented; live smoke pending
 - **Date:** 2026-05-13
-- **Objective:** Support both standard OpenAI API-key Responses transport and pi-compatible ChatGPT/Codex subscription auth/transport without treating a Codex OAuth access token as a normal OpenAI API key.
+- **Objective:** Historical implementation plan for supporting both standard OpenAI API-key Responses transport and pi-compatible ChatGPT/Codex subscription auth/transport without treating a Codex OAuth access token as a normal OpenAI API key.
 - **Primary context:** `src/config/mod.rs`, `src/providers/mod.rs`, `src/cli/mod.rs`, `src/shell.rs`, `tests/foundation.rs`, `docs/prd/0001-magi-code-cli-coding-agent-mvp.md`, `docs/plans/magi-code-mvp-implementation-plan.md`
-- **Observed live failure:** copying pi `openai-codex.access` into `~/.mc/auth.json` caused a 401 for missing `api.responses.write`, because magi-code currently sends that token as `Authorization: Bearer ...` to `https://api.openai.com/v1/responses`.
+- **Observed live failure:** copying pi `openai-codex.access` into `~/.mc/auth.json` caused a 401 for missing `api.responses.write`, because the pre-fix implementation sent that token as `Authorization: Bearer ...` to `https://api.openai.com/v1/responses`.
 - **Pi evidence inspected:** `/Users/magimetal/Dev/_third-party/pi-mono/packages/coding-agent/src/core/auth-storage.ts`, `/Users/magimetal/Dev/_third-party/pi-mono/packages/coding-agent/docs/providers.md`, `/Users/magimetal/Dev/_third-party/pi-mono/packages/ai/src/providers/openai-codex-responses.ts`, `/Users/magimetal/Dev/_third-party/pi-mono/packages/ai/src/utils/oauth/openai-codex.ts`, `/Users/magimetal/Dev/_third-party/pi-mono/packages/ai/src/models.generated.ts`.
 
-## Current State Summary
+## Post-Implementation Reconciliation
+
+Document governance for this provider/auth split was completed by PRD-0001's post-completion amendment and ADR-0006. The planned source work is treated as implemented for documentation alignment, while opt-in live provider smoke remains an explicit verification gap and must not be claimed as passed without credentials and recorded evidence.
+
+## Pre-Implementation State Summary
 
 - **Observed:** `Auth` is a flat `{ "api_key": "..." }` schema in `src/config/mod.rs`.
 - **Observed:** `EffectiveConfig` exposes only `api_key`, so provider selection cannot distinguish OpenAI API key credentials from Codex OAuth/access-token credentials.
@@ -192,10 +196,10 @@
 
 ## Implementation Order
 
-1. Complete Task 1 governance check.
-2. Implement auth schema/resolution and tests.
-3. Split providers and add request construction tests.
-4. Add Codex-compatible header/body/JWT handling and mismatch regression tests.
-5. Wire CLI/shell selection and diagnostics.
-6. Run non-live verification.
-7. Run isolated live smokes for both `openai` and `openai-codex`.
+1. Completed: Task 1 governance check via PRD-0001 amendment and ADR-0006.
+2. Completed: auth schema/resolution and tests.
+3. Completed: split providers and request construction tests.
+4. Completed: Codex-compatible header/body/JWT handling and mismatch regression tests.
+5. Completed: CLI/shell selection and diagnostics.
+6. Completed: non-live verification.
+7. Pending opt-in evidence: isolated live smokes for both `openai` and `openai-codex`.

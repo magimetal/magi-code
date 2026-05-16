@@ -1,16 +1,17 @@
 # RFC-0001: magi-code MVP Architecture
 
-- **Status:** Draft
+- **Status:** Implemented / Historical
 - **Date:** 2026-05-13
-- **Related:** [PRD-0001](../prd/0001-magi-code-cli-coding-agent-mvp.md), [ADR-0001](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0004](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005](../adr/0005-subagent-parity-and-tool-safety-boundaries.md)
+- **Reconciled:** 2026-05-15
+- **Related:** [PRD-0001](../prd/0001-magi-code-cli-coding-agent-mvp.md), [ADR-0001](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0004](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005](../adr/0005-subagent-parity-and-tool-safety-boundaries.md), [ADR-0006](../adr/0006-separate-openai-api-key-and-codex-oauth-transports.md)
 
 ## Purpose
 
-Define the MVP architecture for a CLI-first `magi-code` coding agent. This RFC translates the accepted PRD and ADR decisions into implementation-oriented component boundaries without introducing an extensions, packages, plugins, or RPC surface.
+Define the MVP architecture for a CLI-first `magi-code` coding agent. This RFC translated the accepted PRD and ADR decisions into implementation-oriented component boundaries without introducing an extensions, packages, plugins, or RPC surface. It is now retained as the implemented original MVP architecture record.
 
 ## Architecture Summary
 
-`magi-code` is a Rust CLI/runtime started through either `mc` or `magi-code`. It runs an interactive session scoped to the current working directory, assembles instructions and context, sends prepared requests through an OpenAI Codex provider abstraction, executes built-in tools, persists JSONL session artifacts, and may delegate independent work to parallel subagents.
+`magi-code` is a Rust CLI/runtime started through either `mc` or `magi-code`. It runs an interactive session scoped to the current working directory, assembles instructions and context, sends prepared requests through OpenAI-family provider transports, executes built-in tools, persists JSONL session artifacts, and may delegate independent work to parallel subagents.
 
 The runtime uses `~/.mc` for user configuration, credentials or credential references, local cache data, and session/state storage. Repository-local behavior is discovered from the active working directory and supported project files only.
 
@@ -25,7 +26,8 @@ The runtime uses `~/.mc` for user configuration, credentials or credential refer
 
 ### Provider Layer
 
-- Exposes an OpenAI Codex provider implementation behind a provider abstraction.
+- Exposes OpenAI-family provider implementations behind a provider abstraction.
+- Supports the original Codex-compatible provider path plus the ADR-0006 split between provider `openai` API-key Responses transport and provider `openai-codex` Codex OAuth/access-token transport.
 - Keeps provider transport separate from context selection, tool execution, and subagent orchestration.
 - Resolves provider configuration with deterministic precedence: CLI flags, then environment variables, then `~/.mc/auth.json` and `~/.mc/settings.json`.
 
@@ -126,9 +128,14 @@ The MVP architecture does not include:
 - Keep exact cache serialization and tokenizer choices implementation-local unless they become migration-sensitive.
 - Treat `docs/rfc` as documentation only. RFC files can guide implementation but must not be discovered as commands, skills, plugins, packages, or executable extension metadata.
 
-## Open Gaps
+## Implementation Status
 
-- Exact Rust crate choices for CLI parsing, async runtime, HTTP streaming, terminal I/O, JSONL handling, and token estimation.
-- Exact JSONL session schema.
-- Exact cache serialization format and cache diagnostics shape.
-- Exact per-file mutation queue API and conflict reporting format.
+The original MVP architecture described by this RFC has been implemented and PRD-0001 is marked Completed. The RFC remains useful as the architectural baseline for the original CLI/runtime, provider boundary, tool runtime, context/cache behavior, session persistence, and full-parity subagent model.
+
+Documented original MVP verification included `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, both binary `--help` checks, and interactive no-session smoke. Live provider smoke remains opt-in and is not claimed as passed here.
+
+## Resolved or Deferred Implementation Details
+
+- Exact Rust crate choices for CLI parsing, async runtime, HTTP streaming, terminal I/O, JSONL handling, and token estimation were resolved in implementation and remain implementation-local unless a future migration-sensitive decision requires a new ADR.
+- JSONL session schema, cache serialization/cache diagnostics shape, and per-file mutation coordination APIs were resolved in implementation and should be changed through normal PRD/ADR governance if they become user-facing or migration-sensitive.
+- Provider auth/transport refinement after original MVP completion is governed separately by PRD-0001's post-completion amendment and ADR-0006.

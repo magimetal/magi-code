@@ -1,35 +1,43 @@
 # magi-code MVP Implementation Plan
 
-- **Status:** Ready for implementation
+- **Status:** Completed (implementation reconciled)
 - **Date:** 2026-05-13
-- **Objective:** Implement a phased, Rust-based MVP clone of the core `pi-coding-agent` experience for `magi-code`, excluding extensions/packages/plugin system and other deferred surfaces.
+- **Completion reconciled:** 2026-05-15
+- **Objective:** Historical implementation plan for the phased, Rust-based MVP clone of the core `pi-coding-agent` experience for `magi-code`, excluding extensions/packages/plugin system and other deferred surfaces.
 - **Primary PRD:** `docs/prd/0001-magi-code-cli-coding-agent-mvp.md`
 - **Architectural decisions:**
   - `docs/adr/0001-use-rust-for-the-mvp-runtime.md`
   - `docs/adr/0002-use-mc-for-configuration-and-caches.md`
   - `docs/adr/0004-use-token-aware-context-and-local-caching.md`
   - `docs/adr/0005-subagent-parity-and-tool-safety-boundaries.md`
+  - `docs/adr/0006-separate-openai-api-key-and-codex-oauth-transports.md` — post-completion provider auth/transport refinement
   - `docs/adr/0003-separate-providers-tools-and-subagents.md` — superseded history only; implementation follows ADR-0005
 - **Reference implementations:**
   - Source coding-agent: `/Users/magimetal/Dev/_third-party/pi-mono/packages/coding-agent`
   - Subagent inspiration: `/Users/magimetal/Dev/pi/pi-gremlins`
 
+## Post-Implementation Reconciliation
+
+The original MVP implementation is complete. This plan is retained as historical execution record and traceability for PRD-0001/RFC-0001 rather than as an active task queue. Final documented verification for the original MVP was `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, both binary `--help` checks, and interactive no-session smoke. Live provider smoke remains opt-in and was not proven by the original MVP completion evidence.
+
+Follow-up provider auth/transport work is governed by PRD-0001's post-completion amendment, ADR-0006, and `docs/plans/openai-codex-compatible-auth-transport-plan.md`; it does not reopen the original MVP implementation plan.
+
 ## Research Evidence Baseline
 
 Phase -1 implementation-start decisions are closed. The current plan is based on these observed and inferred evidence sources:
 
-- **Observed:** PRD-0001 is Active and defines the MVP product scope, acceptance criteria, explicit non-goals, resolved decisions, and allowance for future design RFCs under `docs/rfc/`.
+- **Observed:** PRD-0001 is Completed and defines the MVP product scope, acceptance criteria, explicit non-goals, resolved decisions, implementation summary, verification caveat, and allowance for future design RFCs under `docs/rfc/`.
 - **Observed:** ADR-0001, ADR-0002, ADR-0004, and ADR-0005 establish Rust runtime, `~/.mc` config/cache roots, token-aware context with local caching, and subagent parity/tool safety boundaries.
 - **Observed:** ADR-0005 supersedes ADR-0003; ADR-0003 remains historical context only and must not drive implementation where it conflicts with ADR-0005.
-- **Observed:** `docs/prd/README.md` indexes PRD-0001 as Active; `docs/adr/README.md` indexes ADR-0003 as superseded by ADR-0005 and ADR-0001, ADR-0002, ADR-0004, and ADR-0005 as Accepted.
-- **Observed:** The target repository is otherwise empty, so implementation sequencing must create the Rust foundation before code-level verification exists.
+- **Observed:** `docs/prd/README.md` indexes PRD-0001 as Completed; `docs/adr/README.md` indexes ADR-0003 as superseded by ADR-0005 and ADR-0001, ADR-0002, ADR-0004, ADR-0005, and ADR-0006 as Accepted.
+- **Observed:** The repository now contains the Rust CLI/runtime implementation, so the phase tasks below are historical traceability rather than pending work.
 - **Inferred:** `pi-coding-agent` and `pi-gremlins` references should be treated as compatibility/inspiration baselines, not as an instruction to copy extension/package/plugin surfaces excluded by PRD-0001.
 
 ## Phase -1 Closure Evidence
 
-Phase -1 is closed for implementation start. PRD-0001 is Active, ADR-0005 is Accepted, ADR-0003 is superseded history, and no MVP-blocking open decisions remain. Implementation may proceed using the resolved decisions in PRD-0001 and ADR-0005.
+Phase -1 is closed. PRD-0001 is Completed, ADR-0005 is Accepted, ADR-0003 is superseded history, and no MVP-blocking open decisions remain. The original MVP implementation proceeded using the resolved decisions in PRD-0001 and ADR-0005.
 
-Closed decisions include dual CLI names (`mc` and `magi-code`), provider configuration precedence, instruction precedence, cwd-scoped transcript-visible tool safety, exact MVP slash command set, functional `/compact`, deterministic context compaction/failure behavior, cache keying/invalidation, `ffgrep` compatibility scope, full-parity subagents, and `docs/rfc/` as an allowed documentation-only surface. Panic postponed. Work can begin.
+Closed decisions include dual CLI names (`mc` and `magi-code`), provider configuration precedence, instruction precedence, cwd-scoped transcript-visible tool safety, exact MVP slash command set, functional `/compact`, deterministic context compaction/failure behavior, cache keying/invalidation, `ffgrep` compatibility scope, full-parity subagents, and `docs/rfc/` as an allowed documentation-only surface. Original MVP work is complete; later provider auth/transport refinement is tracked separately.
 
 ## Scope Boundary
 
@@ -550,7 +558,7 @@ The order is intentionally boring. Boring systems tend to survive contact with u
 
 ## Phase -1 Closure Evidence for Implementation Start
 
-Implementation can proceed. There are no open MVP decisions blocking Phase 0. The prior blocker list is closed by PRD-0001 Active status and ADR-0005 Acceptance:
+Original MVP implementation is complete. There are no open MVP decisions blocking or reopening Phase 0. The prior blocker list was closed by PRD-0001 Active status and ADR-0005 Acceptance, and PRD-0001 is now Completed:
 
 1. **CLI names:** ship both `mc` and `magi-code`.
 2. **Provider configuration source:** deterministic precedence is CLI flag values > environment variables > `~/.mc/auth.json` / `~/.mc/settings.json`.
@@ -565,6 +573,8 @@ Implementation can proceed. There are no open MVP decisions blocking Phase 0. Th
 11. **Subagent model:** same functionality as main agent, including all configured tools, all discoverable skills, AGENTS.md loading, provider/config/context mechanisms, cwd scoping, transcript visibility, isolated sessions, result aggregation, and per-file mutation coordination.
 12. **RFC surface:** `docs/rfc/` is allowed for future design documentation; absence of RFC files is non-blocking and RFCs are not runtime extensions/plugins/packages.
 
-## Non-Goals Reminder
+## Completion Caveat and Non-Goals Reminder
+
+The original MVP acceptance sweep is documented as PASS, with live OpenAI/Codex provider smoke still opt-in and not claimed as passed by this plan.
 
 The MVP is not a plugin platform. If implementation work starts to require extensions/packages/plugin loading, rich TUI, RPC, OAuth, import/export/share, themes, session tree/fork/clone, or non-OpenAI providers, stop and create new PRD/ADR/plan artifacts before coding. Optionality preserved. Scope creep ejected.

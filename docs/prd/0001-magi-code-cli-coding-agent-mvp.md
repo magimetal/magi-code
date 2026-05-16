@@ -4,7 +4,7 @@
 - **Amendment Status:** Provider auth/transport amendment Active as of 2026-05-13
 - **Date:** 2026-05-13
 - **Author:** Magi Metal
-- **Related:** [ADR-0001](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0003](../adr/0003-separate-providers-tools-and-subagents.md), [ADR-0004](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005](../adr/0005-subagent-parity-and-tool-safety-boundaries.md); future design RFCs may live under `docs/rfc/`
+- **Related:** [ADR-0001](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0003](../adr/0003-separate-providers-tools-and-subagents.md), [ADR-0004](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005](../adr/0005-subagent-parity-and-tool-safety-boundaries.md), [ADR-0006](../adr/0006-separate-openai-api-key-and-codex-oauth-transports.md); future design RFCs may live under `docs/rfc/`
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -123,7 +123,7 @@ This amendment refines provider scope after MVP completion based on live authent
 - **Context management:** Prompt assembly, token budgeting, automatic compaction/summarization fallback behavior, hard failure when compaction cannot satisfy the budget, and token cache eligibility tracking.
 - **Configuration/cache:** `~/.mc` config discovery; `~/.mc/auth.json` and `~/.mc/settings.json` provider configuration; cache storage under `~/.mc/cache` keyed by model, provider, prompt/context fingerprint, and source file fingerprints; local session artifact behavior TBD only where it does not affect MVP-blocking user-facing behavior.
 - **Documentation governance:** PRDs live under `docs/prd/`, ADRs under `docs/adr/`, and future RFC/design notes may live under `docs/rfc/`.
-- **Related ADRs:** [ADR-0001: Use Rust for the MVP Runtime](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002: Use `~/.mc` for Configuration and Caches](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0003: Separate Providers, Tools, and Subagents](../adr/0003-separate-providers-tools-and-subagents.md), [ADR-0004: Use Token-Aware Context and Local Caching](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005: Subagent Parity and Tool Safety Boundaries](../adr/0005-subagent-parity-and-tool-safety-boundaries.md).
+- **Related ADRs:** [ADR-0001: Use Rust for the MVP Runtime](../adr/0001-use-rust-for-the-mvp-runtime.md), [ADR-0002: Use `~/.mc` for Configuration and Caches](../adr/0002-use-mc-for-configuration-and-caches.md), [ADR-0003: Separate Providers, Tools, and Subagents](../adr/0003-separate-providers-tools-and-subagents.md), [ADR-0004: Use Token-Aware Context and Local Caching](../adr/0004-use-token-aware-context-and-local-caching.md), [ADR-0005: Subagent Parity and Tool Safety Boundaries](../adr/0005-subagent-parity-and-tool-safety-boundaries.md), [ADR-0006: Separate OpenAI API-Key and Codex OAuth Transports](../adr/0006-separate-openai-api-key-and-codex-oauth-transports.md).
 
 ## UX Notes
 
@@ -162,7 +162,7 @@ Completed MVP implementation includes:
 - Token-aware context assembly, local context/cache behavior, and manual plus automatic compaction.
 - Parallel subagents with full tool/skill/instruction parity, bounded concurrency, child session artifacts, and changed-file reporting.
 
-Final acceptance sweep verdict: PASS. Verification reported: `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, both binary `--help` checks, and interactive no-session smoke. Known non-blocking gap: live OpenAI call was not run due to execution constraint.
+Final acceptance sweep verdict: PASS. Verification reported: `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, both binary `--help` checks, and interactive no-session smoke. Known non-blocking gap: live OpenAI/Codex provider smoke was not run due to execution constraint.
 
 ## Post-Completion Amendment Verification
 
