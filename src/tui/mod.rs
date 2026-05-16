@@ -5,7 +5,7 @@ pub(crate) mod state;
 mod terminal;
 
 use crate::{
-    cli::{run_provider_once_streaming, ProviderRunOptions},
+    agent_runner::{run_provider_once_streaming, ProviderRunOptions},
     commands::{BuiltInCommand, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,

@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Refactored CLI print, interactive, diagnostics, and provider-runner internals into smaller maintainability seams while preserving current runtime behavior.
 - Allowed Enter to accept the selected Mission Control TUI autocomplete item like Tab while the autocomplete menu is visible.
 - Removed the fixed provider/tool continuation iteration cap so agent runs can continue past eight tool calls while preserving tool execution and transcript semantics.
 - Hardened provider streaming, auth diagnostics, context cache confinement, session encapsulation, TUI worker lifecycle, redaction boundaries, skill diagnostics, and `ffgrep` fallback behavior from the Rust audit findings plan.

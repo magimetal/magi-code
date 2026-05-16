@@ -1,29 +1,24 @@
 use crate::{
-    agent::AgentSession,
     commands::CommandRegistry,
-    config::{
-        load_context_budget, CliConfigOverrides, EffectiveConfig, McPaths, ProviderCredential,
-    },
+    config::{CliConfigOverrides, EffectiveConfig, McPaths},
     instructions::discover_agents,
-    output::{output_mode, CliRenderer, OutputEvent, OutputMode, OutputRenderer},
-    providers::{
-        OpenAiCodexProvider, OpenAiResponsesProvider, ProviderSelection, ReqwestHttpTransport,
-        OPENAI_CODEX_PROVIDER, OPENAI_PROVIDER,
-    },
-    sessions::{record_session_event, Session, SessionManager},
-    shell::{run_repl, run_tty_repl, ShellState},
+    output::{CliRenderer, OutputEvent, OutputMode, OutputRenderer},
+    providers::OPENAI_CODEX_PROVIDER,
+    sessions::SessionManager,
     skills::{discover_skills, SkillRoots},
     tui::TuiSessionConfig,
 };
 use anyhow::Result;
 use clap::Parser;
-use serde_json::json;
 use std::{
     env,
     io::{self, IsTerminal, Write},
     path::Path,
-    sync::Arc,
 };
+
+mod diagnostics;
+mod interactive;
+mod print;
 
 struct CliOutputSink<'a, W: Write> {
     renderer: CliRenderer<'a, W>,
@@ -142,7 +137,7 @@ pub fn run(args: CliArgs) -> Result<()> {
     };
 
     if args.print || !args.prompt.is_empty() {
-        run_print_mode(
+        print::run_print_mode(
             &config,
             &instructions,
             &skills,
@@ -174,7 +169,7 @@ pub fn run(args: CliArgs) -> Result<()> {
         active_session.as_ref().map(|session| session.id()),
         &args.prompt,
     );
-    run_interactive(
+    interactive::run_interactive(
         config,
         instructions,
         skills,
@@ -201,297 +196,6 @@ fn validate_tui_launch(args: &CliArgs) -> Result<()> {
         anyhow::bail!("--tui requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use");
     }
     Ok(())
-}
-
-fn run_print_mode(
-    config: &EffectiveConfig,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    prompt: &[String],
-    session: Option<&Session>,
-    cwd: &Path,
-) -> Result<()> {
-    let prompt = prompt.join(" ");
-    if prompt.trim().is_empty() {
-        anyhow::bail!("print mode requires a prompt");
-    }
-    if !config.auth_state().is_ready() {
-        let error = crate::config::ConfigError::missing_auth(config.provider_id());
-        record_session_event(
-            session,
-            cwd,
-            "diagnostic",
-            json!({"level":"error", "message": error.to_string()}),
-        )?;
-        return Err(error.into());
-    }
-    let stdout = io::stdout();
-    let mut writer = stdout.lock();
-    run_print_mode_streaming_with_runner(&mut writer, session, cwd, |session, cwd, sink| {
-        run_provider_once_streaming(
-            config,
-            instructions,
-            skills,
-            ProviderRunOptions {
-                prompt: &prompt,
-                skill_context: None,
-                session,
-                cwd,
-                output_sink: Some(sink),
-            },
-        )
-    })
-    .map(|_| ())
-}
-
-fn run_print_mode_streaming_with_runner<W: Write>(
-    writer: &mut W,
-    session: Option<&Session>,
-    cwd: &Path,
-    runner: impl FnOnce(
-        Option<&Session>,
-        &Path,
-        &mut dyn crate::agent::AgentOutputSink,
-    ) -> Result<crate::agent::AgentRunOutput>,
-) -> Result<crate::agent::AgentRunOutput> {
-    let mut sink = CliOutputSink::new(writer);
-    let result =
-        run_print_mode_with_runner(session, cwd, |session, cwd| runner(session, cwd, &mut sink));
-    sink.finish_line()?;
-    result
-}
-
-fn run_print_mode_with_runner(
-    session: Option<&Session>,
-    cwd: &Path,
-    runner: impl FnOnce(Option<&Session>, &Path) -> Result<crate::agent::AgentRunOutput>,
-) -> Result<crate::agent::AgentRunOutput> {
-    match runner(session, cwd) {
-        Ok(output) => Ok(output),
-        Err(error) => {
-            record_session_event(
-                session,
-                cwd,
-                "diagnostic",
-                json!({"level":"error", "message": error.to_string()}),
-            )?;
-            Err(error)
-        }
-    }
-}
-
-pub(crate) struct ProviderRunOptions<'a, 'sink> {
-    pub(crate) prompt: &'a str,
-    pub(crate) skill_context: Option<String>,
-    pub(crate) session: Option<&'a Session>,
-    pub(crate) cwd: &'a Path,
-    pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
-}
-
-pub(crate) fn run_provider_once_streaming(
-    config: &EffectiveConfig,
-    instructions: &[crate::instructions::InstructionFile],
-    skills: &crate::skills::SkillDiscovery,
-    mut options: ProviderRunOptions<'_, '_>,
-) -> Result<crate::agent::AgentRunOutput> {
-    let selection = ProviderSelection::from_config(config)?;
-    if !matches!(
-        selection.provider.as_str(),
-        OPENAI_PROVIDER | OPENAI_CODEX_PROVIDER
-    ) {
-        anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}'",
-            selection.provider,
-            OPENAI_PROVIDER,
-            OPENAI_CODEX_PROVIDER
-        );
-    }
-    let auth = config.require_auth()?;
-    let context_budget = load_context_budget(config)?;
-    let model = selection.model.clone();
-    let agent = AgentSession::new(model.clone(), instructions, skills)
-        .with_provider_id(selection.provider.clone())
-        .with_extra_context(options.skill_context.unwrap_or_default())
-        .with_context_budget(context_budget)
-        .with_context_cache_dir(config.paths.cache.clone());
-    if let Some(sink) = options.output_sink.as_deref_mut() {
-        sink.output_event(OutputEvent::SessionHeader {
-            session_id: options.session.map(|session| session.id().to_string()),
-            model,
-            cwd: options.cwd.to_path_buf(),
-        })?;
-    }
-    let provider: Arc<dyn crate::providers::Provider> = match (selection.provider.as_str(), auth) {
-        (OPENAI_PROVIDER, ProviderCredential::ApiKey { key }) => {
-            Arc::new(OpenAiResponsesProvider::new(
-                selection.model,
-                key,
-                ReqwestHttpTransport,
-            ))
-        }
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Arc::new(
-            OpenAiCodexProvider::new(selection.model, access, account_id, ReqwestHttpTransport),
-        ),
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
-            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
-        ),
-        (OPENAI_PROVIDER, ProviderCredential::OAuth { .. }) => anyhow::bail!(
-            "provider 'openai' requires an API key; refusing to send Codex OAuth token to api.openai.com"
-        ),
-        _ => unreachable!("provider support checked above"),
-    };
-    let base_tools = crate::tools::ToolRuntime::new(options.cwd)?;
-    let subagent_config = crate::subagents::SubagentRunConfig {
-        parent_agent: agent.clone(),
-        provider: Arc::clone(&provider),
-        parent_tools: base_tools.clone(),
-        parent_cwd: options.cwd.to_path_buf(),
-        sessions_root: options
-            .session
-            .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
-        depth: 0,
-        parent_activity_id: None,
-        activity_sender: None,
-    };
-    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
-        let mut config = subagent_config.clone();
-        config.parent_activity_id = context.parent_activity_id;
-        config.activity_sender = context.activity_sender;
-        crate::subagents::dispatch_parallel_subagents(arguments, config)
-    });
-    agent.run_print_with_tools_streaming_output(
-        provider.as_ref(),
-        options.prompt,
-        Some(&tools),
-        options.session,
-        options.cwd,
-        options.output_sink,
-    )
-}
-
-fn run_interactive(
-    config: EffectiveConfig,
-    instructions: Vec<crate::instructions::InstructionFile>,
-    skills: crate::skills::SkillDiscovery,
-    commands: CommandRegistry,
-    manager: SessionManager,
-    active_session: Option<Session>,
-    cwd: std::path::PathBuf,
-) -> Result<()> {
-    let stdin = io::stdin();
-    let stdin_is_tty = stdin.is_terminal();
-    let stdout = io::stdout();
-    let stdout_is_tty = stdout.is_terminal();
-    let no_color = env::var_os("NO_COLOR").is_some();
-    let use_line_editor = stdin_is_tty && stdout_is_tty && !no_color;
-    let mode = output_mode(stdout_is_tty, no_color);
-    let model = config
-        .model
-        .clone()
-        .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string());
-    let mut state = ShellState::new(
-        manager,
-        active_session,
-        cwd.clone(),
-        model,
-        config.auth_state(),
-    )
-    .with_config(config.clone());
-    let mut prompt_context = InteractivePromptContext {
-        fallback_config: &config,
-        instructions: &instructions,
-        skills: &skills,
-        mode,
-        rich_header_rendered: false,
-    };
-    if use_line_editor {
-        let mut writer = stdout;
-        run_tty_repl(
-            &mut writer,
-            &commands,
-            &mut state,
-            &skills,
-            |state, prompt, writer| prompt_context.run(state, prompt, writer),
-        )
-    } else {
-        let mut reader = stdin.lock();
-        let mut writer = stdout.lock();
-        run_repl(
-            &mut reader,
-            &mut writer,
-            &commands,
-            &mut state,
-            &skills,
-            |state, prompt, writer| prompt_context.run(state, prompt, writer),
-        )
-    }
-}
-
-struct InteractivePromptContext<'a> {
-    fallback_config: &'a EffectiveConfig,
-    instructions: &'a [crate::instructions::InstructionFile],
-    skills: &'a crate::skills::SkillDiscovery,
-    mode: OutputMode,
-    rich_header_rendered: bool,
-}
-
-impl InteractivePromptContext<'_> {
-    fn run<W: Write>(
-        &mut self,
-        state: &mut ShellState,
-        prompt: &str,
-        writer: &mut W,
-    ) -> Result<String> {
-        let mut config = state
-            .config
-            .clone()
-            .unwrap_or_else(|| self.fallback_config.clone());
-        config.model = Some(state.model.clone());
-        if !state.auth_state.is_ready() {
-            let message = format!(
-                "provider not configured for '{}'; set --api-key/MC_API_KEY runtime override, provider-keyed ~/.mc/auth.json, or OPENAI_API_KEY for provider 'openai'",
-                state.auth_state.provider()
-            );
-            record_session_event(
-                state.current_session.as_ref(),
-                &state.cwd,
-                "diagnostic",
-                json!({"level":"error", "message": message}),
-            )?;
-            return Ok(message);
-        }
-        let skill_context = state.take_skill_context();
-        let mut sink = CliOutputSink::with_mode(writer, self.mode)
-            .suppress_session_header(self.rich_header_rendered);
-        let result = run_provider_once_streaming(
-            &config,
-            self.instructions,
-            self.skills,
-            ProviderRunOptions {
-                prompt,
-                skill_context,
-                session: state.current_session.as_ref(),
-                cwd: &state.cwd,
-                output_sink: Some(&mut sink),
-            },
-        );
-        sink.finish_line()?;
-        if matches!(self.mode, OutputMode::Rich(_)) {
-            self.rich_header_rendered = true;
-        }
-        match result {
-            Ok(_) => Ok(String::new()),
-            Err(error) => {
-                record_session_event(
-                    state.current_session.as_ref(),
-                    &state.cwd,
-                    "diagnostic",
-                    json!({"level":"error", "message": error.to_string()}),
-                )?;
-                Ok(error.to_string())
-            }
-        }
-    }
 }
 
 fn print_summary(
@@ -538,7 +242,12 @@ fn print_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{Provider, ProviderEvent, ProviderRequest, ToolCall};
+    use crate::{
+        agent::AgentSession,
+        providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
+        shell::{run_repl, ShellState},
+    };
+    use serde_json::json;
     use std::sync::Mutex;
     use tempfile::TempDir;
 
@@ -590,10 +299,11 @@ mod tests {
         ]]);
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
 
-        let output = run_print_mode_with_runner(Some(&session), temp.path(), |session, cwd| {
-            agent.run_print_with_tools(&provider, "say hi", None, session, cwd)
-        })
-        .unwrap();
+        let output =
+            print::run_print_mode_with_runner(Some(&session), temp.path(), |session, cwd| {
+                agent.run_print_with_tools(&provider, "say hi", None, session, cwd)
+            })
+            .unwrap();
 
         assert_eq!(output.text, "hello");
         let events = session.read_events().unwrap();
@@ -622,7 +332,7 @@ mod tests {
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
         let mut output = Vec::new();
 
-        let run_output = run_print_mode_streaming_with_runner(
+        let run_output = print::run_print_mode_streaming_with_runner(
             &mut output,
             None,
             temp.path(),
@@ -665,7 +375,7 @@ mod tests {
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
         let mut output = Vec::new();
 
-        let run_output = run_print_mode_streaming_with_runner(
+        let run_output = print::run_print_mode_streaming_with_runner(
             &mut output,
             None,
             temp.path(),
@@ -715,7 +425,7 @@ mod tests {
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
         let mut output = Vec::new();
 
-        run_print_mode_streaming_with_runner(
+        print::run_print_mode_streaming_with_runner(
             &mut output,
             None,
             temp.path(),
@@ -769,7 +479,7 @@ mod tests {
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
         let mut output = Vec::new();
 
-        run_print_mode_streaming_with_runner(
+        print::run_print_mode_streaming_with_runner(
             &mut output,
             None,
             temp.path(),
@@ -818,7 +528,7 @@ mod tests {
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
         let mut output = Vec::new();
 
-        let run_output = run_print_mode_streaming_with_runner(
+        let run_output = print::run_print_mode_streaming_with_runner(
             &mut output,
             None,
             temp.path(),
@@ -848,7 +558,7 @@ mod tests {
         let session = manager.create().unwrap();
         let mut output = Vec::new();
 
-        let error = run_print_mode_streaming_with_runner(
+        let error = print::run_print_mode_streaming_with_runner(
             &mut output,
             Some(&session),
             temp.path(),
@@ -1029,7 +739,7 @@ mod tests {
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),
         };
-        let err = run_print_mode(
+        let err = print::run_print_mode(
             &config,
             &[],
             &crate::skills::SkillDiscovery::default(),

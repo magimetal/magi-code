@@ -1,0 +1,101 @@
+use crate::{
+    agent::AgentSession,
+    config::{load_context_budget, EffectiveConfig, ProviderCredential},
+    output::OutputEvent,
+    providers::{
+        OpenAiCodexProvider, OpenAiResponsesProvider, ProviderSelection, ReqwestHttpTransport,
+        OPENAI_CODEX_PROVIDER, OPENAI_PROVIDER,
+    },
+    sessions::Session,
+};
+use anyhow::Result;
+use std::{path::Path, sync::Arc};
+
+pub(crate) struct ProviderRunOptions<'a, 'sink> {
+    pub(crate) prompt: &'a str,
+    pub(crate) skill_context: Option<String>,
+    pub(crate) session: Option<&'a Session>,
+    pub(crate) cwd: &'a Path,
+    pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
+}
+
+pub(crate) fn run_provider_once_streaming(
+    config: &EffectiveConfig,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    mut options: ProviderRunOptions<'_, '_>,
+) -> Result<crate::agent::AgentRunOutput> {
+    let selection = ProviderSelection::from_config(config)?;
+    if !matches!(
+        selection.provider.as_str(),
+        OPENAI_PROVIDER | OPENAI_CODEX_PROVIDER
+    ) {
+        anyhow::bail!(
+            "unsupported provider '{}'; supported providers: '{}', '{}'",
+            selection.provider,
+            OPENAI_PROVIDER,
+            OPENAI_CODEX_PROVIDER
+        );
+    }
+    let auth = config.require_auth()?;
+    let context_budget = load_context_budget(config)?;
+    let model = selection.model.clone();
+    let agent = AgentSession::new(model.clone(), instructions, skills)
+        .with_provider_id(selection.provider.clone())
+        .with_extra_context(options.skill_context.unwrap_or_default())
+        .with_context_budget(context_budget)
+        .with_context_cache_dir(config.paths.cache.clone());
+    if let Some(sink) = options.output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::SessionHeader {
+            session_id: options.session.map(|session| session.id().to_string()),
+            model,
+            cwd: options.cwd.to_path_buf(),
+        })?;
+    }
+    let provider: Arc<dyn crate::providers::Provider> = match (selection.provider.as_str(), auth) {
+        (OPENAI_PROVIDER, ProviderCredential::ApiKey { key }) => {
+            Arc::new(OpenAiResponsesProvider::new(
+                selection.model,
+                key,
+                ReqwestHttpTransport,
+            ))
+        }
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Arc::new(
+            OpenAiCodexProvider::new(selection.model, access, account_id, ReqwestHttpTransport),
+        ),
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
+            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
+        ),
+        (OPENAI_PROVIDER, ProviderCredential::OAuth { .. }) => anyhow::bail!(
+            "provider 'openai' requires an API key; refusing to send Codex OAuth token to api.openai.com"
+        ),
+        _ => unreachable!("provider support checked above"),
+    };
+    let base_tools = crate::tools::ToolRuntime::new(options.cwd)?;
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: agent.clone(),
+        provider: Arc::clone(&provider),
+        parent_tools: base_tools.clone(),
+        parent_cwd: options.cwd.to_path_buf(),
+        sessions_root: options
+            .session
+            .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+    agent.run_print_with_tools_streaming_output(
+        provider.as_ref(),
+        options.prompt,
+        Some(&tools),
+        options.session,
+        options.cwd,
+        options.output_sink,
+    )
+}
