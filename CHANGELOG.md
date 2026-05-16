@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split internal tool runtime support into focused argument, capability, and process helper modules while preserving the public tool façade.
 - Hardened Mission Control TUI worker cancellation and completion handling, limited slash-command autocomplete to executable TUI commands, and switched prompt/display wrapping to Unicode column width.
 - Refactored CLI print, interactive, diagnostics, and provider-runner internals into smaller maintainability seams while preserving current runtime behavior.
 - Allowed Enter to accept the selected Mission Control TUI autocomplete item like Tab while the autocomplete menu is visible.
@@ -38,6 +39,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Bounded the Rust `ffgrep` fallback with scan limits, timeout metadata, and stricter runtime argument validation for tool calls.
+- Fixed Mission Control TUI transcript scroll calculations so wrapped transcript overflow tails remain reachable.
 - Aligned Mission Control TUI preview redaction with shared CLI redaction and added terminal lifecycle cleanup coverage.
 - Contained Mission Control TUI activity tree mouse-wheel scrolling to the activity pane and kept the selected activity visible when tree rows overflow.
 - Preserved full assistant output in the Mission Control TUI selected activity detail panel instead of truncating long assistant previews.
@@ -48,6 +51,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the `src/tools` audit findings repair implementation plan.
 - Added the `src/tui` audit repairs implementation plan.
 - Updated hierarchical `AGENTS.md` knowledge bases for current runtime seams, governance indexes, persistence guidance, and Mission Control TUI behavior.
 - Updated README usage and reference text to match current active-working-directory instruction, skill, context-cache, TUI, and slash-command behavior.

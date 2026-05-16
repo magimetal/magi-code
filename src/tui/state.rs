@@ -2,7 +2,7 @@ use crate::output::{
     redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind, ActivityMetadata,
     ActivityStatus, OutputEvent,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
@@ -154,7 +154,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
-        wrapped_visual_rows(&self.transcript_text(), wrap_width)
+        ratatui_wrapped_visual_rows(&self.transcript_text(), wrap_width)
     }
 
     pub(crate) fn scroll_activity_tree_mouse_up(&mut self, visible_rows: u16) -> bool {
@@ -281,7 +281,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
-        wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
+        ratatui_wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
     }
 
     pub(crate) fn prompt_text(&self) -> String {
@@ -1093,6 +1093,95 @@ fn push_prompt_line_rows(
     });
 }
 
+fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
+    let wrap_width = usize::from(wrap_width.max(1));
+    text.split('\n')
+        .map(|line| ratatui_word_wrapped_line_rows(line, wrap_width))
+        .sum()
+}
+
+fn ratatui_word_wrapped_line_rows(line: &str, wrap_width: usize) -> usize {
+    let mut rows = 0usize;
+    let mut line_width = 0usize;
+    let mut word_width = 0usize;
+    let mut whitespace_width = 0usize;
+    let mut pending_line_has_content = false;
+    let mut pending_word_has_content = false;
+    let mut pending_whitespace = VecDeque::new();
+    let mut non_whitespace_previous = false;
+
+    for ch in line.chars() {
+        let is_whitespace = ch.is_whitespace();
+        let symbol_width = char_display_width(ch);
+        if symbol_width > wrap_width {
+            continue;
+        }
+
+        let word_found = non_whitespace_previous && is_whitespace;
+        let untrimmed_overflow = !pending_line_has_content
+            && word_width
+                .saturating_add(whitespace_width)
+                .saturating_add(symbol_width)
+                > wrap_width;
+
+        if word_found || untrimmed_overflow {
+            line_width = line_width.saturating_add(whitespace_width);
+            pending_line_has_content |= whitespace_width > 0;
+            line_width = line_width.saturating_add(word_width);
+            pending_line_has_content |= pending_word_has_content;
+            pending_whitespace.clear();
+            whitespace_width = 0;
+            word_width = 0;
+            pending_word_has_content = false;
+        }
+
+        let line_full = line_width >= wrap_width;
+        let pending_word_overflow = symbol_width > 0
+            && line_width
+                .saturating_add(whitespace_width)
+                .saturating_add(word_width)
+                >= wrap_width;
+
+        if line_full || pending_word_overflow {
+            rows = rows.saturating_add(1);
+            let mut remaining_width = wrap_width.saturating_sub(line_width);
+            line_width = 0;
+            pending_line_has_content = false;
+
+            while let Some(width) = pending_whitespace.front().copied() {
+                if width > remaining_width {
+                    break;
+                }
+                whitespace_width = whitespace_width.saturating_sub(width);
+                remaining_width = remaining_width.saturating_sub(width);
+                pending_whitespace.pop_front();
+            }
+
+            if is_whitespace && pending_whitespace.is_empty() {
+                non_whitespace_previous = false;
+                continue;
+            }
+        }
+
+        if is_whitespace {
+            whitespace_width = whitespace_width.saturating_add(symbol_width);
+            pending_whitespace.push_back(symbol_width);
+        } else {
+            word_width = word_width.saturating_add(symbol_width);
+            pending_word_has_content = true;
+        }
+
+        non_whitespace_previous = !is_whitespace;
+    }
+
+    let has_remaining =
+        pending_line_has_content || pending_word_has_content || whitespace_width > 0;
+    if has_remaining {
+        rows = rows.saturating_add(1);
+    }
+    rows.max(1)
+}
+
 fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
     if text.is_empty() {
         return 0;
@@ -1292,7 +1381,7 @@ mod tests {
         assert!(detail.contains(&long_output));
         assert_eq!(
             state.detail_visual_rows(80),
-            wrapped_visual_rows(&detail, 80)
+            ratatui_wrapped_visual_rows(&detail, 80)
         );
         assert!(!node.preview_truncated);
         assert!(!detail.contains("preview truncated"));
@@ -1643,11 +1732,27 @@ mod tests {
             text: "abcdefghijabcdefghijabcdefghijabcdefghij".to_string(),
         });
 
-        assert_eq!(state.transcript_visual_rows(10), 6);
-        assert_eq!(state.transcript_render_scroll(3, 10), 3);
+        assert_eq!(state.transcript_visual_rows(10), 5);
+        assert_eq!(state.transcript_render_scroll(3, 10), 2);
 
         assert!(state.scroll_transcript_mouse_up(3, 10));
         assert_eq!(state.transcript_render_scroll(3, 10), 0);
+    }
+
+    #[test]
+    fn transcript_render_scroll_counts_word_wrapped_rows() {
+        let state = MissionControlState {
+            transcript: vec![
+                "assistant: alpha beta gamma delta epsilon zeta eta theta iota SENTINEL"
+                    .to_string(),
+            ],
+            ..Default::default()
+        };
+
+        assert_eq!(wrapped_visual_rows(&state.transcript_text(), 18), 4);
+        assert_eq!(state.transcript_visual_rows(18), 5);
+        assert_eq!(state.transcript_scroll_overflow(3, 18), 2);
+        assert_eq!(state.transcript_render_scroll(3, 18), 2);
     }
 
     #[test]

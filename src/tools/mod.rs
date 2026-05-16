@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     collections::VecDeque,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -21,167 +21,16 @@ use std::{
 use std::os::unix::process::CommandExt;
 use walkdir::WalkDir;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolCapability {
-    Read,
-    Bash,
-    Edit,
-    Write,
-    Ffgrep,
-    ParallelSubagents,
-}
+mod args;
+mod capability;
+mod process;
 
-const MVP_TOOL_CAPABILITIES: [ToolCapability; 6] = [
-    ToolCapability::Read,
-    ToolCapability::Bash,
-    ToolCapability::Edit,
-    ToolCapability::Write,
-    ToolCapability::Ffgrep,
-    ToolCapability::ParallelSubagents,
-];
-
-impl ToolCapability {
-    pub fn canonical_name(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Bash => "bash",
-            Self::Edit => "edit",
-            Self::Write => "write",
-            Self::Ffgrep => "ffgrep",
-            Self::ParallelSubagents => "parallel_subagents",
-        }
-    }
-
-    pub fn aliases(self) -> &'static [&'static str] {
-        match self {
-            Self::Bash => &["shell"],
-            _ => &[],
-        }
-    }
-
-    pub fn from_dispatch_name(name: &str) -> Option<Self> {
-        MVP_TOOL_CAPABILITIES
-            .iter()
-            .copied()
-            .find(|tool| tool.canonical_name() == name || tool.aliases().contains(&name))
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Self::Read => "Read a UTF-8 text file under the current working directory with optional 1-based line offset and limit.",
-            Self::Bash => "Run a non-interactive shell command from the current working directory with conservative cwd-scope preflight; this is not a complete filesystem sandbox.",
-            Self::Edit => "Apply exact unique non-overlapping text replacements to one UTF-8 file under the current working directory.",
-            Self::Write => "Create parent directories as needed and write full UTF-8 content to a file under the current working directory.",
-            Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
-            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Results are returned in input order with stable ids g1..gN.",
-        }
-    }
-
-    fn parameters_json(self) -> Value {
-        match self {
-            Self::Read => json!({
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "offset": {"type": "integer", "minimum": 1},
-                    "limit": {"type": "integer", "minimum": 1}
-                },
-                "required": ["path"],
-                "additionalProperties": false
-            }),
-            Self::Bash => json!({
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string"},
-                    "timeout": {"type": "integer", "minimum": 1, "maximum": 300}
-                },
-                "required": ["command"],
-                "additionalProperties": false
-            }),
-            Self::Edit => json!({
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "edits": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "oldText": {"type": "string"},
-                                "newText": {"type": "string"}
-                            },
-                            "required": ["oldText", "newText"],
-                            "additionalProperties": false
-                        }
-                    }
-                },
-                "required": ["path", "edits"],
-                "additionalProperties": false
-            }),
-            Self::Write => json!({
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "content": {"type": "string"}
-                },
-                "required": ["path", "content"],
-                "additionalProperties": false
-            }),
-            Self::Ffgrep => json!({
-                "type": "object",
-                "properties": {
-                    "pattern": {"type": "string"},
-                    "path": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1},
-                    "context": {"type": "integer", "minimum": 0}
-                },
-                "required": ["pattern"],
-                "additionalProperties": false
-            }),
-            Self::ParallelSubagents => json!({
-                "type": "object",
-                "properties": {
-                    "tasks": {
-                        "type": "array",
-                        "maxItems": 10,
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "intent": {"type": "string"},
-                                "agent": {"type": "string"},
-                                "context": {"type": "string"},
-                                "cwd": {"type": "string"}
-                            },
-                            "required": ["intent"],
-                            "additionalProperties": false
-                        }
-                    },
-                    "concurrency": {"type": "integer", "minimum": 1, "maximum": 4}
-                },
-                "required": ["tasks"],
-                "additionalProperties": false
-            }),
-        }
-    }
-
-    fn provider_definition_json(self) -> Value {
-        json!({
-            "type": "function",
-            "name": self.canonical_name(),
-            "description": self.description(),
-            "parameters": self.parameters_json()
-        })
-    }
-}
-
-pub fn mvp_tool_definitions_json() -> Value {
-    Value::Array(
-        MVP_TOOL_CAPABILITIES
-            .iter()
-            .map(|tool| tool.provider_definition_json())
-            .collect(),
-    )
-}
+use args::{
+    BashArgs, EditArgs, FfgrepArgs, FfgrepFallbackLimits, ParallelSubagentsArgs, ReadArgs,
+    WriteArgs, DEFAULT_FFGREP_FALLBACK_LIMITS,
+};
+pub use capability::{mvp_tool_definitions_json, ToolCapability};
+use process::{read_bounded_pipe, terminate_child_tree};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolResult {
@@ -189,48 +38,6 @@ pub struct ToolResult {
     pub success: bool,
     pub content: String,
     pub metadata: Value,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct ReadArgs {
-    path: String,
-    offset: Option<usize>,
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct BashArgs {
-    command: Option<String>,
-    cmd: Option<String>,
-    timeout: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct WriteArgs {
-    path: String,
-    content: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct EditArgs {
-    path: String,
-    edits: Vec<TextEdit>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct TextEdit {
-    #[serde(alias = "oldText")]
-    old_text: String,
-    #[serde(alias = "newText")]
-    new_text: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct FfgrepArgs {
-    pattern: String,
-    path: Option<String>,
-    limit: Option<usize>,
-    context: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -318,16 +125,22 @@ impl ToolRuntime {
         let tool = ToolCapability::from_dispatch_name(name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
         match tool {
-            ToolCapability::Read => self.read(serde_json::from_value(arguments)?),
+            ToolCapability::Read => {
+                self.read(serde_json::from_value::<ReadArgs>(arguments)?.validate()?)
+            }
             ToolCapability::Bash => self.bash(serde_json::from_value(arguments)?),
             ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
             ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
-            ToolCapability::Ffgrep => self.ffgrep(serde_json::from_value(arguments)?),
-            ToolCapability::ParallelSubagents => self
-                .parallel_subagents
-                .as_ref()
-                .map(|runner| runner(arguments, context))
-                .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured")),
+            ToolCapability::Ffgrep => {
+                self.ffgrep(serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?)
+            }
+            ToolCapability::ParallelSubagents => {
+                serde_json::from_value::<ParallelSubagentsArgs>(arguments.clone())?.validate()?;
+                self.parallel_subagents
+                    .as_ref()
+                    .map(|runner| runner(arguments, context))
+                    .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured"))
+            }
         }
     }
 
@@ -402,7 +215,7 @@ impl ToolRuntime {
         let path = self.resolve_existing(&args.path)?;
         let text = fs::read_to_string(&path)?;
         let lines = text.lines().collect::<Vec<_>>();
-        let offset = args.offset.unwrap_or(1).max(1);
+        let offset = args.offset.unwrap_or(1);
         let start = offset.saturating_sub(1);
         let limit = args.limit.unwrap_or(2000);
         let selected = lines
@@ -422,15 +235,13 @@ impl ToolRuntime {
     }
 
     fn bash(&self, args: BashArgs) -> anyhow::Result<ToolResult> {
+        args.validate()?;
         let command = args
-            .command
-            .or(args.cmd)
-            .ok_or_else(|| anyhow::anyhow!("missing command"))?;
-        if command.trim().is_empty() {
-            anyhow::bail!("command must not be empty");
-        }
+            .effective_command()
+            .expect("validated command")
+            .to_string();
         self.preflight_bash_cwd_scope(&command)?;
-        let timeout = Duration::from_secs(args.timeout.unwrap_or(30).clamp(1, 300));
+        let timeout = Duration::from_secs(args.timeout.unwrap_or(30));
         let mut command_builder = Command::new("/bin/bash");
         command_builder
             .arg("-lc")
@@ -690,81 +501,209 @@ impl ToolRuntime {
         limit: usize,
         context: usize,
     ) -> anyhow::Result<ToolResult> {
+        self.ffgrep_fallback_with_limits(
+            pattern,
+            path,
+            limit,
+            context,
+            DEFAULT_FFGREP_FALLBACK_LIMITS,
+        )
+    }
+
+    fn ffgrep_fallback_with_limits(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: usize,
+        context: usize,
+        limits: FfgrepFallbackLimits,
+    ) -> anyhow::Result<ToolResult> {
         let regex = Regex::new(pattern)?;
-        let mut matches = Vec::new();
-        if limit == 0 {
-            return Ok(ToolResult {
-                tool_name: "ffgrep".to_string(),
-                success: true,
-                content: String::new(),
-                metadata: json!({"engine": "rust", "matches_returned": 0}),
-            });
-        }
-        let mut process_file = |file: PathBuf| -> anyhow::Result<bool> {
-            let Ok(handle) = fs::File::open(&file) else {
-                return Ok(false);
-            };
-            let file_start = matches.len();
-            let mut previous: VecDeque<(usize, String)> = VecDeque::new();
-            let mut after_remaining = 0usize;
-            for (index, line) in BufReader::new(handle).lines().enumerate() {
-                let Ok(line) = line else {
-                    matches.truncate(file_start);
-                    return Ok(false);
-                };
-                if line.contains('\0') {
-                    matches.truncate(file_start);
-                    return Ok(false);
-                }
-                let line_no = index + 1;
-                if regex.is_match(&line) {
-                    for (ctx_no, ctx_line) in &previous {
-                        push_ffgrep_match(
-                            &mut matches,
-                            &self.cwd_canonical,
-                            &file,
-                            *ctx_no,
-                            ctx_line,
-                        );
-                        if matches.len() >= limit {
-                            return Ok(true);
-                        }
-                    }
-                    push_ffgrep_match(&mut matches, &self.cwd_canonical, &file, line_no, &line);
-                    if matches.len() >= limit {
-                        return Ok(true);
-                    }
-                    after_remaining = context;
-                } else if after_remaining > 0 {
-                    push_ffgrep_match(&mut matches, &self.cwd_canonical, &file, line_no, &line);
-                    if matches.len() >= limit {
-                        return Ok(true);
-                    }
-                    after_remaining -= 1;
-                }
-                previous.push_back((line_no, line));
-                while previous.len() > context {
-                    previous.pop_front();
-                }
-            }
-            Ok(matches.len() >= limit)
-        };
+        let start = Instant::now();
+        let mut scan = FfgrepFallbackScan::default();
+
         if path.is_file() {
-            let _ = process_file(path.to_path_buf())?;
+            process_ffgrep_fallback_file(
+                FfgrepFallbackFileRequest {
+                    regex: &regex,
+                    cwd: &self.cwd_canonical,
+                    file: path.to_path_buf(),
+                    limit,
+                    context,
+                    limits,
+                    start,
+                },
+                &mut scan,
+            )?;
         } else {
-            for entry in WalkDir::new(path).into_iter().filter_map(Result::ok) {
-                if entry.file_type().is_file() && process_file(entry.into_path())? {
+            for entry in WalkDir::new(path).into_iter().filter_entry(|entry| {
+                let name = entry.file_name().to_string_lossy();
+                !(entry.file_type().is_dir() && (name == ".git" || name == "target"))
+            }) {
+                if scan.truncated || scan.timed_out {
                     break;
+                }
+                if start.elapsed() >= limits.max_elapsed {
+                    scan.timed_out = true;
+                    scan.truncated = true;
+                    scan.limit_reason = Some("elapsed");
+                    break;
+                }
+                let Ok(entry) = entry else {
+                    continue;
+                };
+                if entry.file_type().is_file() {
+                    process_ffgrep_fallback_file(
+                        FfgrepFallbackFileRequest {
+                            regex: &regex,
+                            cwd: &self.cwd_canonical,
+                            file: entry.into_path(),
+                            limit,
+                            context,
+                            limits,
+                            start,
+                        },
+                        &mut scan,
+                    )?;
+                    if scan.truncated || scan.timed_out {
+                        break;
+                    }
                 }
             }
         }
         Ok(ToolResult {
             tool_name: "ffgrep".to_string(),
-            success: true,
-            content: matches.join("\n"),
-            metadata: json!({"engine": "rust", "matches_returned": matches.len()}),
+            success: !scan.timed_out,
+            content: scan.matches.join("\n"),
+            metadata: json!({
+                "engine": "rust",
+                "matches_returned": scan.matches.len(),
+                "truncated": scan.truncated,
+                "timed_out": scan.timed_out,
+                "files_scanned": scan.files_scanned,
+                "bytes_scanned": scan.bytes_scanned,
+                "limit_reason": scan.limit_reason,
+            }),
         })
     }
+}
+
+#[derive(Default)]
+struct FfgrepFallbackScan {
+    matches: Vec<String>,
+    files_scanned: usize,
+    bytes_scanned: u64,
+    truncated: bool,
+    timed_out: bool,
+    limit_reason: Option<&'static str>,
+}
+
+struct FfgrepFallbackFileRequest<'a> {
+    regex: &'a Regex,
+    cwd: &'a Path,
+    file: PathBuf,
+    limit: usize,
+    context: usize,
+    limits: FfgrepFallbackLimits,
+    start: Instant,
+}
+
+fn process_ffgrep_fallback_file(
+    request: FfgrepFallbackFileRequest<'_>,
+    scan: &mut FfgrepFallbackScan,
+) -> anyhow::Result<()> {
+    if scan.truncated || scan.timed_out {
+        return Ok(());
+    }
+    if request.start.elapsed() >= request.limits.max_elapsed {
+        scan.timed_out = true;
+        scan.truncated = true;
+        scan.limit_reason = Some("elapsed");
+        return Ok(());
+    }
+    if scan.files_scanned >= request.limits.max_files {
+        scan.truncated = true;
+        scan.limit_reason = Some("files");
+        return Ok(());
+    }
+    let Ok(handle) = fs::File::open(&request.file) else {
+        return Ok(());
+    };
+    scan.files_scanned += 1;
+    let file_start = scan.matches.len();
+    let mut previous: VecDeque<(usize, String)> = VecDeque::new();
+    let mut after_remaining = 0usize;
+    for (index, line) in BufReader::new(handle).lines().enumerate() {
+        if request.start.elapsed() >= request.limits.max_elapsed {
+            scan.timed_out = true;
+            scan.truncated = true;
+            scan.limit_reason = Some("elapsed");
+            return Ok(());
+        }
+        let Ok(line) = line else {
+            scan.matches.truncate(file_start);
+            return Ok(());
+        };
+        scan.bytes_scanned = scan.bytes_scanned.saturating_add(line.len() as u64 + 1);
+        if scan.bytes_scanned > request.limits.max_bytes {
+            scan.truncated = true;
+            scan.limit_reason = Some("bytes");
+            return Ok(());
+        }
+        if line.contains('\0') {
+            scan.matches.truncate(file_start);
+            return Ok(());
+        }
+        let line_no = index + 1;
+        if request.regex.is_match(&line) {
+            for (ctx_no, ctx_line) in &previous {
+                push_ffgrep_match(
+                    &mut scan.matches,
+                    request.cwd,
+                    &request.file,
+                    *ctx_no,
+                    ctx_line,
+                );
+                if scan.matches.len() >= request.limit {
+                    scan.truncated = true;
+                    scan.limit_reason = Some("matches");
+                    return Ok(());
+                }
+            }
+            push_ffgrep_match(
+                &mut scan.matches,
+                request.cwd,
+                &request.file,
+                line_no,
+                &line,
+            );
+            if scan.matches.len() >= request.limit {
+                scan.truncated = true;
+                scan.limit_reason = Some("matches");
+                return Ok(());
+            }
+            after_remaining = request.context;
+        } else if after_remaining > 0 {
+            push_ffgrep_match(
+                &mut scan.matches,
+                request.cwd,
+                &request.file,
+                line_no,
+                &line,
+            );
+            if scan.matches.len() >= request.limit {
+                scan.truncated = true;
+                scan.limit_reason = Some("matches");
+                return Ok(());
+            }
+            after_remaining -= 1;
+        }
+        previous.push_back((line_no, line));
+        while previous.len() > request.context {
+            previous.pop_front();
+        }
+    }
+    Ok(())
 }
 
 fn push_ffgrep_match(
@@ -806,52 +745,6 @@ fn lexical_normalize(path: &Path) -> PathBuf {
         }
     }
     normalized
-}
-
-fn terminate_child_tree(child: &mut std::process::Child) -> anyhow::Result<()> {
-    #[cfg(unix)]
-    {
-        let process_group = format!("-{}", child.id());
-        let _ = Command::new("/bin/kill")
-            .arg("-TERM")
-            .arg(&process_group)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        thread::sleep(Duration::from_millis(50));
-        if child.try_wait()?.is_none() {
-            let _ = Command::new("/bin/kill")
-                .arg("-KILL")
-                .arg(&process_group)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        child.kill()?;
-    }
-    Ok(())
-}
-
-fn read_bounded_pipe(mut pipe: impl Read, max_bytes: usize, truncated: Arc<AtomicBool>) -> String {
-    // Intentional bounded read: preserves truncation hardening; replace only with benchmarked faster behavior.
-    let mut bytes = Vec::new();
-    let mut buffer = [0u8; 8192];
-    while bytes.len() < max_bytes {
-        let remaining = max_bytes - bytes.len();
-        let read_len = remaining.min(buffer.len());
-        match pipe.read(&mut buffer[..read_len]) {
-            Ok(0) => break,
-            Ok(count) => bytes.extend_from_slice(&buffer[..count]),
-            Err(_) => break,
-        }
-    }
-    if bytes.len() >= max_bytes {
-        truncated.store(true, Ordering::Relaxed);
-    }
-    String::from_utf8_lossy(&bytes).to_string()
 }
 
 fn shell_like_tokens(command: &str) -> Vec<String> {
@@ -1048,6 +941,49 @@ mod tests {
     }
 
     #[test]
+    fn bash_argument_validation_accepts_command_and_cmd_alias() {
+        let (_temp, runtime) = runtime();
+        let command = runtime.dispatch("bash", json!({"command":"printf command"}));
+        assert!(command.success, "{}", command.content);
+        assert!(command.metadata["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("command"));
+
+        let cmd = runtime.dispatch("bash", json!({"cmd":"printf cmd"}));
+        assert!(cmd.success, "{}", cmd.content);
+        assert!(cmd.metadata["stdout"].as_str().unwrap().contains("cmd"));
+
+        let precedence = runtime.dispatch(
+            "bash",
+            json!({"command":"printf command", "cmd":"printf cmd"}),
+        );
+        assert!(precedence.success, "{}", precedence.content);
+        assert_eq!(precedence.metadata["stdout"], "command");
+    }
+
+    #[test]
+    fn bash_argument_validation_rejects_empty_command_and_invalid_timeout() {
+        let (_temp, runtime) = runtime();
+        let empty = runtime.dispatch("bash", json!({"command":"   "}));
+        assert!(!empty.success);
+        assert!(empty.content.contains("command must not be empty"));
+
+        let empty_cmd = runtime.dispatch("bash", json!({"cmd":""}));
+        assert!(!empty_cmd.success);
+        assert!(empty_cmd.content.contains("command must not be empty"));
+
+        for timeout in [0, 301] {
+            let result = runtime.dispatch(
+                "bash",
+                json!({"command":"printf no-run", "timeout": timeout}),
+            );
+            assert!(!result.success, "accepted timeout {timeout}");
+            assert!(result.content.contains("timeout must be between 1 and 300"));
+        }
+    }
+
+    #[test]
     fn shell_alias_dispatches_to_bash_and_unknown_tool_reports_original_name() {
         let (_temp, runtime) = runtime();
         let result = runtime.dispatch("shell", json!({"command":"echo alias"}));
@@ -1067,7 +1003,7 @@ mod tests {
     #[test]
     fn mvp_tool_specs_define_provider_order_and_bash_alias() {
         assert_eq!(
-            MVP_TOOL_CAPABILITIES
+            capability::MVP_TOOL_CAPABILITIES
                 .iter()
                 .map(|tool| tool.canonical_name())
                 .collect::<Vec<_>>(),
@@ -1085,7 +1021,60 @@ mod tests {
             Some(ToolCapability::Bash)
         );
         assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
-        assert_eq!(mvp_tool_definitions_json().as_array().unwrap().len(), 6);
+        let definitions = mvp_tool_definitions_json();
+        let definitions = definitions.as_array().unwrap();
+        assert_eq!(definitions.len(), 6);
+        assert!(!definitions
+            .iter()
+            .any(|definition| definition["name"] == "shell"));
+        assert!(!definitions
+            .iter()
+            .any(|definition| definition["name"] == "cmd"));
+        let bash = definitions
+            .iter()
+            .find(|definition| definition["name"] == "bash")
+            .unwrap();
+        assert!(bash["parameters"]["properties"].get("command").is_some());
+        assert!(bash["parameters"]["properties"].get("timeout").is_some());
+        assert!(bash["parameters"]["properties"].get("cmd").is_none());
+        assert!(bash["parameters"].get("anyOf").is_none());
+        assert_eq!(bash["parameters"]["required"], json!(["command"]));
+        assert_eq!(bash["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn runtime_argument_validation_rejects_unknown_fields() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "alpha").unwrap();
+
+        let read = runtime.dispatch("read", json!({"path":"a.txt", "unexpected": true}));
+        assert!(!read.success);
+        assert!(read.content.contains("unknown field"), "{}", read.content);
+
+        let bash = runtime.dispatch(
+            "bash",
+            json!({"command":"printf no-run", "unexpected": true}),
+        );
+        assert!(!bash.success);
+        assert!(bash.content.contains("unknown field"), "{}", bash.content);
+
+        let edit = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"alpha","newText":"beta","unexpected":true}]}),
+        );
+        assert!(!edit.success);
+        assert!(edit.content.contains("unknown field"), "{}", edit.content);
+
+        let parallel = runtime.dispatch(
+            "parallel_subagents",
+            json!({"tasks":[{"intent":"inspect","unexpected":true}],"concurrency":1}),
+        );
+        assert!(!parallel.success);
+        assert!(
+            parallel.content.contains("unknown field"),
+            "{}",
+            parallel.content
+        );
     }
 
     #[test]
@@ -1218,9 +1207,75 @@ mod tests {
         fs::write(temp.path().join("a.txt"), b"match\nmatch\n\0later match\n").unwrap();
         let result = runtime.ffgrep_fallback("match", temp.path(), 2, 0).unwrap();
         assert_eq!(result.content.lines().count(), 2);
+        assert_eq!(result.metadata["engine"], "rust");
         assert_eq!(result.metadata["matches_returned"], 2);
+        assert_eq!(result.metadata["truncated"], true);
+        assert_eq!(result.metadata["timed_out"], false);
+        assert_eq!(result.metadata["limit_reason"], "matches");
+        assert!(result.metadata["files_scanned"].as_u64().unwrap() >= 1);
+        assert!(result.metadata["bytes_scanned"].as_u64().unwrap() > 0);
         assert!(result.content.contains("a.txt:1:match"));
         assert!(result.content.contains("a.txt:2:match"));
+    }
+
+    #[test]
+    fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "match a\n").unwrap();
+        fs::write(temp.path().join("b.txt"), "match b\n").unwrap();
+
+        let file_bound = runtime
+            .ffgrep_fallback_with_limits(
+                "match",
+                temp.path(),
+                100,
+                0,
+                FfgrepFallbackLimits {
+                    max_elapsed: Duration::from_secs(5),
+                    max_files: 1,
+                    max_bytes: 1024,
+                },
+            )
+            .unwrap();
+        assert_eq!(file_bound.metadata["truncated"], true);
+        assert_eq!(file_bound.metadata["timed_out"], false);
+        assert_eq!(file_bound.metadata["files_scanned"], 1);
+        assert_eq!(file_bound.metadata["limit_reason"], "files");
+
+        let byte_bound = runtime
+            .ffgrep_fallback_with_limits(
+                "match",
+                temp.path(),
+                100,
+                0,
+                FfgrepFallbackLimits {
+                    max_elapsed: Duration::from_secs(5),
+                    max_files: 100,
+                    max_bytes: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(byte_bound.metadata["truncated"], true);
+        assert_eq!(byte_bound.metadata["limit_reason"], "bytes");
+        assert!(byte_bound.metadata["bytes_scanned"].as_u64().unwrap() > 1);
+
+        let elapsed_bound = runtime
+            .ffgrep_fallback_with_limits(
+                "match",
+                temp.path(),
+                100,
+                0,
+                FfgrepFallbackLimits {
+                    max_elapsed: Duration::ZERO,
+                    max_files: 100,
+                    max_bytes: 1024,
+                },
+            )
+            .unwrap();
+        assert!(!elapsed_bound.success);
+        assert_eq!(elapsed_bound.metadata["truncated"], true);
+        assert_eq!(elapsed_bound.metadata["timed_out"], true);
+        assert_eq!(elapsed_bound.metadata["limit_reason"], "elapsed");
     }
 
     #[test]

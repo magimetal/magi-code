@@ -478,6 +478,31 @@ mod tests {
     }
 
     #[test]
+    fn render_transcript_tails_word_wrapped_overflow() {
+        let state = MissionControlState {
+            transcript: vec![
+                "assistant: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega SENTINEL"
+                    .to_string(),
+            ],
+            ..Default::default()
+        };
+
+        let backend = TestBackend::new(33, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("SENTINEL"), "{rendered}");
+        assert!(!rendered.contains("alpha"), "{rendered}");
+    }
+
+    #[test]
     fn render_activity_tree_scrolls_to_selected_overflow_item() {
         let mut state = MissionControlState::default();
         for index in 0..10 {
