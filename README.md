@@ -1,6 +1,6 @@
 # magi-code
 
-`magi-code` is a local Rust CLI coding-agent MVP. It runs inside a repository, loads user/repository instructions, calls OpenAI-compatible provider transports, exposes a bounded set of file/shell tools, records JSONL sessions, and can delegate independent work to bounded parallel subagents.
+`magi-code` is a local Rust CLI coding-agent MVP. It runs inside a repository, loads user and active-working-directory instructions, calls OpenAI-compatible provider transports, exposes a bounded set of file/shell tools, records JSONL sessions, and can delegate independent work to bounded parallel subagents.
 
 The crate builds two command-line binaries from the same runtime in `src/lib.rs`:
 
@@ -20,10 +20,11 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 
 - Interactive terminal coding-agent sessions scoped to the current working directory.
 - One-shot prompt mode with streamed assistant output via `--print` or a trailing prompt.
+- Opt-in Mission Control TUI for interactive prompt entry and live transcript/activity display.
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
-- User and repo instruction discovery through `AGENTS.md`.
-- Skill discovery from supported skill roots and one-prompt skill injection with `/skill:<name>`.
-- Built-in slash commands for model, auth, sessions, compaction, skills, and exit.
+- User and active-working-directory instruction discovery through `AGENTS.md`.
+- Skill discovery from supported skill roots and one-prompt skill injection with `/skill:<name>` in the classic shell.
+- Classic-shell slash commands for model, auth, sessions, compaction, skills, and exit.
 - Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly, local context cache, and manual/automatic compaction.
@@ -292,7 +293,7 @@ mc --model gpt-5.5         # override model
 mc --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
 mc --print "Prompt"        # one-shot prompt with streamed output
 mc "Prompt"                # same one-shot behavior using a trailing prompt
-mc --tui                   # opt-in Mission Control TUI
+mc --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
 ```
 
 Interactive slash commands:
@@ -313,19 +314,21 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 ## Mission Control TUI
 
-`mc --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md).
+`mc --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md). It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs.
 
 In TUI mode, assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Activity controls: `Ctrl-T` focuses the activity tree, `Up`/`Down` moves selection, and `Left`/`Right` collapses or expands the selected activity. Detail pane controls: `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling is enabled for the detail pane when the pointer is hovering over it. When the prompt is focused, a rendered blinking cursor marks the input position.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. `/quit` also exits when submitted from the prompt. Classic-shell slash commands such as `/model`, `/login`, and `/skill:<name>` are not processed in TUI mode.
+
+Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, or prompt pane.
 
 v1 bash/shell behavior is running status plus final preview only: stdout/stderr are not streamed live while the process is running. Classic shell, `--print`, trailing prompt mode, provider payloads, and JSONL sessions keep their existing behavior.
 
 ## Sessions, context, and cache
 
-Sessions are JSONL files under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, slash command output, and subagent summaries where applicable.
+Sessions are JSONL files under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active.
 
-The context manager assembles system, developer, user, `AGENTS.md`, skill, tool, conversation, and session context within a token budget.
+The context manager assembles the system prompt, current user prompt, discovered `AGENTS.md` files, loaded skill context, tool-result continuation data, and recent/compacted session context within a token budget.
 
 Default context budget:
 
@@ -335,7 +338,7 @@ Default context budget:
 
 If assembled context exceeds budget, the runtime attempts compaction/summarization. If compaction cannot produce valid context under budget, the request fails with an actionable diagnostic rather than silently truncating.
 
-Reusable context segments may be cached under `~/.mc/cache`. Cache keys include model, provider, prompt/context fingerprints, and relevant source file fingerprints; cache entries invalidate when keyed inputs change.
+Reusable context segments may be cached under `~/.mc/cache`. Cache keys include provider, model, system prompt, and assembled message context; cache entries invalidate when keyed inputs change.
 
 Manual compaction inside the shell:
 
@@ -348,12 +351,12 @@ Manual compaction inside the shell:
 Instruction files are discovered from:
 
 - `~/.mc/AGENTS.md`
-- repo-root `AGENTS.md`
+- `AGENTS.md` in the active working directory
 
 Instruction precedence:
 
 ```text
-product/system defaults < ~/.mc/AGENTS.md < repo-root AGENTS.md < loaded skill instructions < current user prompt
+product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < loaded skill instructions < current user prompt
 ```
 
 Missing `AGENTS.md` files are not fatal.
@@ -361,12 +364,12 @@ Missing `AGENTS.md` files are not fatal.
 Skills are discovered from these roots:
 
 - `~/.mc/skills/<skill-name>/SKILL.md`
-- repo-root `.agents/skills/<skill-name>/SKILL.md`
+- active-working-directory `.agents/skills/<skill-name>/SKILL.md`
 - `~/.agents/skills/<skill-name>/SKILL.md`
 
-Repo skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills.
+Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills.
 
-Invoke a skill for the next prompt:
+In the classic shell, invoke a skill for the next prompt:
 
 ```text
 /skill:<skill-name>
@@ -442,7 +445,7 @@ Behavior and limits:
 - `/compact requires an active session`: start without `--no-session` or create a new session with `/new`.
 - Resume fails: verify the session id exists under `~/.mc/sessions`.
 - Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
-- Unexpected instructions: check both `~/.mc/AGENTS.md` and the repo-root `AGENTS.md`.
+- Unexpected instructions: check both `~/.mc/AGENTS.md` and `AGENTS.md` in the directory where you launched `mc`.
 
 ## Known limitations
 

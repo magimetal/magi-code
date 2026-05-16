@@ -42,6 +42,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Updated README usage and reference text to match current active-working-directory instruction, skill, context-cache, TUI, and slash-command behavior.
 - Added PRD-0006 and the prompt editor navigation/scroll controls implementation plan.
 - Added the Rust audit findings resolution plan covering provider reliability, atomic persistence, path confinement, runtime robustness, redaction, skill diagnostics, and search fallback hardening.
 - Added implementation plans for Rust hardening repairs, live streaming smoothness repair, and smoother TUI mouse-wheel scrolling.
