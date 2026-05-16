@@ -317,7 +317,7 @@ pub(crate) fn help_text() -> String {
         "".to_string(),
         "Prompt typing: unmodified printable characters are inserted into the prompt.".to_string(),
         "Focus: Ctrl-T activity tree · Esc prompt · Tab toggle".to_string(),
-        "Autocomplete: first-character / shows slash commands · Up/Down navigate · Tab accept · Esc dismiss".to_string(),
+        "Autocomplete: first-character / shows slash commands · Up/Down navigate · Tab/Enter accept · Esc dismiss".to_string(),
         "".to_string(),
     ];
     for context in [KeyContext::Global, KeyContext::Prompt, KeyContext::Activity] {
@@ -349,7 +349,7 @@ pub(crate) fn handle_key_with_viewport(
 
     if state.focus_input && state.autocomplete_visible() {
         match (key.code, key.modifiers) {
-            (KeyCode::Tab, KeyModifiers::NONE) => {
+            (KeyCode::Tab | KeyCode::Enter, KeyModifiers::NONE) => {
                 state.accept_autocomplete(viewport.visible_rows, viewport.wrap_width);
                 return InputAction::None;
             }
@@ -1137,6 +1137,25 @@ mod tests {
             InputAction::None
         ));
         assert!(!state.focus_input);
+    }
+
+    #[test]
+    fn autocomplete_enter_accepts_when_visible_without_submitting() {
+        let mut state = MissionControlState {
+            input: "/mo".to_string(),
+            prompt_cursor: 3,
+            focus_input: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(state.autocomplete_visible());
+
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Enter), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "/model");
+        assert!(state.focus_input);
     }
 
     #[test]
