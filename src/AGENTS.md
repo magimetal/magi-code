@@ -2,40 +2,47 @@
 # src KNOWLEDGE BASE
 
 ## OVERVIEW
-Runtime source for the Rust CLI agent. Thin bin shims call the library; large single-file domains carry orchestration, safety, and persistence behavior.
+Synchronous Rust runtime: CLI merges state, agent drives provider/tool turns, sessions persist JSONL, and safety boundaries live in source.
+
+## STRUCTURE
+```text
+src/
+├── agent.rs              # provider/tool loop and prompt/context assembly
+├── cli/mod.rs            # Clap/env/settings/auth/session mode selection
+├── tools/mod.rs          # read/bash/edit/write/ffgrep/subagent dispatch safety
+├── subagents/mod.rs      # bounded parallel child sessions
+├── output.rs             # redaction, renderer events, activity metadata
+├── config/ context/ sessions/ shell.rs commands/ skills/ instructions/
+├── providers/            # defer transport/auth/request/SSE rules to child doc
+└── tui/                  # defer Mission Control render/input rules to child doc
+```
 
 ## WHERE TO LOOK
-| Task | Location | Notes |
-|------|----------|-------|
-| Shared entry | `lib.rs`, `bin/mc.rs`, `bin/magi-code.rs` | Binaries stay minimal. |
-| CLI orchestration | `cli/mod.rs` | Flags/env/config/auth; selects print, shell, or TUI. |
-| Agent loop | `agent.rs` | System prompt, context fit, provider calls, tool continuation ordering. |
-| Shell commands | `shell.rs`, `commands/mod.rs` | Slash command routing and persisted model/auth/session updates. |
-| Providers | `providers/` | Read child AGENTS.md for API-shape/auth rules. |
-| Tools | `tools/mod.rs` | Path normalization, shell checks, edit/write/read/grep. |
-| Subagents | `subagents/mod.rs` | Fan-out limits, child cwd resolution, changed-file reporting. |
-| TUI | `tui/` | Read child AGENTS.md before Mission Control work. |
-| Config/auth | `config/mod.rs` | `McPaths`, settings/auth parsing, provider credential resolution. |
-| Sessions/context | `sessions/mod.rs`, `context/mod.rs` | JSONL lifecycle, compaction, estimates, cache entries. |
-| Discovery | `instructions/mod.rs`, `skills/mod.rs` | `AGENTS.md` and skill markdown/frontmatter loading. |
+| Need | Start Here | Runtime Contract |
+|------|------------|------------------|
+| Entry flow | `lib.rs`, `cli/mod.rs` | Bins call `run_from_env`; `cli::run` owns cwd, paths, config, mode. |
+| Prompt turn | `agent.rs` | Build system prompt from instructions/skills; keep tool continuation order stable. |
+| Tool mutation | `tools/mod.rs` | Validate cwd/root, exact edits, timeout/cancel shell, redact before surfacing output. |
+| Child work | `subagents/mod.rs` | Max 10 tasks, default concurrency 4, depth 1, stable `gN` result ids. |
+| Persistence | `sessions/mod.rs`, `context/mod.rs` | Append JSONL events; compact/cache by token estimates and file fingerprints. |
+| Shell UX | `shell.rs`, `commands/mod.rs` | Slash commands mutate model/auth/session state with visible diagnostics. |
+| Runtime config | `config/mod.rs` | `MC_HOME`, settings, auth records, provider credentials, runtime dirs. |
+| Discovery | `instructions/mod.rs`, `skills/mod.rs` | Explicit roots only; deterministic skill priority and diagnostics. |
+| Display seam | `output.rs` | Redact secrets; keep events structured for CLI/TUI renderers. |
 
 ## CONVENTIONS
-- Flat modules first; directories exist for providers and TUI because contracts span files.
-- Synchronous code path unless a boundary already uses threads/channels.
-- Shell/CLI state changes should surface diagnostics instead of silent drops.
-- New user-visible flags/commands require README and `tests/foundation.rs` coverage.
-- New exports need an outside-file import or explicit library-facing reason.
+- Stay synchronous: blocking HTTP, threads, channels; no async runtime drive-by.
+- Keep flat modules unless a boundary already owns a directory.
+- Prefer typed structs at runtime seams; reserve `serde_json::Value` for external payload/tool JSON.
+- User-visible flags, slash commands, auth behavior, and limits need README plus foundation test updates.
+- New public exports need an external import or integration-test reason.
+- Diagnostics should be explicit; silent state drops become future archaeology. Bad archaeology.
 
 ## ANTI-PATTERNS
-- No real secrets in fixtures, diagnostics, README snippets, tests, or session examples.
-- No broad serde `Value` plumbing where typed structs fit the boundary.
-- No unbounded loops around subagents or TUI event pumping.
-- No path joins that bypass cwd/root validation in tools, sessions, or child cwd handling.
-- No display-only TUI state in provider payloads or JSONL session events.
-
-## HOTSPOTS
-- `agent.rs`: context assembly and provider/tool continuation order.
-- `cli/mod.rs`: provider/auth/session/TUI routing convergence.
-- `tools/mod.rs`: filesystem safety and mutation semantics.
-- `subagents/mod.rs`: concurrency, nesting, and changed-file reporting.
-- `output.rs` + `tui/state.rs`: display contracts; session/provider pollution risk.
+- Do not duplicate provider API/auth/SSE rules here; read `src/providers/AGENTS.md` before touching them.
+- Do not duplicate Mission Control render/input lifecycle rules here; read `src/tui/AGENTS.md` first.
+- Do not widen cwd/root access, shell execution, child cwd handling, or session paths without safety coverage.
+- Do not persist TUI display state, box drawing, focus, layout, or preview-only deltas into JSONL/provider payloads.
+- Do not log or fixture API keys, OAuth tokens, bearer headers, account ids, or credential-bearing requests.
+- Do not add unbounded provider loops, subagent counts, nesting, or event drains.
+- Do not convert recoverable CLI/runtime diagnostics into panics.

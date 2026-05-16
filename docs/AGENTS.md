@@ -2,40 +2,41 @@
 # docs KNOWLEDGE BASE
 
 ## OVERVIEW
-Governance and design record. PRDs define product scope, ADRs record architecture decisions, RFCs capture larger design narrative, and plans are execution history.
+Governance memory: PRDs define scope, ADRs record decisions, RFCs explain design, and plans are historical execution aids.
 
 ## STRUCTURE
 ```
 docs/
-├── prd/    # product requirements; numbered and indexed
-├── adr/    # architecture decisions; numbered and indexed
-├── rfc/    # design proposals / architecture narrative
-└── plans/  # implementation plans; verify against source
+├── prd/    # product scope, acceptance criteria, status table
+├── adr/    # accepted architecture decisions and supersession history
+├── rfc/    # implementation-oriented design narrative
+└── plans/  # historical plans; verify before trusting
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| MVP scope | `prd/0001-magi-code-cli-coding-agent-mvp.md` | Completed product baseline. |
-| Streaming/TUI scope | `prd/0002-*` through `prd/0005-*` | Completed follow-up feature slices. |
-| Runtime architecture | `rfc/0001-magi-code-mvp-architecture.md` | High-level module/flow rationale. |
-| Accepted decisions | `adr/0001-*` through `adr/0007-*` | Rust runtime, `~/.mc`, providers/tools/subagents, context, auth split, TUI. |
-| Indexes | `prd/README.md`, `adr/README.md`, `rfc/README.md` | Keep status rows synchronized. |
-| Execution plans | `plans/*.md` | Useful sequencing; not guaranteed current truth. |
+| PRD policy and index | `prd/README.md` | Trigger rubric, lifecycle, status table. |
+| Product scope | `prd/NNNN-*.md` | Read acceptance criteria before changing feature behavior. |
+| ADR policy and index | `adr/README.md` | Trigger rubric, lifecycle, accepted/superseded state. |
+| Architecture rationale | `adr/NNNN-*.md` | Use for why, alternatives, reversals, and constraints. |
+| Design narrative | `rfc/README.md`, `rfc/0001-magi-code-mvp-architecture.md` | Implemented historical architecture context. |
+| Execution history | `plans/*.md` | Sequencing evidence only; source and current docs win. |
 
 ## CONVENTIONS
-- Governance filenames: `NNNN-short-slug.md`.
-- PRDs start Draft, move Active on implementation, Completed when acceptance criteria ship.
-- ADRs are Accepted on creation; material reversals get a new ADR and supersede the old one.
-- Cross-link related PRDs/ADRs/RFCs when scope and decision touch the same work.
-- README plus source beats stale plan text.
+- Numbered governance docs use `NNNN-short-slug.md`; templates use `0000-template.md` where present.
+- PRDs start `Draft`, become `Active` when work begins, and become `Completed` only after acceptance criteria ship.
+- ADRs are `Accepted` on creation; material reversals require a new ADR and old-status `Superseded by ADR-XXXX`.
+- RFC rows carry status plus related PRD/ADR links; keep `rfc/README.md` aligned with RFC files.
+- Status changes require the document body and the matching README index row to agree.
+- Cross-link PRDs and ADRs when product scope and architecture decision cover the same work.
+- If docs conflict, prefer current source plus README indexes over old plan text.
 
 ## ANTI-PATTERNS
-- Do not change governance status without updating the matching README index.
-- Do not bury durable product requirements only in `docs/plans`.
-- Do not add live secrets, account ids, auth output, or real tokens to examples.
-- Do not treat plan guardrails as implemented behavior without source verification.
-
-## NOTES
-- ADR-0006 controls OpenAI API-key vs Codex OAuth separation.
-- ADR-0007 controls opt-in ratatui Mission Control TUI boundaries.
+- Do not edit root `AGENTS.md` while regenerating this child file.
+- Do not duplicate root source/build/provider/TUI rules here; this file is governance-only.
+- Do not change PRD, ADR, or RFC status without updating the corresponding README index.
+- Do not treat `docs/plans` as proof of shipped behavior without source or README support.
+- Do not hide durable requirements, acceptance criteria, or architecture reversals only in plans.
+- Do not add real API keys, OAuth tokens, refresh tokens, account ids, or credential output to examples.
+- Do not create symlinks for generated docs unless explicitly requested.

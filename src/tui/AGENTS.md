@@ -2,39 +2,44 @@
 # src/tui KNOWLEDGE BASE
 
 ## OVERVIEW
-Opt-in ratatui Mission Control UI. It renders transcript/activity/prompt state while provider, tool, session, and classic shell semantics remain outside the UI layer.
+Opt-in Mission Control ratatui layer: display transcript, activity tree, detail, prompt, and status without owning provider/session semantics.
 
 ## STRUCTURE
 ```
 src/tui/
-├── mod.rs       # app loop, worker thread, channel policy
-├── state.rs     # display-only reducer/state
-├── render.rs    # layout/widgets/panes
-├── input.rs     # key handling and command submission
-├── events.rs    # TUI event helpers/tests
-└── terminal.rs  # alternate-screen/raw-mode guard
+├── mod.rs       # terminal app loop, run worker, channel drain, mouse routing
+├── events.rs    # OutputSink/ActivitySender bridge and event criticality
+├── state.rs     # display-only reducer, transcript/activity/prompt state
+├── input.rs     # keymap, prompt editing, tree/detail navigation
+├── render.rs    # pane layout, widgets, help/status text
+└── terminal.rs  # raw mode + alternate-screen guard
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Run lifecycle | `mod.rs` | `run_tui`, `MissionControlApp`, worker spawn, event drain. |
-| Backpressure | `mod.rs` | Critical events use bounded wait; high-volume deltas are best effort. |
-| Display reducer | `state.rs` | Transcript/activity/detail scroll and selected activity text. |
-| Layout/rendering | `render.rs` | Pane geometry, visible nodes, detail/help rendering. |
-| Keyboard/mouse | `input.rs`, `mod.rs` | Prompt focus, activity focus, help, scrolling. |
-| Terminal cleanup | `terminal.rs` | Raw mode / alternate screen guard. |
+| Start/exit lifecycle | `mod.rs` | `run_tui`, `MissionControlApp::run`, terminal guard ownership. |
+| Prompt submission | `mod.rs`, `input.rs` | Reject empty/active-run prompts; worker owns provider call. |
+| Event backpressure | `mod.rs`, `events.rs` | Critical events use `send_timeout`; preview deltas are best-effort. |
+| Final reconciliation | `state.rs` | `AssistantComplete` and `ToolResult` repair dropped streaming deltas. |
+| Shell/tool preview | `state.rs`, `render.rs` | Bash/shell detail is final-output preview only. |
+| Tree/detail behavior | `state.rs`, `input.rs` | Expansion, selection, failed/running jumps, scroll state. |
+| Geometry/render text | `render.rs` | Header/status/help strings and pane proportions. |
+| Cleanup failures | `terminal.rs` | Raw mode / alternate screen restoration. |
 
 ## CONVENTIONS
-- TUI is opt-in only: `--tui`; classic print/shell output must not route through ratatui.
-- TUI lifecycle/render state is display-only and must not enter JSONL sessions or provider payloads.
-- Critical final events reconcile dropped best-effort streaming deltas.
-- Use synchronous threads/channels already present; no Tokio.
-- Keep render state serially testable; reducer tests belong near `state.rs`/`events.rs`.
+- Treat every field in `MissionControlState` as display-only; never serialize it into JSONL or provider messages.
+- Preserve critical classifications: user prompt, assistant final, tool lifecycle/result, errors, `Done`, and run-finished status must not be lossy.
+- High-volume assistant/tool deltas may drop under pressure; keep final events sufficient to reconstruct readable state.
+- Keep provider work on the existing blocking worker/thread/channel path. No Tokio migration for this layer.
+- Status text is user-facing operational state; keep it terse and truthful (`running prompt…`, `run complete`, errors).
+- Shell previews expose sanitized final output only; avoid live shell streaming as a correctness dependency.
+- Reducer/render/input behavior should stay unit-testable without claiming full terminal validation.
 
 ## ANTI-PATTERNS
-- Do not persist box drawing, focus markers, expansion state, elapsed labels, or TUI-only transcript boundaries.
-- Do not block provider/tool execution on high-volume preview deltas.
-- Do not stream hidden reasoning, raw SSE payloads, auth headers, tokens, API keys, or account ids.
-- Do not increase subagent task/concurrency/nesting limits for prettier activity trees.
-- Do not claim real terminal validation from unit tests alone.
+- Do not make TUI required for print mode, shell mode, sessions, tools, providers, or slash commands.
+- Do not persist focus, expansion, scroll offsets, cursor blink, layout boxes, help visibility, or elapsed labels.
+- Do not let preview floods block provider/tool progress or starve final reconciliation events.
+- Do not leak hidden reasoning, raw SSE, auth headers, API keys, OAuth tokens, account ids, or unsanitized control sequences.
+- Do not increase channel capacity, subagent limits, nesting, or event-drain loops just to make the tree prettier.
+- Do not duplicate README-level CLI guidance here; this file is only for `src/tui/` work.
