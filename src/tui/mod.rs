@@ -241,10 +241,18 @@ impl MissionControlApp {
     fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
+        let command_list = self.commands.list();
+        let autocomplete_candidates: Vec<state::AutocompleteCandidate> = command_list
+            .iter()
+            .map(|command| state::AutocompleteCandidate {
+                name: command.name.clone(),
+                description: command.description.clone(),
+            })
+            .collect();
         let mut state = state::MissionControlState {
             status: format!(
                 "Mission Control · {} commands · bash preview: final output only",
-                self.commands.list().len()
+                command_list.len()
             ),
             focus_input: true,
             prompt_cursor_visible: true,
@@ -284,7 +292,12 @@ impl MissionControlApp {
                             visible_rows: area.height.saturating_sub(2).max(1),
                             wrap_width: area.width.saturating_sub(2).max(1),
                         });
-                    match input::handle_key_with_viewport(key, &mut state, prompt_viewport) {
+                    match input::handle_key_with_viewport(
+                        key,
+                        &mut state,
+                        prompt_viewport,
+                        &autocomplete_candidates,
+                    ) {
                         input::InputAction::Submit(prompt) => self.submit(prompt),
                         input::InputAction::Exit => {
                             self.cancel_active_worker();

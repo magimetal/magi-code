@@ -7,6 +7,7 @@ const MAX_TRANSCRIPT_LINES: usize = 500;
 const MAX_PREVIEW_CHARS: usize = 4000;
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = 5;
+pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = '▏';
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
@@ -19,6 +20,21 @@ pub(crate) struct ActivityNode {
     pub(crate) metadata: ActivityMetadata,
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutocompleteCandidate {
+    pub(crate) name: String,
+    pub(crate) description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutocompleteState {
+    pub(crate) candidates: Vec<AutocompleteCandidate>,
+    pub(crate) selected: usize,
+    pub(crate) token_start: usize,
+    pub(crate) token_end: usize,
+    pub(crate) token: String,
 }
 
 #[derive(Debug, Default)]
@@ -40,6 +56,8 @@ pub(crate) struct MissionControlState {
     pub(crate) detail_scroll: u16,
     pub(crate) status: String,
     pub(crate) show_help: bool,
+    pub(crate) autocomplete: Option<AutocompleteState>,
+    pub(crate) autocomplete_dismissed_token: Option<String>,
 }
 
 impl MissionControlState {
@@ -389,6 +407,7 @@ impl MissionControlState {
         self.prompt_scroll = 0;
         self.prompt_target_column = None;
         self.prompt_cursor_visible = true;
+        self.clear_autocomplete();
     }
 
     pub(crate) fn take_prompt_for_submit(&mut self) -> String {
@@ -397,7 +416,125 @@ impl MissionControlState {
         self.prompt_scroll = 0;
         self.prompt_target_column = None;
         self.prompt_cursor_visible = true;
+        self.clear_autocomplete();
         prompt
+    }
+
+    pub(crate) fn autocomplete_visible(&self) -> bool {
+        self.autocomplete
+            .as_ref()
+            .is_some_and(|autocomplete| !autocomplete.candidates.is_empty())
+    }
+
+    pub(crate) fn clear_autocomplete(&mut self) {
+        self.autocomplete = None;
+        self.autocomplete_dismissed_token = None;
+    }
+
+    pub(crate) fn hide_autocomplete(&mut self) {
+        self.autocomplete = None;
+    }
+
+    pub(crate) fn recompute_autocomplete(&mut self, candidates: &[AutocompleteCandidate]) {
+        let Some((token_start, token_end)) = self.active_slash_token_range() else {
+            self.autocomplete = None;
+            return;
+        };
+        let token = self.input[token_start..token_end].to_string();
+        if self.autocomplete_dismissed_token.as_deref() == Some(token.as_str()) {
+            self.autocomplete = None;
+            return;
+        }
+        let prefix = &token[1..];
+        let previous_name = self
+            .autocomplete
+            .as_ref()
+            .and_then(|autocomplete| autocomplete.candidates.get(autocomplete.selected))
+            .map(|candidate| candidate.name.as_str());
+        let matches: Vec<_> = candidates
+            .iter()
+            .filter(|candidate| candidate.name.starts_with(prefix))
+            .cloned()
+            .collect();
+        if matches.is_empty() {
+            self.autocomplete = None;
+            return;
+        }
+        let selected = previous_name
+            .and_then(|name| matches.iter().position(|candidate| candidate.name == name))
+            .unwrap_or(0)
+            .min(matches.len().saturating_sub(1));
+        self.autocomplete = Some(AutocompleteState {
+            candidates: matches,
+            selected,
+            token_start,
+            token_end,
+            token,
+        });
+    }
+
+    pub(crate) fn dismiss_autocomplete_for_current_token(&mut self) {
+        if let Some(autocomplete) = self.autocomplete.take() {
+            self.autocomplete_dismissed_token = Some(autocomplete.token);
+        }
+    }
+
+    pub(crate) fn move_autocomplete_selection_up(&mut self) {
+        if let Some(autocomplete) = &mut self.autocomplete {
+            if autocomplete.candidates.is_empty() {
+                autocomplete.selected = 0;
+            } else {
+                autocomplete.selected = autocomplete.selected.saturating_sub(1);
+            }
+        }
+    }
+
+    pub(crate) fn move_autocomplete_selection_down(&mut self) {
+        if let Some(autocomplete) = &mut self.autocomplete {
+            if autocomplete.candidates.is_empty() {
+                autocomplete.selected = 0;
+            } else {
+                let max = autocomplete.candidates.len().saturating_sub(1);
+                autocomplete.selected = (autocomplete.selected + 1).min(max);
+            }
+        }
+    }
+
+    pub(crate) fn accept_autocomplete(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
+        let Some(autocomplete) = self.autocomplete.take() else {
+            return false;
+        };
+        let Some(candidate) = autocomplete.candidates.get(autocomplete.selected) else {
+            return false;
+        };
+        let replacement = format!("/{}", candidate.name);
+        self.input.replace_range(
+            autocomplete.token_start..autocomplete.token_end,
+            &replacement,
+        );
+        self.prompt_cursor = autocomplete.token_start + replacement.len();
+        self.prompt_target_column = None;
+        self.prompt_cursor_visible = true;
+        self.autocomplete_dismissed_token = None;
+        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        true
+    }
+
+    fn active_slash_token_range(&self) -> Option<(usize, usize)> {
+        if !self.input.starts_with('/') {
+            return None;
+        }
+        let cursor = clamp_char_boundary(&self.input, self.prompt_cursor);
+        let token_end = self
+            .input
+            .char_indices()
+            .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
+            .unwrap_or(self.input.len());
+        if cursor < token_end || (token_end == self.input.len() && cursor == token_end) {
+            Some((0, token_end))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn scroll_prompt_up_by(
@@ -1625,5 +1762,144 @@ mod tests {
                 "assistant: Done.".to_string(),
             ]
         );
+    }
+
+    fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {
+        vec![
+            AutocompleteCandidate {
+                name: "model".to_string(),
+                description: "show or change model".to_string(),
+            },
+            AutocompleteCandidate {
+                name: "login".to_string(),
+                description: "auth".to_string(),
+            },
+            AutocompleteCandidate {
+                name: "logout".to_string(),
+                description: "auth".to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn autocomplete_filters_prefix_for_first_slash_token() {
+        let mut state = MissionControlState {
+            input: "/mo".to_string(),
+            prompt_cursor: 3,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        let autocomplete = state.autocomplete.as_ref().unwrap();
+        assert_eq!(autocomplete.token_start, 0);
+        assert_eq!(autocomplete.token_end, 3);
+        assert_eq!(autocomplete.candidates.len(), 1);
+        assert_eq!(autocomplete.candidates[0].name, "model");
+    }
+
+    #[test]
+    fn autocomplete_hides_at_first_whitespace_delimiter_but_shows_at_token_eof() {
+        let candidates = autocomplete_candidates();
+        let input = "/mo extra";
+        let mut state = MissionControlState {
+            input: input.to_string(),
+            prompt_cursor: "/mo".len(),
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete.is_none());
+
+        state.input = "/mo".to_string();
+        state.prompt_cursor = state.input.len();
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete_visible());
+    }
+
+    #[test]
+    fn autocomplete_hides_for_non_slash_leading_space_later_token_no_matches_and_dismissed() {
+        let candidates = autocomplete_candidates();
+        for input in ["mo", " /mo", "/mo extra"] {
+            let mut state = MissionControlState {
+                input: input.to_string(),
+                prompt_cursor: input.len(),
+                ..Default::default()
+            };
+            state.recompute_autocomplete(&candidates);
+            assert!(state.autocomplete.is_none(), "input should hide: {input}");
+        }
+
+        let mut state = MissionControlState {
+            input: "/zz".to_string(),
+            prompt_cursor: 3,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete.is_none());
+
+        let mut state = MissionControlState {
+            input: "/lo".to_string(),
+            prompt_cursor: 3,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete_visible());
+        state.dismiss_autocomplete_for_current_token();
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete.is_none());
+    }
+
+    #[test]
+    fn autocomplete_accept_replaces_token_byte_safely_and_preserves_surrounding_text() {
+        let mut state = MissionControlState {
+            input: "/mo café".to_string(),
+            prompt_cursor: 2,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(state.accept_autocomplete(1, 80));
+        assert_eq!(state.input, "/model café");
+        assert_eq!(state.prompt_cursor, "/model".len());
+        assert!(state.autocomplete.is_none());
+    }
+
+    #[test]
+    fn autocomplete_selection_clamps_or_resets_after_filtering_changes() {
+        let candidates = autocomplete_candidates();
+        let mut state = MissionControlState {
+            input: "/lo".to_string(),
+            prompt_cursor: 3,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        state.move_autocomplete_selection_down();
+        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 1);
+
+        state.input = "/logi".to_string();
+        state.prompt_cursor = 5;
+        state.recompute_autocomplete(&candidates);
+        let autocomplete = state.autocomplete.as_ref().unwrap();
+        assert_eq!(autocomplete.candidates.len(), 1);
+        assert_eq!(autocomplete.candidates[0].name, "login");
+        assert_eq!(autocomplete.selected, 0);
+    }
+
+    #[test]
+    fn autocomplete_clears_on_prompt_clear_and_submit() {
+        let candidates = autocomplete_candidates();
+        let mut state = MissionControlState {
+            input: "/mo".to_string(),
+            prompt_cursor: 3,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete_visible());
+        state.clear_prompt_input();
+        assert!(state.autocomplete.is_none());
+
+        state.input = "/mo".to_string();
+        state.prompt_cursor = 3;
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete_visible());
+        assert_eq!(state.take_prompt_for_submit(), "/mo");
+        assert!(state.autocomplete.is_none());
     }
 }

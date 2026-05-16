@@ -1,4 +1,7 @@
-use super::{input, state::MissionControlState};
+use super::{
+    input,
+    state::{MissionControlState, MAX_AUTOCOMPLETE_VISIBLE_ROWS},
+};
 use crate::output::{ActivityKind, ActivityStatus};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -101,6 +104,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     draw_detail(frame, layout.detail, state);
 
     draw_prompt(frame, layout.prompt, state);
+    draw_autocomplete(frame, frame.area(), layout.prompt, state);
     frame.render_widget(
         Paragraph::new(format!(
             "{} · F1 help · Ctrl-T activity · Esc prompt",
@@ -220,6 +224,81 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
         .wrap(Wrap { trim: false })
         .scroll((state.prompt_render_scroll(visible_rows, wrap_width), 0));
     frame.render_widget(input, area);
+}
+
+fn draw_autocomplete(
+    frame: &mut Frame<'_>,
+    terminal_area: Rect,
+    prompt_area: Rect,
+    state: &MissionControlState,
+) {
+    let Some(autocomplete) = &state.autocomplete else {
+        return;
+    };
+    if autocomplete.candidates.is_empty() || terminal_area.width == 0 || terminal_area.height == 0 {
+        return;
+    }
+
+    let visible_count = autocomplete
+        .candidates
+        .len()
+        .min(MAX_AUTOCOMPLETE_VISIBLE_ROWS);
+    let popup_height = (visible_count as u16)
+        .saturating_add(2)
+        .min(terminal_area.height);
+    if popup_height == 0 {
+        return;
+    }
+    let min_width = 24;
+    let popup_width = prompt_area.width.max(min_width).min(terminal_area.width);
+    let x = prompt_area.x.min(
+        terminal_area
+            .x
+            .saturating_add(terminal_area.width.saturating_sub(popup_width)),
+    );
+    let y = if prompt_area.y.saturating_sub(terminal_area.y) >= popup_height {
+        prompt_area.y.saturating_sub(popup_height)
+    } else {
+        prompt_area.y.saturating_add(prompt_area.height).min(
+            terminal_area
+                .y
+                .saturating_add(terminal_area.height.saturating_sub(popup_height)),
+        )
+    };
+    let area = Rect::new(x, y, popup_width, popup_height);
+
+    let selected = autocomplete
+        .selected
+        .min(autocomplete.candidates.len().saturating_sub(1));
+    let start = selected.saturating_add(1).saturating_sub(visible_count);
+    let lines: Vec<Line<'_>> = autocomplete
+        .candidates
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible_count)
+        .map(|(index, candidate)| {
+            let style = if index == selected {
+                Style::default().add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default()
+            };
+            Line::from(vec![
+                Span::styled(format!("/{:<12}", candidate.name), style),
+                Span::styled(candidate.description.clone(), style),
+            ])
+        })
+        .collect();
+
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("Slash commands"),
+        ),
+        area,
+    );
 }
 
 fn draw_help(frame: &mut Frame<'_>, area: Rect) {
@@ -612,5 +691,67 @@ mod tests {
             }
         }
         None
+    }
+
+    fn state_with_autocomplete() -> MissionControlState {
+        let mut state = MissionControlState {
+            input: "/mo".to_string(),
+            prompt_cursor: 3,
+            focus_input: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&[
+            crate::tui::state::AutocompleteCandidate {
+                name: "model".to_string(),
+                description: "show or change model".to_string(),
+            },
+            crate::tui::state::AutocompleteCandidate {
+                name: "login".to_string(),
+                description: "configure auth".to_string(),
+            },
+        ]);
+        state
+    }
+
+    #[test]
+    fn render_autocomplete_popup_when_visible() {
+        let state = state_with_autocomplete();
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Slash commands"));
+        assert!(rendered.contains("/model"));
+        assert!(rendered.contains("show or change model"));
+    }
+
+    #[test]
+    fn render_autocomplete_popup_absent_when_hidden() {
+        let state = MissionControlState::default();
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(!rendered.contains("Slash commands"));
+    }
+
+    #[test]
+    fn render_autocomplete_small_terminal_does_not_panic() {
+        let state = state_with_autocomplete();
+        let backend = TestBackend::new(12, 5);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-use super::state::MissionControlState;
+use super::state::{AutocompleteCandidate, MissionControlState};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -317,6 +317,7 @@ pub(crate) fn help_text() -> String {
         "".to_string(),
         "Prompt typing: unmodified printable characters are inserted into the prompt.".to_string(),
         "Focus: Ctrl-T activity tree · Esc prompt · Tab toggle".to_string(),
+        "Autocomplete: first-character / shows slash commands · Up/Down navigate · Tab accept · Esc dismiss".to_string(),
         "".to_string(),
     ];
     for context in [KeyContext::Global, KeyContext::Prompt, KeyContext::Activity] {
@@ -329,20 +330,45 @@ pub(crate) fn help_text() -> String {
         }
         lines.push(String::new());
     }
-    lines.push("/quit exits when submitted from the prompt.".to_string());
+    lines.push("/quit exits when submitted from the prompt; other slash commands are suggested but not executed in TUI mode.".to_string());
     lines.join("\n")
 }
 
 #[cfg(test)]
 pub(crate) fn handle_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
-    handle_key_with_viewport(key, state, None)
+    handle_key_with_viewport(key, state, None, &[])
 }
 
 pub(crate) fn handle_key_with_viewport(
     key: KeyEvent,
     state: &mut MissionControlState,
     prompt_viewport: Option<PromptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
+    let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+
+    if state.focus_input && state.autocomplete_visible() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Tab, KeyModifiers::NONE) => {
+                state.accept_autocomplete(viewport.visible_rows, viewport.wrap_width);
+                return InputAction::None;
+            }
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                state.move_autocomplete_selection_up();
+                return InputAction::None;
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                state.move_autocomplete_selection_down();
+                return InputAction::None;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.dismiss_autocomplete_for_current_token();
+                return InputAction::None;
+            }
+            _ => {}
+        }
+    }
+
     let active_context = if state.focus_input {
         KeyContext::Prompt
     } else {
@@ -350,34 +376,43 @@ pub(crate) fn handle_key_with_viewport(
     };
 
     if let Some(action) = action_for_key(key, active_context) {
-        return apply_action(
-            action,
-            state,
-            prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe(),
-        );
+        let result = apply_action(action, state, viewport);
+        refresh_autocomplete_after_key(state, autocomplete_candidates);
+        return result;
     }
 
     if state.focus_input {
         match key.code {
             KeyCode::Backspace if key.modifiers == KeyModifiers::NONE => {
-                let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
                 state.backspace_prompt_char(viewport.visible_rows, viewport.wrap_width);
+                refresh_autocomplete_after_key(state, autocomplete_candidates);
             }
             KeyCode::Delete if key.modifiers == KeyModifiers::NONE => {
-                let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
                 state.delete_prompt_char(viewport.visible_rows, viewport.wrap_width);
+                refresh_autocomplete_after_key(state, autocomplete_candidates);
             }
             KeyCode::Char(ch)
                 if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
             {
-                let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
                 state.insert_prompt_char(ch, viewport.visible_rows, viewport.wrap_width);
+                refresh_autocomplete_after_key(state, autocomplete_candidates);
             }
             _ => {}
         }
     }
 
     InputAction::None
+}
+
+fn refresh_autocomplete_after_key(
+    state: &mut MissionControlState,
+    candidates: &[AutocompleteCandidate],
+) {
+    if state.focus_input {
+        state.recompute_autocomplete(candidates);
+    } else {
+        state.hide_autocomplete();
+    }
 }
 
 fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<TuiAction> {
@@ -887,13 +922,13 @@ mod tests {
         state.prompt_cursor = 2;
 
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Left), &mut state, None),
+            handle_key_with_viewport(key(KeyCode::Left), &mut state, None, &[]),
             InputAction::None
         ));
         assert_eq!(state.prompt_cursor, 1);
         assert_eq!(state.selected, 0);
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Right), &mut state, None),
+            handle_key_with_viewport(key(KeyCode::Right), &mut state, None, &[]),
             InputAction::None
         ));
         assert_eq!(state.prompt_cursor, 2);
@@ -905,7 +940,7 @@ mod tests {
         state.focus_input = false;
 
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Down), &mut state, None),
+            handle_key_with_viewport(key(KeyCode::Down), &mut state, None, &[]),
             InputAction::None
         ));
         assert_eq!(state.selected, 1);
@@ -926,18 +961,18 @@ mod tests {
         });
 
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Char('é')), &mut state, viewport),
+            handle_key_with_viewport(key(KeyCode::Char('é')), &mut state, viewport, &[]),
             InputAction::None
         ));
         assert_eq!(state.input, "aéc🙂");
         assert_eq!(state.prompt_cursor, "aé".len());
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Delete), &mut state, viewport),
+            handle_key_with_viewport(key(KeyCode::Delete), &mut state, viewport, &[]),
             InputAction::None
         ));
         assert_eq!(state.input, "aé🙂");
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Backspace), &mut state, viewport),
+            handle_key_with_viewport(key(KeyCode::Backspace), &mut state, viewport, &[]),
             InputAction::None
         ));
         assert_eq!(state.input, "a🙂");
@@ -958,7 +993,8 @@ mod tests {
             handle_key_with_viewport(
                 modified_key(KeyCode::Down, KeyModifiers::ALT),
                 &mut state,
-                viewport
+                viewport,
+                &[]
             ),
             InputAction::None
         ));
@@ -971,7 +1007,8 @@ mod tests {
             handle_key_with_viewport(
                 modified_key(KeyCode::Up, KeyModifiers::ALT),
                 &mut state,
-                viewport
+                viewport,
+                &[]
             ),
             InputAction::None
         ));
@@ -991,14 +1028,15 @@ mod tests {
             handle_key_with_viewport(
                 modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
                 &mut state,
-                None
+                None,
+                &[]
             ),
             InputAction::None
         ));
         assert_eq!(state.input, "hello\nworld");
         assert_eq!(state.prompt_cursor, "hello\n".len());
 
-        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None) {
+        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
             InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
             _ => panic!("expected submit"),
         }
@@ -1014,10 +1052,10 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Char('b')), &mut state, None),
+            handle_key_with_viewport(key(KeyCode::Char('b')), &mut state, None, &[]),
             InputAction::None
         ));
-        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None) {
+        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
             InputAction::Submit(prompt) => assert_eq!(prompt, "abc"),
             _ => panic!("expected submit"),
         }
@@ -1036,7 +1074,7 @@ mod tests {
         };
 
         assert!(matches!(
-            handle_key_with_viewport(key(KeyCode::Enter), &mut state, None),
+            handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]),
             InputAction::Exit
         ));
     }
@@ -1053,5 +1091,140 @@ mod tests {
             );
         }
         assert!(help.contains("unmodified printable characters"));
+    }
+
+    fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {
+        vec![
+            AutocompleteCandidate {
+                name: "model".to_string(),
+                description: "show model".to_string(),
+            },
+            AutocompleteCandidate {
+                name: "login".to_string(),
+                description: "login".to_string(),
+            },
+            AutocompleteCandidate {
+                name: "logout".to_string(),
+                description: "logout".to_string(),
+            },
+        ]
+    }
+
+    fn handle_key_with_candidates(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
+        let candidates = autocomplete_candidates();
+        handle_key_with_viewport(key, state, None, &candidates)
+    }
+
+    #[test]
+    fn autocomplete_tab_accepts_when_visible_and_tab_toggles_focus_when_hidden() {
+        let mut state = MissionControlState {
+            input: "/mo".to_string(),
+            prompt_cursor: 3,
+            focus_input: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(state.autocomplete_visible());
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Tab), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "/model");
+        assert!(state.focus_input);
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Tab), &mut state),
+            InputAction::None
+        ));
+        assert!(!state.focus_input);
+    }
+
+    #[test]
+    fn autocomplete_arrows_navigate_when_visible_and_move_cursor_when_hidden() {
+        let mut state = MissionControlState {
+            input: "/lo".to_string(),
+            prompt_cursor: 3,
+            focus_input: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Down), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 1);
+        assert_eq!(state.prompt_cursor, 3);
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Up), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 0);
+
+        state.hide_autocomplete();
+        state.input = "a\nb".to_string();
+        state.prompt_cursor = state.input.len();
+        assert!(matches!(
+            handle_key(key(KeyCode::Up), &mut state),
+            InputAction::None
+        ));
+        assert!(state.prompt_cursor < state.input.len());
+    }
+
+    #[test]
+    fn autocomplete_esc_dismisses_before_focus_and_help_behavior() {
+        let mut state = MissionControlState {
+            input: "/mo".to_string(),
+            prompt_cursor: 3,
+            focus_input: true,
+            show_help: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&autocomplete_candidates());
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Esc), &mut state),
+            InputAction::None
+        ));
+        assert!(!state.autocomplete_visible());
+        assert!(state.show_help);
+        assert!(state.focus_input);
+
+        state.focus_input = false;
+        assert!(matches!(
+            handle_key(key(KeyCode::Esc), &mut state),
+            InputAction::None
+        ));
+        assert!(state.focus_input);
+        assert!(!state.show_help);
+    }
+
+    #[test]
+    fn autocomplete_recomputes_and_hides_after_prompt_edits() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Char('/')), &mut state),
+            InputAction::None
+        ));
+        assert!(state.autocomplete_visible());
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Char('m')), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(
+            state.autocomplete.as_ref().unwrap().candidates[0].name,
+            "model"
+        );
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Backspace), &mut state),
+            InputAction::None
+        ));
+        assert!(state.autocomplete_visible());
+        assert!(matches!(
+            handle_key_with_candidates(key(KeyCode::Backspace), &mut state),
+            InputAction::None
+        ));
+        assert!(state.autocomplete.is_none());
     }
 }
