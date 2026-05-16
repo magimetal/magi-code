@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Mission Control TUI `/new` command execution that creates a fresh session, clears transcript/activity/detail UI, rejects active-run execution, and bypasses provider submission (PRD-0008).
 - Mission Control TUI slash-command autocomplete with registry-sourced prefix suggestions, keyboard navigation/accept/dismiss controls, and bounded popup rendering near the prompt (PRD-0007).
 - Mission Control TUI prompt editor navigation and scrolling with cursor-aware insertion/deletion, wrapped-row movement, manual prompt scroll, stable thin cursor rendering, and Shift-Enter newline insertion (PRD-0006).
 - Durable atomic persistence helper for config, auth, context cache, and file mutation paths, with same-directory temp writes and Unix auth-file permission preservation.

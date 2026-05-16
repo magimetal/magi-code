@@ -6,12 +6,12 @@ mod terminal;
 
 use crate::{
     cli::{run_provider_once_streaming, ProviderRunOptions},
-    commands::CommandRegistry,
+    commands::{BuiltInCommand, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,
     output::{ActivityEvent, ActivitySender, OutputEvent},
     sessions::{record_session_event, Session, SessionManager},
-    shell::ShellState,
+    shell::{handle_builtin, ShellState},
     skills::SkillDiscovery,
 };
 use anyhow::Result;
@@ -107,6 +107,21 @@ fn drain_tui_events(
     result
 }
 
+fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
+    let mut result = DrainResult::default();
+    while let Ok(event) = receiver.try_recv() {
+        if matches!(event, TuiEvent::RunFinished) {
+            result.run_finished = true;
+        }
+        result.changed = true;
+    }
+    result
+}
+
+fn is_new_session_command(prompt: &str) -> bool {
+    prompt.trim() == "/new"
+}
+
 fn submit_decision(active_run: bool, prompt: &str) -> SubmitDecision {
     if prompt.trim().is_empty() {
         SubmitDecision::IgnoreEmpty
@@ -120,6 +135,15 @@ fn submit_decision(active_run: bool, prompt: &str) -> SubmitDecision {
 fn next_activity_namespace() -> String {
     let run_id = NEXT_TUI_RUN_ID.fetch_add(1, Ordering::Relaxed);
     format!("run-{run_id}/")
+}
+
+fn execute_new_session_command(
+    shell_state: &mut ShellState,
+    ui_state: &mut state::MissionControlState,
+) -> anyhow::Result<String> {
+    let status = handle_builtin(BuiltInCommand::New, None, shell_state)?;
+    ui_state.reset_for_new_session();
+    Ok(status)
 }
 
 fn handle_mouse_event(
@@ -298,7 +322,9 @@ impl MissionControlApp {
                         prompt_viewport,
                         &autocomplete_candidates,
                     ) {
-                        input::InputAction::Submit(prompt) => self.submit(prompt),
+                        input::InputAction::Submit(prompt) => {
+                            self.submit(prompt, &mut state, &receiver)
+                        }
                         input::InputAction::Exit => {
                             self.cancel_active_worker();
                             break;
@@ -340,7 +366,44 @@ impl MissionControlApp {
         self.active_run = false;
     }
 
-    fn submit(&mut self, prompt: String) {
+    fn submit(
+        &mut self,
+        prompt: String,
+        ui_state: &mut state::MissionControlState,
+        receiver: &Receiver<TuiEvent>,
+    ) {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.handle.is_finished())
+        {
+            self.join_completed_worker();
+        }
+
+        if prompt.trim().is_empty() {
+            return;
+        }
+
+        if is_new_session_command(&prompt) {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error(
+                        "cannot start a new session while a prompt is running".to_string(),
+                    ),
+                );
+                return;
+            }
+            let _ = drain_stale_tui_events(receiver);
+            match execute_new_session_command(&mut self.state, ui_state) {
+                Ok(status) => ui_state.status = status,
+                Err(error) => {
+                    let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                }
+            }
+            return;
+        }
+
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
             SubmitDecision::IgnoreEmpty => return,
@@ -351,13 +414,6 @@ impl MissionControlApp {
                 );
                 return;
             }
-        }
-        if self
-            .worker
-            .as_ref()
-            .is_some_and(|worker| worker.handle.is_finished())
-        {
-            self.join_completed_worker();
         }
         if self.worker.is_some() {
             let _ = send_critical(
@@ -460,6 +516,40 @@ impl MissionControlApp {
 mod tests {
     use super::*;
 
+    fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
+        crate::config::McPaths {
+            root: root.join("mc"),
+            cache: root.join("mc/cache"),
+            state: root.join("mc/state"),
+            sessions: root.join("mc/sessions"),
+            skills: root.join("mc/skills"),
+            user_agents: root.join("mc/agents"),
+            settings_file: root.join("mc/settings.toml"),
+            auth_file: root.join("mc/auth.json"),
+        }
+    }
+
+    fn test_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
+        MissionControlApp::new(
+            TuiSessionConfig {
+                config: EffectiveConfig {
+                    provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+                    model: Some("test-model".to_string()),
+                    api_key: None,
+                    auth: None,
+                    paths: test_paths(temp.path()),
+                },
+                instructions: Vec::new(),
+                skills: SkillDiscovery::default(),
+                commands: CommandRegistry::default(),
+                manager: SessionManager::new(temp.path().join("sessions")),
+                active_session: None,
+                cwd: temp.path().to_path_buf(),
+            },
+            sender,
+        )
+    }
+
     #[test]
     fn best_effort_drops_when_channel_is_full() {
         let (sender, receiver) = bounded::<TuiEvent>(1);
@@ -529,6 +619,153 @@ mod tests {
         assert!(result.changed);
         assert!(result.run_finished);
         assert_eq!(state.status, "failed");
+    }
+
+    #[test]
+    fn new_session_command_recognizer_is_exact_after_trim() {
+        assert!(is_new_session_command("/new"));
+        assert!(is_new_session_command("  /new  "));
+        assert!(!is_new_session_command("/new please"));
+        assert!(!is_new_session_command("/new\ntext"));
+        assert!(!is_new_session_command("/new-session"));
+        assert!(!is_new_session_command("/model"));
+    }
+
+    #[test]
+    fn drain_stale_tui_events_discards_queued_previous_run_events() {
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        sender
+            .send(TuiEvent::Output(OutputEvent::UserPrompt {
+                text: "old".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Started {
+                id: crate::output::ActivityId::new("old-tool"),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: crate::output::ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new("old tool"),
+            }))
+            .unwrap();
+        sender.send(TuiEvent::Done).unwrap();
+        sender.send(TuiEvent::RunFinished).unwrap();
+
+        let result = drain_stale_tui_events(&receiver);
+
+        assert!(result.changed);
+        assert!(result.run_finished);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn execute_new_session_command_switches_session_and_resets_ui() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut shell_state = ShellState::new(
+            SessionManager::new(temp.path().join("sessions")),
+            None,
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: crate::providers::OPENAI_PROVIDER.to_string(),
+            },
+        );
+        shell_state.pending_skill_context = Some("keep skill".to_string());
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "old".to_string(),
+        });
+        ui_state.apply_activity_event(ActivityEvent::Started {
+            id: crate::output::ActivityId::new("old-tool"),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("old tool"),
+        });
+
+        let status = execute_new_session_command(&mut shell_state, &mut ui_state).unwrap();
+
+        let session_id = shell_state.active_session_id().unwrap();
+        assert!(status.starts_with("new session: "));
+        assert!(status.ends_with(session_id));
+        assert_eq!(ui_state.transcript_text(), "Transcript will appear here.");
+        assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
+        assert!(ui_state.nodes.is_empty());
+        assert_eq!(
+            shell_state.pending_skill_context.as_deref(),
+            Some("keep skill")
+        );
+    }
+
+    #[test]
+    fn submit_new_rejects_while_provider_run_active() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/new".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.state.current_session.is_none());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message)
+                if message == "cannot start a new session while a prompt is running"
+        ));
+    }
+
+    #[test]
+    fn submit_new_drains_stale_events_resets_ui_and_creates_no_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = test_app(&temp, sender.clone());
+        app.state.pending_skill_context = Some("keep skill context".to_string());
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "visible old".to_string(),
+        });
+        ui_state.apply_activity_event(ActivityEvent::Started {
+            id: crate::output::ActivityId::new("visible-old-tool"),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("visible old tool"),
+        });
+        sender
+            .send(TuiEvent::Output(OutputEvent::UserPrompt {
+                text: "queued old".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Started {
+                id: crate::output::ActivityId::new("queued-old-tool"),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: crate::output::ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new("queued old tool"),
+            }))
+            .unwrap();
+        sender.send(TuiEvent::Done).unwrap();
+        sender.send(TuiEvent::RunFinished).unwrap();
+
+        app.submit("  /new  ".to_string(), &mut ui_state, &receiver);
+        let status = ui_state.status.clone();
+        let drain_after_submit = drain_tui_events(&receiver, &mut ui_state);
+
+        assert!(status.starts_with("new session: "));
+        assert_eq!(ui_state.status, status);
+        assert_eq!(ui_state.transcript_text(), "Transcript will appear here.");
+        assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
+        assert!(ui_state.nodes.is_empty());
+        assert!(app.state.current_session.is_some());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert_eq!(
+            app.state.pending_skill_context.as_deref(),
+            Some("keep skill context")
+        );
+        assert_eq!(drain_after_submit, DrainResult::default());
     }
 
     #[test]

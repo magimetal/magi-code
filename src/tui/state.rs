@@ -431,6 +431,19 @@ impl MissionControlState {
         self.autocomplete_dismissed_token = None;
     }
 
+    pub(crate) fn reset_for_new_session(&mut self) {
+        self.nodes.clear();
+        self.roots.clear();
+        self.children.clear();
+        self.expanded.clear();
+        self.transcript.clear();
+        self.selected = 0;
+        self.transcript_scroll = 0;
+        self.activity_scroll = 0;
+        self.detail_scroll = 0;
+        self.clear_autocomplete();
+    }
+
     pub(crate) fn hide_autocomplete(&mut self) {
         self.autocomplete = None;
     }
@@ -1158,6 +1171,68 @@ mod tests {
         state.apply_activity_event(start);
         assert_eq!(state.roots, vec![id.clone()]);
         assert!(!state.expanded.contains(&id));
+    }
+
+    #[test]
+    fn reset_for_new_session_clears_previous_session_display_state() {
+        let mut state = MissionControlState {
+            selected: 1,
+            transcript_scroll: 3,
+            activity_scroll: 4,
+            detail_scroll: 5,
+            status: "keep status".to_string(),
+            focus_input: true,
+            show_help: true,
+            autocomplete: Some(AutocompleteState {
+                candidates: vec![AutocompleteCandidate {
+                    name: "new".to_string(),
+                    description: "start a new session".to_string(),
+                }],
+                selected: 0,
+                token_start: 0,
+                token_end: 2,
+                token: "/n".to_string(),
+            }),
+            autocomplete_dismissed_token: Some("/n".to_string()),
+            ..Default::default()
+        };
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "old prompt".to_string(),
+        });
+        let root = ActivityId::new("root");
+        let child = ActivityId::new("child");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: root.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("root"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child,
+            parent_id: Some(root),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("child"),
+        });
+
+        state.reset_for_new_session();
+
+        assert!(state.nodes.is_empty());
+        assert!(state.roots.is_empty());
+        assert!(state.children.is_empty());
+        assert!(state.expanded.is_empty());
+        assert_eq!(state.transcript_text(), "Transcript will appear here.");
+        assert_eq!(state.selected_activity_text(), "No activity selected.");
+        assert_eq!(state.selected, 0);
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.activity_scroll, 0);
+        assert_eq!(state.detail_scroll, 0);
+        assert!(!state.autocomplete_visible());
+        assert!(state.autocomplete_dismissed_token.is_none());
+        assert_eq!(state.status, "keep status");
+        assert!(state.focus_input);
+        assert!(state.show_help);
     }
 
     #[test]

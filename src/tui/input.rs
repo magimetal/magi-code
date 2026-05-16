@@ -330,7 +330,7 @@ pub(crate) fn help_text() -> String {
         }
         lines.push(String::new());
     }
-    lines.push("/quit exits when submitted from the prompt; other slash commands are suggested but not executed in TUI mode.".to_string());
+    lines.push("/new starts a fresh session and clears the view; /quit exits. Other slash commands are suggested but not executed in TUI mode.".to_string());
     lines.join("\n")
 }
 

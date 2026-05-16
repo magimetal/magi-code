@@ -90,3 +90,4 @@ Maintain in `docs/prd/README.md`:
 | 0005 | Live TUI Streaming for Assistant and Tool Events | Completed | 2026-05-15 | Implementation/review PASS; live assistant/tool updates delivered, manual real-TTY validation caveat preserved |
 | 0006 | Prompt Editor Navigation and Scroll Control | Completed | 2026-05-15 | Implementation/review PASS; prompt cursor navigation, manual prompt scroll, cursor auto-reveal delivered; manual live TTY checklist not exercised in this agent run |
 | 0007 | Mission Control TUI Slash-Command Autocomplete | Completed | 2026-05-16 | Implemented and verified custom ratatui/crossterm popup autocomplete sourced from CommandRegistry::list(); TUI execution limitation documented |
+| 0008 | Mission Control TUI /new Command Execution | Completed | 2026-05-16 | Implemented and verified first real TUI slash-command execution: /new creates a session and clears transcript/activity UI without provider submission |
