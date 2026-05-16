@@ -29,7 +29,7 @@ Runtime source for the Rust CLI agent. Thin bin shims call the library; large si
 ## ANTI-PATTERNS
 - No real secrets in fixtures, diagnostics, README snippets, tests, or session examples.
 - No broad serde `Value` plumbing where typed structs fit the boundary.
-- No unbounded loops around provider tool calls, subagents, or TUI event pumping.
+- No unbounded loops around subagents or TUI event pumping.
 - No path joins that bypass cwd/root validation in tools, sessions, or child cwd handling.
 - No display-only TUI state in provider payloads or JSONL session events.
 

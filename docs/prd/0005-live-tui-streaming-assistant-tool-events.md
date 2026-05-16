@@ -18,7 +18,7 @@ This is needed now because classic CLI streaming and visible tool blocks already
 - As a developer watching an agent use tools, I want each tool to appear in the run tree as soon as it starts so that long-running work does not look stalled.
 - As a developer focusing a tool node, I want safe recent output/progress to update in the details pane while the tool is running where runtime data is available.
 - As a developer running prompts that include multiple tool iterations, I want assistant text, tool start, tool finish, and continuation text to remain ordered and readable.
-- As a developer relying on sessions and provider correctness, I want TUI streaming to be display-only and not change provider auth, tool safety, tool iteration bounds, or JSONL transcript semantics.
+- As a developer relying on sessions and provider correctness, I want TUI streaming to be display-only and not change provider auth, tool safety, tool execution semantics, or JSONL transcript semantics.
 
 ## Scope
 
@@ -29,7 +29,7 @@ This is needed now because classic CLI streaming and visible tool blocks already
 - Update the details pane for the focused tool/activity with safe metadata and recent output/preview as events arrive.
 - Preserve readable ordering across user prompt, assistant deltas, tool starts, tool results, follow-up assistant deltas, diagnostics, and turn completion.
 - Cover built-in MVP tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents` aggregate events.
-- Preserve bounded tool iteration behavior, bounded subagent task/concurrency/nesting behavior, tool cwd safety, and provider continuation payload semantics.
+- Preserve tool execution behavior, bounded subagent task/concurrency/nesting behavior, tool cwd safety, and provider continuation payload semantics.
 - Preserve existing session event recording intent for `user_input`, `assistant_chunk`, `assistant_output`, `tool_call`, `tool_result`, diagnostics, context/cache, and compaction.
 - Apply backpressure policy appropriate to event importance: critical lifecycle/result events must be delivered or surface an error; high-volume deltas/previews may be best-effort if needed to keep the TUI responsive.
 - Maintain classic shell and `--print` behavior unchanged outside the opt-in TUI path.
@@ -39,7 +39,7 @@ This is needed now because classic CLI streaming and visible tool blocks already
 - Making the TUI the default mode.
 - Changing provider authentication, provider endpoints, request schemas, or raw provider SSE parsing except to fix defects that block already-defined runtime events.
 - Changing which tools can execute, tool authorization semantics, cwd scoping, mutation locking, or provider-facing tool result content.
-- Increasing `MAX_TOOL_ITERATIONS`, subagent batch size, subagent concurrency, or subagent nesting depth.
+- Changing provider/tool execution semantics, subagent batch size, subagent concurrency, or subagent nesting depth.
 - Streaming hidden reasoning, raw SSE payloads, authorization headers, access tokens, API keys, account ids, or other provider credential material.
 - Persisting TUI-only render state, focus state, expansion state, box drawing, or ANSI styling into JSONL sessions.
 - Adding cancellation/rerun controls, new tabs, a theme system, or broad TUI layout redesign.

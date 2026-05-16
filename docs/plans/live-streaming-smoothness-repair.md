@@ -28,7 +28,7 @@ Restore live streaming smoothness after recent hardening changes while preservin
   - inside the `ProviderEvent::ToolCall` branch, before calling `append_tool_call_event`, so any text deltas preceding the tool call remain ordered before the persisted `tool_call` event,
   - before tool execution if the provider turn emitted text then tool calls,
   - before final `assistant_output`,
-  - before recording max-tool-iteration diagnostics,
+  - before final provider-loop termination bookkeeping,
   - best-effort before returning a provider stream error after partial text,
   - before returning a sink error if a pending batch exists and can be flushed best-effort.
 - Use coarse thresholds, not rendering batching. Suggested minimal policy: flush when accumulated text reaches a byte threshold such as 4 KiB or at turn/segment end. Do not add timers unless implementation can stay simple and synchronous.

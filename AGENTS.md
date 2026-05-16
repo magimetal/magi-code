@@ -9,7 +9,7 @@
 **Branch:** main
 
 ## OVERVIEW
-Rust 2021 CLI coding-agent MVP. Two binaries (`mc`, `magi-code`) share one synchronous runtime for instructions, skills, providers, bounded tools, sessions, context, subagents, and optional Mission Control TUI.
+Rust 2021 CLI coding-agent MVP. Two binaries (`mc`, `magi-code`) share one synchronous runtime for instructions, skills, providers, tool execution, sessions, context, subagents, and optional Mission Control TUI.
 
 ## STRUCTURE
 ```
@@ -25,7 +25,7 @@ Rust 2021 CLI coding-agent MVP. Two binaries (`mc`, `magi-code`) share one synch
 | Task | Location | Notes |
 |------|----------|-------|
 | Startup/flags | `src/cli/mod.rs`, `src/bin/*` | `run_from_env()` funnels both bins into `cli::run`. |
-| Agent loop | `src/agent.rs` | Prompt assembly, context fit, provider/tool continuation; cap stays explicit. |
+| Agent loop | `src/agent.rs` | Prompt assembly, context fit, and provider/tool continuation. |
 | Shell commands | `src/shell.rs`, `src/commands/mod.rs` | Registry-driven slash commands; session/model/auth state persists here. |
 | Providers | `src/providers/` | Separate OpenAI API-key vs Codex OAuth transport rules. |
 | Config/auth | `src/config/mod.rs` | `~/.mc` defaults; tests isolate with temp roots/env. |
@@ -59,7 +59,7 @@ Rust 2021 CLI coding-agent MVP. Two binaries (`mc`, `magi-code`) share one synch
 - Do not log, fixture, display, or transcript real API keys, OAuth tokens, refresh tokens, or account ids.
 - Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`.
 - Do not broaden tool cwd/root access without matching safety tests.
-- Do not add unbounded provider/tool/subagent/TUI loops; preserve caps and backpressure.
+- Do not add unbounded subagent/TUI loops; preserve subagent concurrency limits and UI backpressure.
 - Do not persist TUI-only render/lifecycle state into JSONL or provider payloads.
 
 ## UNIQUE STYLES

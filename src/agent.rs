@@ -19,8 +19,6 @@ use crate::{
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-pub const MAX_TOOL_ITERATIONS: usize = 8;
-
 // Compatibility sink type for callers that stream assistant text without structured output.
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
@@ -82,8 +80,6 @@ pub struct AgentRunOutput {
     pub text: String,
     pub usage: Option<Usage>,
     pub tool_results: Vec<ToolResult>,
-    pub stopped_after_tool_call: bool,
-    pub max_tool_iterations_reached: bool,
 }
 
 impl AgentSession {
@@ -194,47 +190,8 @@ impl AgentSession {
         let mut assistant_chunk_batch = AssistantChunkBatch::new(session, cwd);
         let mut conversation_items = Vec::new();
         let mut continuation_results = Vec::new();
-        for iteration in 0..=MAX_TOOL_ITERATIONS {
-            if iteration == MAX_TOOL_ITERATIONS && !continuation_results.is_empty() {
-                output.stopped_after_tool_call = true;
-                output.max_tool_iterations_reached = true;
-                let message = format!(
-                    "stopped after {MAX_TOOL_ITERATIONS} provider tool iterations to avoid an unbounded tool loop"
-                );
-                let mut diagnostic_text = String::new();
-                if !output.text.ends_with('\n') && !output.text.is_empty() {
-                    diagnostic_text.push('\n');
-                }
-                diagnostic_text.push_str(&format!("[magi-code diagnostic: {message}]"));
-                output.text.push_str(&diagnostic_text);
-                current_assistant_segment.push_str(&diagnostic_text);
-                if let Some(sink) = output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::AssistantDelta {
-                        text: diagnostic_text.clone(),
-                    })?;
-                }
-                assistant_chunk_batch.push(&diagnostic_text);
-                assistant_chunk_batch.flush();
-                if let Some(sink) = output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::AssistantComplete {
-                        text: current_assistant_segment.clone(),
-                    })?;
-                }
-                try_record_session_event(
-                    session,
-                    cwd,
-                    "assistant_output",
-                    json!({"text": output.text, "usage": output.usage}),
-                );
-                try_record_session_event(
-                    session,
-                    cwd,
-                    "diagnostic",
-                    json!({"level":"error", "message": message}),
-                );
-                break;
-            }
-
+        let mut iteration = 0;
+        loop {
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
                 .with_response_items(conversation_items.clone())
                 .with_tool_results(continuation_results.clone());
@@ -365,6 +322,7 @@ impl AgentSession {
                 continuation_results.push(provider_result);
             }
             current_assistant_segment.clear();
+            iteration += 1;
         }
         Ok(output)
     }
@@ -769,7 +727,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(output.text, "hello");
-        assert!(!output.stopped_after_tool_call);
         assert_eq!(provider.requests().len(), 1);
     }
 
@@ -1366,7 +1323,6 @@ mod tests {
             )
             .unwrap();
 
-        assert!(!output.stopped_after_tool_call);
         assert_eq!(output.text, "read complete");
         assert_eq!(output.tool_results[0].content, "hello");
         let requests = provider.requests();
@@ -1629,12 +1585,16 @@ mod tests {
     }
 
     #[test]
-    fn max_tool_iterations_stop_with_diagnostic() {
+    fn agent_continues_past_eight_tool_iterations() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let responses = (0..MAX_TOOL_ITERATIONS)
+        let mut responses = (0..9)
             .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
             .collect::<Vec<_>>();
+        responses.push(vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ]);
         let provider = ScriptedProvider::new(responses);
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -1645,17 +1605,11 @@ mod tests {
             .run_print_with_tools(&provider, "loop", Some(&tools), Some(&session), temp.path())
             .unwrap();
 
-        assert!(output.stopped_after_tool_call);
-        assert!(output.max_tool_iterations_reached);
-        assert_eq!(output.tool_results.len(), MAX_TOOL_ITERATIONS);
-        assert_eq!(provider.requests().len(), MAX_TOOL_ITERATIONS);
+        assert_eq!(output.text, "done");
+        assert_eq!(output.tool_results.len(), 9);
+        assert_eq!(provider.requests().len(), 10);
         let events = session.read_events().unwrap();
-        let diagnostic = events.last().unwrap();
-        assert_eq!(diagnostic.event_type, "diagnostic");
-        assert!(diagnostic.payload["message"]
-            .as_str()
-            .unwrap()
-            .contains("stopped after 8"));
+        assert!(!events.iter().any(|event| event.event_type == "diagnostic"));
     }
 
     #[test]

@@ -794,10 +794,10 @@ mod tests {
     }
 
     #[test]
-    fn print_mode_streams_max_tool_iteration_diagnostic_without_replay() {
+    fn print_mode_streams_more_than_eight_tool_iterations_without_diagnostic() {
         let temp = TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let responses = (0..crate::agent::MAX_TOOL_ITERATIONS)
+        let mut responses = (0..9)
             .map(|index| {
                 vec![
                     ProviderEvent::ToolCall(ToolCall {
@@ -809,6 +809,10 @@ mod tests {
                 ]
             })
             .collect::<Vec<_>>();
+        responses.push(vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ]);
         let provider = ScriptedProvider::new(responses);
         let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
@@ -832,9 +836,9 @@ mod tests {
         .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(run_output.max_tool_iterations_reached);
-        assert!(text.contains("[magi-code diagnostic: stopped after 8 provider tool iterations"));
-        assert_eq!(text.matches("magi-code diagnostic").count(), 1);
+        assert_eq!(run_output.text, "done");
+        assert!(text.contains("done"));
+        assert!(!text.contains("magi-code diagnostic"));
     }
 
     #[test]

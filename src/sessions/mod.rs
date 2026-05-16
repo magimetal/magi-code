@@ -393,7 +393,7 @@ mod tests {
         fs::create_dir_all(session.path().parent().unwrap()).unwrap();
         fs::write(session.path(), format!("{padded_line}\n{recent_line}\n")).unwrap();
 
-        let max_bytes = padded_compact_len + recent_line.as_bytes().len() + 2;
+        let max_bytes = padded_compact_len + recent_line.len() + 2;
         let events = session.read_recent_events(10, max_bytes).unwrap();
 
         assert_eq!(events.len(), 1);

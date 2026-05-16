@@ -87,7 +87,7 @@ This change is needed because the provider layer already uses streaming response
 
 - Implemented an `AgentSession` streaming sink and `run_print_with_tools_streaming` path so visible assistant deltas flush immediately while preserving final `AgentRunOutput.text`.
 - Updated CLI print mode and interactive shell output to stream assistant text without replaying the completed answer.
-- Preserved session ordering and transcript semantics for `assistant_chunk`, final `assistant_output`, tool calls/results, diagnostics, usage accounting, and max-tool-iteration diagnostic streaming.
+- Preserved session ordering and transcript semantics for `assistant_chunk`, final `assistant_output`, tool calls/results, diagnostics, and usage accounting.
 - Added sink-error capture and tests covering agent, CLI, shell, provider parser, duplicate-output prevention, error hygiene, and session ordering.
 - Updated README usage documentation for streamed assistant responses.
 - No new ADR was created; provider trait and transport contract remained unchanged.

@@ -178,7 +178,7 @@ Use ASCII separators unless the implementer deliberately documents a different p
 
 - Do not emit formatted visible blocks into provider-facing `ProviderToolResult.output`.
 - Do not record formatted visible blocks as new JSONL event types unless explicitly required later; PRD requires existing event intent/order to remain.
-- Do not execute tools earlier, stream partial provider function-call arguments, or alter max tool iteration behavior.
+- Do not execute tools earlier, stream partial provider function-call arguments, or alter provider continuation/tool execution behavior.
 
 **Verification**
 
@@ -204,7 +204,7 @@ Use ASCII separators unless the implementer deliberately documents a different p
   - `run_print_mode`
   - `run_print_mode_streaming_with_runner`
   - `run_provider_once_streaming`
-  - tests `print_mode_streams_without_duplicate_final_output`, `print_mode_streams_max_tool_iteration_diagnostic_without_replay`, `print_mode_streaming_error_uses_newline_hygiene_without_replay`.
+  - tests `print_mode_streams_without_duplicate_final_output`, `print_mode_streaming_error_uses_newline_hygiene_without_replay`, and the closest current diagnostic-streaming coverage.
 - `docs/prd/0003-visible-tool-call-output.md` acceptance criteria for one-shot print mode, execution order, assistant text readability, explicit flushing.
 
 **Acceptance criteria**
