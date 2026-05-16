@@ -300,6 +300,8 @@ impl MissionControlApp {
                 "Mission Control · {} commands · bash preview: final output only",
                 command_list.len()
             ),
+            provider: self.state.auth_state.provider().to_string(),
+            model: self.state.model.clone(),
             focus_input: true,
             prompt_cursor_visible: true,
             ..Default::default()

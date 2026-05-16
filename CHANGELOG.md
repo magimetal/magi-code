@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Show the selected provider and model on the Mission Control TUI prompt pane bottom border.
 - Aligned `parallel_subagents` task/concurrency validation across runtime, tool dispatch, and provider schema while keeping execution bounded.
 - Split internal tool runtime support into focused argument, capability, and process helper modules while preserving the public tool façade.
 - Hardened Mission Control TUI worker cancellation and completion handling, limited slash-command autocomplete to executable TUI commands, and switched prompt/display wrapping to Unicode column width.

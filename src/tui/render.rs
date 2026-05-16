@@ -4,7 +4,7 @@ use super::{
 };
 use crate::output::{ActivityKind, ActivityStatus};
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
@@ -219,11 +219,26 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title("Prompt (Enter submit · Shift-Enter newline · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)"),
+                .title("Prompt (Enter submit · Shift-Enter newline · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)")
+                .title_bottom(Line::from(prompt_metadata_title(state)).alignment(Alignment::Right)),
         )
         .wrap(Wrap { trim: false })
         .scroll((state.prompt_render_scroll(visible_rows, wrap_width), 0));
     frame.render_widget(input, area);
+}
+
+fn prompt_metadata_title(state: &MissionControlState) -> String {
+    let provider = state.provider.trim();
+    let model = state.model.trim();
+    if provider.is_empty() && model.is_empty() {
+        String::new()
+    } else if provider.is_empty() {
+        model.to_string()
+    } else if model.is_empty() {
+        provider.to_string()
+    } else {
+        format!("{provider} · {model}")
+    }
 }
 
 fn draw_autocomplete(
@@ -400,6 +415,24 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn render_prompt_shows_provider_and_model_on_bottom_right_border() {
+        let state = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-5.5".to_string(),
+            ..Default::default()
+        };
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let metadata = find_text(buffer, "openai-codex · gpt-5.5").unwrap();
+        let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+
+        assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
+        assert!(metadata.0 > layout.prompt.x + layout.prompt.width / 2);
     }
 
     #[test]
