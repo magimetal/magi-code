@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Mission Control TUI prompt editor navigation and scrolling with cursor-aware insertion/deletion, wrapped-row movement, manual prompt scroll, stable thin cursor rendering, and Shift-Enter newline insertion (PRD-0006).
 - Durable atomic persistence helper for config, auth, context cache, and file mutation paths, with same-directory temp writes and Unix auth-file permission preservation.
 - Live Mission Control TUI streaming for assistant deltas, tool lifecycle events, final tool previews, and low-latency event draining (PRD-0005).
 - Mouse-wheel scrolling for TUI transcript and activity detail panes, activity expand/collapse controls, concurrent-prompt guardrails, and prompt cursor blinking (PRD-0005).
@@ -41,6 +42,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added PRD-0006 and the prompt editor navigation/scroll controls implementation plan.
 - Added the Rust audit findings resolution plan covering provider reliability, atomic persistence, path confinement, runtime robustness, redaction, skill diagnostics, and search fallback hardening.
 - Added implementation plans for Rust hardening repairs, live streaming smoothness repair, and smoother TUI mouse-wheel scrolling.
 - Added PRD-0005, "Live TUI Streaming for Assistant and Tool Events," and its implementation plan.

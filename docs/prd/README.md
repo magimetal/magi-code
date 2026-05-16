@@ -88,3 +88,4 @@ Maintain in `docs/prd/README.md`:
 | 0003 | Visible Tool Call Output | Completed | 2026-05-15 | Legible per-tool-call blocks with tool-specific metadata and output |
 | 0004 | Opt-in Mission Control TUI | Completed | 2026-05-15 | Phase 4 MVP implemented and reviewed PASS; live bash stdout/stderr streaming remains immediate follow-up |
 | 0005 | Live TUI Streaming for Assistant and Tool Events | Completed | 2026-05-15 | Implementation/review PASS; live assistant/tool updates delivered, manual real-TTY validation caveat preserved |
+| 0006 | Prompt Editor Navigation and Scroll Control | Completed | 2026-05-15 | Implementation/review PASS; prompt cursor navigation, manual prompt scroll, cursor auto-reveal delivered; manual live TTY checklist not exercised in this agent run |

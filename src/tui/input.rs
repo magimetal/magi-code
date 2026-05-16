@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TuiAction {
     SubmitPrompt,
+    InsertPromptNewline,
     Exit,
     ClearInputOrExit,
     FocusPrompt,
@@ -20,6 +21,12 @@ pub(crate) enum TuiAction {
     SelectRunning,
     ScrollDetailUp,
     ScrollDetailDown,
+    MovePromptCursorLeft,
+    MovePromptCursorRight,
+    MovePromptCursorUp,
+    MovePromptCursorDown,
+    ScrollPromptUp,
+    ScrollPromptDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -110,6 +117,55 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Enter, KeyModifiers::NONE),
         label: "Enter",
         description: "submit prompt",
+    },
+    KeyBinding {
+        action: TuiAction::InsertPromptNewline,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Enter, KeyModifiers::SHIFT),
+        label: "Shift-Enter",
+        description: "insert newline",
+    },
+    KeyBinding {
+        action: TuiAction::MovePromptCursorLeft,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Left, KeyModifiers::NONE),
+        label: "Left",
+        description: "move prompt cursor left",
+    },
+    KeyBinding {
+        action: TuiAction::MovePromptCursorRight,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Right, KeyModifiers::NONE),
+        label: "Right",
+        description: "move prompt cursor right",
+    },
+    KeyBinding {
+        action: TuiAction::MovePromptCursorUp,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Up, KeyModifiers::NONE),
+        label: "Up",
+        description: "move prompt cursor up",
+    },
+    KeyBinding {
+        action: TuiAction::MovePromptCursorDown,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Down, KeyModifiers::NONE),
+        label: "Down",
+        description: "move prompt cursor down",
+    },
+    KeyBinding {
+        action: TuiAction::ScrollPromptUp,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Up, KeyModifiers::ALT),
+        label: "Alt-Up",
+        description: "scroll prompt up",
+    },
+    KeyBinding {
+        action: TuiAction::ScrollPromptDown,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Down, KeyModifiers::ALT),
+        label: "Alt-Down",
+        description: "scroll prompt down",
     },
     KeyBinding {
         action: TuiAction::MoveSelectionDown,
@@ -225,6 +281,26 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     },
 ];
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PromptViewport {
+    pub(crate) visible_rows: u16,
+    pub(crate) wrap_width: u16,
+}
+
+impl PromptViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+            wrap_width: self.wrap_width.max(1),
+        }
+    }
+}
+
+const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
+    visible_rows: 1,
+    wrap_width: 80,
+};
+
 pub(crate) enum InputAction {
     None,
     Submit(String),
@@ -257,7 +333,16 @@ pub(crate) fn help_text() -> String {
     lines.join("\n")
 }
 
+#[cfg(test)]
 pub(crate) fn handle_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
+    handle_key_with_viewport(key, state, None)
+}
+
+pub(crate) fn handle_key_with_viewport(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+) -> InputAction {
     let active_context = if state.focus_input {
         KeyContext::Prompt
     } else {
@@ -265,20 +350,28 @@ pub(crate) fn handle_key(key: KeyEvent, state: &mut MissionControlState) -> Inpu
     };
 
     if let Some(action) = action_for_key(key, active_context) {
-        return apply_action(action, state);
+        return apply_action(
+            action,
+            state,
+            prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe(),
+        );
     }
 
     if state.focus_input {
         match key.code {
             KeyCode::Backspace if key.modifiers == KeyModifiers::NONE => {
-                state.input.pop();
-                state.prompt_cursor_visible = true;
+                let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+                state.backspace_prompt_char(viewport.visible_rows, viewport.wrap_width);
+            }
+            KeyCode::Delete if key.modifiers == KeyModifiers::NONE => {
+                let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+                state.delete_prompt_char(viewport.visible_rows, viewport.wrap_width);
             }
             KeyCode::Char(ch)
                 if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
             {
-                state.input.push(ch);
-                state.prompt_cursor_visible = true;
+                let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+                state.insert_prompt_char(ch, viewport.visible_rows, viewport.wrap_width);
             }
             _ => {}
         }
@@ -297,22 +390,33 @@ fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<TuiAction
         .map(|binding| binding.action)
 }
 
-fn apply_action(action: TuiAction, state: &mut MissionControlState) -> InputAction {
+fn apply_action(
+    action: TuiAction,
+    state: &mut MissionControlState,
+    prompt_viewport: PromptViewport,
+) -> InputAction {
     let has_activity = !state.visible_nodes().is_empty();
     match action {
         TuiAction::SubmitPrompt => {
-            let prompt = std::mem::take(&mut state.input);
+            let prompt = state.take_prompt_for_submit();
             if prompt.trim() == "/quit" {
                 return InputAction::Exit;
             }
             return InputAction::Submit(prompt);
+        }
+        TuiAction::InsertPromptNewline => {
+            state.insert_prompt_char(
+                '\n',
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
         }
         TuiAction::Exit => return InputAction::Exit,
         TuiAction::ClearInputOrExit => {
             if state.input.is_empty() {
                 return InputAction::Exit;
             }
-            state.input.clear();
+            state.clear_prompt_input();
         }
         TuiAction::FocusPrompt => {
             state.focus_input = true;
@@ -380,6 +484,32 @@ fn apply_action(action: TuiAction, state: &mut MissionControlState) -> InputActi
         }
         TuiAction::ScrollDetailUp => state.scroll_detail_up(),
         TuiAction::ScrollDetailDown => state.scroll_detail_down(),
+        TuiAction::MovePromptCursorLeft => {
+            state.move_prompt_cursor_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
+        }
+        TuiAction::MovePromptCursorRight => {
+            state.move_prompt_cursor_right(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
+        }
+        TuiAction::MovePromptCursorUp => {
+            state.move_prompt_cursor_up(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
+        }
+        TuiAction::MovePromptCursorDown => {
+            state.move_prompt_cursor_down(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
+        }
+        TuiAction::ScrollPromptUp => {
+            state.scroll_prompt_up_by(
+                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
+        }
+        TuiAction::ScrollPromptDown => {
+            state.scroll_prompt_down_by(
+                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
+                prompt_viewport.visible_rows,
+                prompt_viewport.wrap_width,
+            );
+        }
         _ => {}
     }
     InputAction::None
@@ -747,6 +877,168 @@ mod tests {
         assert!(detail.contains("id: parent"));
         assert!(detail.contains("label: parent activity"));
         assert!(!detail.contains("No activity selected"));
+    }
+
+    #[test]
+    fn prompt_arrows_move_cursor_not_activity_selection_when_prompt_focused() {
+        let mut state = state_with_activity();
+        state.focus_input = true;
+        state.input = "abcd".to_string();
+        state.prompt_cursor = 2;
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Left), &mut state, None),
+            InputAction::None
+        ));
+        assert_eq!(state.prompt_cursor, 1);
+        assert_eq!(state.selected, 0);
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Right), &mut state, None),
+            InputAction::None
+        ));
+        assert_eq!(state.prompt_cursor, 2);
+    }
+
+    #[test]
+    fn activity_arrows_still_control_activity_when_activity_focused() {
+        let mut state = state_with_activity();
+        state.focus_input = false;
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Down), &mut state, None),
+            InputAction::None
+        ));
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.prompt_cursor, 0);
+    }
+
+    #[test]
+    fn prompt_typing_backspace_delete_edit_at_cursor() {
+        let mut state = MissionControlState {
+            input: "ac🙂".to_string(),
+            focus_input: true,
+            prompt_cursor: 1,
+            ..Default::default()
+        };
+        let viewport = Some(PromptViewport {
+            visible_rows: 2,
+            wrap_width: 10,
+        });
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Char('é')), &mut state, viewport),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "aéc🙂");
+        assert_eq!(state.prompt_cursor, "aé".len());
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Delete), &mut state, viewport),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "aé🙂");
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Backspace), &mut state, viewport),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "a🙂");
+    }
+
+    #[test]
+    fn prompt_alt_up_down_scroll_prompt_not_detail_when_prompt_focused() {
+        let mut state = state_with_activity();
+        state.focus_input = true;
+        state.input = "x".repeat(30);
+        state.prompt_cursor = 0;
+        let viewport = Some(PromptViewport {
+            visible_rows: 2,
+            wrap_width: 5,
+        });
+
+        assert!(matches!(
+            handle_key_with_viewport(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
+                &mut state,
+                viewport
+            ),
+            InputAction::None
+        ));
+        assert_eq!(
+            state.prompt_scroll,
+            crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS
+        );
+        assert_eq!(state.detail_scroll, 0);
+        assert!(matches!(
+            handle_key_with_viewport(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
+                &mut state,
+                viewport
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.prompt_scroll, 0);
+    }
+
+    #[test]
+    fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_prompt() {
+        let mut state = MissionControlState {
+            input: "helloworld".to_string(),
+            focus_input: true,
+            prompt_cursor: "hello".len(),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_key_with_viewport(
+                modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
+                &mut state,
+                None
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "hello\nworld");
+        assert_eq!(state.prompt_cursor, "hello\n".len());
+
+        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None) {
+            InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
+            _ => panic!("expected submit"),
+        }
+    }
+
+    #[test]
+    fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state() {
+        let mut state = MissionControlState {
+            input: "ac".to_string(),
+            focus_input: true,
+            prompt_cursor: 1,
+            prompt_scroll: 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Char('b')), &mut state, None),
+            InputAction::None
+        ));
+        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None) {
+            InputAction::Submit(prompt) => assert_eq!(prompt, "abc"),
+            _ => panic!("expected submit"),
+        }
+        assert!(state.input.is_empty());
+        assert_eq!(state.prompt_cursor, 0);
+        assert_eq!(state.prompt_scroll, 0);
+    }
+
+    #[test]
+    fn quit_submits_as_exit_even_when_cursor_is_not_at_end() {
+        let mut state = MissionControlState {
+            input: "/quit".to_string(),
+            focus_input: true,
+            prompt_cursor: 1,
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Enter), &mut state, None),
+            InputAction::Exit
+        ));
     }
 
     #[test]

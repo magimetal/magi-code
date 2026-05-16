@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 const MAX_TRANSCRIPT_LINES: usize = 500;
 const MAX_PREVIEW_CHARS: usize = 4000;
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
+pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = 5;
+pub(crate) const PROMPT_CURSOR_GLYPH: char = '▏';
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
 #[derive(Debug, Clone)]
@@ -30,6 +32,9 @@ pub(crate) struct MissionControlState {
     pub(crate) input: String,
     pub(crate) focus_input: bool,
     pub(crate) prompt_cursor_visible: bool,
+    pub(crate) prompt_cursor: usize,
+    pub(crate) prompt_scroll: u16,
+    pub(crate) prompt_target_column: Option<usize>,
     pub(crate) transcript_scroll: u16,
     pub(crate) activity_scroll: u16,
     pub(crate) detail_scroll: u16,
@@ -259,6 +264,209 @@ impl MissionControlState {
         wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
     }
 
+    pub(crate) fn prompt_text(&self) -> String {
+        let mut prompt = self.input.clone();
+        if self.focus_input {
+            let cursor = clamp_char_boundary(&prompt, self.prompt_cursor);
+            let cursor_glyph = if self.prompt_cursor_visible || !self.input.is_empty() {
+                PROMPT_CURSOR_GLYPH
+            } else {
+                ' '
+            };
+            prompt.insert(cursor, cursor_glyph);
+        }
+        prompt
+    }
+
+    pub(crate) fn clamp_prompt_cursor(&mut self) {
+        self.prompt_cursor = clamp_char_boundary(&self.input, self.prompt_cursor);
+    }
+
+    pub(crate) fn move_prompt_cursor_left(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.clamp_prompt_cursor();
+        if self.prompt_cursor > 0 {
+            self.prompt_cursor = self.input[..self.prompt_cursor]
+                .char_indices()
+                .last()
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            self.prompt_target_column = None;
+            self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        }
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn move_prompt_cursor_right(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.clamp_prompt_cursor();
+        if self.prompt_cursor < self.input.len() {
+            let ch = self.input[self.prompt_cursor..].chars().next().unwrap();
+            self.prompt_cursor += ch.len_utf8();
+            self.prompt_target_column = None;
+            self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        }
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn move_prompt_cursor_up(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.move_prompt_cursor_vertical(-1, visible_rows, wrap_width);
+    }
+
+    pub(crate) fn move_prompt_cursor_down(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.move_prompt_cursor_vertical(1, visible_rows, wrap_width);
+    }
+
+    fn move_prompt_cursor_vertical(&mut self, delta: isize, visible_rows: u16, wrap_width: u16) {
+        self.clamp_prompt_cursor();
+        let (row, column) =
+            prompt_cursor_visual_position(&self.input, self.prompt_cursor, wrap_width);
+        let target_column = self.prompt_target_column.unwrap_or(column);
+        let target_row = if delta.is_negative() {
+            row.saturating_sub(delta.unsigned_abs())
+        } else {
+            row.saturating_add(delta as usize)
+        };
+        let max_row = prompt_input_visual_rows(&self.input, wrap_width).saturating_sub(1);
+        let clamped_row = target_row.min(max_row);
+        if clamped_row != row {
+            self.prompt_cursor = prompt_byte_index_for_visual_position(
+                &self.input,
+                clamped_row,
+                target_column,
+                wrap_width,
+            );
+        }
+        self.prompt_target_column = Some(target_column);
+        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn insert_prompt_char(&mut self, ch: char, visible_rows: u16, wrap_width: u16) {
+        self.clamp_prompt_cursor();
+        self.input.insert(self.prompt_cursor, ch);
+        self.prompt_cursor += ch.len_utf8();
+        self.prompt_target_column = None;
+        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn backspace_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.clamp_prompt_cursor();
+        if self.prompt_cursor > 0 {
+            let previous = self.input[..self.prompt_cursor]
+                .char_indices()
+                .last()
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            self.input.drain(previous..self.prompt_cursor);
+            self.prompt_cursor = previous;
+            self.prompt_target_column = None;
+        }
+        self.clamp_prompt_scroll(visible_rows, wrap_width);
+        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn delete_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.clamp_prompt_cursor();
+        if self.prompt_cursor < self.input.len() {
+            let next = self.prompt_cursor
+                + self.input[self.prompt_cursor..]
+                    .chars()
+                    .next()
+                    .unwrap()
+                    .len_utf8();
+            self.input.drain(self.prompt_cursor..next);
+            self.prompt_target_column = None;
+        }
+        self.clamp_prompt_scroll(visible_rows, wrap_width);
+        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn clear_prompt_input(&mut self) {
+        self.input.clear();
+        self.prompt_cursor = 0;
+        self.prompt_scroll = 0;
+        self.prompt_target_column = None;
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn take_prompt_for_submit(&mut self) -> String {
+        let prompt = std::mem::take(&mut self.input);
+        self.prompt_cursor = 0;
+        self.prompt_scroll = 0;
+        self.prompt_target_column = None;
+        self.prompt_cursor_visible = true;
+        prompt
+    }
+
+    pub(crate) fn scroll_prompt_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.prompt_render_scroll(visible_rows, wrap_width);
+        self.prompt_scroll = self.prompt_scroll.saturating_sub(rows);
+        self.clamp_prompt_scroll(visible_rows, wrap_width);
+        self.prompt_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_prompt_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.prompt_render_scroll(visible_rows, wrap_width);
+        let overflow = self.prompt_scroll_overflow(visible_rows, wrap_width);
+        self.prompt_scroll = self.prompt_scroll.saturating_add(rows).min(overflow);
+        self.prompt_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn prompt_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        usize_to_u16_saturating(
+            self.prompt_visual_rows(wrap_width)
+                .saturating_sub(usize::from(visible_rows.max(1))),
+        )
+    }
+
+    pub(crate) fn ensure_prompt_cursor_visible(&mut self, visible_rows: u16, wrap_width: u16) {
+        let (cursor_row, _) =
+            prompt_cursor_visual_position(&self.input, self.prompt_cursor, wrap_width);
+        let visible_rows = usize::from(visible_rows.max(1));
+        let top = usize::from(self.prompt_scroll);
+        let new_top = if cursor_row < top {
+            cursor_row
+        } else if cursor_row >= top.saturating_add(visible_rows) {
+            cursor_row.saturating_sub(visible_rows.saturating_sub(1))
+        } else {
+            top
+        };
+        self.prompt_scroll = usize_to_u16_saturating(new_top);
+        self.clamp_prompt_scroll(visible_rows as u16, wrap_width);
+    }
+
+    fn clamp_prompt_scroll(&mut self, visible_rows: u16, wrap_width: u16) {
+        self.prompt_scroll = self
+            .prompt_scroll
+            .min(self.prompt_scroll_overflow(visible_rows, wrap_width));
+    }
+
+    pub(crate) fn prompt_visible_rows(&self, wrap_width: u16) -> u16 {
+        usize_to_u16_saturating(self.prompt_visual_rows(wrap_width))
+            .clamp(1, MAX_PROMPT_VISIBLE_ROWS)
+    }
+
+    pub(crate) fn prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        self.prompt_scroll
+            .min(self.prompt_scroll_overflow(visible_rows, wrap_width))
+    }
+
+    pub(crate) fn prompt_visual_rows(&self, wrap_width: u16) -> usize {
+        wrapped_visual_rows(&self.prompt_text(), wrap_width)
+    }
+
     pub(crate) fn reset_detail_scroll(&mut self) {
         self.detail_scroll = 0;
     }
@@ -276,10 +484,12 @@ impl MissionControlState {
     }
 
     pub(crate) fn toggle_prompt_cursor(&mut self) {
-        if self.focus_input {
+        if !self.focus_input {
+            self.prompt_cursor_visible = false;
+        } else if self.input.is_empty() {
             self.prompt_cursor_visible = !self.prompt_cursor_visible;
         } else {
-            self.prompt_cursor_visible = false;
+            self.prompt_cursor_visible = true;
         }
     }
 
@@ -615,9 +825,151 @@ fn append_preview(node: &mut ActivityNode, preview: &str) {
     }
 }
 
-fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
+fn clamp_char_boundary(text: &str, index: usize) -> usize {
+    let index = index.min(text.len());
+    if text.is_char_boundary(index) {
+        return index;
+    }
+    text.char_indices()
+        .map(|(byte, _)| byte)
+        .take_while(|byte| *byte < index)
+        .last()
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PromptVisualRow {
+    start: usize,
+    end: usize,
+    chars: usize,
+}
+
+fn prompt_input_visual_rows(input: &str, wrap_width: u16) -> usize {
+    prompt_visual_row_ranges(input, wrap_width).len()
+}
+
+fn prompt_cursor_visual_position(input: &str, cursor: usize, wrap_width: u16) -> (usize, usize) {
     let wrap_width = usize::from(wrap_width.max(1));
-    text.lines()
+    let cursor = clamp_char_boundary(input, cursor);
+    let mut base_row = 0usize;
+    let mut line_start = 0usize;
+    for segment in input.split_inclusive('\n') {
+        let has_newline = segment.ends_with('\n');
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        let line_end = line_start + line.len();
+        if cursor <= line_end {
+            let column = input[line_start..cursor].chars().count();
+            return (base_row + (column / wrap_width), column % wrap_width);
+        }
+        let line_rows = line.chars().count().div_ceil(wrap_width).max(1);
+        base_row += line_rows;
+        line_start += segment.len();
+        if has_newline && cursor == line_start {
+            return (base_row, 0);
+        }
+    }
+    let column = input[line_start..cursor].chars().count();
+    (base_row + (column / wrap_width), column % wrap_width)
+}
+
+fn prompt_byte_index_for_visual_position(
+    input: &str,
+    row: usize,
+    column: usize,
+    wrap_width: u16,
+) -> usize {
+    let rows = prompt_visual_row_ranges(input, wrap_width);
+    let selected = rows
+        .get(row)
+        .or_else(|| rows.last())
+        .copied()
+        .unwrap_or(PromptVisualRow {
+            start: 0,
+            end: 0,
+            chars: 0,
+        });
+    let target = column.min(selected.chars);
+    if target == 0 {
+        return selected.start;
+    }
+    input[selected.start..selected.end]
+        .char_indices()
+        .nth(target)
+        .map(|(offset, _)| selected.start + offset)
+        .unwrap_or(selected.end)
+}
+
+fn prompt_visual_row_ranges(input: &str, wrap_width: u16) -> Vec<PromptVisualRow> {
+    let wrap_width = usize::from(wrap_width.max(1));
+    let mut rows = Vec::new();
+    let mut line_start = 0usize;
+    let mut saw_segment = false;
+    for segment in input.split_inclusive('\n') {
+        saw_segment = true;
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        push_prompt_line_rows(
+            input,
+            line_start,
+            line_start + line.len(),
+            wrap_width,
+            &mut rows,
+        );
+        line_start += segment.len();
+        if segment.ends_with('\n') && line_start == input.len() {
+            rows.push(PromptVisualRow {
+                start: line_start,
+                end: line_start,
+                chars: 0,
+            });
+        }
+    }
+    if !saw_segment {
+        rows.push(PromptVisualRow {
+            start: 0,
+            end: 0,
+            chars: 0,
+        });
+    } else if line_start < input.len() {
+        push_prompt_line_rows(input, line_start, input.len(), wrap_width, &mut rows);
+    }
+    rows
+}
+
+fn push_prompt_line_rows(
+    input: &str,
+    line_start: usize,
+    line_end: usize,
+    wrap_width: usize,
+    rows: &mut Vec<PromptVisualRow>,
+) {
+    let char_starts = input[line_start..line_end]
+        .char_indices()
+        .map(|(offset, _)| line_start + offset)
+        .collect::<Vec<_>>();
+    if char_starts.is_empty() {
+        rows.push(PromptVisualRow {
+            start: line_start,
+            end: line_end,
+            chars: 0,
+        });
+        return;
+    }
+    for chunk_start in (0..char_starts.len()).step_by(wrap_width) {
+        let chunk_end = (chunk_start + wrap_width).min(char_starts.len());
+        rows.push(PromptVisualRow {
+            start: char_starts[chunk_start],
+            end: char_starts.get(chunk_end).copied().unwrap_or(line_end),
+            chars: chunk_end - chunk_start,
+        });
+    }
+}
+
+fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let wrap_width = usize::from(wrap_width.max(1));
+    text.split('\n')
         .map(|line| {
             let width = line.chars().count();
             width.div_ceil(wrap_width).max(1)
@@ -835,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_cursor_toggle_only_blinks_when_prompt_focused() {
+    fn prompt_cursor_toggle_only_blinks_when_prompt_focused_and_empty() {
         let mut state = MissionControlState {
             focus_input: true,
             prompt_cursor_visible: true,
@@ -846,9 +1198,193 @@ mod tests {
         state.toggle_prompt_cursor();
         assert!(state.prompt_cursor_visible);
 
+        state.input = "hello".to_string();
+        state.toggle_prompt_cursor();
+        assert!(state.prompt_cursor_visible);
+
         state.focus_input = false;
         state.toggle_prompt_cursor();
         assert!(!state.prompt_cursor_visible);
+    }
+
+    #[test]
+    fn prompt_text_keeps_non_empty_cursor_stable_across_blink_ticks() {
+        let mut state = MissionControlState {
+            input: "abcd".to_string(),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            prompt_cursor: 2,
+            ..Default::default()
+        };
+        assert_eq!(state.prompt_text(), "ab▏cd");
+
+        state.prompt_cursor_visible = false;
+        assert_eq!(state.prompt_text(), "ab▏cd");
+        assert_eq!(state.prompt_visual_rows(3), 2);
+
+        state.input.clear();
+        state.prompt_cursor = 0;
+        assert_eq!(state.prompt_text(), " ");
+        state.prompt_cursor_visible = true;
+        assert_eq!(state.prompt_text(), "▏");
+    }
+
+    #[test]
+    fn prompt_visible_rows_grow_to_five_and_then_tail_scroll() {
+        let state = MissionControlState {
+            input: "x".repeat(16),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            ..Default::default()
+        };
+        assert_eq!(state.prompt_visual_rows(10), 2);
+        assert_eq!(state.prompt_visible_rows(10), 2);
+        assert_eq!(state.prompt_render_scroll(2, 10), 0);
+
+        let state = MissionControlState {
+            input: "x".repeat(64),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            ..Default::default()
+        };
+        assert_eq!(state.prompt_visual_rows(10), 7);
+        assert_eq!(state.prompt_visible_rows(10), MAX_PROMPT_VISIBLE_ROWS);
+        assert_eq!(state.prompt_render_scroll(MAX_PROMPT_VISIBLE_ROWS, 10), 0);
+    }
+
+    #[test]
+    fn prompt_left_right_move_by_char_boundaries() {
+        let mut state = MissionControlState {
+            input: "aé🙂".to_string(),
+            prompt_cursor: "aé🙂".len(),
+            ..Default::default()
+        };
+
+        state.move_prompt_cursor_left(3, 10);
+        assert_eq!(state.prompt_cursor, "aé".len());
+        state.move_prompt_cursor_left(3, 10);
+        assert_eq!(state.prompt_cursor, "a".len());
+        state.move_prompt_cursor_right(3, 10);
+        assert_eq!(state.prompt_cursor, "aé".len());
+        assert!(state.input.is_char_boundary(state.prompt_cursor));
+    }
+
+    #[test]
+    fn prompt_insert_backspace_delete_at_cursor() {
+        let mut state = MissionControlState {
+            input: "ac🙂".to_string(),
+            prompt_cursor: "a".len(),
+            ..Default::default()
+        };
+
+        state.insert_prompt_char('é', 3, 10);
+        assert_eq!(state.input, "aéc🙂");
+        assert_eq!(state.prompt_cursor, "aé".len());
+        state.delete_prompt_char(3, 10);
+        assert_eq!(state.input, "aé🙂");
+        state.backspace_prompt_char(3, 10);
+        assert_eq!(state.input, "a🙂");
+        assert_eq!(state.prompt_cursor, "a".len());
+    }
+
+    #[test]
+    fn prompt_up_down_move_between_wrapped_rows_and_clamp_column() {
+        let mut state = MissionControlState {
+            input: "abcdefghijkl".to_string(),
+            prompt_cursor: 2,
+            ..Default::default()
+        };
+
+        state.move_prompt_cursor_down(2, 4);
+        assert_eq!(state.prompt_cursor, 6);
+        state.move_prompt_cursor_down(2, 4);
+        assert_eq!(state.prompt_cursor, 10);
+        state.move_prompt_cursor_down(2, 4);
+        assert_eq!(state.prompt_cursor, 10);
+        state.move_prompt_cursor_up(2, 4);
+        assert_eq!(state.prompt_cursor, 6);
+    }
+
+    #[test]
+    fn prompt_visual_rows_count_explicit_newlines_and_trailing_empty_row() {
+        let state = MissionControlState {
+            input: "ab\ncd\n".to_string(),
+            focus_input: false,
+            ..Default::default()
+        };
+
+        assert_eq!(state.prompt_visual_rows(10), 3);
+        assert_eq!(state.prompt_visible_rows(10), 3);
+    }
+
+    #[test]
+    fn prompt_cursor_auto_reveal_supports_explicit_newlines() {
+        let mut state = MissionControlState {
+            input: "a\nb\nc".to_string(),
+            prompt_cursor: "a\nb\nc".len(),
+            ..Default::default()
+        };
+
+        state.ensure_prompt_cursor_visible(2, 10);
+        assert_eq!(state.prompt_scroll, 1);
+    }
+
+    #[test]
+    fn prompt_manual_scroll_clamps_without_changing_cursor_or_input() {
+        let mut state = MissionControlState {
+            input: "x".repeat(20),
+            prompt_cursor: 2,
+            ..Default::default()
+        };
+
+        assert!(state.scroll_prompt_down_by(10, 2, 4));
+        assert_eq!(state.prompt_scroll, 3);
+        assert_eq!(state.prompt_cursor, 2);
+        assert_eq!(state.input, "x".repeat(20));
+        assert!(!state.scroll_prompt_down_by(10, 2, 4));
+        assert!(state.scroll_prompt_up_by(10, 2, 4));
+        assert_eq!(state.prompt_scroll, 0);
+    }
+
+    #[test]
+    fn prompt_cursor_auto_reveal_scrolls_above_and_below_fold() {
+        let mut state = MissionControlState {
+            input: "x".repeat(20),
+            prompt_cursor: 0,
+            prompt_scroll: 3,
+            ..Default::default()
+        };
+
+        state.ensure_prompt_cursor_visible(2, 4);
+        assert_eq!(state.prompt_scroll, 0);
+        state.prompt_cursor = 18;
+        state.ensure_prompt_cursor_visible(2, 4);
+        assert_eq!(state.prompt_scroll, 3);
+    }
+
+    #[test]
+    fn prompt_submit_or_clear_resets_display_only_editor_state() {
+        let mut state = MissionControlState {
+            input: "hello".to_string(),
+            prompt_cursor: 3,
+            prompt_scroll: 2,
+            prompt_target_column: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(state.take_prompt_for_submit(), "hello");
+        assert_eq!(state.prompt_cursor, 0);
+        assert_eq!(state.prompt_scroll, 0);
+        assert_eq!(state.prompt_target_column, None);
+
+        state.input = "again".to_string();
+        state.prompt_cursor = 4;
+        state.prompt_scroll = 1;
+        state.prompt_target_column = Some(2);
+        state.clear_prompt_input();
+        assert!(state.input.is_empty());
+        assert_eq!(state.prompt_cursor, 0);
+        assert_eq!(state.prompt_scroll, 0);
+        assert_eq!(state.prompt_target_column, None);
     }
 
     #[test]

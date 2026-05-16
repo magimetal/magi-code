@@ -173,6 +173,24 @@ fn handle_mouse_event(
                 let wrap_width = area.width.saturating_sub(2).max(1);
                 state.scroll_detail_mouse_down(visible_rows, wrap_width)
             }),
+        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => layout
+            .pane_area(render::TuiPane::Prompt)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2).max(1);
+                let wrap_width = area.width.saturating_sub(2).max(1);
+                state.scroll_prompt_up_by(state::MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+            }),
+        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollDown) => layout
+            .pane_area(render::TuiPane::Prompt)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2).max(1);
+                let wrap_width = area.width.saturating_sub(2).max(1);
+                state.scroll_prompt_down_by(
+                    state::MOUSE_WHEEL_SCROLL_ROWS,
+                    visible_rows,
+                    wrap_width,
+                )
+            }),
         _ => false,
     }
 }
@@ -260,7 +278,13 @@ impl MissionControlApp {
             }
             match crossterm::event::read()? {
                 crossterm::event::Event::Key(key) => {
-                    match input::handle_key(key, &mut state) {
+                    let prompt_viewport = render::layout_for(last_area, &state)
+                        .pane_area(render::TuiPane::Prompt)
+                        .map(|area| input::PromptViewport {
+                            visible_rows: area.height.saturating_sub(2).max(1),
+                            wrap_width: area.width.saturating_sub(2).max(1),
+                        });
+                    match input::handle_key_with_viewport(key, &mut state, prompt_viewport) {
                         input::InputAction::Submit(prompt) => self.submit(prompt),
                         input::InputAction::Exit => {
                             self.cancel_active_worker();
@@ -618,6 +642,35 @@ mod tests {
             area,
             &mut state,
         ));
+
+        state.input = "x".repeat(1000);
+        state.prompt_cursor = 0;
+        let layout = render::layout_for(area, &state);
+        let prompt = layout.pane_area(render::TuiPane::Prompt).unwrap();
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: prompt.x + 1,
+                row: prompt.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.prompt_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(state.prompt_cursor, 0);
+        assert_eq!(state.detail_scroll, 0);
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: prompt.x + 1,
+                row: prompt.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.prompt_scroll, 0);
 
         assert!(!handle_mouse_event(
             crossterm::event::MouseEvent {

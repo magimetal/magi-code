@@ -61,12 +61,15 @@ impl TuiLayout {
 }
 
 pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
+    let prompt_wrap_width = area.width.saturating_sub(2).max(1);
+    let prompt_content_rows = state.prompt_visible_rows(prompt_wrap_width);
+    let prompt_height = prompt_content_rows.saturating_add(2);
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Min(8),
-            Constraint::Length(3),
+            Constraint::Length(prompt_height),
             Constraint::Length(1),
         ])
         .split(area);
@@ -206,19 +209,16 @@ fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
 }
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let mut prompt = state.input.clone();
-    if state.focus_input {
-        prompt.push(if state.prompt_cursor_visible {
-            '▌'
-        } else {
-            ' '
-        });
-    }
-    let input = Paragraph::new(prompt).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title("Prompt (Enter submit · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)"),
-    );
+    let visible_rows = area.height.saturating_sub(2).max(1);
+    let wrap_width = area.width.saturating_sub(2).max(1);
+    let input = Paragraph::new(state.prompt_text())
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("Prompt (Enter submit · Shift-Enter newline · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)"),
+        )
+        .wrap(Wrap { trim: false })
+        .scroll((state.prompt_render_scroll(visible_rows, wrap_width), 0));
     frame.render_widget(input, area);
 }
 
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn render_shows_prompt_cursor_only_when_prompt_focused_and_blink_on() {
+    fn render_shows_thin_prompt_cursor_when_prompt_focused() {
         let mut state = MissionControlState {
             input: "hello".to_string(),
             focus_input: true,
@@ -475,20 +475,109 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         assert!(find_text(buffer, "hello").is_some());
-        assert!(find_text(buffer, "▌").is_some());
+        assert!(find_text(buffer, "▏").is_some());
+        assert!(find_text(buffer, "▌").is_none());
 
         state.prompt_cursor_visible = false;
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let blink_off_buffer = terminal.backend().buffer();
         assert!(find_text(blink_off_buffer, "hello").is_some());
-        assert!(find_text(blink_off_buffer, "▌").is_none());
+        assert!(find_text(blink_off_buffer, "▏").is_some());
 
         state.focus_input = false;
         state.prompt_cursor_visible = true;
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let activity_focus_buffer = terminal.backend().buffer();
         assert!(find_text(activity_focus_buffer, "hello").is_some());
-        assert!(find_text(activity_focus_buffer, "▌").is_none());
+        assert!(find_text(activity_focus_buffer, "▏").is_none());
+    }
+
+    #[test]
+    fn render_places_prompt_cursor_at_logical_position() {
+        let state = MissionControlState {
+            input: "abcd".to_string(),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            prompt_cursor: 2,
+            ..Default::default()
+        };
+        let backend = TestBackend::new(40, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let ab = find_text(buffer, "ab").unwrap();
+        let cursor = find_text(buffer, "▏").unwrap();
+        let cd = find_text(buffer, "cd").unwrap();
+        assert_eq!(ab.1, cursor.1);
+        assert_eq!(cursor.1, cd.1);
+        assert!(ab.0 < cursor.0 && cursor.0 < cd.0);
+    }
+
+    #[test]
+    fn render_prompt_can_show_start_after_cursor_auto_reveal() {
+        let mut state = MissionControlState {
+            input: format!("HEAD{}TAIL", "x".repeat(130)),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            prompt_cursor: 0,
+            ..Default::default()
+        };
+        state.ensure_prompt_cursor_visible(5, 18);
+        let backend = TestBackend::new(20, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("HEAD"));
+        assert!(!rendered.contains("TAIL"));
+    }
+
+    #[test]
+    fn layout_grows_prompt_to_five_wrapped_rows() {
+        let mut state = MissionControlState {
+            input: "x".repeat(28),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            ..Default::default()
+        };
+        let layout = layout_for(Rect::new(0, 0, 20, 30), &state);
+        assert_eq!(layout.prompt.height, 4);
+
+        state.input = "x".repeat(100);
+        let capped_layout = layout_for(Rect::new(0, 0, 20, 30), &state);
+        assert_eq!(capped_layout.prompt.height, 7);
+    }
+
+    #[test]
+    fn render_prompt_tails_overflow_after_five_wrapped_rows() {
+        let mut state = MissionControlState {
+            input: format!("HEAD{}TAIL", "x".repeat(130)),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            ..Default::default()
+        };
+        state.prompt_cursor = state.input.len();
+        state.ensure_prompt_cursor_visible(5, 18);
+        let backend = TestBackend::new(20, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("TAIL"));
+        assert!(!rendered.contains("HEAD"));
     }
 
     #[test]
