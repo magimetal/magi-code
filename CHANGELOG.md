@@ -46,6 +46,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Updated hierarchical `AGENTS.md` knowledge bases for current runtime seams, governance indexes, persistence guidance, and Mission Control TUI behavior.
 - Updated README usage and reference text to match current active-working-directory instruction, skill, context-cache, TUI, and slash-command behavior.
 - Added PRD-0006 and the prompt editor navigation/scroll controls implementation plan.
 - Added the Rust audit findings resolution plan covering provider reliability, atomic persistence, path confinement, runtime robustness, redaction, skill diagnostics, and search fallback hardening.
