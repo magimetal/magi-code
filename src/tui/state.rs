@@ -31,6 +31,7 @@ pub(crate) struct MissionControlState {
     pub(crate) focus_input: bool,
     pub(crate) prompt_cursor_visible: bool,
     pub(crate) transcript_scroll: u16,
+    pub(crate) activity_scroll: u16,
     pub(crate) detail_scroll: u16,
     pub(crate) status: String,
     pub(crate) show_help: bool,
@@ -129,6 +130,73 @@ impl MissionControlState {
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
         wrapped_visual_rows(&self.transcript_text(), wrap_width)
+    }
+
+    pub(crate) fn scroll_activity_tree_mouse_up(&mut self, visible_rows: u16) -> bool {
+        self.scroll_activity_tree_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
+    }
+
+    pub(crate) fn scroll_activity_tree_mouse_down(&mut self, visible_rows: u16) -> bool {
+        self.scroll_activity_tree_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
+    }
+
+    pub(crate) fn scroll_activity_tree_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
+        let before = self.activity_tree_render_scroll(visible_rows);
+        let overflow = self.activity_tree_scroll_overflow(visible_rows);
+        self.activity_scroll = self.activity_scroll.saturating_sub(rows).min(overflow);
+        self.keep_activity_selection_in_scroll_window(visible_rows);
+        self.activity_tree_render_scroll(visible_rows) != before
+    }
+
+    pub(crate) fn scroll_activity_tree_down_by(&mut self, rows: u16, visible_rows: u16) -> bool {
+        let before = self.activity_tree_render_scroll(visible_rows);
+        let overflow = self.activity_tree_scroll_overflow(visible_rows);
+        self.activity_scroll = self.activity_scroll.saturating_add(rows).min(overflow);
+        self.keep_activity_selection_in_scroll_window(visible_rows);
+        self.activity_tree_render_scroll(visible_rows) != before
+    }
+
+    pub(crate) fn activity_tree_render_scroll(&self, visible_rows: u16) -> u16 {
+        let overflow = self.activity_tree_scroll_overflow(visible_rows);
+        let scroll = self.activity_scroll.min(overflow);
+        let visible_rows = visible_rows.max(1);
+        let selected = usize_to_u16_saturating(self.selected);
+        if selected < scroll {
+            selected
+        } else if selected >= scroll.saturating_add(visible_rows) {
+            selected
+                .saturating_sub(visible_rows.saturating_sub(1))
+                .min(overflow)
+        } else {
+            scroll
+        }
+    }
+
+    pub(crate) fn activity_tree_scroll_overflow(&self, visible_rows: u16) -> u16 {
+        usize_to_u16_saturating(
+            self.visible_nodes()
+                .len()
+                .saturating_sub(visible_rows as usize),
+        )
+    }
+
+    fn keep_activity_selection_in_scroll_window(&mut self, visible_rows: u16) {
+        let visible_len = self.visible_nodes().len();
+        if visible_len == 0 {
+            self.selected = 0;
+            return;
+        }
+        let visible_rows = usize::from(visible_rows.max(1));
+        let scroll = usize::from(self.activity_scroll);
+        let first = scroll.min(visible_len.saturating_sub(1));
+        let last = first
+            .saturating_add(visible_rows.saturating_sub(1))
+            .min(visible_len.saturating_sub(1));
+        let previous = self.selected;
+        self.selected = self.selected.clamp(first, last);
+        if self.selected != previous {
+            self.reset_detail_scroll();
+        }
     }
 
     pub(crate) fn scroll_detail_mouse_up(&mut self, visible_rows: u16, wrap_width: u16) -> bool {

@@ -147,6 +147,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
 }
 
 fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let visible_rows = area.height.saturating_sub(2);
     let visible = state.visible_nodes();
     let mut lines = Vec::new();
     for (index, (depth, id)) in visible.iter().enumerate() {
@@ -177,11 +178,13 @@ fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
         lines.push(Line::from("No activity yet. Type a prompt below."));
     }
     frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Activity Tree"),
-        ),
+        Paragraph::new(lines)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title("Activity Tree"),
+            )
+            .scroll((state.activity_tree_render_scroll(visible_rows), 0)),
         area,
     );
 }
@@ -393,6 +396,35 @@ mod tests {
 
         assert!(rendered.contains("TAIL-WRAPPED"));
         assert!(!rendered.contains("HEAD"));
+    }
+
+    #[test]
+    fn render_activity_tree_scrolls_to_selected_overflow_item() {
+        let mut state = MissionControlState::default();
+        for index in 0..10 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("a{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("item-{index}")),
+            });
+        }
+        state.selected = 9;
+
+        let backend = TestBackend::new(80, 16);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("item-9"));
+        assert!(!rendered.contains("item-0"));
     }
 
     #[test]

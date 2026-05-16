@@ -147,6 +147,18 @@ fn handle_mouse_event(
                 let wrap_width = area.width.saturating_sub(2).max(1);
                 state.scroll_transcript_mouse_down(visible_rows, wrap_width)
             }),
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp) => layout
+            .pane_area(render::TuiPane::ActivityTree)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2);
+                state.scroll_activity_tree_mouse_up(visible_rows)
+            }),
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => layout
+            .pane_area(render::TuiPane::ActivityTree)
+            .is_some_and(|area| {
+                let visible_rows = area.height.saturating_sub(2);
+                state.scroll_activity_tree_mouse_down(visible_rows)
+            }),
         (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => layout
             .pane_area(render::TuiPane::Detail)
             .is_some_and(|area| {
@@ -539,6 +551,39 @@ mod tests {
             area,
             &mut state,
         ));
+
+        for index in 0..20 {
+            state.apply_activity_event(crate::output::ActivityEvent::Started {
+                id: crate::output::ActivityId::new(format!("tree-{index}")),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: crate::output::ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new(format!("tree item {index}")),
+            });
+        }
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 61,
+                row: 4,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.activity_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(state.selected, usize::from(state::MOUSE_WHEEL_SCROLL_ROWS));
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: 61,
+                row: 4,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.activity_scroll, 0);
 
         assert!(handle_mouse_event(
             crossterm::event::MouseEvent {

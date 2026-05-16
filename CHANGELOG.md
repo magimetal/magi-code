@@ -32,6 +32,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Contained Mission Control TUI activity tree mouse-wheel scrolling to the activity pane and kept the selected activity visible when tree rows overflow.
 - Preserved full assistant output in the Mission Control TUI selected activity detail panel instead of truncating long assistant previews.
 - Terminated timed-out bash process groups on Unix so descendant commands do not survive tool timeout cleanup.
 - Smoothed Mission Control TUI mouse-wheel scrolling with viewport-aware wrapped-row clamping for transcript and detail panes.
