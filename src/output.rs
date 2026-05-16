@@ -648,7 +648,7 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 metadata.push(("tasks".to_string(), tasks.len().to_string()));
             }
             if let Some(summary) = result.metadata.get("summary") {
-                for key in ["total", "completed", "failed", "canceled"] {
+                for key in ["total", "completed", "failed"] {
                     if let Some(value) = scalar_value(summary.get(key)) {
                         metadata.push((key.to_string(), value));
                     }
@@ -939,7 +939,7 @@ mod tests {
                 "parallel_subagents",
                 true,
                 "{\"summary\":{}}",
-                json!({"summary":{"total":2,"completed":2,"failed":0,"canceled":0}}),
+                json!({"summary":{"total":2,"completed":2,"failed":0}}),
             ),
         );
 
@@ -951,9 +951,38 @@ mod tests {
                 ("total".to_string(), "2".to_string()),
                 ("completed".to_string(), "2".to_string()),
                 ("failed".to_string(), "0".to_string()),
-                ("canceled".to_string(), "0".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn parallel_subagents_rendering_does_not_leak_child_secret_payloads() {
+        let secret = "sk-childSecret123456";
+        let summary = tool_display_summary(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+            ),
+            &result(
+                "parallel_subagents",
+                false,
+                &format!(
+                    r#"{{"results":[{{"id":"g1","output":"{secret}","error":"token={secret}"}}]}}"#
+                ),
+                json!({"summary":{"total":1,"completed":0,"failed":1}}),
+            ),
+        );
+        assert_eq!(summary.label, "parallel_subagents · 1 tasks");
+        assert_eq!(
+            summary.metadata,
+            vec![
+                ("tasks".to_string(), "1".to_string()),
+                ("total".to_string(), "1".to_string()),
+                ("completed".to_string(), "0".to_string()),
+                ("failed".to_string(), "1".to_string()),
+            ]
+        );
+        assert!(!format!("{:?}", summary).contains(secret));
     }
 
     #[test]

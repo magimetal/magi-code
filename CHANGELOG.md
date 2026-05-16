@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Aligned `parallel_subagents` task/concurrency validation across runtime, tool dispatch, and provider schema while keeping execution bounded.
 - Split internal tool runtime support into focused argument, capability, and process helper modules while preserving the public tool façade.
 - Hardened Mission Control TUI worker cancellation and completion handling, limited slash-command autocomplete to executable TUI commands, and switched prompt/display wrapping to Unicode column width.
 - Refactored CLI print, interactive, diagnostics, and provider-runner internals into smaller maintainability seams while preserving current runtime behavior.
@@ -39,6 +40,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Hardened `parallel_subagents` result reporting by surfacing child session creation failures, redacting child payloads from rendered tool output, and making changed-file summaries deterministic.
 - Bounded the Rust `ffgrep` fallback with scan limits, timeout metadata, and stricter runtime argument validation for tool calls.
 - Fixed Mission Control TUI transcript scroll calculations so wrapped transcript overflow tails remain reachable.
 - Aligned Mission Control TUI preview redaction with shared CLI redaction and added terminal lifecycle cleanup coverage.
@@ -51,6 +53,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the `src/subagents` audit repair implementation plan and updated README subagent behavior notes.
 - Added the `src/tools` audit findings repair implementation plan.
 - Added the `src/tui` audit repairs implementation plan.
 - Updated hierarchical `AGENTS.md` knowledge bases for current runtime seams, governance indexes, persistence guidance, and Mission Control TUI behavior.

@@ -1,5 +1,6 @@
+use crate::subagents::SubagentTask;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,23 +108,21 @@ pub(crate) struct ParallelSubagentTaskArgs {
     pub(crate) cwd: Option<String>,
 }
 
-impl ParallelSubagentsArgs {
-    pub(crate) fn validate(&self) -> anyhow::Result<()> {
-        if self.tasks.len() > 10 {
-            anyhow::bail!("tasks must contain at most 10 items");
-        }
-        for (index, task) in self.tasks.iter().enumerate() {
-            if task.intent.trim().is_empty() {
-                anyhow::bail!("task {index} intent must not be empty");
-            }
-            let _ = (&task.agent, &task.context, &task.cwd);
-        }
-        if let Some(concurrency) = self.concurrency {
-            if !(1..=4).contains(&concurrency) {
-                anyhow::bail!("concurrency must be between 1 and 4");
-            }
-        }
-        Ok(())
+impl TryFrom<ParallelSubagentsArgs> for crate::subagents::ParallelSubagentsArgs {
+    type Error = anyhow::Error;
+
+    fn try_from(args: ParallelSubagentsArgs) -> anyhow::Result<Self> {
+        let tasks = args
+            .tasks
+            .into_iter()
+            .map(|task| SubagentTask {
+                intent: task.intent,
+                agent: task.agent,
+                context: task.context,
+                cwd: task.cwd.map(PathBuf::from),
+            })
+            .collect();
+        Self::from_validated_parts(tasks, args.concurrency)
     }
 }
 

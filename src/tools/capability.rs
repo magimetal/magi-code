@@ -122,6 +122,7 @@ impl ToolCapability {
                 "properties": {
                     "tasks": {
                         "type": "array",
+                        "minItems": 1,
                         "maxItems": 10,
                         "items": {
                             "type": "object",

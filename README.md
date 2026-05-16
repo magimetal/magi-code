@@ -416,11 +416,11 @@ Behavior and limits:
 
 - Maximum tasks per batch: 10.
 - Default concurrency: 4.
-- Requested concurrency is clamped to the default maximum.
+- Requested concurrency must be between 1 and 4; omitted concurrency defaults to 4 and effective workers are capped by task count.
 - Nesting depth limit: 1; subagents cannot recursively launch more subagents.
 - Each child receives bounded inherited context and explicit task instructions.
 - Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and cwd safety rules as the parent unless narrowed by task context.
-- Results include status, output/error, session id/path, and changed-file summaries.
+- Results include status, output/error, session id/path, and changed-file summaries. Changed-file summaries include successful child `write`/`edit` tool paths only; shell-side mutations are not inferred.
 
 ## Troubleshooting
 

@@ -22,13 +22,30 @@ pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String 
 
     let mut block = lines.join("\n");
     block.push('\n');
-    let redacted_content = redact_sensitive_text(&result.content);
-    block.push_str(&redacted_content);
-    if !redacted_content.ends_with('\n') {
+    let display_content = if tool_name == "parallel_subagents" {
+        parallel_subagents_safe_output(result)
+    } else {
+        redact_sensitive_text(&result.content)
+    };
+    block.push_str(&display_content);
+    if !display_content.ends_with('\n') {
         block.push('\n');
     }
     block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
     block
+}
+
+fn parallel_subagents_safe_output(result: &ToolResult) -> String {
+    let Some(summary) = result.metadata.get("summary") else {
+        return "summary unavailable".to_string();
+    };
+    let total = summary.get("total").and_then(Value::as_u64).unwrap_or(0);
+    let completed = summary
+        .get("completed")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let failed = summary.get("failed").and_then(Value::as_u64).unwrap_or(0);
+    format!("summary: total={total} completed={completed} failed={failed}")
 }
 
 fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &ToolResult) {
@@ -296,6 +313,29 @@ mod tests {
         assert!(sub.contains("TASK_COUNT: 2"));
         assert!(sub.contains("TASK_IDS: g1, g2"));
         assert!(sub.contains("CONCURRENCY: 2"));
+    }
+
+    #[test]
+    fn parallel_subagents_tool_block_does_not_leak_child_secret_payloads() {
+        let secret = "sk-childSecret123456";
+        let block = format_tool_block(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+            ),
+            &result(
+                "parallel_subagents",
+                false,
+                &format!(
+                    r#"{{"results":[{{"id":"g1","output":"{secret}","error":"token={secret}"}}]}}"#
+                ),
+                json!({"summary":{"total":1,"completed":0,"failed":1}}),
+            ),
+        );
+        assert!(block.contains("TASK_COUNT: 1"));
+        assert!(block.contains("summary: total=1 completed=0 failed=1"));
+        assert!(!block.contains(secret), "{block}");
+        assert!(!block.contains("token="), "{block}");
     }
 
     #[test]

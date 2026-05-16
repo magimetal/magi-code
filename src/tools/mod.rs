@@ -135,7 +135,9 @@ impl ToolRuntime {
                 self.ffgrep(serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?)
             }
             ToolCapability::ParallelSubagents => {
-                serde_json::from_value::<ParallelSubagentsArgs>(arguments.clone())?.validate()?;
+                let tool_args: ParallelSubagentsArgs = serde_json::from_value(arguments)?;
+                let runtime_args = crate::subagents::ParallelSubagentsArgs::try_from(tool_args)?;
+                let arguments = serde_json::to_value(runtime_args)?;
                 self.parallel_subagents
                     .as_ref()
                     .map(|runner| runner(arguments, context))
@@ -1040,6 +1042,40 @@ mod tests {
         assert!(bash["parameters"].get("anyOf").is_none());
         assert_eq!(bash["parameters"]["required"], json!(["command"]));
         assert_eq!(bash["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn parallel_subagents_schema_bounds_tasks_and_concurrency() {
+        let definitions = mvp_tool_definitions_json();
+        let parallel = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "parallel_subagents")
+            .unwrap();
+        let tasks = &parallel["parameters"]["properties"]["tasks"];
+        assert_eq!(tasks["minItems"], 1);
+        assert_eq!(tasks["maxItems"], 10);
+        assert_eq!(
+            parallel["parameters"]["properties"]["concurrency"]["minimum"],
+            1
+        );
+        assert_eq!(
+            parallel["parameters"]["properties"]["concurrency"]["maximum"],
+            4
+        );
+    }
+
+    #[test]
+    fn runtime_argument_validation_rejects_empty_tasks() {
+        let (_temp, runtime) = runtime();
+        let result = runtime.dispatch("parallel_subagents", json!({"tasks":[]}));
+        assert!(!result.success);
+        assert!(
+            result.content.contains("at least one task"),
+            "{}",
+            result.content
+        );
     }
 
     #[test]
