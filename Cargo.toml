@@ -32,6 +32,7 @@ regex = "1.10"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 rustyline = { version = "18.0", default-features = false }
 thiserror = "1.0"
+unicode-width = "0.2"
 uuid = { version = "1.8", features = ["v4", "serde"] }
 walkdir = "2.5"
 

@@ -6,7 +6,7 @@ mod terminal;
 
 use crate::{
     agent_runner::{run_provider_once_streaming, ProviderRunOptions},
-    commands::{BuiltInCommand, CommandRegistry},
+    commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,
     output::{ActivityEvent, ActivitySender, OutputEvent},
@@ -116,6 +116,34 @@ fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
         result.changed = true;
     }
     result
+}
+
+fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::AutocompleteCandidate> {
+    commands
+        .list()
+        .into_iter()
+        .filter(|command| {
+            matches!(
+                command.kind,
+                CommandKind::BuiltIn(BuiltInCommand::New | BuiltInCommand::Quit)
+            )
+        })
+        .map(|command| state::AutocompleteCandidate {
+            name: command.name.clone(),
+            description: command.description.clone(),
+        })
+        .collect()
+}
+
+fn send_completion(sender: &Sender<TuiEvent>, final_event: Option<TuiEvent>) {
+    if let Some(event) = final_event {
+        if let Err(error) = send_critical(sender, event) {
+            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+        }
+    }
+    if let Err(error) = send_critical(sender, TuiEvent::RunFinished) {
+        let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+    }
 }
 
 fn is_new_session_command(prompt: &str) -> bool {
@@ -266,13 +294,7 @@ impl MissionControlApp {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
         let command_list = self.commands.list();
-        let autocomplete_candidates: Vec<state::AutocompleteCandidate> = command_list
-            .iter()
-            .map(|command| state::AutocompleteCandidate {
-                name: command.name.clone(),
-                description: command.description.clone(),
-            })
-            .collect();
+        let autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         let mut state = state::MissionControlState {
             status: format!(
                 "Mission Control · {} commands · bash preview: final output only",
@@ -289,6 +311,15 @@ impl MissionControlApp {
             let drain_result = drain_tui_events(&receiver, &mut state);
             if drain_result.run_finished {
                 self.join_completed_worker();
+                self.active_run = false;
+            }
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.handle.is_finished())
+            {
+                self.finish_worker_if_ready();
+                needs_redraw = true;
             }
             if drain_result.changed {
                 needs_redraw = true;
@@ -326,7 +357,9 @@ impl MissionControlApp {
                             self.submit(prompt, &mut state, &receiver)
                         }
                         input::InputAction::Exit => {
-                            self.cancel_active_worker();
+                            if let Some(status) = self.cancel_active_worker() {
+                                state.status = status;
+                            }
                             break;
                         }
                         input::InputAction::None => {}
@@ -347,23 +380,40 @@ impl MissionControlApp {
         Ok(())
     }
 
-    fn join_completed_worker(&mut self) {
-        if let Some(worker) = self.worker.take() {
+    fn finish_worker_if_ready(&mut self) -> bool {
+        let Some(worker) = self.worker.take() else {
+            self.active_run = false;
+            return false;
+        };
+        if worker.handle.is_finished() {
             let _ = worker.handle.join();
+            self.active_run = false;
+            true
+        } else {
+            self.worker = Some(worker);
+            false
         }
-        self.active_run = false;
     }
 
-    fn cancel_active_worker(&mut self) {
-        if let Some(worker) = self.worker.take() {
-            worker.cancel.store(true, Ordering::SeqCst);
-            if worker.handle.is_finished() {
-                let _ = worker.handle.join();
-            } else {
-                self.worker = Some(worker);
-            }
+    fn join_completed_worker(&mut self) {
+        self.finish_worker_if_ready();
+    }
+
+    fn cancel_active_worker(&mut self) -> Option<String> {
+        let Some(worker) = self.worker.take() else {
+            self.active_run = false;
+            return None;
+        };
+        worker.cancel.store(true, Ordering::SeqCst);
+        if worker.handle.is_finished() {
+            let _ = worker.handle.join();
+            self.active_run = false;
+            None
+        } else {
+            self.worker = Some(worker);
+            self.active_run = false;
+            Some("cancellation requested; provider worker is still shutting down".to_string())
         }
-        self.active_run = false;
     }
 
     fn submit(
@@ -377,7 +427,7 @@ impl MissionControlApp {
             .as_ref()
             .is_some_and(|worker| worker.handle.is_finished())
         {
-            self.join_completed_worker();
+            self.finish_worker_if_ready();
         }
 
         if prompt.trim().is_empty() {
@@ -470,7 +520,7 @@ impl MissionControlApp {
         let worker_cancel = Arc::clone(&cancel);
         let handle = thread::spawn(move || {
             if worker_cancel.load(Ordering::SeqCst) {
-                let _ = send_critical(&sender, TuiEvent::RunFinished);
+                send_completion(&sender, None);
                 return;
             }
             let mut sink =
@@ -488,13 +538,12 @@ impl MissionControlApp {
                 },
             );
             if worker_cancel.load(Ordering::SeqCst) {
-                let _ = send_critical(&sender, TuiEvent::RunFinished);
+                send_completion(&sender, None);
                 return;
             }
             match result {
                 Ok(_) => {
-                    let _ = send_critical(&sender, TuiEvent::Done);
-                    let _ = send_critical(&sender, TuiEvent::RunFinished);
+                    send_completion(&sender, Some(TuiEvent::Done));
                 }
                 Err(error) => {
                     let _ = record_session_event(
@@ -503,8 +552,7 @@ impl MissionControlApp {
                         "diagnostic",
                         serde_json::json!({"level":"error", "message": error.to_string()}),
                     );
-                    let _ = send_critical(&sender, TuiEvent::Error(error.to_string()));
-                    let _ = send_critical(&sender, TuiEvent::RunFinished);
+                    send_completion(&sender, Some(TuiEvent::Error(error.to_string())));
                 }
             }
         });
@@ -985,6 +1033,9 @@ mod tests {
             handle: thread::spawn(|| {}),
             cancel: Arc::new(AtomicBool::new(false)),
         });
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
 
         app.join_completed_worker();
 
@@ -997,5 +1048,106 @@ mod tests {
         assert_eq!(submit_decision(false, "hello"), SubmitDecision::Accept);
         assert_eq!(submit_decision(false, "   "), SubmitDecision::IgnoreEmpty);
         assert_eq!(submit_decision(true, "next"), SubmitDecision::RejectActive);
+    }
+
+    #[test]
+    fn tui_autocomplete_only_includes_supported_commands() {
+        let registry = CommandRegistry::mvp(&std::collections::BTreeMap::new());
+
+        let candidates = tui_autocomplete_candidates(&registry);
+        let names = candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, vec!["new", "quit"]);
+        assert!(!names.contains(&"model"));
+        assert!(!names.contains(&"login"));
+    }
+
+    #[test]
+    fn finished_worker_is_joined_without_run_finished_event() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(|| {}),
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+
+        assert!(app.finish_worker_if_ready());
+
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn cancel_finished_worker_joins_and_clears_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(|| {}),
+            cancel: cancel.clone(),
+        });
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+
+        let status = app.cancel_active_worker();
+
+        assert!(status.is_none());
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn cancel_running_worker_sets_cancel_and_reports_limitation_without_joining() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while !worker_cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }),
+            cancel: cancel.clone(),
+        });
+
+        let status = app.cancel_active_worker();
+
+        assert_eq!(
+            status.as_deref(),
+            Some("cancellation requested; provider worker is still shutting down")
+        );
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!app.active_run);
+        assert!(app.worker.is_some());
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+        assert!(app.finish_worker_if_ready());
+    }
+
+    #[test]
+    fn completion_send_attempts_run_finished_after_saturated_final_status() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender.send(TuiEvent::Error("fill".to_string())).unwrap();
+
+        send_completion(&sender, Some(TuiEvent::Done));
+
+        assert!(matches!(receiver.recv().unwrap(), TuiEvent::Error(message) if message == "fill"));
+        assert!(receiver.try_recv().is_err());
     }
 }

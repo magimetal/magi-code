@@ -1,7 +1,9 @@
 use crate::output::{
-    ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+    redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind, ActivityMetadata,
+    ActivityStatus, OutputEvent,
 };
 use std::collections::{HashMap, HashSet};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 const MAX_PREVIEW_CHARS: usize = 4000;
@@ -912,7 +914,7 @@ impl MissionControlState {
 }
 
 pub(crate) fn sanitize_preview(text: &str) -> String {
-    redact(strip_control_sequences(text).as_str())
+    redact_sensitive_text(strip_control_sequences(text).as_str())
 }
 
 fn strip_control_sequences(text: &str) -> String {
@@ -933,36 +935,6 @@ fn strip_control_sequences(text: &str) -> String {
         }
     }
     out
-}
-
-fn redact(text: &str) -> String {
-    let mut out = String::new();
-    let mut token = String::new();
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            push_redacted_token(&mut out, &token);
-            token.clear();
-            out.push(ch);
-        } else {
-            token.push(ch);
-        }
-    }
-    push_redacted_token(&mut out, &token);
-    out
-}
-
-fn push_redacted_token(out: &mut String, token: &str) {
-    if token.is_empty() {
-        return;
-    }
-    if token.len() >= 24
-        && token.chars().any(|c| c.is_ascii_digit())
-        && token.chars().any(|c| c.is_ascii_alphabetic())
-    {
-        out.push_str("[REDACTED]");
-    } else {
-        out.push_str(token);
-    }
 }
 
 fn append_preview(node: &mut ActivityNode, preview: &str) {
@@ -991,7 +963,7 @@ fn clamp_char_boundary(text: &str, index: usize) -> usize {
 struct PromptVisualRow {
     start: usize,
     end: usize,
-    chars: usize,
+    columns: usize,
 }
 
 fn prompt_input_visual_rows(input: &str, wrap_width: u16) -> usize {
@@ -999,27 +971,17 @@ fn prompt_input_visual_rows(input: &str, wrap_width: u16) -> usize {
 }
 
 fn prompt_cursor_visual_position(input: &str, cursor: usize, wrap_width: u16) -> (usize, usize) {
-    let wrap_width = usize::from(wrap_width.max(1));
     let cursor = clamp_char_boundary(input, cursor);
-    let mut base_row = 0usize;
-    let mut line_start = 0usize;
-    for segment in input.split_inclusive('\n') {
-        let has_newline = segment.ends_with('\n');
-        let line = segment.strip_suffix('\n').unwrap_or(segment);
-        let line_end = line_start + line.len();
-        if cursor <= line_end {
-            let column = input[line_start..cursor].chars().count();
-            return (base_row + (column / wrap_width), column % wrap_width);
-        }
-        let line_rows = line.chars().count().div_ceil(wrap_width).max(1);
-        base_row += line_rows;
-        line_start += segment.len();
-        if has_newline && cursor == line_start {
-            return (base_row, 0);
+    let rows = prompt_visual_row_ranges(input, wrap_width);
+    for (row_index, row) in rows.iter().enumerate() {
+        if cursor >= row.start && cursor <= row.end {
+            let column = display_width(&input[row.start..cursor]).min(row.columns);
+            return (row_index, column);
         }
     }
-    let column = input[line_start..cursor].chars().count();
-    (base_row + (column / wrap_width), column % wrap_width)
+    rows.last()
+        .map(|row| (rows.len().saturating_sub(1), row.columns))
+        .unwrap_or((0, 0))
 }
 
 fn prompt_byte_index_for_visual_position(
@@ -1036,17 +998,24 @@ fn prompt_byte_index_for_visual_position(
         .unwrap_or(PromptVisualRow {
             start: 0,
             end: 0,
-            chars: 0,
+            columns: 0,
         });
-    let target = column.min(selected.chars);
+    let target = column.min(selected.columns);
     if target == 0 {
         return selected.start;
     }
-    input[selected.start..selected.end]
-        .char_indices()
-        .nth(target)
-        .map(|(offset, _)| selected.start + offset)
-        .unwrap_or(selected.end)
+    let mut width = 0usize;
+    for (offset, ch) in input[selected.start..selected.end].char_indices() {
+        let next_width = width.saturating_add(char_display_width(ch));
+        if next_width > target {
+            return selected.start + offset;
+        }
+        width = next_width;
+        if width == target {
+            return selected.start + offset + ch.len_utf8();
+        }
+    }
+    selected.end
 }
 
 fn prompt_visual_row_ranges(input: &str, wrap_width: u16) -> Vec<PromptVisualRow> {
@@ -1069,7 +1038,7 @@ fn prompt_visual_row_ranges(input: &str, wrap_width: u16) -> Vec<PromptVisualRow
             rows.push(PromptVisualRow {
                 start: line_start,
                 end: line_start,
-                chars: 0,
+                columns: 0,
             });
         }
     }
@@ -1077,7 +1046,7 @@ fn prompt_visual_row_ranges(input: &str, wrap_width: u16) -> Vec<PromptVisualRow
         rows.push(PromptVisualRow {
             start: 0,
             end: 0,
-            chars: 0,
+            columns: 0,
         });
     } else if line_start < input.len() {
         push_prompt_line_rows(input, line_start, input.len(), wrap_width, &mut rows);
@@ -1092,26 +1061,36 @@ fn push_prompt_line_rows(
     wrap_width: usize,
     rows: &mut Vec<PromptVisualRow>,
 ) {
-    let char_starts = input[line_start..line_end]
-        .char_indices()
-        .map(|(offset, _)| line_start + offset)
-        .collect::<Vec<_>>();
-    if char_starts.is_empty() {
+    if line_start == line_end {
         rows.push(PromptVisualRow {
             start: line_start,
             end: line_end,
-            chars: 0,
+            columns: 0,
         });
         return;
     }
-    for chunk_start in (0..char_starts.len()).step_by(wrap_width) {
-        let chunk_end = (chunk_start + wrap_width).min(char_starts.len());
-        rows.push(PromptVisualRow {
-            start: char_starts[chunk_start],
-            end: char_starts.get(chunk_end).copied().unwrap_or(line_end),
-            chars: chunk_end - chunk_start,
-        });
+
+    let mut row_start = line_start;
+    let mut row_width = 0usize;
+    for (offset, ch) in input[line_start..line_end].char_indices() {
+        let byte = line_start + offset;
+        let ch_width = char_display_width(ch);
+        if row_width > 0 && row_width.saturating_add(ch_width) > wrap_width {
+            rows.push(PromptVisualRow {
+                start: row_start,
+                end: byte,
+                columns: row_width,
+            });
+            row_start = byte;
+            row_width = 0;
+        }
+        row_width = row_width.saturating_add(ch_width).min(wrap_width);
     }
+    rows.push(PromptVisualRow {
+        start: row_start,
+        end: line_end,
+        columns: row_width,
+    });
 }
 
 fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
@@ -1120,11 +1099,16 @@ fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
     }
     let wrap_width = usize::from(wrap_width.max(1));
     text.split('\n')
-        .map(|line| {
-            let width = line.chars().count();
-            width.div_ceil(wrap_width).max(1)
-        })
+        .map(|line| display_width(line).div_ceil(wrap_width).max(1))
         .sum()
+}
+
+fn display_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
+
+fn char_display_width(ch: char) -> usize {
+    UnicodeWidthChar::width(ch).unwrap_or(0)
 }
 
 fn usize_to_u16_saturating(value: usize) -> u16 {
@@ -1270,11 +1254,14 @@ mod tests {
         let id = ActivityId::new("n");
         state.apply_activity_event(ActivityEvent::Delta {
             id: id.clone(),
-            preview: "\u{1b}[31msecret abc123456789012345678901234\u{1b}[0m".to_string(),
+            preview:
+                "\u{1b}[31msecret=abc123456789012345678901234 bearer sk-test123456789\u{1b}[0m"
+                    .to_string(),
         });
         let preview = &state.nodes.get(&id).unwrap().preview;
         assert!(!preview.contains("\u{1b}"));
-        assert!(preview.contains("[REDACTED]"));
+        assert!(preview.contains("secret=<redacted>"));
+        assert!(preview.contains("bearer <redacted>"));
         state.apply_activity_event(ActivityEvent::Delta {
             id: id.clone(),
             preview: "x".repeat(5000),
@@ -1302,8 +1289,40 @@ mod tests {
         let detail = state.selected_activity_text();
         let node = state.nodes.get(&id).unwrap();
         assert_eq!(node.preview, long_output);
+        assert!(detail.contains(&long_output));
+        assert_eq!(
+            state.detail_visual_rows(80),
+            wrapped_visual_rows(&detail, 80)
+        );
         assert!(!node.preview_truncated);
         assert!(!detail.contains("preview truncated"));
+    }
+
+    #[test]
+    fn preview_sanitization_reuses_shared_redaction_without_hiding_counts() {
+        let sanitized = sanitize_preview(
+            "\u{1b}[33mAuthorization: Bearer abcdefghijklmnop input_tokens=42 api_key='secret-value'\u{1b}[0m",
+        );
+
+        assert!(!sanitized.contains('\u{1b}'));
+        assert!(sanitized.contains("Authorization: <redacted>"));
+        assert!(sanitized.contains("input_tokens=42"));
+        assert!(sanitized.contains("api_key=<redacted>"));
+    }
+
+    #[test]
+    fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
+        assert_eq!(wrapped_visual_rows("🙂🙂a", 4), 2);
+        assert_eq!(wrapped_visual_rows("e\u{301}e", 2), 1);
+
+        let mut state = MissionControlState {
+            input: "a🙂b".to_string(),
+            prompt_cursor: "a".len(),
+            ..Default::default()
+        };
+        state.move_prompt_cursor_down(2, 3);
+        assert_eq!(state.prompt_cursor, "a🙂b".len());
+        assert!(state.input.is_char_boundary(state.prompt_cursor));
     }
 
     #[test]

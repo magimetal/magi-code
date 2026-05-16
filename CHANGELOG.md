@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Hardened Mission Control TUI worker cancellation and completion handling, limited slash-command autocomplete to executable TUI commands, and switched prompt/display wrapping to Unicode column width.
 - Refactored CLI print, interactive, diagnostics, and provider-runner internals into smaller maintainability seams while preserving current runtime behavior.
 - Allowed Enter to accept the selected Mission Control TUI autocomplete item like Tab while the autocomplete menu is visible.
 - Removed the fixed provider/tool continuation iteration cap so agent runs can continue past eight tool calls while preserving tool execution and transcript semantics.
@@ -37,6 +38,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Aligned Mission Control TUI preview redaction with shared CLI redaction and added terminal lifecycle cleanup coverage.
 - Contained Mission Control TUI activity tree mouse-wheel scrolling to the activity pane and kept the selected activity visible when tree rows overflow.
 - Preserved full assistant output in the Mission Control TUI selected activity detail panel instead of truncating long assistant previews.
 - Terminated timed-out bash process groups on Unix so descendant commands do not survive tool timeout cleanup.
@@ -46,6 +48,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the `src/tui` audit repairs implementation plan.
 - Updated hierarchical `AGENTS.md` knowledge bases for current runtime seams, governance indexes, persistence guidance, and Mission Control TUI behavior.
 - Updated README usage and reference text to match current active-working-directory instruction, skill, context-cache, TUI, and slash-command behavior.
 - Added PRD-0006 and the prompt editor navigation/scroll controls implementation plan.

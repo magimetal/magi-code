@@ -6,23 +6,132 @@ use crossterm::{
 };
 use std::io;
 
-pub(crate) struct TerminalGuard;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TerminalOp {
+    EnableRawMode,
+    EnterAlternateScreenAndEnableMouse,
+    DisableMouseAndLeaveAlternateScreen,
+    DisableRawMode,
+}
+
+trait TerminalOps {
+    fn run(&self, op: TerminalOp) -> Result<()>;
+}
+
+#[derive(Debug, Default)]
+struct CrosstermTerminalOps;
+
+impl TerminalOps for CrosstermTerminalOps {
+    fn run(&self, op: TerminalOp) -> Result<()> {
+        match op {
+            TerminalOp::EnableRawMode => enable_raw_mode().map_err(Into::into),
+            TerminalOp::EnterAlternateScreenAndEnableMouse => {
+                execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture).map_err(Into::into)
+            }
+            TerminalOp::DisableMouseAndLeaveAlternateScreen => {
+                execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen)
+                    .map_err(Into::into)
+            }
+            TerminalOp::DisableRawMode => disable_raw_mode().map_err(Into::into),
+        }
+    }
+}
+
+pub(crate) struct TerminalGuard {
+    ops: Box<dyn TerminalOps>,
+}
 
 impl TerminalGuard {
     pub(crate) fn enter() -> Result<Self> {
-        enable_raw_mode()?;
-        if let Err(error) = execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture) {
-            let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
-            let _ = disable_raw_mode();
-            return Err(error.into());
+        Self::enter_with_ops(Box::new(CrosstermTerminalOps))
+    }
+
+    fn enter_with_ops(ops: Box<dyn TerminalOps>) -> Result<Self> {
+        ops.run(TerminalOp::EnableRawMode)?;
+        if let Err(error) = ops.run(TerminalOp::EnterAlternateScreenAndEnableMouse) {
+            let _ = ops.run(TerminalOp::DisableMouseAndLeaveAlternateScreen);
+            let _ = ops.run(TerminalOp::DisableRawMode);
+            return Err(error);
         }
-        Ok(Self)
+        Ok(Self { ops })
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen);
-        let _ = disable_raw_mode();
+        let _ = self
+            .ops
+            .run(TerminalOp::DisableMouseAndLeaveAlternateScreen);
+        let _ = self.ops.run(TerminalOp::DisableRawMode);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct FakeTerminalOps {
+        calls: std::cell::RefCell<Vec<TerminalOp>>,
+        fail_on: Option<TerminalOp>,
+    }
+
+    impl FakeTerminalOps {
+        fn with_failure(fail_on: TerminalOp) -> Self {
+            Self {
+                calls: std::cell::RefCell::new(Vec::new()),
+                fail_on: Some(fail_on),
+            }
+        }
+    }
+
+    impl TerminalOps for std::rc::Rc<FakeTerminalOps> {
+        fn run(&self, op: TerminalOp) -> Result<()> {
+            self.calls.borrow_mut().push(op);
+            if self.fail_on == Some(op) {
+                anyhow::bail!("injected terminal failure: {op:?}");
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn successful_enter_drop_restores_terminal_state() {
+        let ops = std::rc::Rc::new(FakeTerminalOps::default());
+        {
+            let _guard = TerminalGuard::enter_with_ops(Box::new(ops.clone())).unwrap();
+        }
+
+        assert_eq!(
+            *ops.calls.borrow(),
+            vec![
+                TerminalOp::EnableRawMode,
+                TerminalOp::EnterAlternateScreenAndEnableMouse,
+                TerminalOp::DisableMouseAndLeaveAlternateScreen,
+                TerminalOp::DisableRawMode,
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_alternate_screen_setup_cleans_up_raw_mode_before_returning_error() {
+        let ops = std::rc::Rc::new(FakeTerminalOps::with_failure(
+            TerminalOp::EnterAlternateScreenAndEnableMouse,
+        ));
+
+        let error = TerminalGuard::enter_with_ops(Box::new(ops.clone()))
+            .err()
+            .unwrap();
+
+        assert!(error.to_string().contains("injected terminal failure"));
+        assert_eq!(
+            *ops.calls.borrow(),
+            vec![
+                TerminalOp::EnableRawMode,
+                TerminalOp::EnterAlternateScreenAndEnableMouse,
+                TerminalOp::DisableMouseAndLeaveAlternateScreen,
+                TerminalOp::DisableRawMode,
+            ]
+        );
     }
 }
