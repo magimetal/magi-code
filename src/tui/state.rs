@@ -539,6 +539,9 @@ fn push_redacted_token(out: &mut String, token: &str) {
 
 fn append_preview(node: &mut ActivityNode, preview: &str) {
     node.preview.push_str(&sanitize_preview(preview));
+    if node.kind == ActivityKind::Assistant {
+        return;
+    }
     if truncate_front(&mut node.preview, MAX_PREVIEW_CHARS) {
         node.preview_truncated = true;
     }
@@ -645,6 +648,30 @@ mod tests {
             preview: "x".repeat(5000),
         });
         assert!(state.nodes.get(&id).unwrap().preview.len() <= MAX_PREVIEW_CHARS + 3);
+    }
+
+    #[test]
+    fn assistant_activity_preview_is_not_truncated_in_detail_panel() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("assistant-1");
+        let long_output = "x".repeat(MAX_PREVIEW_CHARS + 1000);
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Assistant,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("assistant"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: id.clone(),
+            preview: long_output.clone(),
+        });
+
+        let detail = state.selected_activity_text();
+        let node = state.nodes.get(&id).unwrap();
+        assert_eq!(node.preview, long_output);
+        assert!(!node.preview_truncated);
+        assert!(!detail.contains("preview truncated"));
     }
 
     #[test]
