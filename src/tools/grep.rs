@@ -1,0 +1,352 @@
+use super::{
+    args::{FfgrepArgs, FfgrepFallbackLimits, DEFAULT_FFGREP_FALLBACK_LIMITS},
+    process::{read_bounded_pipe, terminate_child_tree},
+    ToolResult, ToolRuntime,
+};
+use regex::Regex;
+use serde_json::json;
+use std::{
+    collections::VecDeque,
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use walkdir::WalkDir;
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+
+impl ToolRuntime {
+    pub(super) fn ffgrep(&self, args: FfgrepArgs) -> anyhow::Result<ToolResult> {
+        let path_arg = args.path.unwrap_or_else(|| ".".to_string());
+        let path = self.resolve_existing(&path_arg)?;
+        if let Some(result) = self.ffgrep_rg(&args.pattern, &path, args.limit, args.context)? {
+            return Ok(result);
+        }
+        self.ffgrep_fallback(
+            &args.pattern,
+            &path,
+            args.limit.unwrap_or(100),
+            args.context.unwrap_or(0),
+        )
+    }
+
+    pub(super) fn ffgrep_rg(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: Option<usize>,
+        context: Option<usize>,
+    ) -> anyhow::Result<Option<ToolResult>> {
+        self.ffgrep_rg_with_bin(pattern, path, limit, context, Path::new("rg"))
+    }
+
+    pub(super) fn ffgrep_rg_with_bin(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: Option<usize>,
+        context: Option<usize>,
+        rg_bin: &Path,
+    ) -> anyhow::Result<Option<ToolResult>> {
+        let mut command = Command::new(rg_bin);
+        command.arg("--line-number").arg("--color").arg("never");
+        if let Some(context) = context {
+            command.arg("--context").arg(context.to_string());
+        }
+        command
+            .arg("--")
+            .arg(pattern)
+            .arg(path)
+            .current_dir(&self.cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            command.process_group(0);
+        }
+        let Ok(mut child) = command.spawn() else {
+            return Ok(None);
+        };
+        let stdout = child.stdout.take().expect("stdout piped");
+        let stderr = child.stderr.take().expect("stderr piped");
+        let stdout_truncated = Arc::new(AtomicBool::new(false));
+        let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
+        let stdout_handle = thread::spawn(move || {
+            read_bounded_pipe(stdout, 64 * 1024, stdout_truncated_for_reader)
+        });
+        let stderr_truncated = Arc::new(AtomicBool::new(false));
+        let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
+        let stderr_handle = thread::spawn(move || {
+            read_bounded_pipe(stderr, 16 * 1024, stderr_truncated_for_reader)
+        });
+        let timeout = Duration::from_secs(5);
+        let start = Instant::now();
+        let mut timed_out = false;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if stdout_truncated.load(Ordering::Relaxed) {
+                // Performance-sensitive: bounded output plus termination avoids rg stalls; change only with a proven faster equivalent.
+                terminate_child_tree(&mut child)?;
+                break child.wait()?;
+            }
+            if start.elapsed() >= timeout {
+                timed_out = true;
+                terminate_child_tree(&mut child)?;
+                break child.wait()?;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let requested_limit = limit.unwrap_or(100);
+        let lines = stdout.lines().take(requested_limit).collect::<Vec<_>>();
+        let returned_lines = lines.len();
+        let content = lines.join("\n");
+        let locally_truncated = stdout_truncated.load(Ordering::Relaxed);
+        let truncated = stdout.lines().count() > returned_lines || locally_truncated;
+        let intentional_local_truncation = locally_truncated && returned_lines > 0;
+        Ok(Some(ToolResult {
+            tool_name: "ffgrep".to_string(),
+            success: !timed_out
+                && (status.success() || status.code() == Some(1) || intentional_local_truncation),
+            content,
+            metadata: json!({"engine": "rg", "exit_code": status.code(), "matches_returned": returned_lines, "truncated": truncated, "timed_out": timed_out, "stderr": stderr}),
+        }))
+    }
+
+    pub(super) fn ffgrep_fallback(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: usize,
+        context: usize,
+    ) -> anyhow::Result<ToolResult> {
+        self.ffgrep_fallback_with_limits(
+            pattern,
+            path,
+            limit,
+            context,
+            DEFAULT_FFGREP_FALLBACK_LIMITS,
+        )
+    }
+
+    pub(super) fn ffgrep_fallback_with_limits(
+        &self,
+        pattern: &str,
+        path: &Path,
+        limit: usize,
+        context: usize,
+        limits: FfgrepFallbackLimits,
+    ) -> anyhow::Result<ToolResult> {
+        let regex = Regex::new(pattern)?;
+        let start = Instant::now();
+        let mut scan = FfgrepFallbackScan::default();
+
+        if path.is_file() {
+            process_ffgrep_fallback_file(
+                FfgrepFallbackFileRequest {
+                    regex: &regex,
+                    cwd: &self.cwd_canonical,
+                    file: path.to_path_buf(),
+                    limit,
+                    context,
+                    limits,
+                    start,
+                },
+                &mut scan,
+            )?;
+        } else {
+            for entry in WalkDir::new(path).into_iter().filter_entry(|entry| {
+                let name = entry.file_name().to_string_lossy();
+                !(entry.file_type().is_dir() && (name == ".git" || name == "target"))
+            }) {
+                if scan.truncated || scan.timed_out {
+                    break;
+                }
+                if start.elapsed() >= limits.max_elapsed {
+                    scan.timed_out = true;
+                    scan.truncated = true;
+                    scan.limit_reason = Some("elapsed");
+                    break;
+                }
+                let Ok(entry) = entry else {
+                    continue;
+                };
+                if entry.file_type().is_file() {
+                    process_ffgrep_fallback_file(
+                        FfgrepFallbackFileRequest {
+                            regex: &regex,
+                            cwd: &self.cwd_canonical,
+                            file: entry.into_path(),
+                            limit,
+                            context,
+                            limits,
+                            start,
+                        },
+                        &mut scan,
+                    )?;
+                    if scan.truncated || scan.timed_out {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(ToolResult {
+            tool_name: "ffgrep".to_string(),
+            success: !scan.timed_out,
+            content: scan.matches.join("\n"),
+            metadata: json!({
+                "engine": "rust",
+                "matches_returned": scan.matches.len(),
+                "truncated": scan.truncated,
+                "timed_out": scan.timed_out,
+                "files_scanned": scan.files_scanned,
+                "bytes_scanned": scan.bytes_scanned,
+                "limit_reason": scan.limit_reason,
+            }),
+        })
+    }
+}
+
+#[derive(Default)]
+struct FfgrepFallbackScan {
+    matches: Vec<String>,
+    files_scanned: usize,
+    bytes_scanned: u64,
+    truncated: bool,
+    timed_out: bool,
+    limit_reason: Option<&'static str>,
+}
+
+struct FfgrepFallbackFileRequest<'a> {
+    regex: &'a Regex,
+    cwd: &'a Path,
+    file: PathBuf,
+    limit: usize,
+    context: usize,
+    limits: FfgrepFallbackLimits,
+    start: Instant,
+}
+
+fn process_ffgrep_fallback_file(
+    request: FfgrepFallbackFileRequest<'_>,
+    scan: &mut FfgrepFallbackScan,
+) -> anyhow::Result<()> {
+    if scan.truncated || scan.timed_out {
+        return Ok(());
+    }
+    if request.start.elapsed() >= request.limits.max_elapsed {
+        scan.timed_out = true;
+        scan.truncated = true;
+        scan.limit_reason = Some("elapsed");
+        return Ok(());
+    }
+    if scan.files_scanned >= request.limits.max_files {
+        scan.truncated = true;
+        scan.limit_reason = Some("files");
+        return Ok(());
+    }
+    let Ok(handle) = fs::File::open(&request.file) else {
+        return Ok(());
+    };
+    scan.files_scanned += 1;
+    let file_start = scan.matches.len();
+    let mut previous: VecDeque<(usize, String)> = VecDeque::new();
+    let mut after_remaining = 0usize;
+    for (index, line) in BufReader::new(handle).lines().enumerate() {
+        if request.start.elapsed() >= request.limits.max_elapsed {
+            scan.timed_out = true;
+            scan.truncated = true;
+            scan.limit_reason = Some("elapsed");
+            return Ok(());
+        }
+        let Ok(line) = line else {
+            scan.matches.truncate(file_start);
+            return Ok(());
+        };
+        scan.bytes_scanned = scan.bytes_scanned.saturating_add(line.len() as u64 + 1);
+        if scan.bytes_scanned > request.limits.max_bytes {
+            scan.truncated = true;
+            scan.limit_reason = Some("bytes");
+            return Ok(());
+        }
+        if line.contains('\0') {
+            scan.matches.truncate(file_start);
+            return Ok(());
+        }
+        let line_no = index + 1;
+        if request.regex.is_match(&line) {
+            for (ctx_no, ctx_line) in &previous {
+                push_ffgrep_match(
+                    &mut scan.matches,
+                    request.cwd,
+                    &request.file,
+                    *ctx_no,
+                    ctx_line,
+                );
+                if scan.matches.len() >= request.limit {
+                    scan.truncated = true;
+                    scan.limit_reason = Some("matches");
+                    return Ok(());
+                }
+            }
+            push_ffgrep_match(
+                &mut scan.matches,
+                request.cwd,
+                &request.file,
+                line_no,
+                &line,
+            );
+            if scan.matches.len() >= request.limit {
+                scan.truncated = true;
+                scan.limit_reason = Some("matches");
+                return Ok(());
+            }
+            after_remaining = request.context;
+        } else if after_remaining > 0 {
+            push_ffgrep_match(
+                &mut scan.matches,
+                request.cwd,
+                &request.file,
+                line_no,
+                &line,
+            );
+            if scan.matches.len() >= request.limit {
+                scan.truncated = true;
+                scan.limit_reason = Some("matches");
+                return Ok(());
+            }
+            after_remaining -= 1;
+        }
+        previous.push_back((line_no, line));
+        while previous.len() > request.context {
+            previous.pop_front();
+        }
+    }
+    Ok(())
+}
+
+fn push_ffgrep_match(
+    matches: &mut Vec<String>,
+    cwd: &Path,
+    file: &Path,
+    line_no: usize,
+    line: &str,
+) {
+    matches.push(format!(
+        "{}:{}:{}",
+        file.strip_prefix(cwd).unwrap_or(file).display(),
+        line_no,
+        line
+    ));
+}

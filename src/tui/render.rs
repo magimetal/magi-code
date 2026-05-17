@@ -1,3 +1,4 @@
+pub(crate) use super::layout::{layout_for, TuiPane};
 use super::{
     input,
     state::{
@@ -11,96 +12,12 @@ use crate::{
     rendering::{render, DisplayLine, RenderInputKind},
 };
 use ratatui::{
-    layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
+    layout::{Alignment, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TuiPane {
-    Header,
-    Transcript,
-    ActivityTree,
-    Detail,
-    Prompt,
-    Status,
-    Help,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TuiLayout {
-    header: Rect,
-    transcript: Rect,
-    activity_tree: Rect,
-    detail: Rect,
-    prompt: Rect,
-    status: Rect,
-    help: Option<Rect>,
-}
-
-impl TuiLayout {
-    pub(crate) fn pane_at(&self, column: u16, row: u16) -> Option<TuiPane> {
-        if self.help.is_some_and(|area| contains(area, column, row)) {
-            return Some(TuiPane::Help);
-        }
-        [
-            (TuiPane::Header, self.header),
-            (TuiPane::Transcript, self.transcript),
-            (TuiPane::ActivityTree, self.activity_tree),
-            (TuiPane::Detail, self.detail),
-            (TuiPane::Prompt, self.prompt),
-            (TuiPane::Status, self.status),
-        ]
-        .into_iter()
-        .find_map(|(pane, area)| contains(area, column, row).then_some(pane))
-    }
-
-    pub(crate) fn pane_area(&self, pane: TuiPane) -> Option<Rect> {
-        match pane {
-            TuiPane::Header => Some(self.header),
-            TuiPane::Transcript => Some(self.transcript),
-            TuiPane::ActivityTree => Some(self.activity_tree),
-            TuiPane::Detail => Some(self.detail),
-            TuiPane::Prompt => Some(self.prompt),
-            TuiPane::Status => Some(self.status),
-            TuiPane::Help => self.help,
-        }
-    }
-}
-
-pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
-    let prompt_wrap_width = area.width.saturating_sub(4).max(1);
-    let prompt_content_rows = state.prompt_visible_rows(prompt_wrap_width);
-    let prompt_height = prompt_content_rows.saturating_add(2);
-    let root = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Min(8),
-            Constraint::Length(prompt_height),
-            Constraint::Length(1),
-        ])
-        .split(area);
-    let body = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
-        .split(root[1]);
-    let activity = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
-        .split(body[1]);
-    TuiLayout {
-        header: root[0],
-        transcript: body[0],
-        activity_tree: activity[0],
-        detail: activity[1],
-        prompt: root[2],
-        status: root[3],
-        help: state.show_help.then_some(centered_rect(70, 60, area)),
-    }
-}
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);
@@ -217,13 +134,6 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
     }
 }
 
-fn contains(area: Rect, column: u16, row: u16) -> bool {
-    column >= area.x
-        && column < area.x.saturating_add(area.width)
-        && row >= area.y
-        && row < area.y.saturating_add(area.height)
-}
-
 fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let focus = if state.focus_input {
         "prompt"
@@ -277,11 +187,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
 }
 
 fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
-    if max_tokens == 0 {
-        format!("ctx {current_tokens}")
-    } else {
-        let percent = current_tokens.saturating_mul(100) / max_tokens;
-        format!("ctx {current_tokens} / {max_tokens} · {percent}%")
+    match current_tokens.saturating_mul(100).checked_div(max_tokens) {
+        Some(percent) => format!("ctx {current_tokens} / {max_tokens} · {percent}%"),
+        None => format!("ctx {current_tokens}"),
     }
 }
 
@@ -617,25 +525,6 @@ fn draw_help(frame: &mut Frame<'_>, area: Rect) {
             .wrap(Wrap { trim: false }),
         text_area,
     );
-}
-
-fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let popup_layout = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(r);
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(popup_layout[1])[1]
 }
 
 fn kind_mark(kind: &ActivityKind) -> &'static str {

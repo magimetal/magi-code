@@ -1,5 +1,6 @@
 mod events;
 mod input;
+mod layout;
 mod render;
 pub(crate) mod state;
 mod terminal;
