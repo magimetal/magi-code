@@ -47,6 +47,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Failed closed on provider streams that end without an explicit whole-response completion signal so partial assistant output is not finalized as a successful response.
 - Made the Mission Control TUI help overlay scrollable, refreshed its guidance to match current controls, and reset help scroll with new TUI sessions.
 - Removed the misleading static Mission Control TUI bash-preview label from header and startup status while preserving per-activity detail previews.
 - Fixed Mission Control TUI header rendering so the top border remains visible without leaving the header content one row too low.

@@ -367,7 +367,8 @@ mod tests {
                 "\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",",
                 "\"name\":\"shell\",\"arguments\":\"{\\\"cmd\\\":\\\"pwd\\\"}\"}}\n\n",
                 "data: {\"response\":{\"output\":[{\"type\":\"function_call\",",
-                "\"call_id\":\"call_2\",\"name\":\"read\",\"arguments\":{\"path\":\"src/lib.rs\"}}]}}\n\n"
+                "\"call_id\":\"call_2\",\"name\":\"read\",\"arguments\":{\"path\":\"src/lib.rs\"}}]}}\n\n",
+                "data: [DONE]\n\n"
             )
             .to_string()],
         };
@@ -420,7 +421,8 @@ mod tests {
                 "data: {\"type\":\"response.function_call_arguments.delta\",",
                 "\"item_id\":\"fc_1\",\"delta\":\"{\\\"command\\\":\"}\n\n",
                 "data: {\"type\":\"response.function_call_arguments.done\",",
-                "\"item_id\":\"fc_1\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}\n\n"
+                "\"item_id\":\"fc_1\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}\n\n",
+                "data: {\"type\":\"response.completed\"}\n\n"
             )
             .to_string()],
         };
@@ -433,11 +435,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             events,
-            vec![ProviderEvent::ToolCall(ToolCall {
-                id: "call_1".to_string(),
-                name: "bash".to_string(),
-                arguments: json!({"command":"pwd"}),
-            })]
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "bash".to_string(),
+                    arguments: json!({"command":"pwd"}),
+                }),
+                ProviderEvent::Done,
+            ]
         );
     }
 
@@ -457,7 +462,8 @@ mod tests {
                     "data: {\"type\":\"response.function_call_arguments.delta\",",
                     "\"call_id\":\"call_1\",\"delta\":\"\\\"pwd\\\"}\"}\n\n",
                     "data: {\"type\":\"response.function_call_arguments.done\",",
-                    "\"call_id\":\"call_1\"}\n\n"
+                    "\"call_id\":\"call_1\"}\n\n",
+                    "data: [DONE]\n\n"
                 )
                 .to_string(),
             ],
@@ -471,11 +477,65 @@ mod tests {
             .unwrap();
         assert_eq!(
             events,
-            vec![ProviderEvent::ToolCall(ToolCall {
-                id: "call_1".to_string(),
-                name: "shell".to_string(),
-                arguments: json!({"cmd":"pwd"}),
-            })]
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "shell".to_string(),
+                    arguments: json!({"cmd":"pwd"}),
+                }),
+                ProviderEvent::Done,
+            ]
         );
+    }
+
+    #[test]
+    fn stream_parser_errors_on_provider_clean_eof_after_text_delta() {
+        let transport = CapturingTransport {
+            chunks: vec!["data: {\"delta\":\"partial\"}\n\n".to_string()],
+        };
+        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let mut events = Vec::new();
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("missing provider stream completion"));
+        assert_eq!(
+            events,
+            vec![ProviderEvent::TextDelta("partial".to_string())]
+        );
+        assert!(!events.contains(&ProviderEvent::Done));
+    }
+
+    #[test]
+    fn stream_parser_does_not_accept_item_level_completion_as_provider_terminal() {
+        let transport = CapturingTransport {
+            chunks: vec![concat!(
+                "data: {\"type\":\"response.output_item.done\",",
+                "\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",",
+                "\"name\":\"shell\",\"arguments\":\"{\\\"cmd\\\":\\\"pwd\\\"}\",",
+                "\"status\":\"completed\"}}\n\n"
+            )
+            .to_string()],
+        };
+        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let mut events = Vec::new();
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("missing provider stream completion"));
+        assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
+            id: "call_1".to_string(),
+            name: "shell".to_string(),
+            arguments: json!({"cmd":"pwd"}),
+        })));
+        assert!(!events.contains(&ProviderEvent::Done));
     }
 }

@@ -946,6 +946,44 @@ mod tests {
     }
 
     #[test]
+    fn provider_error_does_not_emit_assistant_complete_for_partial_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = FailingProvider {
+            events: vec![ProviderEvent::TextDelta("partial".to_string())],
+        };
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let error = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "say",
+                None,
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "provider broke");
+        assert!(sink.outputs.iter().any(
+            |event| matches!(event, OutputEvent::AssistantDelta { text } if text == "partial")
+        ));
+        assert!(!sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::AssistantComplete { .. })));
+        let events = session.read_events().unwrap();
+        assert_eq!(assistant_chunk_text(&events), "partial");
+        assert!(!events
+            .iter()
+            .any(|event| event.event_type == "assistant_output"));
+    }
+
+    #[test]
     fn streaming_tool_turn_preserves_session_event_order() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();

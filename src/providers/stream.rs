@@ -33,6 +33,8 @@ pub(crate) struct StreamParser {
     tool_calls: BTreeMap<String, PendingToolCall>,
     emitted_response_item_keys: BTreeSet<String>,
     emitted_text_delta: bool,
+    saw_terminal_completion: bool,
+    emitted_done: bool,
 }
 
 #[derive(Debug, Default)]
@@ -62,7 +64,8 @@ impl StreamParser {
             let raw_event = std::mem::take(&mut self.event_buffer);
             if let Some(data) = sse_data(&raw_event) {
                 if data == "[DONE]" {
-                    return Ok(vec![ProviderEvent::Done]);
+                    self.saw_terminal_completion = true;
+                    return Ok(self.done_event());
                 }
             }
             anyhow::bail!(
@@ -80,14 +83,17 @@ impl StreamParser {
                 })?;
             }
         }
+        if !self.saw_terminal_completion {
+            anyhow::bail!("missing provider stream completion before EOF");
+        }
         Ok(Vec::new())
     }
 
     fn parse_data_event(&mut self, data: &str) -> anyhow::Result<Vec<ProviderEvent>> {
         let mut events = Vec::new();
         if data == "[DONE]" {
-            events.push(ProviderEvent::Done);
-            return Ok(events);
+            self.saw_terminal_completion = true;
+            return Ok(self.done_event());
         }
         let value = serde_json::from_str::<Value>(data).map_err(|error| {
             anyhow::anyhow!(
@@ -99,6 +105,13 @@ impl StreamParser {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        if is_whole_response_failure(&value, item_type) {
+            anyhow::bail!(
+                "provider stream ended with failed or incomplete response: {}",
+                diagnostic_snippet(data)
+            );
+        }
+        let is_terminal_completion = is_whole_response_completion(&value, item_type);
         if !matches!(item_type, "response.function_call_arguments.delta") {
             if let Some(delta) = self.text_delta_from_event(&value, item_type) {
                 self.emitted_text_delta = true;
@@ -118,7 +131,20 @@ impl StreamParser {
         if let Some(usage) = parse_usage(&value) {
             events.push(ProviderEvent::Usage(usage));
         }
+        if is_terminal_completion {
+            self.saw_terminal_completion = true;
+            events.extend(self.done_event());
+        }
         Ok(events)
+    }
+
+    fn done_event(&mut self) -> Vec<ProviderEvent> {
+        if self.emitted_done {
+            Vec::new()
+        } else {
+            self.emitted_done = true;
+            vec![ProviderEvent::Done]
+        }
     }
 
     fn text_delta_from_event<'a>(&self, value: &'a Value, item_type: &str) -> Option<&'a str> {
@@ -278,6 +304,31 @@ fn is_final_text_event(item_type: &str) -> bool {
     )
 }
 
+fn is_whole_response_completion(value: &Value, item_type: &str) -> bool {
+    item_type == "response.completed" || response_status(value) == Some("completed")
+}
+
+fn is_whole_response_failure(value: &Value, item_type: &str) -> bool {
+    matches!(item_type, "response.failed" | "response.incomplete")
+        || matches!(response_status(value), Some("failed" | "incomplete"))
+}
+
+fn response_status(value: &Value) -> Option<&str> {
+    value
+        .pointer("/response/status")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            let is_response_object = matches!(
+                value.get("type").and_then(Value::as_str),
+                Some("response" | "response.completed" | "response.failed" | "response.incomplete")
+            ) || value.get("object").and_then(Value::as_str)
+                == Some("response");
+            is_response_object
+                .then(|| value.get("status").and_then(Value::as_str))
+                .flatten()
+        })
+}
+
 fn sse_data(raw_event: &str) -> Option<String> {
     let data = raw_event
         .lines()
@@ -387,6 +438,122 @@ mod tests {
             parser.push_chunk("data: [DONE]\n\n").unwrap(),
             vec![ProviderEvent::Done]
         );
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
+
+    #[test]
+    fn stream_parser_errors_on_empty_eof_without_terminal_completion() {
+        let mut parser = StreamParser::default();
+        let error = parser.finish().unwrap_err().to_string();
+        assert!(error.contains("missing provider stream completion"));
+    }
+
+    #[test]
+    fn stream_parser_errors_on_clean_eof_after_partial_text_without_terminal_completion() {
+        let mut parser = StreamParser::default();
+        assert_eq!(
+            parser
+                .push_chunk("data: {\"delta\":\"partial\"}\n\n")
+                .unwrap(),
+            vec![ProviderEvent::TextDelta("partial".to_string())]
+        );
+        let error = parser.finish().unwrap_err().to_string();
+        assert!(error.contains("missing provider stream completion"));
+    }
+
+    #[test]
+    fn stream_parser_emits_done_once_for_response_completed_and_done_sentinel() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                "data: {\"type\":\"response.completed\"}\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| **event == ProviderEvent::Done)
+                .count(),
+            1
+        );
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
+
+    #[test]
+    fn stream_parser_parses_terminal_response_completed_payload_before_done() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                "data: {\"type\":\"response.completed\",",
+                "\"response\":{\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5},",
+                "\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_1\",",
+                "\"name\":\"read\",\"arguments\":{\"path\":\"src/lib.rs\"}}]}}\n\n"
+            ))
+            .unwrap();
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::ResponseItem(json!({
+                    "type":"function_call",
+                    "call_id":"call_1",
+                    "name":"read",
+                    "arguments":{"path":"src/lib.rs"}
+                })),
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"src/lib.rs"}),
+                }),
+                ProviderEvent::Usage(Usage {
+                    input: 2,
+                    output: 3,
+                    cache_read: 0,
+                    cache_write: 0,
+                    total: 5,
+                }),
+                ProviderEvent::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_parser_accepts_response_status_completed_as_terminal() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk("data: {\"response\":{\"status\":\"completed\"}}\n\n")
+            .unwrap();
+        assert_eq!(events, vec![ProviderEvent::Done]);
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
+
+    #[test]
+    fn stream_parser_rejects_item_level_done_as_terminal_completion() {
+        let mut parser = StreamParser::default();
+        parser
+            .push_chunk("data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"status\":\"completed\"}}\n\n")
+            .unwrap();
+        let error = parser.finish().unwrap_err().to_string();
+        assert!(error.contains("missing provider stream completion"));
+    }
+
+    #[test]
+    fn stream_parser_errors_on_failed_or_incomplete_response_events() {
+        for event_type in ["response.failed", "response.incomplete"] {
+            let mut parser = StreamParser::default();
+            let error = parser
+                .push_chunk(&format!("data: {{\"type\":\"{event_type}\"}}\n\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("failed or incomplete response"));
+        }
+
+        let mut parser = StreamParser::default();
+        let error = parser
+            .push_chunk("data: {\"response\":{\"status\":\"failed\"}}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("failed or incomplete response"));
     }
 
     #[test]
