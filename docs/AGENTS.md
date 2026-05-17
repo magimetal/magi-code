@@ -2,42 +2,38 @@
 # docs KNOWLEDGE BASE
 
 ## OVERVIEW
-Governance memory: PRDs define scope, ADRs record decisions, RFCs explain design, and plans are historical execution aids. Current PRD index reaches 0008 for Mission Control `/new`.
+Governance memory: PRDs define product scope, ADRs record technical decisions, RFCs hold design narrative, and plans are historical execution aids. Current indexes: PRD through 0011, ADR through 0009.
 
 ## STRUCTURE
-```
+```text
 docs/
-├── prd/    # product scope, acceptance criteria, status table; 0001-0008 completed
-├── adr/    # accepted architecture decisions and supersession history; 0003 superseded by 0005
-├── rfc/    # implementation-oriented design narrative
+├── prd/    # product requirements, lifecycle policy, status index
+├── adr/    # accepted/superseded architecture decisions and index
+├── rfc/    # implementation-oriented design notes
 └── plans/  # historical plans; verify before trusting
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| PRD policy and index | `prd/README.md` | Trigger rubric, lifecycle, status table. |
-| Product scope | `prd/NNNN-*.md` | Read acceptance criteria before changing feature behavior. |
-| ADR policy and index | `adr/README.md` | Trigger rubric, lifecycle, accepted/superseded state. |
-| Architecture rationale | `adr/NNNN-*.md` | Use for why, alternatives, reversals, and constraints. |
-| Design narrative | `rfc/README.md`, `rfc/0001-magi-code-mvp-architecture.md` | Implemented historical architecture context. |
-| Execution history | `plans/*.md` | Sequencing evidence only; source and current docs win. |
+| PRD policy/index | `docs/prd/README.md` | Trigger rubric, lifecycle, status table. |
+| Feature scope | `docs/prd/NNNN-*.md` | Acceptance criteria before feature behavior changes. |
+| ADR policy/index | `docs/adr/README.md` | Trigger rubric, lifecycle, accepted/superseded state. |
+| Architecture rationale | `docs/adr/NNNN-*.md` | Why/tradeoffs/reversals. |
+| Design narrative | `docs/rfc/README.md`, `docs/rfc/0001-magi-code-mvp-architecture.md` | Implemented historical architecture. |
+| Execution history | `docs/plans/*.md` | Sequencing evidence only. |
 
 ## CONVENTIONS
-- Numbered governance docs use `NNNN-short-slug.md`; templates use `0000-template.md` where present.
-- PRDs start `Draft`, become `Active` when work begins, and become `Completed` only after acceptance criteria ship.
-- ADRs are `Accepted` on creation; material reversals require a new ADR and old-status `Superseded by ADR-XXXX`.
-- RFC rows carry status plus related PRD/ADR links; keep `rfc/README.md` aligned with RFC files.
-- Mission Control feature docs now span PRD-0004 through PRD-0008; read the newest matching PRD first for TUI behavior.
-- Status changes require the document body and the matching README index row to agree.
+- Number governance docs as `NNNN-short-slug.md`; templates use `0000-template.md`.
+- PRDs start `Draft`, become `Active` when implementation begins, and `Completed` only after acceptance criteria ship.
+- ADRs are `Accepted` on creation; material reversals require a new ADR and old status `Superseded by ADR-XXXX`.
+- Status changes require document body and README index row to agree.
 - Cross-link PRDs and ADRs when product scope and architecture decision cover the same work.
-- If docs conflict, prefer current source plus README indexes over old plan text.
+- Mission Control behavior spans PRD-0004 through PRD-0011 and ADR-0007/0009; read newest matching doc first.
 
 ## ANTI-PATTERNS
-- Do not edit root `AGENTS.md` while regenerating this child file.
 - Do not duplicate root source/build/provider/TUI rules here; this file is governance-only.
 - Do not change PRD, ADR, or RFC status without updating the corresponding README index.
 - Do not treat `docs/plans` as proof of shipped behavior without source, README, and PRD/ADR index support.
 - Do not hide durable requirements, acceptance criteria, or architecture reversals only in plans.
 - Do not add real API keys, OAuth tokens, refresh tokens, account ids, or credential output to examples.
-- Do not create symlinks for generated docs unless explicitly requested.

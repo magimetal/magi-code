@@ -2,52 +2,45 @@
 # src KNOWLEDGE BASE
 
 ## OVERVIEW
-Synchronous Rust runtime: CLI merges state, shared runner drives provider turns, tools mutate under cwd/root guards, sessions persist JSONL, and output events feed CLI/TUI renderers.
+Synchronous Rust runtime. CLI assembles config/instructions/skills/session state, agent runner streams provider turns, tools mutate under cwd/root guards, and output events feed classic CLI plus Mission Control TUI.
 
 ## STRUCTURE
 ```text
 src/
-├── agent.rs              # prompt/context assembly and tool-call continuation
-├── agent_runner.rs       # single provider streaming turn runner
+├── lib.rs                # public crate surface and shared binary entry
 ├── cli/                  # Clap/env/settings/auth/session mode selection
-├── tools/mod.rs          # read/bash/edit/write/ffgrep/subagent dispatch safety
-├── tool_display.rs       # compact tool metadata for rendered output
-├── subagents/mod.rs      # bounded parallel child sessions
+├── agent.rs              # prompt/context assembly and tool-call continuation
+├── agent_runner.rs       # single streaming provider-turn runner
+├── tools/                # read child doc before mutation/shell/tool schema edits
+├── providers/            # read child doc before transport/auth/SSE edits
+├── tui/                  # read child doc before Mission Control edits
 ├── output.rs             # redaction, renderer events, activity metadata
-├── persistence.rs        # atomic file writes for durable state
-├── config/ context/ sessions/ shell.rs commands/ skills/ instructions/
-├── providers/            # defer transport/auth/request/SSE rules to child doc
-└── tui/                  # defer Mission Control render/input rules to child doc
+├── subagents/            # bounded parallel child sessions
+└── config/ context/ sessions/ instructions/ skills/ commands/ rendering/
 ```
 
 ## WHERE TO LOOK
-| Need | Start Here | Runtime Contract |
-|------|------------|------------------|
-| Entry flow | `lib.rs`, `cli/mod.rs` | Bins call `run_from_env`; `cli::run` owns cwd, paths, config, mode. |
-| Prompt turn | `agent.rs`, `agent_runner.rs` | Build system prompt from instructions/skills; keep streaming/tool continuation order stable. |
-| Tool mutation | `tools/mod.rs` | Validate cwd/root, exact edits, timeout/cancel shell, redact before surfacing output. |
-| Tool display | `tool_display.rs`, `output.rs` | Keep metadata readable without leaking raw payloads/secrets. |
-| Child work | `subagents/mod.rs` | Max 10 tasks, default concurrency 4, depth 1, stable `gN` result ids. |
-| Persistence | `persistence.rs`, `sessions/mod.rs`, `context/mod.rs` | Atomic writes, append JSONL events, compact/cache by token estimates and fingerprints. |
-| Shell UX | `shell.rs`, `commands/mod.rs` | Slash commands mutate model/auth/session state with visible diagnostics. |
-| Runtime config | `config/mod.rs` | `MC_HOME`, settings, auth records, provider credentials, runtime dirs. |
-| Discovery | `instructions/mod.rs`, `skills/mod.rs` | Explicit roots only; deterministic skill priority and diagnostics. |
+| Need | Start Here | Contract |
+|------|------------|----------|
+| Startup flow | `lib.rs`, `cli/mod.rs` | Bins call `run_from_env`; `cli::run` owns cwd, config, roots, mode. |
+| Print/shell modes | `cli/print.rs`, `cli/interactive.rs`, `shell.rs` | Keep slash commands and one-shot output script-safe. |
+| Prompt turn | `agent.rs`, `agent_runner.rs` | Preserve streaming/tool-result continuation order. |
+| Context/session | `context/mod.rs`, `sessions/mod.rs`, `persistence.rs` | Token estimates, compaction, JSONL append, atomic writes. |
+| Runtime config | `config/mod.rs` | `MC_HOME`, settings/auth precedence, provider-keyed credentials. |
+| Instructions/skills | `instructions/mod.rs`, `skills/mod.rs` | Explicit roots only; deterministic diagnostics. |
+| Display pipeline | `output.rs`, `rendering/`, `tool_display.rs` | Redact secrets before surfacing events/text. |
 
 ## CONVENTIONS
-- Stay synchronous: blocking HTTP, threads, channels; no async runtime drive-by.
-- Keep flat modules unless a boundary already owns a directory.
-- Prefer typed structs at runtime seams; reserve `serde_json::Value` for external payload/tool JSON.
-- User-visible flags, slash commands, auth behavior, and limits need README plus foundation test updates.
-- New public exports need an external import or integration-test reason.
-- Atomic file writes belong in `persistence.rs`; preserve private-file permissions for auth material.
-- Diagnostics should be explicit; silent state drops become future archaeology. Bad archaeology.
+- Stay blocking/synchronous unless an ADR changes the architecture.
+- Keep module boundaries flat until a directory owns a real seam.
+- Use typed structs at internal seams; reserve `serde_json::Value` for provider/tool payload internals.
+- Update README plus tests for user-visible flags, auth, session, output, command, and limit changes.
+- Do not add public crate exports without integration-test or external import need.
+- Recoverable runtime/CLI diagnostics should be explicit, not panics.
 
 ## ANTI-PATTERNS
-- Do not duplicate provider API/auth/SSE rules here; read `src/providers/AGENTS.md` before touching them.
-- Do not duplicate Mission Control render/input lifecycle rules here; read `src/tui/AGENTS.md` first.
-- Do not bypass `agent_runner.rs` when adding another provider-driving surface.
-- Do not widen cwd/root access, shell execution, child cwd handling, or session paths without safety coverage.
-- Do not persist TUI display state, box drawing, focus, layout, or preview-only deltas into JSONL/provider payloads.
-- Do not log or fixture API keys, OAuth tokens, bearer headers, account ids, or credential-bearing requests.
-- Do not add unbounded provider loops, subagent counts, nesting, or event drains.
-- Do not convert recoverable CLI/runtime diagnostics into panics.
+- Do not duplicate provider, tool, or TUI child-doc rules here; read the relevant child doc first.
+- Do not bypass `agent_runner.rs` for another provider-driving surface.
+- Do not widen cwd/root/session paths, shell execution, subagent nesting, or event-drain loops without focused safety tests.
+- Do not serialize TUI display state into sessions/provider messages.
+- Do not leak hidden reasoning, raw SSE with credentials, API keys, OAuth tokens, account ids, or bearer headers.

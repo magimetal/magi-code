@@ -4,78 +4,65 @@
 
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-05-16
-**Commit:** d2a0980
+**Generated:** 2026-05-17
+**Commit:** a4eabb9
 **Branch:** main
 
 ## OVERVIEW
-Rust 2021 CLI coding-agent repo. One crate (`magi-code`) exposes library `magi_code` and two binaries (`mc`, `magi-code`) that both call `run_from_env()`. Runtime is synchronous: CLI orchestration, provider transports, tool execution, session/context persistence, skills/instructions, bounded subagents, structured output, and optional Mission Control TUI.
+Rust 2021 local CLI coding-agent MVP. One crate (`magi-code`) exposes library `magi_code`, binaries `mc` and `magi-code`, synchronous provider streaming, bounded file/shell tools, JSONL sessions, skills/instructions, subagents, and optional ratatui Mission Control TUI.
 
 ## STRUCTURE
-```
+```text
 ./
-├── src/                  # runtime source; read src/AGENTS.md before source edits
-│   ├── providers/        # provider transport details; read src/providers/AGENTS.md
-│   └── tui/              # Mission Control UI details; read src/tui/AGENTS.md
-├── tests/                # integration coverage in foundation.rs
-├── docs/                 # PRD/ADR/RFC/plans; read docs/AGENTS.md before governance edits
-├── Cargo.toml            # package, lib, and bin target declarations
-└── README.md             # user-facing contract for commands/auth/limits
+├── src/                  # runtime source; read src/AGENTS.md before code edits
+│   ├── providers/        # transport/auth/SSE boundary; read child doc
+│   ├── tools/            # cwd/root-guarded mutation and shell tools; read child doc
+│   └── tui/              # Mission Control UI; read child doc
+├── tests/foundation.rs   # integration/regression coverage for public crate behavior
+├── docs/                 # PRD/ADR/RFC/plans governance; read docs/AGENTS.md
+├── Cargo.toml            # crate, lib, bin, dependency surface
+└── README.md             # user-facing CLI/auth/session/tool contract
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Entrypoints | `src/lib.rs`, `src/bin/mc.rs`, `src/bin/magi-code.rs` | Both binaries funnel through `run_from_env()`. |
-| CLI behavior | `src/cli/mod.rs`, `README.md` | Flags/env/config merge, print/shell/TUI selection, documented UX. |
-| Agent runtime | `src/agent.rs`, `src/agent_runner.rs` | Prompt assembly, context fit, provider streaming, tool-call continuation. |
-| Commands/shell | `src/shell.rs`, `src/commands/mod.rs` | Slash commands and persisted session/model/auth changes. |
-| Config/auth | `src/config/mod.rs` | `~/.mc` paths, settings, provider-keyed credentials. |
-| Context/sessions | `src/context/mod.rs`, `src/sessions/mod.rs` | Token budgeting, cache, compaction, JSONL lifecycle. |
-| Instructions/skills | `src/instructions/mod.rs`, `src/skills/mod.rs` | `AGENTS.md` discovery and skill markdown loading. |
-| Tools | `src/tools/mod.rs`, `src/tool_display.rs` | File/shell/grep mutations plus display metadata. |
-| Output/events | `src/output.rs` | Redaction, renderer events, activity tree data. |
-| Persistence | `src/persistence.rs` | Atomic JSON/settings/session writes. |
-| Subagents | `src/subagents/mod.rs` | Bounded fan-out, child cwd, nesting, changed-file summaries. |
-| Providers | `src/providers/` | Child doc owns request/header/SSE/auth detail. |
-| TUI | `src/tui/` | Child doc owns ratatui lifecycle/render/input detail. |
-| Governance | `docs/prd`, `docs/adr`, `docs/rfc`, `docs/plans` | Child doc owns status/index rules. |
+| Entrypoints | `src/lib.rs`, `src/bin/{mc,magi-code}.rs` | Binaries call `run_from_env()`. |
+| CLI modes | `src/cli/`, `README.md` | Flag/env/settings precedence; print/shell/TUI dispatch. |
+| Agent turn | `src/agent.rs`, `src/agent_runner.rs` | Prompt/context, provider stream, tool-call continuation. |
+| Tools | `src/tools/`, `src/tool_display.rs` | Read child doc before changing mutation/shell behavior. |
+| Provider transport | `src/providers/` | Read child doc before auth/body/SSE changes. |
+| TUI | `src/tui/` | Read child doc before Mission Control changes. |
+| Config/state | `src/config/`, `src/sessions/`, `src/context/`, `src/persistence.rs` | `~/.mc`, JSONL, cache, atomic writes. |
+| Instructions/skills | `src/instructions/`, `src/skills/` | Explicit AGENTS roots and skill markdown discovery. |
+| Subagents | `src/subagents/` | Bounded parallel child sessions and changed-file summary. |
+| Governance | `docs/` | Current PRD index reaches 0011; source/README win over old plans. |
 
 ## CODE MAP
 | Symbol | Type | Location | Role |
 |--------|------|----------|------|
-| `run_from_env` | fn | `src/lib.rs` | Shared bin entry using Clap then `cli::run`. |
-| `CliArgs` | struct | `src/cli/mod.rs` | User-facing option surface. |
-| `AgentSession` | struct | `src/agent.rs` | Main provider/tool orchestration. |
-| `run_provider_once_streaming` | fn | `src/agent_runner.rs` | Shared provider turn runner for CLI/TUI. |
-| `ToolRuntime` | struct | `src/tools/mod.rs` | Bounded file, shell, edit, write, grep execution. |
-| `SessionManager` | struct | `src/sessions/mod.rs` | JSONL session storage. |
-| `ContextBudget` | struct | `src/context/mod.rs` | Token budget and compaction settings. |
-| `EffectiveConfig` | struct | `src/config/mod.rs` | Merged defaults, settings, env, and CLI choices. |
-| `MissionControlState` | struct | `src/tui/state.rs` | TUI display reducer, not provider/session state. |
+| `run_from_env` | fn | `src/lib.rs` | Shared binary entry. |
+| `CliArgs` / `cli::run` | struct/fn | `src/cli/mod.rs` | User option surface and mode selection. |
+| `AgentSession` | struct | `src/agent.rs` | Main orchestration state. |
+| `run_provider_once_streaming` | fn | `src/agent_runner.rs` | Shared CLI/TUI provider turn runner. |
+| `ToolRuntime` | struct | `src/tools/mod.rs` | Built-in tool dispatch with scope checks. |
+| `MissionControlState` | struct | `src/tui/state.rs` | Display-only TUI reducer. |
+| `ProviderSelection` | struct | `src/providers/request.rs` | Provider/auth readiness. |
+| `ContextBudget` | struct | `src/context/mod.rs` | Token budgeting and compaction. |
 
 ## CONVENTIONS
-- Blocking `reqwest` plus threads/channels; no async runtime in current architecture.
-- `anyhow::Result` is normal at orchestration seams; branchable failures get explicit types only where useful.
-- Provider auth is split by provider: API-key OpenAI and OAuth/access-token Codex stay separate.
-- README changes accompany user-visible flags, commands, auth behavior, or limitations.
-- `tests/foundation.rs` is the default regression home before adding new test topology.
-- Keep `src/lib.rs` exports intentional; exported items need external imports or integration-test need.
-- Write durable state through `persistence::atomic_write*`; do not hand-roll partial config/session writes.
+- Runtime is synchronous: blocking `reqwest`, threads, and channels; no casual async runtime insertion.
+- Public exports in `src/lib.rs` are intentional and integration-tested; new exports need outside-file use.
+- User-visible flags, auth, commands, output, or limits need README and regression coverage.
+- Durable writes go through `persistence::atomic_write*`; auth material keeps private permissions.
+- Prefer focused tests in `tests/foundation.rs` or module-local unit tests before new test topology.
 
-## ANTI-PATTERNS
-- Do not log, fixture, transcript, or document real API keys, OAuth tokens, refresh tokens, account ids, or credential-bearing requests.
+## ANTI-PATTERNS (THIS PROJECT)
+- Do not log, fixture, or document real API keys, OAuth tokens, refresh tokens, account ids, bearer headers, or credential-bearing bodies.
 - Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`.
-- Do not widen tool cwd/root access, child cwd handling, or shell execution without matching safety coverage.
-- Do not add unbounded subagent counts, concurrency, nesting, provider loops, or TUI event drains.
-- Do not persist TUI render/focus/layout state into JSONL sessions or provider payloads.
-- Do not treat `docs/plans` as truth when README/source disagree.
-
-## UNIQUE STYLES
-- Root AGENTS.md stays navigational; defer domain rules to `docs/`, `src/`, `src/providers/`, and `src/tui/` child docs.
-- Governance documents use four-digit IDs plus README status tables.
-- Source modules remain flat unless a boundary already proved directory-worthy (`providers`, `tui`).
-- Dry, explicit safety language is part of the user contract; avoid soothing claims about sandboxing.
+- Do not widen cwd/root access, child cwd handling, shell execution, subagent limits, or provider loops without safety coverage.
+- Do not persist TUI focus/layout/render state into JSONL sessions or provider payloads.
+- Do not treat `docs/plans` as shipped truth when source, README, PRD/ADR indexes, or tests disagree.
 
 ## COMMANDS
 ```bash
@@ -88,7 +75,6 @@ cargo run --bin magi-code -- --help
 ```
 
 ## NOTES
-- Existing child knowledge bases remain justified: `docs/AGENTS.md`, `src/AGENTS.md`, `src/providers/AGENTS.md`, `src/tui/AGENTS.md`.
-- Hot root-level risk clusters: CLI/agent/agent_runner/tools/subagents/output/TUI state/provider auth boundaries.
-- Live provider smoke tests require credentials and network; ordinary verification should stay credential-free.
-- `rg` is optional for users but expected when validating fastest `ffgrep` behavior.
+- Existing/generated child docs: `docs/AGENTS.md`, `src/AGENTS.md`, `src/providers/AGENTS.md`, `src/tools/AGENTS.md`, `src/tui/AGENTS.md`.
+- Live provider smoke tests require credentials and network; default verification should stay credential-free.
+- `rg` is optional at runtime but expected for fastest `ffgrep` path validation.

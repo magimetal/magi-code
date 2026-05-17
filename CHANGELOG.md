@@ -65,6 +65,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Refreshed generated AGENTS.md knowledge bases for current source, provider, tool, TUI, and governance boundaries.
 - Updated README and the transcript output redesign plan to position Mission Control as the rich human interface and print mode as plain script-safe output.
 - Added PRD-0009 and the Matrix Mission Control TUI theming implementation plan, preserving the manual real-TTY visual validation caveat.
 - Added the agent Rust quality plan for exact duplicate tool-call prevention, sink failure handling, and cache diagnostics.
