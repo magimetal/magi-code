@@ -46,6 +46,7 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript_scroll: u16,
     pub(crate) activity_scroll: u16,
     pub(crate) detail_scroll: u16,
+    pub(crate) help_scroll: u16,
     pub(crate) status: String,
     pub(crate) provider: String,
     pub(crate) model: String,
@@ -257,6 +258,72 @@ impl MissionControlState {
         transcript::ratatui_wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
     }
 
+    pub(crate) fn scroll_help_mouse_up(
+        &mut self,
+        visible_rows: u16,
+        wrap_width: u16,
+        help_text: &str,
+    ) -> bool {
+        self.scroll_help_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width, help_text)
+    }
+
+    pub(crate) fn scroll_help_mouse_down(
+        &mut self,
+        visible_rows: u16,
+        wrap_width: u16,
+        help_text: &str,
+    ) -> bool {
+        self.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width, help_text)
+    }
+
+    pub(crate) fn scroll_help_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+        help_text: &str,
+    ) -> bool {
+        let before = self.help_render_scroll(visible_rows, wrap_width, help_text);
+        let overflow = self.help_scroll_overflow(visible_rows, wrap_width, help_text);
+        self.help_scroll = self.help_scroll.saturating_sub(rows).min(overflow);
+        self.help_render_scroll(visible_rows, wrap_width, help_text) != before
+    }
+
+    pub(crate) fn scroll_help_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+        help_text: &str,
+    ) -> bool {
+        let before = self.help_render_scroll(visible_rows, wrap_width, help_text);
+        let overflow = self.help_scroll_overflow(visible_rows, wrap_width, help_text);
+        self.help_scroll = self.help_scroll.saturating_add(rows).min(overflow);
+        self.help_render_scroll(visible_rows, wrap_width, help_text) != before
+    }
+
+    pub(crate) fn help_render_scroll(
+        &self,
+        visible_rows: u16,
+        wrap_width: u16,
+        help_text: &str,
+    ) -> u16 {
+        self.help_scroll
+            .min(self.help_scroll_overflow(visible_rows, wrap_width, help_text))
+    }
+
+    pub(crate) fn help_scroll_overflow(
+        &self,
+        visible_rows: u16,
+        wrap_width: u16,
+        help_text: &str,
+    ) -> u16 {
+        transcript::usize_to_u16_saturating(
+            transcript::ratatui_wrapped_visual_rows(help_text, wrap_width)
+                .saturating_sub(visible_rows as usize),
+        )
+    }
+
     pub(crate) fn prompt_text(&self) -> String {
         prompt::prompt_text(
             &self.input,
@@ -384,6 +451,7 @@ impl MissionControlState {
         self.transcript_scroll = 0;
         self.activity_scroll = 0;
         self.detail_scroll = 0;
+        self.help_scroll = 0;
         self.clear_autocomplete();
     }
 
@@ -797,6 +865,7 @@ mod tests {
             }),
             activity_scroll: 4,
             detail_scroll: 5,
+            help_scroll: 6,
             status: "keep status".to_string(),
             focus_input: true,
             show_help: true,
@@ -846,6 +915,7 @@ mod tests {
         assert_eq!(state.transcript_scroll, 0);
         assert_eq!(state.activity_scroll, 0);
         assert_eq!(state.detail_scroll, 0);
+        assert_eq!(state.help_scroll, 0);
         assert!(!state.autocomplete_visible());
         assert!(state.autocomplete_dismissed_token.is_none());
         assert_eq!(state.status, "keep status");
@@ -1435,6 +1505,44 @@ mod tests {
         assert!(!state.scroll_detail_mouse_down(3, 10));
         assert_eq!(state.detail_render_scroll(3, 10), overflow);
         assert!(state.scroll_detail_mouse_up(3, 10));
+    }
+
+    #[test]
+    fn help_scroll_clamps_to_wrapped_overflow() {
+        let mut state = MissionControlState::default();
+        let help_text = (0..12)
+            .map(|line| format!("help line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let overflow = state.help_scroll_overflow(4, 80, &help_text);
+        assert!(overflow >= MOUSE_WHEEL_SCROLL_ROWS);
+
+        assert_eq!(state.help_render_scroll(4, 80, &help_text), 0);
+        assert!(state.scroll_help_mouse_down(4, 80, &help_text));
+        assert_eq!(state.help_scroll, MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(
+            state.help_render_scroll(4, 80, &help_text),
+            MOUSE_WHEEL_SCROLL_ROWS
+        );
+        while state.scroll_help_mouse_down(4, 80, &help_text) {}
+        assert_eq!(state.help_scroll, overflow);
+        assert!(!state.scroll_help_mouse_down(4, 80, &help_text));
+        assert!(state.scroll_help_mouse_up(4, 80, &help_text));
+        assert_eq!(
+            state.help_scroll,
+            overflow.saturating_sub(MOUSE_WHEEL_SCROLL_ROWS)
+        );
+    }
+
+    #[test]
+    fn help_scroll_stays_zero_without_overflow() {
+        let mut state = MissionControlState::default();
+        let help_text = "short help";
+
+        assert_eq!(state.help_scroll_overflow(10, 80, help_text), 0);
+        assert!(!state.scroll_help_mouse_down(10, 80, help_text));
+        assert_eq!(state.help_scroll, 0);
+        assert_eq!(state.help_render_scroll(10, 80, help_text), 0);
     }
 
     #[test]

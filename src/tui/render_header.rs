@@ -51,16 +51,19 @@ pub(super) fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
 }
 
-pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect) {
+pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     frame.render_widget(Clear, area);
     let block = overlay_block("Help");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = render_overlay_fill(frame, inner);
+    let help_text = input::help_text();
+    let scroll = state.help_render_scroll(text_area.height, text_area.width.max(1), &help_text);
     frame.render_widget(
-        Paragraph::new(input::help_text())
+        Paragraph::new(help_text)
             .style(MATRIX_GREEN.panel_alt())
-            .wrap(Wrap { trim: false }),
+            .wrap(Wrap { trim: false })
+            .scroll((scroll, 0)),
         text_area,
     );
 }

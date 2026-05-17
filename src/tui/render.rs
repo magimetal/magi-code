@@ -24,7 +24,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     render_header::draw_status(frame, layout.status, state);
 
     if let Some(help) = layout.help {
-        render_header::draw_help(frame, help);
+        render_header::draw_help(frame, help, state);
     }
 }
 
@@ -574,6 +574,44 @@ mod tests {
 
         assert!(rendered.contains("HEAD"));
         assert!(!rendered.contains("TAIL"));
+    }
+
+    #[test]
+    fn render_help_uses_scroll_offset() {
+        let mut state = MissionControlState {
+            show_help: true,
+            ..Default::default()
+        };
+        let backend = TestBackend::new(60, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let top_rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(
+            top_rendered.contains("Mission Control Help"),
+            "{top_rendered}"
+        );
+
+        state.help_scroll = 5;
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let scrolled_rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert_ne!(top_rendered, scrolled_rendered);
+        assert!(
+            !scrolled_rendered.contains("Mission Control Help"),
+            "{scrolled_rendered}"
+        );
     }
 
     #[test]

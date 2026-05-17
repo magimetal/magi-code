@@ -158,7 +158,12 @@ fn apply_action(
                 state.prompt_cursor_visible = true;
             }
         }
-        TuiAction::ToggleHelp => state.show_help = !state.show_help,
+        TuiAction::ToggleHelp => {
+            state.show_help = !state.show_help;
+            if state.show_help {
+                state.help_scroll = 0;
+            }
+        }
         TuiAction::MoveSelectionUp if has_activity => {
             let previous = state.selected;
             state.selected = state.selected.saturating_sub(1);
@@ -367,11 +372,13 @@ mod tests {
     #[test]
     fn f1_toggles_help_and_quit_submit_still_exits() {
         let mut state = MissionControlState::default();
+        state.help_scroll = 9;
         assert!(matches!(
             handle_key(key(KeyCode::F(1)), &mut state),
             InputAction::None
         ));
         assert!(state.show_help);
+        assert_eq!(state.help_scroll, 0);
 
         let mut state = MissionControlState {
             input: "/quit".to_string(),
@@ -783,7 +790,11 @@ mod tests {
                 binding.description
             );
         }
-        assert!(help.contains("unmodified printable characters"));
+        assert!(help.contains("type normally"));
+        assert!(help.contains("mouse wheel over Help scrolls this text"));
+        assert!(help.contains("/new starts a fresh session"));
+        assert!(help.contains("/quit exits"));
+        assert!(help.contains("future work in TUI mode"));
     }
 
     fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {

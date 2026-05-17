@@ -256,6 +256,28 @@ fn handle_mouse_event(
                     text_area.width.max(1),
                 )
             }),
+        (Some(render::TuiPane::Help), MouseEventKind::ScrollUp) => {
+            layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
+                let help_text = input::help_text();
+                state.scroll_help_mouse_up(
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                    &help_text,
+                )
+            })
+        }
+        (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => {
+            layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
+                let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
+                let help_text = input::help_text();
+                state.scroll_help_mouse_down(
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                    &help_text,
+                )
+            })
+        }
         _ => false,
     }
 }
@@ -736,7 +758,10 @@ mod tests {
             },
         );
         shell_state.pending_skill_context = Some("keep skill".to_string());
-        let mut ui_state = state::MissionControlState::default();
+        let mut ui_state = state::MissionControlState {
+            help_scroll: 7,
+            ..Default::default()
+        };
         ui_state.apply_output_event(&OutputEvent::UserPrompt {
             text: "old".to_string(),
         });
@@ -756,6 +781,7 @@ mod tests {
         assert!(ui_state.transcript.is_empty());
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
+        assert_eq!(ui_state.help_scroll, 0);
         assert_eq!(
             shell_state.pending_skill_context.as_deref(),
             Some("keep skill")
@@ -786,7 +812,10 @@ mod tests {
         let (sender, receiver) = bounded::<TuiEvent>(8);
         let mut app = test_app(&temp, sender.clone());
         app.state.pending_skill_context = Some("keep skill context".to_string());
-        let mut ui_state = state::MissionControlState::default();
+        let mut ui_state = state::MissionControlState {
+            help_scroll: 7,
+            ..Default::default()
+        };
         ui_state.apply_output_event(&OutputEvent::UserPrompt {
             text: "visible old".to_string(),
         });
@@ -823,6 +852,7 @@ mod tests {
         assert!(ui_state.transcript.is_empty());
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
+        assert_eq!(ui_state.help_scroll, 0);
         assert!(app.state.current_session.is_some());
         assert!(app.worker.is_none());
         assert!(!app.active_run);
@@ -986,6 +1016,35 @@ mod tests {
             &mut state,
         ));
         assert_eq!(state.prompt_scroll, 0);
+
+        state.show_help = true;
+        let help = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::Help)
+            .unwrap();
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: help.x + help.width / 2,
+                row: help.y + help.height / 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.help_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.activity_scroll, 0);
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: help.x + help.width / 2,
+                row: help.y + help.height / 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.help_scroll, 0);
 
         assert!(!handle_mouse_event(
             crossterm::event::MouseEvent {

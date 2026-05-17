@@ -287,11 +287,16 @@ pub(super) fn default_keybindings() -> &'static [KeyBinding] {
 
 pub(super) fn help_text() -> String {
     let mut lines = vec![
-        "Keys".to_string(),
+        "Mission Control Help".to_string(),
         "".to_string(),
-        "Prompt typing: unmodified printable characters are inserted into the prompt.".to_string(),
-        "Focus: Ctrl-T activity tree · Esc prompt · Tab toggle".to_string(),
-        "Autocomplete: first-character / shows slash commands · Up/Down navigate · Tab/Enter accept · Esc dismiss".to_string(),
+        "Prompt: type normally; Enter submits; Shift-Enter inserts a newline; arrows move the cursor.".to_string(),
+        "Long prompt: Alt-Up/Alt-Down or mouse wheel over Prompt scrolls the editor.".to_string(),
+        "Focus: Ctrl-T activity tree; Esc focuses prompt and closes help; Tab/Shift-Tab toggles focus.".to_string(),
+        "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
+        "Autocomplete: first-character / shows supported TUI slash commands; Up/Down navigate; Tab/Enter accept; Esc dismiss.".to_string(),
+        "TUI slash commands: /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
+        "Classic-shell slash commands such as /model, /login, /resume, /compact, and /skill:<name> are future work in TUI mode.".to_string(),
+        "Mouse: wheel follows the hovered transcript, activity tree, detail, prompt, or help pane.".to_string(),
         "".to_string(),
     ];
     for context in [KeyContext::Global, KeyContext::Prompt, KeyContext::Activity] {
@@ -304,7 +309,6 @@ pub(super) fn help_text() -> String {
         }
         lines.push(String::new());
     }
-    lines.push("/new starts a fresh session and clears the view; /quit exits. Other shell slash commands are not executed in TUI mode.".to_string());
     lines.join("\n")
 }
 
