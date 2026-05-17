@@ -1,21 +1,12 @@
 pub(crate) use super::layout::{layout_for, TuiPane};
 use super::{
-    input,
-    state::{
-        activity_status_mark, compact_activity_metadata, transcript_entry_parts,
-        MissionControlState, MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH,
-    },
+    render_activity, render_header, render_prompt, render_transcript, state::MissionControlState,
     theme::MATRIX_GREEN,
 };
-use crate::{
-    output::{redact_sensitive_text, ActivityKind},
-    rendering::{render, DisplayLine, RenderInputKind},
-};
 use ratatui::{
-    layout::{Alignment, Margin, Rect},
-    style::{Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    layout::{Margin, Rect},
+    text::Line,
+    widgets::{Block, Borders},
     Frame,
 };
 
@@ -23,33 +14,23 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     let layout = layout_for(frame.area(), state);
     frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
 
-    draw_header(frame, layout.header, state);
-    draw_transcript(frame, layout.transcript, state);
-    draw_tree(frame, layout.activity_tree, state);
-    draw_detail(frame, layout.detail, state);
+    render_header::draw_header(frame, layout.header, state);
+    render_transcript::draw_transcript(frame, layout.transcript, state);
+    render_activity::draw_tree(frame, layout.activity_tree, state);
+    render_activity::draw_detail(frame, layout.detail, state);
 
-    draw_prompt(frame, layout.prompt, state);
-    draw_autocomplete(frame, frame.area(), layout.prompt, state);
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(state.status.clone(), MATRIX_GREEN.accent(false)),
-            Span::styled(
-                " · F1 help · Ctrl-T activity · Esc prompt",
-                MATRIX_GREEN.status_line(),
-            ),
-        ]))
-        .style(MATRIX_GREEN.status_line()),
-        layout.status,
-    );
+    render_prompt::draw_prompt(frame, layout.prompt, state);
+    render_prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
+    render_header::draw_status(frame, layout.status, state);
 
     if let Some(help) = layout.help {
-        draw_help(frame, help);
+        render_header::draw_help(frame, help);
     }
 }
 
 const PANE_TEXT_HORIZONTAL_PADDING: u16 = 1;
 
-fn themed_block(title: &'static str, active: bool) -> Block<'static> {
+pub(super) fn themed_block(title: &'static str, active: bool) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_style(MATRIX_GREEN.border(active))
@@ -57,14 +38,14 @@ fn themed_block(title: &'static str, active: bool) -> Block<'static> {
         .style(MATRIX_GREEN.app())
 }
 
-fn header_block(active: bool) -> Block<'static> {
+pub(super) fn header_block(active: bool) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_style(MATRIX_GREEN.border(active))
         .style(MATRIX_GREEN.app())
 }
 
-fn overlay_block(title: &'static str) -> Block<'static> {
+pub(super) fn overlay_block(title: &'static str) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_style(MATRIX_GREEN.border_alt().fg(MATRIX_GREEN.green))
@@ -72,11 +53,11 @@ fn overlay_block(title: &'static str) -> Block<'static> {
         .style(MATRIX_GREEN.overlay_panel())
 }
 
-fn pane_text_area(block_inner: Rect) -> Rect {
+pub(super) fn pane_text_area(block_inner: Rect) -> Rect {
     inset_when_space_allows(block_inner, PANE_TEXT_HORIZONTAL_PADDING, 0)
 }
 
-fn overlay_text_area(background: Rect) -> Rect {
+pub(super) fn overlay_text_area(background: Rect) -> Rect {
     inset_when_space_allows(
         background,
         PANE_TEXT_HORIZONTAL_PADDING,
@@ -101,7 +82,7 @@ fn inset_when_space_allows(area: Rect, horizontal: u16, vertical: u16) -> Rect {
     })
 }
 
-fn render_overlay_fill(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
+pub(super) fn render_overlay_fill(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
     frame.render_widget(
         Block::default().style(MATRIX_GREEN.panel_alt()),
         block_inner,
@@ -109,7 +90,7 @@ fn render_overlay_fill(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
     overlay_text_area(block_inner)
 }
 
-fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
+pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner: Rect) -> Rect {
     frame.render_widget(
         Block::default().style(MATRIX_GREEN.panel_alt()),
         block_inner,
@@ -131,409 +112,6 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
         }
         TuiPane::Help => overlay_text_area(block_inner),
         TuiPane::Header | TuiPane::Status => area,
-    }
-}
-
-fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let focus = if state.focus_input {
-        "prompt"
-    } else {
-        "activity"
-    };
-    let block = header_block(state.focus_input);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                "MAGI-CODE",
-                MATRIX_GREEN.accent(true).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" · focus: ", MATRIX_GREEN.muted(true)),
-            Span::styled(focus, MATRIX_GREEN.accent(true)),
-            Span::styled(" · activities: ", MATRIX_GREEN.muted(true)),
-            Span::styled(state.nodes.len().to_string(), MATRIX_GREEN.accent(true)),
-            Span::styled(" · bash preview: final output only", MATRIX_GREEN.dim(true)),
-        ]))
-        .style(MATRIX_GREEN.pane()),
-        text_area,
-    );
-}
-
-fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let mut block = themed_block("Transcript", state.focus_input);
-    if let Some(context_usage) = state.context_usage {
-        block = block.title(
-            Line::styled(
-                context_usage_title(context_usage.current_tokens, context_usage.max_tokens),
-                MATRIX_GREEN.title(state.focus_input),
-            )
-            .alignment(Alignment::Right),
-        );
-    }
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height;
-    let wrap_width = text_area.width.max(1);
-    frame.render_widget(
-        Paragraph::new(transcript_lines(state))
-            .style(MATRIX_GREEN.pane())
-            .wrap(Wrap { trim: false })
-            .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
-        text_area,
-    );
-}
-
-fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
-    match current_tokens.saturating_mul(100).checked_div(max_tokens) {
-        Some(percent) => format!("ctx {current_tokens} / {max_tokens} · {percent}%"),
-        None => format!("ctx {current_tokens}"),
-    }
-}
-
-fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
-    if state.transcript.is_empty() {
-        return vec![Line::from(Span::styled(
-            "Transcript will appear here. Type a prompt below.",
-            MATRIX_GREEN.dim(state.focus_input),
-        ))];
-    }
-
-    let mut lines = Vec::new();
-    for (index, entry) in state.transcript.iter().enumerate() {
-        if index > 0 {
-            lines.push(Line::from(""));
-        }
-        append_transcript_entry_lines(&mut lines, entry, state.focus_input);
-    }
-    lines
-}
-
-fn append_transcript_entry_lines(lines: &mut Vec<Line<'static>>, entry: &str, active: bool) {
-    let Some((label, kind, body)) = transcript_entry_parts(entry) else {
-        lines.extend(
-            entry
-                .split('\n')
-                .map(|line| Line::from(Span::styled(line.to_string(), MATRIX_GREEN.pane()))),
-        );
-        return;
-    };
-
-    let label_style = if kind == "session" {
-        MATRIX_GREEN.muted(active)
-    } else {
-        MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
-    };
-    lines.push(Line::from(Span::styled(label.to_string(), label_style)));
-
-    let body = body.trim_end_matches('\n');
-    if body.is_empty() {
-        return;
-    }
-    if kind == "assistant" {
-        lines.extend(
-            render(body, RenderInputKind::Markdown)
-                .into_iter()
-                .map(|line| indent_display_line(line, "  ")),
-        );
-    } else {
-        lines.extend(body.split('\n').map(|line| {
-            Line::from(Span::styled(
-                format!("  {line}"),
-                if kind == "session" {
-                    MATRIX_GREEN.muted(active)
-                } else {
-                    MATRIX_GREEN.pane()
-                },
-            ))
-        }));
-    }
-}
-
-fn indent_display_line(line: DisplayLine, indent: &'static str) -> Line<'static> {
-    let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-    spans.push(Span::styled(indent, MATRIX_GREEN.pane()));
-    spans.extend(
-        line.spans
-            .into_iter()
-            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role))),
-    );
-    Line::from(spans)
-}
-
-fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let activity_focused = !state.focus_input;
-    let visible = state.visible_nodes();
-    let mut lines = Vec::new();
-    for (index, (depth, id)) in visible.iter().enumerate() {
-        if let Some(node) = state.nodes.get(id) {
-            let marker = if !state.has_activity_children(id) {
-                "•"
-            } else if state.expanded.contains(id) {
-                "▾"
-            } else {
-                "▸"
-            };
-            let prefix = "  ".repeat(*depth);
-            let selected = index == state.selected;
-            let base_style = MATRIX_GREEN.label(selected, activity_focused);
-            let metadata = compact_activity_metadata(&node.metadata.fields, 2);
-            let mut spans = vec![
-                Span::styled(prefix, base_style),
-                Span::styled(
-                    marker,
-                    MATRIX_GREEN
-                        .dim(activity_focused)
-                        .bg(base_style.bg.unwrap_or(MATRIX_GREEN.background)),
-                ),
-                Span::styled(" ", base_style),
-                Span::styled(
-                    activity_status_mark(node.status),
-                    MATRIX_GREEN.status(node.status, selected, activity_focused),
-                ),
-                Span::styled(" ", base_style),
-                Span::styled(
-                    kind_mark(&node.kind),
-                    MATRIX_GREEN.kind(&node.kind, selected, activity_focused),
-                ),
-                Span::styled(" ", base_style),
-                Span::styled(redact_sensitive_text(&node.metadata.label), base_style),
-            ];
-            if !metadata.is_empty() {
-                spans.push(Span::styled(" · ", MATRIX_GREEN.dim(activity_focused)));
-                spans.push(Span::styled(metadata, MATRIX_GREEN.muted(activity_focused)));
-            }
-            lines.push(Line::from(spans));
-        }
-    }
-    if lines.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "No activity yet. Type a prompt below.",
-            MATRIX_GREEN.dim(activity_focused),
-        )));
-    }
-    let block = themed_block("Activity Tree", activity_focused);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height;
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(MATRIX_GREEN.pane())
-            .scroll((state.activity_tree_render_scroll(visible_rows), 0)),
-        text_area,
-    );
-}
-
-fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = themed_block("Selected Activity Detail", !state.focus_input);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height;
-    let wrap_width = text_area.width.max(1);
-    let detail_text = state.selected_activity_text();
-    let detail_kind = if looks_like_git_diff(&detail_text) {
-        RenderInputKind::Diff
-    } else {
-        RenderInputKind::Plain
-    };
-    let detail_lines: Vec<Line<'static>> = render(&detail_text, detail_kind)
-        .into_iter()
-        .map(display_line_to_tui_line)
-        .collect();
-    frame.render_widget(
-        Paragraph::new(detail_lines)
-            .style(MATRIX_GREEN.pane())
-            .wrap(Wrap { trim: false })
-            .scroll((state.detail_render_scroll(visible_rows, wrap_width), 0)),
-        text_area,
-    );
-}
-
-fn looks_like_git_diff(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
-    })
-}
-
-fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
-    Line::from(
-        line.spans
-            .into_iter()
-            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role)))
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = themed_block("Prompt (Enter submit · Shift-Enter newline · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)", state.focus_input)
-        .title_bottom(Line::styled(prompt_metadata_title(state), MATRIX_GREEN.muted(state.focus_input)).alignment(Alignment::Right));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height.max(1);
-    let wrap_width = text_area.width.max(1);
-    let input = Paragraph::new(prompt_lines(state))
-        .style(MATRIX_GREEN.pane())
-        .wrap(Wrap { trim: false })
-        .scroll((state.prompt_render_scroll(visible_rows, wrap_width), 0));
-    frame.render_widget(input, text_area);
-}
-
-fn prompt_lines(state: &MissionControlState) -> Vec<Line<'static>> {
-    let prompt_style = MATRIX_GREEN.pane();
-    state
-        .prompt_text()
-        .split('\n')
-        .map(|line| {
-            if let Some(cursor) = line.find(PROMPT_CURSOR_GLYPH) {
-                let (before, cursor_and_after) = line.split_at(cursor);
-                let after = &cursor_and_after[PROMPT_CURSOR_GLYPH.len_utf8()..];
-                Line::from(vec![
-                    Span::styled(before.to_string(), prompt_style),
-                    Span::styled(
-                        PROMPT_CURSOR_GLYPH.to_string(),
-                        MATRIX_GREEN.cursor(state.focus_input),
-                    ),
-                    Span::styled(after.to_string(), prompt_style),
-                ])
-            } else {
-                Line::from(Span::styled(line.to_string(), prompt_style))
-            }
-        })
-        .collect()
-}
-
-fn prompt_metadata_title(state: &MissionControlState) -> String {
-    let provider = state.provider.trim();
-    let model = state.model.trim();
-    if provider.is_empty() && model.is_empty() {
-        String::new()
-    } else if provider.is_empty() {
-        model.to_string()
-    } else if model.is_empty() {
-        provider.to_string()
-    } else {
-        format!("{provider} · {model}")
-    }
-}
-
-fn draw_autocomplete(
-    frame: &mut Frame<'_>,
-    terminal_area: Rect,
-    prompt_area: Rect,
-    state: &MissionControlState,
-) {
-    let Some(autocomplete) = &state.autocomplete else {
-        return;
-    };
-    if autocomplete.candidates.is_empty() || terminal_area.width == 0 || terminal_area.height == 0 {
-        return;
-    }
-
-    let visible_count = autocomplete
-        .candidates
-        .len()
-        .min(MAX_AUTOCOMPLETE_VISIBLE_ROWS);
-    let popup_height = (visible_count as u16)
-        .saturating_add(2)
-        .min(terminal_area.height);
-    if popup_height == 0 {
-        return;
-    }
-    let min_width = 24;
-    let popup_width = prompt_area.width.max(min_width).min(terminal_area.width);
-    let x = prompt_area.x.min(
-        terminal_area
-            .x
-            .saturating_add(terminal_area.width.saturating_sub(popup_width)),
-    );
-    let y = if prompt_area.y.saturating_sub(terminal_area.y) >= popup_height {
-        prompt_area.y.saturating_sub(popup_height)
-    } else {
-        prompt_area.y.saturating_add(prompt_area.height).min(
-            terminal_area
-                .y
-                .saturating_add(terminal_area.height.saturating_sub(popup_height)),
-        )
-    };
-    let area = Rect::new(x, y, popup_width, popup_height);
-
-    let selected = autocomplete
-        .selected
-        .min(autocomplete.candidates.len().saturating_sub(1));
-    let start = selected.saturating_add(1).saturating_sub(visible_count);
-    let lines: Vec<Line<'_>> = autocomplete
-        .candidates
-        .iter()
-        .enumerate()
-        .skip(start)
-        .take(visible_count)
-        .map(|(index, candidate)| {
-            let selected_style = index == selected;
-            let base = if selected_style {
-                MATRIX_GREEN.selection()
-            } else {
-                MATRIX_GREEN.panel_alt()
-            };
-            let name_style = if selected_style {
-                MATRIX_GREEN.selection().add_modifier(Modifier::BOLD)
-            } else {
-                Style::new()
-                    .fg(MATRIX_GREEN.green_bright)
-                    .bg(MATRIX_GREEN.panel_alt)
-                    .add_modifier(Modifier::BOLD)
-            };
-            let description_style = if selected_style {
-                MATRIX_GREEN.selection()
-            } else {
-                Style::new()
-                    .fg(MATRIX_GREEN.green_muted)
-                    .bg(MATRIX_GREEN.panel_alt)
-            };
-            Line::from(vec![
-                Span::styled(format!("/{:<12}", candidate.name), name_style),
-                Span::styled(candidate.description.clone(), description_style),
-                Span::styled(" ", base),
-            ])
-        })
-        .collect();
-
-    frame.render_widget(Clear, area);
-    let block = overlay_block("Slash commands");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = render_overlay_fill_horizontal(frame, inner);
-    frame.render_widget(
-        Paragraph::new(lines).style(MATRIX_GREEN.panel_alt()),
-        text_area,
-    );
-}
-
-fn draw_help(frame: &mut Frame<'_>, area: Rect) {
-    frame.render_widget(Clear, area);
-    let block = overlay_block("Help");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = render_overlay_fill(frame, inner);
-    frame.render_widget(
-        Paragraph::new(input::help_text())
-            .style(MATRIX_GREEN.panel_alt())
-            .wrap(Wrap { trim: false }),
-        text_area,
-    );
-}
-
-fn kind_mark(kind: &ActivityKind) -> &'static str {
-    match kind {
-        ActivityKind::Tool => "⚙",
-        ActivityKind::SubagentBatch => "▣",
-        ActivityKind::SubagentTask => "◇",
-        ActivityKind::Assistant => "✦",
-        ActivityKind::Diagnostic => "!",
     }
 }
 
