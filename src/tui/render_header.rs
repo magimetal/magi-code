@@ -31,7 +31,6 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             Span::styled(focus, MATRIX_GREEN.accent(true)),
             Span::styled(" · activities: ", MATRIX_GREEN.muted(true)),
             Span::styled(state.nodes.len().to_string(), MATRIX_GREEN.accent(true)),
-            Span::styled(" · bash preview: final output only", MATRIX_GREEN.dim(true)),
         ]))
         .style(MATRIX_GREEN.pane()),
         text_area,

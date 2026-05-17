@@ -47,6 +47,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Removed the misleading static Mission Control TUI bash-preview label from header and startup status while preserving per-activity detail previews.
 - Fixed Mission Control TUI header rendering so the top border remains visible without leaving the header content one row too low.
 - Fixed Mission Control TUI warning cleanup and render/state test expectations for transcript and activity output behavior.
 - Blocked exact duplicate agent tool calls before repeated persistence, activity emission, or dispatch while preserving distinct tool continuations.

@@ -309,10 +309,7 @@ impl MissionControlApp {
         let command_list = self.commands.list();
         let autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         let mut state = state::MissionControlState {
-            status: format!(
-                "Mission Control · {} commands · bash preview: final output only",
-                command_list.len()
-            ),
+            status: format!("Mission Control · {} commands", command_list.len()),
             provider: self.state.auth_state.provider().to_string(),
             model: self.state.model.clone(),
             focus_input: true,

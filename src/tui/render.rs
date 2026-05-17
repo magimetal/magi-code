@@ -151,6 +151,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered.contains("MAGI-CODE"));
+        assert!(!rendered.contains("bash preview"));
         assert!(!rendered.contains("Header"));
         assert!(!rendered.contains("Mission Control"));
         assert!(rendered.contains("Transcript"));
