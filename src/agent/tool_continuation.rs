@@ -1,0 +1,111 @@
+use crate::{
+    output::{tool_display_summary, ActivityId, ActivityMetadata},
+    providers::{ProviderToolResult, ToolCall},
+    tools::ToolResult,
+};
+use serde_json::json;
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub(super) struct ToolCallFingerprint {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+impl From<&ToolCall> for ToolCallFingerprint {
+    fn from(call: &ToolCall) -> Self {
+        Self {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: call.arguments.to_string(),
+        }
+    }
+}
+
+pub(super) fn has_function_call_item(items: &[serde_json::Value], call_id: &str) -> bool {
+    items.iter().any(|item| {
+        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+            && item.get("call_id").and_then(serde_json::Value::as_str) == Some(call_id)
+    })
+}
+
+pub(super) fn function_call_item(call: &ToolCall) -> serde_json::Value {
+    json!({
+        "type": "function_call",
+        "call_id": call.id.clone(),
+        "name": call.name.clone(),
+        "arguments": arguments_json_text(&call.arguments),
+        "status": "completed",
+    })
+}
+
+pub(super) fn function_call_output_item(result: &ProviderToolResult) -> serde_json::Value {
+    json!({
+        "type": "function_call_output",
+        "call_id": result.call_id.clone(),
+        "output": result.output.clone(),
+    })
+}
+
+pub(super) fn arguments_json_text(arguments: &serde_json::Value) -> String {
+    match arguments {
+        serde_json::Value::String(text) => text.clone(),
+        value => value.to_string(),
+    }
+}
+
+pub(super) fn activity_id_for_call(
+    iteration: usize,
+    tool_index: usize,
+    call: &ToolCall,
+) -> ActivityId {
+    if call.id.trim().is_empty() {
+        ActivityId::new(format!("turn-{iteration}/tool-{tool_index}-{}", call.name))
+    } else {
+        ActivityId::new(call.id.clone())
+    }
+}
+
+pub(super) fn tool_activity_metadata(
+    call: &ToolCall,
+    result: Option<&ToolResult>,
+) -> ActivityMetadata {
+    let summary = result.map(|result| tool_display_summary(call, result));
+    let mut metadata = ActivityMetadata::new(
+        summary
+            .as_ref()
+            .map(|summary| summary.label.clone())
+            .unwrap_or_else(|| call.name.clone()),
+    );
+    if let Some(summary) = summary {
+        metadata.fields = summary.metadata;
+    }
+    metadata
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_activity_ids_include_per_call_index() {
+        let first = ToolCall {
+            id: String::new(),
+            name: "read".to_string(),
+            arguments: json!({}),
+        };
+        let second = ToolCall {
+            id: String::new(),
+            name: "read".to_string(),
+            arguments: json!({}),
+        };
+        assert_eq!(
+            activity_id_for_call(2, 0, &first).as_str(),
+            "turn-2/tool-0-read"
+        );
+        assert_eq!(
+            activity_id_for_call(2, 1, &second).as_str(),
+            "turn-2/tool-1-read"
+        );
+    }
+}
