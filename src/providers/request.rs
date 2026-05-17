@@ -119,6 +119,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: Some(DEFAULT_CODEX_MODEL.to_string()),
+            no_color: false,
             api_key: Some("not-for-codex".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "not-for-codex".to_string(),

@@ -592,6 +592,7 @@ mod tests {
                 config: EffectiveConfig {
                     provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
                     model: Some("test-model".to_string()),
+                    no_color: false,
                     api_key: None,
                     auth: None,
                     paths: test_paths(temp.path()),
@@ -1024,6 +1025,7 @@ mod tests {
                 config: EffectiveConfig {
                     provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
                     model: Some("test-model".to_string()),
+                    no_color: false,
                     api_key: None,
                     auth: None,
                     paths,

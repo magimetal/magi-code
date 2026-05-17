@@ -91,6 +91,82 @@ fn config_precedence_env_over_files() {
 }
 
 #[test]
+fn settings_no_color_applies_when_env_is_absent() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    env::remove_var("NO_COLOR");
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+
+    let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+    assert!(config.no_color);
+}
+
+#[test]
+fn no_color_env_presence_overrides_settings_false() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::write(&paths.settings_file, r#"{"no_color":false}"#).unwrap();
+    env::set_var("NO_COLOR", "");
+
+    let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+    assert!(config.no_color);
+    env::remove_var("NO_COLOR");
+}
+
+#[test]
+fn credential_like_settings_fields_are_ignored_for_auth() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    for key in ["MC_API_KEY", "OPENAI_API_KEY"] {
+        env::remove_var(key);
+    }
+    let temp = TempDir::new().unwrap();
+    let paths = McPaths::from_root(temp.path().join("mc"));
+    fs::create_dir_all(&paths.root).unwrap();
+    fs::write(
+        &paths.settings_file,
+        r#"{
+            "provider":"openai",
+            "model":"file-model",
+            "api_key":"settings-should-not-win",
+            "openai_api_key":"settings-should-not-win",
+            "access":"settings-should-not-win",
+            "refresh":"settings-should-not-win",
+            "accountId":"settings-should-not-win",
+            "openai":{"type":"api_key","key":"settings-should-not-win"},
+            "openai-codex":{"type":"oauth","access":"settings-should-not-win","accountId":"settings-should-not-win"}
+        }"#,
+    )
+    .unwrap();
+
+    let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+    assert_eq!(config.provider.as_deref(), Some("openai"));
+    assert!(config.auth.is_none());
+    assert!(config.api_key.is_none());
+}
+
+#[test]
+fn mc_home_selects_runtime_root_before_settings_are_read() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let temp = TempDir::new().unwrap();
+    let env_root = temp.path().join("env-root");
+    fs::create_dir_all(&env_root).unwrap();
+    fs::write(env_root.join("settings.json"), r#"{"mc_home":"ignored"}"#).unwrap();
+    env::set_var("MC_HOME", &env_root);
+
+    let paths = McPaths::resolve().unwrap();
+
+    assert_eq!(paths.root, env_root);
+    env::remove_var("MC_HOME");
+}
+
+#[test]
 fn openai_api_key_env_precedes_provider_keyed_and_legacy_auth() {
     let _lock = ENV_LOCK.lock().unwrap();
     let temp = TempDir::new().unwrap();

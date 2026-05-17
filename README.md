@@ -190,7 +190,7 @@ MC_HOME=.mc-local cargo run --bin mc -- --no-session
 
 Important paths:
 
-- `~/.mc/settings.json` — provider, model, and context budget settings.
+- `~/.mc/settings.json` — non-secret provider, model, output styling, and context budget settings.
 - `~/.mc/auth.json` — provider-keyed credentials. Keep this private; Unix writes use mode `0600` when written by the CLI.
 - `~/.mc/AGENTS.md` — user-level instructions.
 - `~/.mc/skills/<skill-name>/SKILL.md` — user-level skills.
@@ -201,9 +201,22 @@ Important paths:
 Configuration precedence:
 
 1. CLI flags: `--provider`, `--model`, `--api-key`.
-2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `MC_API_KEY`; `OPENAI_API_KEY` only applies when provider is `openai`.
-3. Provider-keyed `~/.mc/auth.json` and `~/.mc/settings.json`.
-4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, and reasoning effort `medium` for reasoning-capable OpenAI requests.
+2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`; `OPENAI_API_KEY` only applies when provider is `openai`.
+3. `~/.mc/settings.json` for non-secret settings, and provider-keyed `~/.mc/auth.json` for credentials.
+4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and reasoning effort `medium` for reasoning-capable OpenAI requests.
+
+Settings parity and exclusions:
+
+| Environment variable | `settings.json` field | `auth.json` field/source | Precedence and classification |
+| --- | --- | --- | --- |
+| `MC_PROVIDER` | `provider` | None | Non-secret runtime option. CLI `--provider` overrides env; env overrides settings. |
+| `MC_MODEL` | `model` | None | Non-secret runtime option. CLI `--model` overrides env; env overrides settings. |
+| `NO_COLOR` | `no_color` | None | Non-secret classic interactive styling option. Env presence overrides settings. |
+| `MC_HOME` | None | None | Bootstrap path selector; it locates `settings.json` and `auth.json`, so it remains env-only. |
+| `MC_API_KEY` | None | Provider-keyed credential records in `~/.mc/auth.json`; for `openai`, use `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }`. | Secret process credential. CLI `--api-key` overrides env; env overrides `auth.json`. Never store in settings. Not supported for `openai-codex` OAuth. |
+| `OPENAI_API_KEY` | None | `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }` in `~/.mc/auth.json`. | Secret credential for provider `openai`. CLI `--api-key` and `MC_API_KEY` override it; env overrides `auth.json`. Never store in settings. |
+
+For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example `{ "openai-codex": { "type": "oauth", "access": "<CODEX_ACCESS_TOKEN>", "accountId": "<CHATGPT_ACCOUNT_ID>" } }`. OAuth tokens and account ids are excluded from `settings.json`.
 
 Example `~/.mc/settings.json`:
 
@@ -211,6 +224,7 @@ Example `~/.mc/settings.json`:
 {
   "provider": "openai-codex",
   "model": "gpt-5.5",
+  "no_color": false,
   "context": {
     "enabled": true,
     "max_tokens": 128000,
@@ -308,7 +322,7 @@ Use `mc --tui` when you want the best human transcript and tool-activity experie
 
 Use `mc --print "Prompt"` or `mc "Prompt"` when you need simple terminal output for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output and preserves the classic plain tool blocks for visible tool results.
 
-Classic interactive shell output uses terminal styling only when stdout is a TTY; set `NO_COLOR=1` to disable color and unicode styling. Non-TTY classic output and `--print` output use plain rendering.
+Classic interactive shell output uses terminal styling only when stdout is a TTY; set `NO_COLOR=1` or `"no_color": true` in `~/.mc/settings.json` to disable color and unicode styling. `NO_COLOR` presence overrides the settings value. Non-TTY classic output and `--print` output use plain rendering.
 
 Interactive slash commands:
 

@@ -1,0 +1,11 @@
+{
+  "provider": "openai-codex",
+  "model": "gpt-5.5",
+  "no_color": false,
+  "context": {
+    "enabled": true,
+    "max_tokens": 128000,
+    "reserve_tokens": 16384,
+    "keep_recent_tokens": 20000
+  }
+}

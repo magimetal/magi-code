@@ -735,6 +735,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: None,
+            no_color: false,
             api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),

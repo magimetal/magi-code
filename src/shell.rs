@@ -455,6 +455,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
             model: None,
+            no_color: false,
             api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),
@@ -480,6 +481,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
             model: None,
+            no_color: false,
             api_key: None,
             auth: Some(ProviderCredential::OAuth {
                 access: "codex-access".to_string(),
@@ -502,6 +504,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
             model: None,
+            no_color: false,
             api_key: Some("openai-secret".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "openai-secret".to_string(),
@@ -717,6 +720,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
             model: None,
+            no_color: false,
             api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),

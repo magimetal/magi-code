@@ -6,10 +6,7 @@ use crate::{
     shell::{run_repl, run_tty_repl, ShellState},
 };
 use anyhow::Result;
-use std::{
-    env,
-    io::{self, IsTerminal, Write},
-};
+use std::io::{self, IsTerminal, Write};
 
 pub(super) fn run_interactive(
     config: EffectiveConfig,
@@ -24,9 +21,8 @@ pub(super) fn run_interactive(
     let stdin_is_tty = stdin.is_terminal();
     let stdout = io::stdout();
     let stdout_is_tty = stdout.is_terminal();
-    let no_color = env::var_os("NO_COLOR").is_some();
-    let use_line_editor = stdin_is_tty && stdout_is_tty && !no_color;
-    let mode = output_mode(stdout_is_tty, no_color);
+    let use_line_editor = stdin_is_tty && stdout_is_tty && !config.no_color;
+    let mode = output_mode(stdout_is_tty, config.no_color);
     let model = config
         .model
         .clone()
@@ -146,6 +142,7 @@ mod tests {
         let config = EffectiveConfig {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: Some("model".to_string()),
+            no_color: false,
             api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),

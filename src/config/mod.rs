@@ -56,6 +56,7 @@ impl McPaths {
 pub struct Settings {
     pub provider: Option<String>,
     pub model: Option<String>,
+    pub no_color: Option<bool>,
     pub context: Option<crate::context::ContextBudget>,
 }
 
@@ -168,6 +169,7 @@ pub struct CliConfigOverrides {
 pub struct EffectiveConfig {
     pub provider: Option<String>,
     pub model: Option<String>,
+    pub no_color: bool,
     /// Deprecated compatibility surface. Present only when resolved auth is an API key.
     pub api_key: Option<String>,
     pub auth: Option<ProviderCredential>,
@@ -179,6 +181,7 @@ impl EffectiveConfig {
         let settings = read_settings(&paths)?;
         let auth_file = read_auth(&paths)?;
 
+        let no_color = resolve_no_color(&settings);
         let provider = cli
             .provider
             .or_else(|| env::var("MC_PROVIDER").ok())
@@ -199,6 +202,7 @@ impl EffectiveConfig {
         Ok(Self {
             provider,
             model,
+            no_color,
             api_key,
             auth,
             paths,
@@ -252,6 +256,10 @@ fn missing_auth_error(provider: &str) -> ConfigError {
         provider: provider.to_string(),
         message,
     }
+}
+
+fn resolve_no_color(settings: &Settings) -> bool {
+    env::var_os("NO_COLOR").is_some() || settings.no_color.unwrap_or(false)
 }
 
 pub fn resolve_provider_credential(
