@@ -8,6 +8,7 @@ pub mod instructions;
 mod output;
 mod persistence;
 mod providers;
+mod rendering;
 pub mod sessions;
 mod shell;
 pub mod skills;

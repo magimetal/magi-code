@@ -1,6 +1,9 @@
-use crate::output::{
-    is_credential_like_key, redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind,
-    ActivityMetadata, ActivityStatus, OutputEvent,
+use crate::{
+    output::{
+        is_credential_like_key, redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind,
+        ActivityMetadata, ActivityStatus, OutputEvent,
+    },
+    rendering::{plain_projection, render, RenderInputKind},
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -80,18 +83,6 @@ impl MissionControlState {
             .unwrap_or_else(|| "No activity selected.".to_string())
     }
 
-    pub(crate) fn transcript_display_text(&self) -> String {
-        if self.transcript.is_empty() {
-            "Transcript will appear here. Type a prompt below.".to_string()
-        } else {
-            self.transcript
-                .iter()
-                .map(|entry| format_transcript_entry(entry))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        }
-    }
-
     pub(crate) fn scroll_transcript_mouse_up(
         &mut self,
         visible_rows: u16,
@@ -145,7 +136,18 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
-        ratatui_wrapped_visual_rows(&self.transcript_display_text(), wrap_width)
+        ratatui_wrapped_visual_rows(&self.transcript_visual_text(), wrap_width)
+    }
+
+    pub(crate) fn transcript_visual_text(&self) -> String {
+        if self.transcript.is_empty() {
+            return "Transcript will appear here. Type a prompt below.".to_string();
+        }
+        self.transcript
+            .iter()
+            .map(|entry| transcript_entry_visual_text(entry))
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     pub(crate) fn scroll_activity_tree_mouse_up(&mut self, visible_rows: u16) -> bool {
@@ -1039,21 +1041,23 @@ fn redact_activity_metadata_value(key: &str, value: &str) -> String {
     }
 }
 
-fn format_transcript_entry(entry: &str) -> String {
-    let (label, body) = if let Some(body) = entry.strip_prefix("you: ") {
-        ("◇ You", body)
+pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'static str, &str)> {
+    if let Some(body) = entry.strip_prefix("you: ") {
+        Some(("◇ You", "you", body))
     } else if let Some(body) = entry.strip_prefix("assistant: ") {
-        ("✦ Assistant", body)
+        Some(("✦ Assistant", "assistant", body))
     } else if let Some(body) = entry.strip_prefix("tool: ") {
-        ("⚙ Tool", body)
+        Some(("⚙ Tool", "tool", body))
     } else if let Some(body) = entry.strip_prefix("session: ") {
-        ("· Session", body)
+        Some(("· Session", "session", body))
     } else if let Some(body) = entry.strip_prefix("session · ") {
-        ("· Session", body)
+        Some(("· Session", "session", body))
     } else {
-        return entry.to_string();
-    };
+        None
+    }
+}
 
+fn format_transcript_label_and_body(label: &str, body: &str) -> String {
     let body = body.trim_end_matches('\n');
     if body.is_empty() {
         return label.to_string();
@@ -1067,6 +1071,22 @@ fn format_transcript_entry(entry: &str) -> String {
         formatted.push_str(line);
     }
     formatted
+}
+
+fn transcript_entry_visual_text(entry: &str) -> String {
+    let Some((label, kind, body)) = transcript_entry_parts(entry) else {
+        return entry.to_string();
+    };
+    let body = body.trim_end_matches('\n');
+    if body.is_empty() {
+        return label.to_string();
+    }
+    if kind != "assistant" {
+        return format_transcript_label_and_body(label, body);
+    }
+    let rendered = render(body, RenderInputKind::Markdown);
+    let body_text = plain_projection(&rendered);
+    format_transcript_label_and_body(label, &body_text)
 }
 
 fn append_preview(node: &mut ActivityNode, preview: &str) {
@@ -1631,7 +1651,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_display_text_adds_scannable_role_blocks() {
+    fn transcript_visual_text_adds_scannable_role_blocks() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::UserPrompt {
             text: "inspect\nthen summarize".to_string(),
@@ -1641,7 +1661,7 @@ mod tests {
         });
 
         assert_eq!(
-            state.transcript_display_text(),
+            state.transcript_visual_text(),
             "◇ You\n  inspect\n  then summarize\n\n✦ Assistant\n  I'll read."
         );
     }

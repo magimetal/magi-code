@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added reusable Mission Control TUI Markdown/code rendering with syntax-highlighted assistant code fences, shared display roles for selected activity detail and future diffs, and plain-output/session safety preserved (PRD-0011; ADR-0009).
 - Added `settings.json` parity for non-secret environment configuration by supporting durable `no_color` output styling alongside existing provider/model settings while keeping credentials and `MC_HOME` excluded (PRD-0010; ADR-0008).
 - Live Mission Control TUI transcript context-usage label showing current input context against the configured budget.
 - Built-in Matrix-green Mission Control TUI theming across panes, prompt, status line, help overlay, autocomplete, and activity status/kind styling (PRD-0009).

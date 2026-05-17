@@ -1,4 +1,7 @@
-use crate::output::{ActivityKind, ActivityStatus};
+use crate::{
+    output::{ActivityKind, ActivityStatus},
+    rendering::DisplayRole,
+};
 use ratatui::style::{Color, Modifier, Style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +170,55 @@ impl MissionControlTheme {
             self.selection()
         } else {
             self.pane()
+        }
+    }
+
+    pub(crate) const fn display_role(self, role: DisplayRole) -> Style {
+        match role {
+            DisplayRole::Plain => self.pane(),
+            DisplayRole::Heading => Style::new()
+                .fg(self.green_neon)
+                .bg(self.background)
+                .add_modifier(Modifier::BOLD),
+            DisplayRole::ListMarker => Style::new()
+                .fg(self.green_bright)
+                .bg(self.background)
+                .add_modifier(Modifier::BOLD),
+            DisplayRole::BlockQuote => Style::new().fg(self.green_muted).bg(self.background),
+            DisplayRole::InlineCode => Style::new().fg(self.cyan_mint).bg(self.panel),
+            DisplayRole::CodeFence | DisplayRole::CodeLanguageLabel => Style::new()
+                .fg(self.green_dim)
+                .bg(self.background)
+                .add_modifier(Modifier::DIM),
+            DisplayRole::Keyword => Style::new()
+                .fg(self.green_bright)
+                .bg(self.background)
+                .add_modifier(Modifier::BOLD),
+            DisplayRole::String => Style::new().fg(self.mint).bg(self.background),
+            DisplayRole::Comment => Style::new()
+                .fg(self.green_dim)
+                .bg(self.background)
+                .add_modifier(Modifier::ITALIC),
+            DisplayRole::Number => Style::new().fg(self.cyan_mint).bg(self.background),
+            DisplayRole::Function => Style::new().fg(self.green_neon).bg(self.background),
+            DisplayRole::Type => Style::new().fg(self.lavender_cool).bg(self.background),
+            DisplayRole::Operator | DisplayRole::Punctuation => {
+                Style::new().fg(self.green_muted).bg(self.background)
+            }
+            DisplayRole::FallbackCode => Style::new().fg(self.text).bg(self.panel),
+            DisplayRole::DiffInserted => Style::new().fg(self.green_neon).bg(self.success_bg),
+            DisplayRole::DiffRemoved => Style::new().fg(self.lavender_cool).bg(self.error_bg),
+            DisplayRole::DiffChanged => Style::new().fg(self.cyan_mint).bg(self.pending_bg),
+            DisplayRole::DiffContext => Style::new().fg(self.text).bg(self.background),
+            DisplayRole::DiffHunkHeader => Style::new()
+                .fg(self.cyan_mint)
+                .bg(self.background)
+                .add_modifier(Modifier::BOLD),
+            DisplayRole::DiffFileHeader => Style::new()
+                .fg(self.green_bright)
+                .bg(self.background)
+                .add_modifier(Modifier::BOLD),
+            DisplayRole::DiffMetadata => Style::new().fg(self.green_dim).bg(self.background),
         }
     }
 }

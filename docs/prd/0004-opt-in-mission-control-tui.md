@@ -3,7 +3,7 @@
 - **Status:** Completed
 - **Date:** 2026-05-15
 - **Author:** Magi Metal
-- **Related:** [PRD-0001](0001-magi-code-cli-coding-agent-mvp.md), [PRD-0002](0002-immediate-assistant-token-streaming.md), [PRD-0003](0003-visible-tool-call-output.md), [visual output/TUI roadmap](../plans/visual-output-tui-roadmap.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md)
+- **Related:** [PRD-0001](0001-magi-code-cli-coding-agent-mvp.md), [PRD-0002](0002-immediate-assistant-token-streaming.md), [PRD-0003](0003-visible-tool-call-output.md), [visual output/TUI roadmap](../plans/visual-output-tui-roadmap.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0009](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
@@ -82,7 +82,7 @@ This feature introduces an opt-in full-screen Mission Control TUI for interactiv
 - **TUI module (`src/tui/*`):** Add isolated ratatui state reducer, renderer, input handling, and terminal lifecycle management.
 - **Dependencies (`Cargo.toml`):** Add `ratatui` and a terminal backend such as `crossterm` only for the TUI phase, with version/license/default-feature justification during implementation.
 - **Documentation:** Update README/user-facing usage after implementation to document `--tui`, classic fallback, and the follow-up live bash streaming behavior.
-- **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md).
+- **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md); [ADR-0009: Reusable Terminal Markdown and Syntax Highlighting](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md).
 
 ## UX Notes
 

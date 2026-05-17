@@ -1,0 +1,315 @@
+use super::{render, DisplayLine, DisplayRole, DisplaySpan, RenderInputKind};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+
+pub(crate) fn render_markdown(input: &str) -> Vec<DisplayLine> {
+    if input.is_empty() {
+        return vec![DisplayLine::plain("")];
+    }
+    let mut lines = render_with_pulldown(input);
+    if input_has_unclosed_fence(input) {
+        lines = render_unclosed_fence_fallback(input);
+    }
+    if lines.is_empty() {
+        super::render_plain(input)
+    } else {
+        lines
+    }
+}
+
+fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
+    let parser = Parser::new_ext(input, Options::empty());
+    let mut lines = Vec::new();
+    let mut current = Vec::<DisplaySpan>::new();
+    let mut list_stack = Vec::<Option<u64>>::new();
+    let mut blockquote_depth = 0usize;
+    let mut heading_depth = 0u8;
+    let mut in_code_block: Option<Option<String>> = None;
+    let mut code = String::new();
+
+    for event in parser {
+        match event {
+            Event::Start(Tag::Paragraph) => {
+                flush_current(&mut lines, &mut current);
+                if blockquote_depth > 0 {
+                    current.push(DisplaySpan::new(
+                        "> ".repeat(blockquote_depth),
+                        DisplayRole::BlockQuote,
+                    ));
+                }
+            }
+            Event::End(TagEnd::Paragraph) => {
+                flush_current(&mut lines, &mut current);
+                if list_stack.is_empty() {
+                    push_blank_if_needed(&mut lines);
+                }
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                flush_current(&mut lines, &mut current);
+                heading_depth = level as u8;
+                current.push(DisplaySpan::new(
+                    "#".repeat(heading_depth as usize),
+                    DisplayRole::Heading,
+                ));
+                current.push(DisplaySpan::new(" ", DisplayRole::Heading));
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                set_role(&mut current, DisplayRole::Heading);
+                flush_current(&mut lines, &mut current);
+                heading_depth = 0;
+                push_blank_if_needed(&mut lines);
+            }
+            Event::Start(Tag::List(start)) => list_stack.push(start),
+            Event::End(TagEnd::List(_)) => {
+                list_stack.pop();
+                push_blank_if_needed(&mut lines);
+            }
+            Event::Start(Tag::Item) => {
+                flush_current(&mut lines, &mut current);
+                let marker = match list_stack.last_mut() {
+                    Some(Some(next)) => {
+                        let marker = format!("{}. ", *next);
+                        *next = next.saturating_add(1);
+                        marker
+                    }
+                    _ => "• ".to_string(),
+                };
+                current.push(DisplaySpan::new(marker, DisplayRole::ListMarker));
+            }
+            Event::End(TagEnd::Item) => flush_current(&mut lines, &mut current),
+            Event::Start(Tag::BlockQuote(_)) => {
+                flush_current(&mut lines, &mut current);
+                blockquote_depth = blockquote_depth.saturating_add(1);
+                current.push(DisplaySpan::new(
+                    "> ".repeat(blockquote_depth),
+                    DisplayRole::BlockQuote,
+                ));
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                flush_current(&mut lines, &mut current);
+                blockquote_depth = blockquote_depth.saturating_sub(1);
+                push_blank_if_needed(&mut lines);
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                flush_current(&mut lines, &mut current);
+                in_code_block = Some(match kind {
+                    CodeBlockKind::Fenced(language) => {
+                        let language = language.trim().to_string();
+                        if language.is_empty() {
+                            None
+                        } else {
+                            Some(language)
+                        }
+                    }
+                    CodeBlockKind::Indented => None,
+                });
+                code.clear();
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                let language = in_code_block.take().flatten();
+                lines.push(DisplayLine::from_span(
+                    format!("```{}", language.as_deref().unwrap_or("")),
+                    DisplayRole::CodeFence,
+                ));
+                if let Some(language) = &language {
+                    lines.push(DisplayLine::from_span(
+                        format!("language: {language}"),
+                        DisplayRole::CodeLanguageLabel,
+                    ));
+                }
+                lines.extend(render(
+                    code.trim_end_matches('\n'),
+                    RenderInputKind::Code { language },
+                ));
+                lines.push(DisplayLine::from_span("```", DisplayRole::CodeFence));
+                push_blank_if_needed(&mut lines);
+            }
+            Event::Text(text) => {
+                if in_code_block.is_some() {
+                    code.push_str(&text);
+                } else {
+                    for (index, part) in text.split('\n').enumerate() {
+                        if index > 0 {
+                            flush_current(&mut lines, &mut current);
+                            if blockquote_depth > 0 {
+                                current.push(DisplaySpan::new(
+                                    "> ".repeat(blockquote_depth),
+                                    DisplayRole::BlockQuote,
+                                ));
+                            }
+                        }
+                        if !part.is_empty() {
+                            let role = if heading_depth > 0 {
+                                DisplayRole::Heading
+                            } else {
+                                DisplayRole::Plain
+                            };
+                            current.push(DisplaySpan::new(part, role));
+                        }
+                    }
+                }
+            }
+            Event::Code(text) => current.push(DisplaySpan::new(text, DisplayRole::InlineCode)),
+            Event::SoftBreak => current.push(DisplaySpan::new(" ", DisplayRole::Plain)),
+            Event::HardBreak => flush_current(&mut lines, &mut current),
+            Event::Rule => {
+                flush_current(&mut lines, &mut current);
+                lines.push(DisplayLine::from_span("───", DisplayRole::Plain));
+            }
+            _ => {}
+        }
+    }
+    flush_current(&mut lines, &mut current);
+    trim_trailing_blank(&mut lines);
+    lines
+}
+
+fn render_unclosed_fence_fallback(input: &str) -> Vec<DisplayLine> {
+    let mut lines = Vec::new();
+    let mut in_code = false;
+    let mut language: Option<String> = None;
+    let mut code = Vec::new();
+
+    for line in input.split('\n') {
+        if !in_code {
+            if let Some(rest) = line.trim_start().strip_prefix("```") {
+                in_code = true;
+                language = rest
+                    .split_whitespace()
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                lines.push(DisplayLine::from_span(line, DisplayRole::CodeFence));
+            } else {
+                lines.push(DisplayLine::plain(line));
+            }
+        } else {
+            code.push(line);
+        }
+    }
+    if !code.is_empty() {
+        lines.extend(render(&code.join("\n"), RenderInputKind::Code { language }));
+    }
+    lines
+}
+
+fn input_has_unclosed_fence(input: &str) -> bool {
+    input
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count()
+        % 2
+        == 1
+}
+
+fn flush_current(lines: &mut Vec<DisplayLine>, current: &mut Vec<DisplaySpan>) {
+    if !current.is_empty() {
+        lines.push(DisplayLine {
+            spans: std::mem::take(current),
+        });
+    }
+}
+
+fn set_role(spans: &mut [DisplaySpan], role: DisplayRole) {
+    for span in spans {
+        if span.role == DisplayRole::Plain {
+            span.role = role;
+        }
+    }
+}
+
+fn push_blank_if_needed(lines: &mut Vec<DisplayLine>) {
+    if !lines
+        .last()
+        .is_some_and(|line| line.plain_text().is_empty())
+    {
+        lines.push(DisplayLine::plain(""));
+    }
+}
+
+fn trim_trailing_blank(lines: &mut Vec<DisplayLine>) {
+    while lines
+        .last()
+        .is_some_and(|line| line.plain_text().is_empty())
+    {
+        lines.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rendering::plain_projection;
+
+    #[test]
+    fn renders_headings_lists_blockquotes_and_inline_code() {
+        let lines = render_markdown("# Title\n\n- item with `code`\n1. first\n\n> quoted");
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::Heading));
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::ListMarker));
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::InlineCode));
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::BlockQuote));
+        assert!(plain_projection(&lines).contains("# Title"));
+    }
+
+    #[test]
+    fn fenced_code_has_boundaries_label_and_highlight_fallback() {
+        let lines = render_markdown("```rust\nfn main() {}\n```");
+        assert_eq!(lines.first().unwrap().plain_text(), "```rust");
+        assert!(lines
+            .iter()
+            .any(|line| line.plain_text() == "language: rust"));
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| matches!(
+                span.role,
+                DisplayRole::Keyword
+                    | DisplayRole::Function
+                    | DisplayRole::Type
+                    | DisplayRole::Punctuation
+                    | DisplayRole::FallbackCode
+            )));
+    }
+
+    #[test]
+    fn unsupported_language_falls_back_readably() {
+        let lines = render_markdown("```madeup\nabc\n```");
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::FallbackCode));
+        assert!(plain_projection(&lines).contains("abc"));
+    }
+
+    #[test]
+    fn adjacent_paragraphs_keep_blank_line_boundary() {
+        let lines = render_markdown("First paragraph\n\nSecond paragraph");
+
+        assert_eq!(
+            plain_projection(&lines),
+            "First paragraph\n\nSecond paragraph"
+        );
+    }
+
+    #[test]
+    fn unclosed_fence_streaming_fallback_is_stable() {
+        let lines = render_markdown("before\n```rust\nfn main() {");
+        assert_eq!(lines[0].plain_text(), "before");
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::CodeFence));
+        assert!(plain_projection(&lines).contains("fn main()"));
+    }
+}

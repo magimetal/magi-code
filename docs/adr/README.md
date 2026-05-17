@@ -75,3 +75,4 @@ Maintain in `docs/adr/README.md`:
 | 0006 | Separate OpenAI API-Key and Codex OAuth Transports | Accepted | 2026-05-13 |
 | 0007 | Opt-in Ratatui Mission Control TUI | Accepted | 2026-05-15 |
 | 0008 | Settings JSON Covers Non-Secret Environment Configuration | Accepted | 2026-05-16 |
+| 0009 | Reusable Terminal Markdown and Syntax Highlighting | Accepted | 2026-05-17 |

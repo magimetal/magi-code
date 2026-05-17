@@ -1,12 +1,15 @@
 use super::{
     input,
     state::{
-        activity_status_mark, compact_activity_metadata, MissionControlState,
-        MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH,
+        activity_status_mark, compact_activity_metadata, transcript_entry_parts,
+        MissionControlState, MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH,
     },
     theme::MATRIX_GREEN,
 };
-use crate::output::{redact_sensitive_text, ActivityKind};
+use crate::{
+    output::{redact_sensitive_text, ActivityKind},
+    rendering::{render, DisplayLine, RenderInputKind},
+};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::{Modifier, Style},
@@ -283,25 +286,73 @@ fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
 }
 
 fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
-    state
-        .transcript_display_text()
-        .split('\n')
-        .map(|line| {
-            let style = if line.starts_with('◇') || line.starts_with('✦') || line.starts_with('⚙')
-            {
-                MATRIX_GREEN
-                    .accent(state.focus_input)
-                    .add_modifier(Modifier::BOLD)
-            } else if line.starts_with("· Session") {
-                MATRIX_GREEN.muted(state.focus_input)
-            } else if line == "Transcript will appear here. Type a prompt below." {
-                MATRIX_GREEN.dim(state.focus_input)
-            } else {
-                MATRIX_GREEN.pane()
-            };
-            Line::from(Span::styled(line.to_string(), style))
-        })
-        .collect()
+    if state.transcript.is_empty() {
+        return vec![Line::from(Span::styled(
+            "Transcript will appear here. Type a prompt below.",
+            MATRIX_GREEN.dim(state.focus_input),
+        ))];
+    }
+
+    let mut lines = Vec::new();
+    for (index, entry) in state.transcript.iter().enumerate() {
+        if index > 0 {
+            lines.push(Line::from(""));
+        }
+        append_transcript_entry_lines(&mut lines, entry, state.focus_input);
+    }
+    lines
+}
+
+fn append_transcript_entry_lines(lines: &mut Vec<Line<'static>>, entry: &str, active: bool) {
+    let Some((label, kind, body)) = transcript_entry_parts(entry) else {
+        lines.extend(
+            entry
+                .split('\n')
+                .map(|line| Line::from(Span::styled(line.to_string(), MATRIX_GREEN.pane()))),
+        );
+        return;
+    };
+
+    let label_style = if kind == "session" {
+        MATRIX_GREEN.muted(active)
+    } else {
+        MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
+    };
+    lines.push(Line::from(Span::styled(label.to_string(), label_style)));
+
+    let body = body.trim_end_matches('\n');
+    if body.is_empty() {
+        return;
+    }
+    if kind == "assistant" {
+        lines.extend(
+            render(body, RenderInputKind::Markdown)
+                .into_iter()
+                .map(|line| indent_display_line(line, "  ")),
+        );
+    } else {
+        lines.extend(body.split('\n').map(|line| {
+            Line::from(Span::styled(
+                format!("  {line}"),
+                if kind == "session" {
+                    MATRIX_GREEN.muted(active)
+                } else {
+                    MATRIX_GREEN.pane()
+                },
+            ))
+        }));
+    }
+}
+
+fn indent_display_line(line: DisplayLine, indent: &'static str) -> Line<'static> {
+    let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
+    spans.push(Span::styled(indent, MATRIX_GREEN.pane()));
+    spans.extend(
+        line.spans
+            .into_iter()
+            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role))),
+    );
+    Line::from(spans)
 }
 
 fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -375,13 +426,38 @@ fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let text_area = pane_text_area(inner);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
+    let detail_text = state.selected_activity_text();
+    let detail_kind = if looks_like_git_diff(&detail_text) {
+        RenderInputKind::Diff
+    } else {
+        RenderInputKind::Plain
+    };
+    let detail_lines: Vec<Line<'static>> = render(&detail_text, detail_kind)
+        .into_iter()
+        .map(display_line_to_tui_line)
+        .collect();
     frame.render_widget(
-        Paragraph::new(state.selected_activity_text())
+        Paragraph::new(detail_lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((state.detail_render_scroll(visible_rows, wrap_width), 0)),
         text_area,
     );
+}
+
+fn looks_like_git_diff(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
+    })
+}
+
+fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
+    Line::from(
+        line.spans
+            .into_iter()
+            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role)))
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -577,6 +653,7 @@ mod tests {
     use super::*;
     use crate::output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+        ToolDisplaySummary, ToolStatus,
     };
     use ratatui::{backend::TestBackend, buffer::Buffer};
 
@@ -782,6 +859,82 @@ mod tests {
 
         assert!(rendered.contains("SENTINEL"), "{rendered}");
         assert!(!rendered.contains("alpha"), "{rendered}");
+    }
+
+    #[test]
+    fn render_transcript_markdown_code_and_boundaries() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "show code".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "# Plan\n\n- use `render`\n\n```rust\nfn main() {}\n```".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "tool-1".to_string(),
+                name: "bash".to_string(),
+                arguments: serde_json::json!({}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "bash".to_string(),
+                success: true,
+                content: "ok".to_string(),
+                metadata: serde_json::json!({}),
+            }),
+            summary: Box::new(ToolDisplaySummary {
+                tool_name: "bash".to_string(),
+                status: ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "bash echo ok".to_string(),
+                metadata: Vec::new(),
+            }),
+        });
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let rendered = buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("◇ You"));
+        assert!(rendered.contains("✦ Assistant"));
+        assert!(rendered.contains("⚙ Tool"));
+        assert!(rendered.contains("# Plan"));
+        assert!(rendered.contains("• use "));
+        assert!(rendered.contains("language: rust"));
+        assert!(rendered.contains("fn main"));
+        let heading = find_text(buffer, "# Plan").unwrap();
+        assert_eq!(
+            buffer[heading].style().fg,
+            MATRIX_GREEN
+                .display_role(crate::rendering::DisplayRole::Heading)
+                .fg
+        );
+    }
+
+    #[test]
+    fn render_transcript_multiline_markdown_preserves_alignment() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "First paragraph\n\n- one\n- two\n\nAfter".to_string(),
+        });
+
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let layout = layout_for(Rect::new(0, 0, 80, 20), &state);
+        let rendered = rendered_text_in_area(terminal.backend().buffer(), layout.transcript);
+
+        assert!(rendered.contains("  First paragraph"), "{rendered}");
+        assert!(rendered.contains("  • one"), "{rendered}");
+        assert!(rendered.contains("  • two"), "{rendered}");
+        assert!(rendered.contains("  After"), "{rendered}");
     }
 
     #[test]
