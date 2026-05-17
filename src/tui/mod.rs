@@ -1,3 +1,4 @@
+mod activity;
 mod autocomplete;
 mod events;
 mod input;
@@ -7,6 +8,7 @@ mod render;
 pub(crate) mod state;
 mod terminal;
 mod theme;
+mod transcript;
 
 use crate::{
     agent_runner::{run_provider_once_streaming, ProviderRunOptions},

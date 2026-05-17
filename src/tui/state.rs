@@ -1,16 +1,18 @@
-use super::{autocomplete, prompt};
-use crate::{
-    output::{
-        is_credential_like_key, redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind,
-        ActivityMetadata, ActivityStatus, OutputEvent,
-    },
-    rendering::{plain_projection, render, RenderInputKind},
+use super::{
+    activity::{self, ActivityNode},
+    autocomplete, prompt, transcript,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
-use unicode_width::UnicodeWidthChar;
+use crate::output::{
+    ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+};
+use std::collections::{HashMap, HashSet};
 
-const MAX_TRANSCRIPT_LINES: usize = 500;
-const MAX_PREVIEW_CHARS: usize = 4000;
+#[cfg(test)]
+use super::activity::MAX_PREVIEW_CHARS_FOR_TESTS as MAX_PREVIEW_CHARS;
+pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
+pub(crate) use super::transcript::transcript_entry_parts;
+#[cfg(test)]
+use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteState};
 #[cfg(test)]
@@ -19,17 +21,6 @@ pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
-
-#[derive(Debug, Clone)]
-pub(crate) struct ActivityNode {
-    pub(crate) id: ActivityId,
-    pub(crate) parent_id: Option<ActivityId>,
-    pub(crate) kind: ActivityKind,
-    pub(crate) status: ActivityStatus,
-    pub(crate) metadata: ActivityMetadata,
-    pub(crate) preview: String,
-    pub(crate) preview_truncated: bool,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextUsageState {
@@ -68,7 +59,7 @@ impl MissionControlState {
         self.visible_nodes()
             .get(self.selected)
             .and_then(|(_, id)| self.nodes.get(id))
-            .map(activity_detail_text)
+            .map(activity::activity_detail_text)
             .unwrap_or_else(|| "No activity selected.".to_string())
     }
 
@@ -118,14 +109,14 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        usize_to_u16_saturating(
+        transcript::usize_to_u16_saturating(
             self.transcript_visual_rows(wrap_width)
                 .saturating_sub(visible_rows as usize),
         )
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
-        ratatui_wrapped_visual_rows(&self.transcript_visual_text(), wrap_width)
+        transcript::ratatui_wrapped_visual_rows(&self.transcript_visual_text(), wrap_width)
     }
 
     pub(crate) fn transcript_visual_text(&self) -> String {
@@ -134,7 +125,7 @@ impl MissionControlState {
         }
         self.transcript
             .iter()
-            .map(|entry| transcript_entry_visual_text(entry))
+            .map(|entry| transcript::transcript_entry_visual_text(entry))
             .collect::<Vec<_>>()
             .join("\n\n")
     }
@@ -167,7 +158,7 @@ impl MissionControlState {
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
         let scroll = self.activity_scroll.min(overflow);
         let visible_rows = visible_rows.max(1);
-        let selected = usize_to_u16_saturating(self.selected);
+        let selected = transcript::usize_to_u16_saturating(self.selected);
         if selected < scroll {
             selected
         } else if selected >= scroll.saturating_add(visible_rows) {
@@ -180,7 +171,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn activity_tree_scroll_overflow(&self, visible_rows: u16) -> u16 {
-        usize_to_u16_saturating(
+        transcript::usize_to_u16_saturating(
             self.visible_nodes()
                 .len()
                 .saturating_sub(visible_rows as usize),
@@ -256,14 +247,14 @@ impl MissionControlState {
     }
 
     pub(crate) fn detail_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        usize_to_u16_saturating(
+        transcript::usize_to_u16_saturating(
             self.detail_visual_rows(wrap_width)
                 .saturating_sub(visible_rows as usize),
         )
     }
 
     pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
-        ratatui_wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
+        transcript::ratatui_wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
     }
 
     pub(crate) fn prompt_text(&self) -> String {
@@ -273,6 +264,16 @@ impl MissionControlState {
             self.prompt_cursor,
             self.prompt_cursor_visible,
         )
+    }
+
+    fn prompt_edit(&mut self) -> prompt::PromptEdit<'_> {
+        prompt::PromptEdit {
+            input: &mut self.input,
+            cursor: &mut self.prompt_cursor,
+            target_column: &mut self.prompt_target_column,
+            scroll: &mut self.prompt_scroll,
+            cursor_visible: &mut self.prompt_cursor_visible,
+        }
     }
 
     pub(crate) fn move_prompt_cursor_left(&mut self, visible_rows: u16, wrap_width: u16) {
@@ -300,42 +301,18 @@ impl MissionControlState {
     }
 
     pub(crate) fn move_prompt_cursor_up(&mut self, visible_rows: u16, wrap_width: u16) {
-        prompt::move_cursor_vertical(
-            &self.input,
-            &mut self.prompt_cursor,
-            &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
-            &mut self.prompt_cursor_visible,
-            -1,
-            visible_rows,
-            wrap_width,
-        );
+        let mut edit = self.prompt_edit();
+        prompt::move_cursor_vertical(&mut edit, -1, visible_rows, wrap_width);
     }
 
     pub(crate) fn move_prompt_cursor_down(&mut self, visible_rows: u16, wrap_width: u16) {
-        prompt::move_cursor_vertical(
-            &self.input,
-            &mut self.prompt_cursor,
-            &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
-            &mut self.prompt_cursor_visible,
-            1,
-            visible_rows,
-            wrap_width,
-        );
+        let mut edit = self.prompt_edit();
+        prompt::move_cursor_vertical(&mut edit, 1, visible_rows, wrap_width);
     }
 
     pub(crate) fn insert_prompt_char(&mut self, ch: char, visible_rows: u16, wrap_width: u16) {
-        prompt::insert_char(
-            &mut self.input,
-            &mut self.prompt_cursor,
-            &mut self.prompt_target_column,
-            &mut self.prompt_scroll,
-            &mut self.prompt_cursor_visible,
-            ch,
-            visible_rows,
-            wrap_width,
-        );
+        let mut edit = self.prompt_edit();
+        prompt::insert_char(&mut edit, ch, visible_rows, wrap_width);
     }
 
     pub(crate) fn backspace_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
@@ -440,12 +417,15 @@ impl MissionControlState {
     }
 
     pub(crate) fn accept_autocomplete(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
+        let mut edit = prompt::PromptEdit {
+            input: &mut self.input,
+            cursor: &mut self.prompt_cursor,
+            target_column: &mut self.prompt_target_column,
+            scroll: &mut self.prompt_scroll,
+            cursor_visible: &mut self.prompt_cursor_visible,
+        };
         autocomplete::accept(
-            &mut self.input,
-            &mut self.prompt_cursor,
-            &mut self.prompt_target_column,
-            &mut self.prompt_cursor_visible,
-            &mut self.prompt_scroll,
+            &mut edit,
             &mut self.autocomplete,
             &mut self.autocomplete_dismissed_token,
             visible_rows,
@@ -590,7 +570,7 @@ impl MissionControlState {
                         result.content.as_str(),
                         ActivityMetadata {
                             label: summary.label.clone(),
-                            detail: Some(final_preview_detail(&summary.tool_name)),
+                            detail: Some(activity::final_preview_detail(&summary.tool_name)),
                             fields: summary.metadata.clone(),
                         },
                         if result.success {
@@ -652,7 +632,7 @@ impl MissionControlState {
                     );
                 }
                 if let Some(node) = self.nodes.get_mut(&id) {
-                    append_preview(node, &preview);
+                    activity::append_preview(node, &preview);
                 }
             }
             ActivityEvent::Finished {
@@ -722,39 +702,15 @@ impl MissionControlState {
     }
 
     fn push_transcript(&mut self, line: String) {
-        self.transcript.push(sanitize_preview(&line));
-        self.truncate_transcript();
+        transcript::push_transcript(&mut self.transcript, line);
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
-        let text = sanitize_preview(text);
-        if let Some(last) = self.transcript.last_mut() {
-            if last.starts_with("assistant: ") {
-                last.push_str(&text);
-                return;
-            }
-        }
-        self.transcript.push(format!("assistant: {text}"));
-        self.truncate_transcript();
+        transcript::append_assistant_delta(&mut self.transcript, text);
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
-        let text = sanitize_preview(text);
-        if text.is_empty() {
-            return;
-        }
-        let final_line = format!("assistant: {text}");
-        if let Some(last) = self.transcript.last_mut() {
-            if last.starts_with("assistant: ") {
-                let streamed = last.trim_start_matches("assistant: ");
-                if text.starts_with(streamed) || !streamed.ends_with(&text) {
-                    *last = final_line;
-                }
-                return;
-            }
-        }
-        self.transcript.push(final_line);
-        self.truncate_transcript();
+        transcript::reconcile_assistant_text(&mut self.transcript, text);
     }
 
     fn upsert_tool_result_preview(
@@ -784,14 +740,7 @@ impl MissionControlState {
             node.metadata = metadata;
             node.preview.clear();
             node.preview_truncated = false;
-            append_preview(node, preview);
-        }
-    }
-
-    fn truncate_transcript(&mut self) {
-        if self.transcript.len() > MAX_TRANSCRIPT_LINES {
-            let drain = self.transcript.len() - MAX_TRANSCRIPT_LINES;
-            self.transcript.drain(0..drain);
+            activity::append_preview(node, preview);
         }
     }
 
@@ -813,306 +762,6 @@ impl MissionControlState {
             }
         }
     }
-}
-
-pub(crate) fn sanitize_preview(text: &str) -> String {
-    redact_sensitive_text(strip_control_sequences(text).as_str())
-}
-
-fn strip_control_sequences(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            while let Some(next) = chars.peek().copied() {
-                chars.next();
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else if ch.is_control() && ch != '\n' && ch != '\t' {
-            continue;
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn activity_detail_text(node: &ActivityNode) -> String {
-    let mut text = format!(
-        "{} {}\n{} {}\n{} {}\n{} {}",
-        activity_status_mark(node.status),
-        activity_status_label(node.status),
-        "id:",
-        node.id.as_str(),
-        "type:",
-        activity_kind_label(&node.kind),
-        "label:",
-        redact_sensitive_text(&node.metadata.label)
-    );
-
-    if let Some(detail) = &node.metadata.detail {
-        text.push_str("\nsummary: ");
-        text.push_str(&redact_sensitive_text(detail));
-    }
-
-    if !node.metadata.fields.is_empty() {
-        text.push_str("\n\nMetadata");
-        for (key, value) in &node.metadata.fields {
-            text.push_str("\n  ");
-            text.push_str(&display_metadata_key(key));
-            text.push_str(": ");
-            text.push_str(&redact_activity_metadata_value(key, value));
-        }
-    }
-
-    if node.preview_truncated {
-        text.push_str("\n\nPreview truncated: showing latest sanitized output only.");
-    }
-    if !node.preview.is_empty() {
-        text.push_str("\n\nSanitized output preview\n");
-        text.push_str(&node.preview);
-    }
-    text
-}
-
-pub(crate) fn activity_status_mark(status: ActivityStatus) -> &'static str {
-    match status {
-        ActivityStatus::Queued => "○",
-        ActivityStatus::Running => "●",
-        ActivityStatus::Success => "✓",
-        ActivityStatus::Failed => "✗",
-        ActivityStatus::Canceled => "⊘",
-    }
-}
-
-fn activity_status_label(status: ActivityStatus) -> &'static str {
-    match status {
-        ActivityStatus::Queued => "QUEUED",
-        ActivityStatus::Running => "RUNNING",
-        ActivityStatus::Success => "SUCCESS",
-        ActivityStatus::Failed => "FAILED",
-        ActivityStatus::Canceled => "CANCELED",
-    }
-}
-
-fn activity_kind_label(kind: &ActivityKind) -> &'static str {
-    match kind {
-        ActivityKind::Tool => "tool",
-        ActivityKind::SubagentBatch => "subagent batch",
-        ActivityKind::SubagentTask => "subagent task",
-        ActivityKind::Assistant => "assistant",
-        ActivityKind::Diagnostic => "diagnostic",
-    }
-}
-
-pub(crate) fn compact_activity_metadata(fields: &[(String, String)], max_fields: usize) -> String {
-    fields
-        .iter()
-        .take(max_fields)
-        .map(|(key, value)| {
-            format!(
-                "{} {}",
-                display_metadata_key(key),
-                redact_activity_metadata_value(key, value)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-fn display_metadata_key(key: &str) -> String {
-    match key {
-        "exit_code" => "exit".to_string(),
-        "output_lines" => "lines".to_string(),
-        "edit_count" => "edits".to_string(),
-        "matches_returned" => "matches".to_string(),
-        other => other.replace('_', " "),
-    }
-}
-
-fn redact_activity_metadata_value(key: &str, value: &str) -> String {
-    if is_credential_like_key(key) {
-        "<redacted>".to_string()
-    } else {
-        redact_sensitive_text(value)
-    }
-}
-
-pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'static str, &str)> {
-    if let Some(body) = entry.strip_prefix("you: ") {
-        Some(("◇ You", "you", body))
-    } else if let Some(body) = entry.strip_prefix("assistant: ") {
-        Some(("✦ Assistant", "assistant", body))
-    } else if let Some(body) = entry.strip_prefix("tool: ") {
-        Some(("⚙ Tool", "tool", body))
-    } else if let Some(body) = entry.strip_prefix("session: ") {
-        Some(("· Session", "session", body))
-    } else if let Some(body) = entry.strip_prefix("session · ") {
-        Some(("· Session", "session", body))
-    } else {
-        None
-    }
-}
-
-fn format_transcript_label_and_body(label: &str, body: &str) -> String {
-    let body = body.trim_end_matches('\n');
-    if body.is_empty() {
-        return label.to_string();
-    }
-
-    let mut formatted = String::with_capacity(label.len() + body.len() + 4);
-    formatted.push_str(label);
-    for line in body.split('\n') {
-        formatted.push('\n');
-        formatted.push_str("  ");
-        formatted.push_str(line);
-    }
-    formatted
-}
-
-fn transcript_entry_visual_text(entry: &str) -> String {
-    let Some((label, kind, body)) = transcript_entry_parts(entry) else {
-        return entry.to_string();
-    };
-    let body = body.trim_end_matches('\n');
-    if body.is_empty() {
-        return label.to_string();
-    }
-    if kind != "assistant" {
-        return format_transcript_label_and_body(label, body);
-    }
-    let rendered = render(body, RenderInputKind::Markdown);
-    let body_text = plain_projection(&rendered);
-    format_transcript_label_and_body(label, &body_text)
-}
-
-fn append_preview(node: &mut ActivityNode, preview: &str) {
-    node.preview.push_str(&sanitize_preview(preview));
-    if node.kind == ActivityKind::Assistant {
-        return;
-    }
-    if truncate_front(&mut node.preview, MAX_PREVIEW_CHARS) {
-        node.preview_truncated = true;
-    }
-}
-
-fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
-    let wrap_width = usize::from(wrap_width.max(1));
-    text.split('\n')
-        .map(|line| ratatui_word_wrapped_line_rows(line, wrap_width))
-        .sum()
-}
-
-fn ratatui_word_wrapped_line_rows(line: &str, wrap_width: usize) -> usize {
-    let mut rows = 0usize;
-    let mut line_width = 0usize;
-    let mut word_width = 0usize;
-    let mut whitespace_width = 0usize;
-    let mut pending_line_has_content = false;
-    let mut pending_word_has_content = false;
-    let mut pending_whitespace = VecDeque::new();
-    let mut non_whitespace_previous = false;
-
-    for ch in line.chars() {
-        let is_whitespace = ch.is_whitespace();
-        let symbol_width = char_display_width(ch);
-        if symbol_width > wrap_width {
-            continue;
-        }
-
-        let word_found = non_whitespace_previous && is_whitespace;
-        let untrimmed_overflow = !pending_line_has_content
-            && word_width
-                .saturating_add(whitespace_width)
-                .saturating_add(symbol_width)
-                > wrap_width;
-
-        if word_found || untrimmed_overflow {
-            line_width = line_width.saturating_add(whitespace_width);
-            pending_line_has_content |= whitespace_width > 0;
-            line_width = line_width.saturating_add(word_width);
-            pending_line_has_content |= pending_word_has_content;
-            pending_whitespace.clear();
-            whitespace_width = 0;
-            word_width = 0;
-            pending_word_has_content = false;
-        }
-
-        let line_full = line_width >= wrap_width;
-        let pending_word_overflow = symbol_width > 0
-            && line_width
-                .saturating_add(whitespace_width)
-                .saturating_add(word_width)
-                >= wrap_width;
-
-        if line_full || pending_word_overflow {
-            rows = rows.saturating_add(1);
-            let mut remaining_width = wrap_width.saturating_sub(line_width);
-            line_width = 0;
-            pending_line_has_content = false;
-
-            while let Some(width) = pending_whitespace.front().copied() {
-                if width > remaining_width {
-                    break;
-                }
-                whitespace_width = whitespace_width.saturating_sub(width);
-                remaining_width = remaining_width.saturating_sub(width);
-                pending_whitespace.pop_front();
-            }
-
-            if is_whitespace && pending_whitespace.is_empty() {
-                non_whitespace_previous = false;
-                continue;
-            }
-        }
-
-        if is_whitespace {
-            whitespace_width = whitespace_width.saturating_add(symbol_width);
-            pending_whitespace.push_back(symbol_width);
-        } else {
-            word_width = word_width.saturating_add(symbol_width);
-            pending_word_has_content = true;
-        }
-
-        non_whitespace_previous = !is_whitespace;
-    }
-
-    let has_remaining =
-        pending_line_has_content || pending_word_has_content || whitespace_width > 0;
-    if has_remaining {
-        rows = rows.saturating_add(1);
-    }
-    rows.max(1)
-}
-
-fn char_display_width(ch: char) -> usize {
-    UnicodeWidthChar::width(ch).unwrap_or(0)
-}
-
-fn usize_to_u16_saturating(value: usize) -> u16 {
-    u16::try_from(value).unwrap_or(u16::MAX)
-}
-
-fn final_preview_detail(tool_name: &str) -> String {
-    match tool_name {
-        "bash" | "shell" => "bash preview: final output only".to_string(),
-        _ => "final tool output preview".to_string(),
-    }
-}
-
-fn truncate_front(text: &mut String, max: usize) -> bool {
-    if text.len() <= max {
-        return false;
-    }
-    let keep_from = text
-        .char_indices()
-        .map(|(i, _)| i)
-        .find(|i| *i >= text.len() - max)
-        .unwrap_or(text.len());
-    text.replace_range(0..keep_from, "…");
-    true
 }
 
 #[cfg(test)]
@@ -1689,7 +1338,7 @@ mod tests {
         }
 
         let expected_overflow =
-            usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
+            transcript::usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
 
         assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
 
@@ -1733,7 +1382,7 @@ mod tests {
 
         let raw_rows = prompt::visual_rows(&state.transcript.join("\n"), 18);
         let display_rows = state.transcript_visual_rows(18);
-        let expected_overflow = usize_to_u16_saturating(display_rows.saturating_sub(3));
+        let expected_overflow = transcript::usize_to_u16_saturating(display_rows.saturating_sub(3));
 
         assert_eq!(raw_rows, 4);
         assert!(display_rows > raw_rows);
@@ -1749,7 +1398,7 @@ mod tests {
         }
 
         let expected_overflow =
-            usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
+            transcript::usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
         assert_eq!(state.transcript_scroll_overflow(4, 80), expected_overflow);
 
         while state.scroll_transcript_mouse_up(4, 80) {}

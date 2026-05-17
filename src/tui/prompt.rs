@@ -3,6 +3,14 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = 5;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = '▏';
 
+pub(crate) struct PromptEdit<'a> {
+    pub(crate) input: &'a mut String,
+    pub(crate) cursor: &'a mut usize,
+    pub(crate) target_column: &'a mut Option<usize>,
+    pub(crate) scroll: &'a mut u16,
+    pub(crate) cursor_visible: &'a mut bool,
+}
+
 pub(crate) fn prompt_text(
     input: &str,
     focus_input: bool,
@@ -68,50 +76,53 @@ pub(crate) fn move_cursor_right(
 }
 
 pub(crate) fn move_cursor_vertical(
-    input: &str,
-    cursor: &mut usize,
-    target_column: &mut Option<usize>,
-    scroll: &mut u16,
-    cursor_visible: &mut bool,
+    edit: &mut PromptEdit<'_>,
     delta: isize,
     visible_rows: u16,
     wrap_width: u16,
 ) {
-    clamp_cursor(input, cursor);
-    let (row, column) = prompt_cursor_visual_position(input, *cursor, wrap_width);
-    let selected_column = target_column.unwrap_or(column);
+    clamp_cursor(edit.input, edit.cursor);
+    let (row, column) = prompt_cursor_visual_position(edit.input, *edit.cursor, wrap_width);
+    let selected_column = edit.target_column.unwrap_or(column);
     let target_row = if delta.is_negative() {
         row.saturating_sub(delta.unsigned_abs())
     } else {
         row.saturating_add(delta as usize)
     };
-    let max_row = prompt_input_visual_rows(input, wrap_width).saturating_sub(1);
+    let max_row = prompt_input_visual_rows(edit.input, wrap_width).saturating_sub(1);
     let clamped_row = target_row.min(max_row);
     if clamped_row != row {
-        *cursor =
-            prompt_byte_index_for_visual_position(input, clamped_row, selected_column, wrap_width);
+        *edit.cursor = prompt_byte_index_for_visual_position(
+            edit.input,
+            clamped_row,
+            selected_column,
+            wrap_width,
+        );
     }
-    *target_column = Some(selected_column);
-    ensure_cursor_visible(input, *cursor, scroll, visible_rows, wrap_width);
-    *cursor_visible = true;
+    *edit.target_column = Some(selected_column);
+    ensure_cursor_visible(
+        edit.input,
+        *edit.cursor,
+        edit.scroll,
+        visible_rows,
+        wrap_width,
+    );
+    *edit.cursor_visible = true;
 }
 
-pub(crate) fn insert_char(
-    input: &mut String,
-    cursor: &mut usize,
-    target_column: &mut Option<usize>,
-    scroll: &mut u16,
-    cursor_visible: &mut bool,
-    ch: char,
-    visible_rows: u16,
-    wrap_width: u16,
-) {
-    clamp_cursor(input, cursor);
-    input.insert(*cursor, ch);
-    *cursor += ch.len_utf8();
-    *target_column = None;
-    ensure_cursor_visible(input, *cursor, scroll, visible_rows, wrap_width);
-    *cursor_visible = true;
+pub(crate) fn insert_char(edit: &mut PromptEdit<'_>, ch: char, visible_rows: u16, wrap_width: u16) {
+    clamp_cursor(edit.input, edit.cursor);
+    edit.input.insert(*edit.cursor, ch);
+    *edit.cursor += ch.len_utf8();
+    *edit.target_column = None;
+    ensure_cursor_visible(
+        edit.input,
+        *edit.cursor,
+        edit.scroll,
+        visible_rows,
+        wrap_width,
+    );
+    *edit.cursor_visible = true;
 }
 
 pub(crate) fn backspace_char(

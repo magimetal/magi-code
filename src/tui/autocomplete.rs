@@ -107,11 +107,7 @@ pub(crate) fn move_selection_down(autocomplete: &mut Option<AutocompleteState>) 
 }
 
 pub(crate) fn accept(
-    input: &mut String,
-    cursor: &mut usize,
-    target_column: &mut Option<usize>,
-    cursor_visible: &mut bool,
-    prompt_scroll: &mut u16,
+    edit: &mut prompt::PromptEdit<'_>,
     autocomplete: &mut Option<AutocompleteState>,
     dismissed_token: &mut Option<String>,
     visible_rows: u16,
@@ -127,15 +123,21 @@ pub(crate) fn accept(
         return false;
     };
     let replacement = format!("/{}", candidate.name);
-    input.replace_range(
+    edit.input.replace_range(
         autocomplete_state.token_start..autocomplete_state.token_end,
         &replacement,
     );
-    *cursor = autocomplete_state.token_start + replacement.len();
-    *target_column = None;
-    *cursor_visible = true;
+    *edit.cursor = autocomplete_state.token_start + replacement.len();
+    *edit.target_column = None;
+    *edit.cursor_visible = true;
     *dismissed_token = None;
-    prompt::ensure_cursor_visible(input, *cursor, prompt_scroll, visible_rows, wrap_width);
+    prompt::ensure_cursor_visible(
+        edit.input,
+        *edit.cursor,
+        edit.scroll,
+        visible_rows,
+        wrap_width,
+    );
     true
 }
 
