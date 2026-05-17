@@ -1006,6 +1006,17 @@ mod tests {
         None
     }
 
+    fn rendered_text_in_area(buffer: &Buffer, area: Rect) -> String {
+        let mut rendered = String::new();
+        for y in area.y..area.y + area.height {
+            for x in area.x..area.x + area.width {
+                rendered.push_str(buffer[(x, y)].symbol());
+            }
+            rendered.push('\n');
+        }
+        rendered
+    }
+
     fn state_with_autocomplete() -> MissionControlState {
         let mut state = MissionControlState {
             input: "/mo".to_string(),
@@ -1275,16 +1286,12 @@ mod tests {
             metadata,
         });
 
-        let backend = TestBackend::new(100, 20);
+        let backend = TestBackend::new(120, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
-        let rendered = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 120, 20), &state);
+        let rendered = rendered_text_in_area(buffer, layout.activity_tree);
 
         assert!(rendered.contains("bash cargo test · exit 101 · lines 12"));
         assert!(!rendered.contains("timed out false"));

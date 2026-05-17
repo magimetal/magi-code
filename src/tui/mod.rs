@@ -745,7 +745,7 @@ mod tests {
         let session_id = shell_state.active_session_id().unwrap();
         assert!(status.starts_with("new session: "));
         assert!(status.ends_with(session_id));
-        assert_eq!(ui_state.transcript_text(), "Transcript will appear here.");
+        assert!(ui_state.transcript.is_empty());
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
         assert_eq!(
@@ -812,7 +812,7 @@ mod tests {
 
         assert!(status.starts_with("new session: "));
         assert_eq!(ui_state.status, status);
-        assert_eq!(ui_state.transcript_text(), "Transcript will appear here.");
+        assert!(ui_state.transcript.is_empty());
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
         assert!(app.state.current_session.is_some());

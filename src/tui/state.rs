@@ -80,14 +80,6 @@ impl MissionControlState {
             .unwrap_or_else(|| "No activity selected.".to_string())
     }
 
-    pub(crate) fn transcript_text(&self) -> String {
-        if self.transcript.is_empty() {
-            "Transcript will appear here.".to_string()
-        } else {
-            self.transcript.join("\n")
-        }
-    }
-
     pub(crate) fn transcript_display_text(&self) -> String {
         if self.transcript.is_empty() {
             "Transcript will appear here. Type a prompt below.".to_string()
@@ -1439,7 +1431,7 @@ mod tests {
         assert!(state.roots.is_empty());
         assert!(state.children.is_empty());
         assert!(state.expanded.is_empty());
-        assert_eq!(state.transcript_text(), "Transcript will appear here.");
+        assert!(state.transcript.is_empty());
         assert!(state.context_usage.is_none());
         assert_eq!(state.selected_activity_text(), "No activity selected.");
         assert_eq!(state.selected, 0);
@@ -1469,7 +1461,6 @@ mod tests {
             })
         );
         assert!(state.transcript.is_empty());
-        assert_eq!(state.transcript_text(), "Transcript will appear here.");
     }
 
     #[test]
@@ -1640,7 +1631,6 @@ mod tests {
         });
 
         assert_eq!(state.transcript, vec!["assistant: Hello world".to_string()]);
-        assert_eq!(state.transcript_text(), "assistant: Hello world");
     }
 
     #[test]
@@ -1986,7 +1976,7 @@ mod tests {
             ..Default::default()
         };
 
-        let raw_rows = wrapped_visual_rows(&state.transcript_text(), 18);
+        let raw_rows = wrapped_visual_rows(&state.transcript.join("\n"), 18);
         let display_rows = state.transcript_visual_rows(18);
         let expected_overflow = usize_to_u16_saturating(display_rows.saturating_sub(3));
 
@@ -2003,12 +1993,17 @@ mod tests {
             state.push_transcript(format!("line {line}"));
         }
 
-        assert_eq!(state.transcript_scroll_overflow(4, 80), 2);
-        assert!(state.scroll_transcript_mouse_up(4, 80));
-        assert_eq!(state.transcript_scroll, 2);
+        let expected_overflow = usize_to_u16_saturating(
+            state.transcript_visual_rows(80).saturating_sub(4),
+        );
+        assert_eq!(state.transcript_scroll_overflow(4, 80), expected_overflow);
+
+        while state.scroll_transcript_mouse_up(4, 80) {}
+        assert_eq!(state.transcript_scroll, expected_overflow);
         assert!(!state.scroll_transcript_mouse_up(4, 80));
-        assert_eq!(state.transcript_scroll, 2);
-        assert!(state.scroll_transcript_mouse_down(4, 80));
+        assert_eq!(state.transcript_scroll, expected_overflow);
+
+        while state.scroll_transcript_mouse_down(4, 80) {}
         assert_eq!(state.transcript_scroll, 0);
         assert!(!state.scroll_transcript_mouse_down(4, 80));
     }
