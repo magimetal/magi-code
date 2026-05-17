@@ -26,6 +26,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Refactored source structure boundaries across agent runtime and Mission Control TUI prompt, autocomplete, activity, transcript, render, and keybinding internals while preserving behavior.
 - Polished Mission Control TUI transcript and activity presentation with scannable role sections, safer metadata summaries, and clearer activity detail text.
 - Show the selected provider and model on the Mission Control TUI prompt pane bottom border.
 - Aligned `parallel_subagents` task/concurrency validation across runtime, tool dispatch, and provider schema while keeping execution bounded.
