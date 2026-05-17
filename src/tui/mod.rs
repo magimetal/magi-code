@@ -2,6 +2,7 @@ mod activity;
 mod autocomplete;
 mod events;
 mod input;
+mod keybindings;
 mod layout;
 mod prompt;
 mod render;
