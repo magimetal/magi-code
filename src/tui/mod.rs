@@ -1,6 +1,8 @@
+mod autocomplete;
 mod events;
 mod input;
 mod layout;
+mod prompt;
 mod render;
 pub(crate) mod state;
 mod terminal;

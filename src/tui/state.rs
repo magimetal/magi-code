@@ -1,3 +1,4 @@
+use super::{autocomplete, prompt};
 use crate::{
     output::{
         is_credential_like_key, redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind,
@@ -6,14 +7,17 @@ use crate::{
     rendering::{plain_projection, render, RenderInputKind},
 };
 use std::collections::{HashMap, HashSet, VecDeque};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 const MAX_PREVIEW_CHARS: usize = 4000;
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
-pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = 5;
+pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteState};
+#[cfg(test)]
+pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
+pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
+
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
-pub(crate) const PROMPT_CURSOR_GLYPH: char = '▏';
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
 #[derive(Debug, Clone)]
@@ -25,21 +29,6 @@ pub(crate) struct ActivityNode {
     pub(crate) metadata: ActivityMetadata,
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AutocompleteCandidate {
-    pub(crate) name: String,
-    pub(crate) description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AutocompleteState {
-    pub(crate) candidates: Vec<AutocompleteCandidate>,
-    pub(crate) selected: usize,
-    pub(crate) token_start: usize,
-    pub(crate) token_end: usize,
-    pub(crate) token: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,152 +267,133 @@ impl MissionControlState {
     }
 
     pub(crate) fn prompt_text(&self) -> String {
-        let mut prompt = self.input.clone();
-        if self.focus_input {
-            let cursor = clamp_char_boundary(&prompt, self.prompt_cursor);
-            let cursor_glyph = if self.prompt_cursor_visible || !self.input.is_empty() {
-                PROMPT_CURSOR_GLYPH
-            } else {
-                ' '
-            };
-            prompt.insert(cursor, cursor_glyph);
-        }
-        prompt
-    }
-
-    pub(crate) fn clamp_prompt_cursor(&mut self) {
-        self.prompt_cursor = clamp_char_boundary(&self.input, self.prompt_cursor);
+        prompt::prompt_text(
+            &self.input,
+            self.focus_input,
+            self.prompt_cursor,
+            self.prompt_cursor_visible,
+        )
     }
 
     pub(crate) fn move_prompt_cursor_left(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.clamp_prompt_cursor();
-        if self.prompt_cursor > 0 {
-            self.prompt_cursor = self.input[..self.prompt_cursor]
-                .char_indices()
-                .last()
-                .map(|(index, _)| index)
-                .unwrap_or(0);
-            self.prompt_target_column = None;
-            self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        }
-        self.prompt_cursor_visible = true;
+        prompt::move_cursor_left(
+            &self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn move_prompt_cursor_right(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.clamp_prompt_cursor();
-        if self.prompt_cursor < self.input.len() {
-            let ch = self.input[self.prompt_cursor..].chars().next().unwrap();
-            self.prompt_cursor += ch.len_utf8();
-            self.prompt_target_column = None;
-            self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        }
-        self.prompt_cursor_visible = true;
+        prompt::move_cursor_right(
+            &self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn move_prompt_cursor_up(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.move_prompt_cursor_vertical(-1, visible_rows, wrap_width);
+        prompt::move_cursor_vertical(
+            &self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            -1,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn move_prompt_cursor_down(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.move_prompt_cursor_vertical(1, visible_rows, wrap_width);
-    }
-
-    fn move_prompt_cursor_vertical(&mut self, delta: isize, visible_rows: u16, wrap_width: u16) {
-        self.clamp_prompt_cursor();
-        let (row, column) =
-            prompt_cursor_visual_position(&self.input, self.prompt_cursor, wrap_width);
-        let target_column = self.prompt_target_column.unwrap_or(column);
-        let target_row = if delta.is_negative() {
-            row.saturating_sub(delta.unsigned_abs())
-        } else {
-            row.saturating_add(delta as usize)
-        };
-        let max_row = prompt_input_visual_rows(&self.input, wrap_width).saturating_sub(1);
-        let clamped_row = target_row.min(max_row);
-        if clamped_row != row {
-            self.prompt_cursor = prompt_byte_index_for_visual_position(
-                &self.input,
-                clamped_row,
-                target_column,
-                wrap_width,
-            );
-        }
-        self.prompt_target_column = Some(target_column);
-        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        self.prompt_cursor_visible = true;
+        prompt::move_cursor_vertical(
+            &self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            1,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn insert_prompt_char(&mut self, ch: char, visible_rows: u16, wrap_width: u16) {
-        self.clamp_prompt_cursor();
-        self.input.insert(self.prompt_cursor, ch);
-        self.prompt_cursor += ch.len_utf8();
-        self.prompt_target_column = None;
-        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        self.prompt_cursor_visible = true;
+        prompt::insert_char(
+            &mut self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            ch,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn backspace_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.clamp_prompt_cursor();
-        if self.prompt_cursor > 0 {
-            let previous = self.input[..self.prompt_cursor]
-                .char_indices()
-                .last()
-                .map(|(index, _)| index)
-                .unwrap_or(0);
-            self.input.drain(previous..self.prompt_cursor);
-            self.prompt_cursor = previous;
-            self.prompt_target_column = None;
-        }
-        self.clamp_prompt_scroll(visible_rows, wrap_width);
-        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        self.prompt_cursor_visible = true;
+        prompt::backspace_char(
+            &mut self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn delete_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.clamp_prompt_cursor();
-        if self.prompt_cursor < self.input.len() {
-            let next = self.prompt_cursor
-                + self.input[self.prompt_cursor..]
-                    .chars()
-                    .next()
-                    .unwrap()
-                    .len_utf8();
-            self.input.drain(self.prompt_cursor..next);
-            self.prompt_target_column = None;
-        }
-        self.clamp_prompt_scroll(visible_rows, wrap_width);
-        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        self.prompt_cursor_visible = true;
+        prompt::delete_char(
+            &mut self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_scroll,
+            &mut self.prompt_cursor_visible,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn clear_prompt_input(&mut self) {
-        self.input.clear();
-        self.prompt_cursor = 0;
-        self.prompt_scroll = 0;
-        self.prompt_target_column = None;
-        self.prompt_cursor_visible = true;
+        prompt::reset_input(
+            &mut self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_scroll,
+            &mut self.prompt_target_column,
+            &mut self.prompt_cursor_visible,
+        );
         self.clear_autocomplete();
     }
 
     pub(crate) fn take_prompt_for_submit(&mut self) -> String {
-        let prompt = std::mem::take(&mut self.input);
-        self.prompt_cursor = 0;
-        self.prompt_scroll = 0;
-        self.prompt_target_column = None;
-        self.prompt_cursor_visible = true;
+        let submitted = prompt::take_for_submit(
+            &mut self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_scroll,
+            &mut self.prompt_target_column,
+            &mut self.prompt_cursor_visible,
+        );
         self.clear_autocomplete();
-        prompt
+        submitted
     }
 
     pub(crate) fn autocomplete_visible(&self) -> bool {
-        self.autocomplete
-            .as_ref()
-            .is_some_and(|autocomplete| !autocomplete.candidates.is_empty())
+        autocomplete::visible(&self.autocomplete)
     }
 
     pub(crate) fn clear_autocomplete(&mut self) {
-        self.autocomplete = None;
-        self.autocomplete_dismissed_token = None;
+        autocomplete::clear(
+            &mut self.autocomplete,
+            &mut self.autocomplete_dismissed_token,
+        );
     }
 
     pub(crate) fn reset_for_new_session(&mut self) {
@@ -441,109 +411,46 @@ impl MissionControlState {
     }
 
     pub(crate) fn hide_autocomplete(&mut self) {
-        self.autocomplete = None;
+        autocomplete::hide(&mut self.autocomplete);
     }
 
     pub(crate) fn recompute_autocomplete(&mut self, candidates: &[AutocompleteCandidate]) {
-        let Some((token_start, token_end)) = self.active_slash_token_range() else {
-            self.autocomplete = None;
-            return;
-        };
-        let token = self.input[token_start..token_end].to_string();
-        if self.autocomplete_dismissed_token.as_deref() == Some(token.as_str()) {
-            self.autocomplete = None;
-            return;
-        }
-        let prefix = &token[1..];
-        let previous_name = self
-            .autocomplete
-            .as_ref()
-            .and_then(|autocomplete| autocomplete.candidates.get(autocomplete.selected))
-            .map(|candidate| candidate.name.as_str());
-        let matches: Vec<_> = candidates
-            .iter()
-            .filter(|candidate| candidate.name.starts_with(prefix))
-            .cloned()
-            .collect();
-        if matches.is_empty() {
-            self.autocomplete = None;
-            return;
-        }
-        let selected = previous_name
-            .and_then(|name| matches.iter().position(|candidate| candidate.name == name))
-            .unwrap_or(0)
-            .min(matches.len().saturating_sub(1));
-        self.autocomplete = Some(AutocompleteState {
-            candidates: matches,
-            selected,
-            token_start,
-            token_end,
-            token,
-        });
+        autocomplete::recompute(
+            &self.input,
+            self.prompt_cursor,
+            &mut self.autocomplete,
+            &self.autocomplete_dismissed_token,
+            candidates,
+        );
     }
 
     pub(crate) fn dismiss_autocomplete_for_current_token(&mut self) {
-        if let Some(autocomplete) = self.autocomplete.take() {
-            self.autocomplete_dismissed_token = Some(autocomplete.token);
-        }
+        autocomplete::dismiss_for_current_token(
+            &mut self.autocomplete,
+            &mut self.autocomplete_dismissed_token,
+        );
     }
 
     pub(crate) fn move_autocomplete_selection_up(&mut self) {
-        if let Some(autocomplete) = &mut self.autocomplete {
-            if autocomplete.candidates.is_empty() {
-                autocomplete.selected = 0;
-            } else {
-                autocomplete.selected = autocomplete.selected.saturating_sub(1);
-            }
-        }
+        autocomplete::move_selection_up(&mut self.autocomplete);
     }
 
     pub(crate) fn move_autocomplete_selection_down(&mut self) {
-        if let Some(autocomplete) = &mut self.autocomplete {
-            if autocomplete.candidates.is_empty() {
-                autocomplete.selected = 0;
-            } else {
-                let max = autocomplete.candidates.len().saturating_sub(1);
-                autocomplete.selected = (autocomplete.selected + 1).min(max);
-            }
-        }
+        autocomplete::move_selection_down(&mut self.autocomplete);
     }
 
     pub(crate) fn accept_autocomplete(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
-        let Some(autocomplete) = self.autocomplete.take() else {
-            return false;
-        };
-        let Some(candidate) = autocomplete.candidates.get(autocomplete.selected) else {
-            return false;
-        };
-        let replacement = format!("/{}", candidate.name);
-        self.input.replace_range(
-            autocomplete.token_start..autocomplete.token_end,
-            &replacement,
-        );
-        self.prompt_cursor = autocomplete.token_start + replacement.len();
-        self.prompt_target_column = None;
-        self.prompt_cursor_visible = true;
-        self.autocomplete_dismissed_token = None;
-        self.ensure_prompt_cursor_visible(visible_rows, wrap_width);
-        true
-    }
-
-    fn active_slash_token_range(&self) -> Option<(usize, usize)> {
-        if !self.input.starts_with('/') {
-            return None;
-        }
-        let cursor = clamp_char_boundary(&self.input, self.prompt_cursor);
-        let token_end = self
-            .input
-            .char_indices()
-            .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
-            .unwrap_or(self.input.len());
-        if cursor < token_end || (token_end == self.input.len() && cursor == token_end) {
-            Some((0, token_end))
-        } else {
-            None
-        }
+        autocomplete::accept(
+            &mut self.input,
+            &mut self.prompt_cursor,
+            &mut self.prompt_target_column,
+            &mut self.prompt_cursor_visible,
+            &mut self.prompt_scroll,
+            &mut self.autocomplete,
+            &mut self.autocomplete_dismissed_token,
+            visible_rows,
+            wrap_width,
+        )
     }
 
     pub(crate) fn scroll_prompt_up_by(
@@ -552,10 +459,14 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.prompt_render_scroll(visible_rows, wrap_width);
-        self.prompt_scroll = self.prompt_scroll.saturating_sub(rows);
-        self.clamp_prompt_scroll(visible_rows, wrap_width);
-        self.prompt_render_scroll(visible_rows, wrap_width) != before
+        let prompt_text = self.prompt_text();
+        prompt::scroll_up_by(
+            &prompt_text,
+            &mut self.prompt_scroll,
+            rows,
+            visible_rows,
+            wrap_width,
+        )
     }
 
     pub(crate) fn scroll_prompt_down_by(
@@ -564,53 +475,41 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> bool {
-        let before = self.prompt_render_scroll(visible_rows, wrap_width);
-        let overflow = self.prompt_scroll_overflow(visible_rows, wrap_width);
-        self.prompt_scroll = self.prompt_scroll.saturating_add(rows).min(overflow);
-        self.prompt_render_scroll(visible_rows, wrap_width) != before
-    }
-
-    pub(crate) fn prompt_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        usize_to_u16_saturating(
-            self.prompt_visual_rows(wrap_width)
-                .saturating_sub(usize::from(visible_rows.max(1))),
+        let prompt_text = self.prompt_text();
+        prompt::scroll_down_by(
+            &prompt_text,
+            &mut self.prompt_scroll,
+            rows,
+            visible_rows,
+            wrap_width,
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn ensure_prompt_cursor_visible(&mut self, visible_rows: u16, wrap_width: u16) {
-        let (cursor_row, _) =
-            prompt_cursor_visual_position(&self.input, self.prompt_cursor, wrap_width);
-        let visible_rows = usize::from(visible_rows.max(1));
-        let top = usize::from(self.prompt_scroll);
-        let new_top = if cursor_row < top {
-            cursor_row
-        } else if cursor_row >= top.saturating_add(visible_rows) {
-            cursor_row.saturating_sub(visible_rows.saturating_sub(1))
-        } else {
-            top
-        };
-        self.prompt_scroll = usize_to_u16_saturating(new_top);
-        self.clamp_prompt_scroll(visible_rows as u16, wrap_width);
-    }
-
-    fn clamp_prompt_scroll(&mut self, visible_rows: u16, wrap_width: u16) {
-        self.prompt_scroll = self
-            .prompt_scroll
-            .min(self.prompt_scroll_overflow(visible_rows, wrap_width));
+        prompt::ensure_cursor_visible(
+            &self.input,
+            self.prompt_cursor,
+            &mut self.prompt_scroll,
+            visible_rows,
+            wrap_width,
+        );
     }
 
     pub(crate) fn prompt_visible_rows(&self, wrap_width: u16) -> u16 {
-        usize_to_u16_saturating(self.prompt_visual_rows(wrap_width))
-            .clamp(1, MAX_PROMPT_VISIBLE_ROWS)
+        let prompt_text = self.prompt_text();
+        prompt::visible_rows(&prompt_text, wrap_width)
     }
 
     pub(crate) fn prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        self.prompt_scroll
-            .min(self.prompt_scroll_overflow(visible_rows, wrap_width))
+        let prompt_text = self.prompt_text();
+        prompt::render_scroll(&prompt_text, self.prompt_scroll, visible_rows, wrap_width)
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt_visual_rows(&self, wrap_width: u16) -> usize {
-        wrapped_visual_rows(&self.prompt_text(), wrap_width)
+        let prompt_text = self.prompt_text();
+        prompt::visual_rows(&prompt_text, wrap_width)
     }
 
     pub(crate) fn reset_detail_scroll(&mut self) {
@@ -1099,152 +998,6 @@ fn append_preview(node: &mut ActivityNode, preview: &str) {
     }
 }
 
-fn clamp_char_boundary(text: &str, index: usize) -> usize {
-    let index = index.min(text.len());
-    if text.is_char_boundary(index) {
-        return index;
-    }
-    text.char_indices()
-        .map(|(byte, _)| byte)
-        .take_while(|byte| *byte < index)
-        .last()
-        .unwrap_or(0)
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PromptVisualRow {
-    start: usize,
-    end: usize,
-    columns: usize,
-}
-
-fn prompt_input_visual_rows(input: &str, wrap_width: u16) -> usize {
-    prompt_visual_row_ranges(input, wrap_width).len()
-}
-
-fn prompt_cursor_visual_position(input: &str, cursor: usize, wrap_width: u16) -> (usize, usize) {
-    let cursor = clamp_char_boundary(input, cursor);
-    let rows = prompt_visual_row_ranges(input, wrap_width);
-    for (row_index, row) in rows.iter().enumerate() {
-        if cursor >= row.start && cursor <= row.end {
-            let column = display_width(&input[row.start..cursor]).min(row.columns);
-            return (row_index, column);
-        }
-    }
-    rows.last()
-        .map(|row| (rows.len().saturating_sub(1), row.columns))
-        .unwrap_or((0, 0))
-}
-
-fn prompt_byte_index_for_visual_position(
-    input: &str,
-    row: usize,
-    column: usize,
-    wrap_width: u16,
-) -> usize {
-    let rows = prompt_visual_row_ranges(input, wrap_width);
-    let selected = rows
-        .get(row)
-        .or_else(|| rows.last())
-        .copied()
-        .unwrap_or(PromptVisualRow {
-            start: 0,
-            end: 0,
-            columns: 0,
-        });
-    let target = column.min(selected.columns);
-    if target == 0 {
-        return selected.start;
-    }
-    let mut width = 0usize;
-    for (offset, ch) in input[selected.start..selected.end].char_indices() {
-        let next_width = width.saturating_add(char_display_width(ch));
-        if next_width > target {
-            return selected.start + offset;
-        }
-        width = next_width;
-        if width == target {
-            return selected.start + offset + ch.len_utf8();
-        }
-    }
-    selected.end
-}
-
-fn prompt_visual_row_ranges(input: &str, wrap_width: u16) -> Vec<PromptVisualRow> {
-    let wrap_width = usize::from(wrap_width.max(1));
-    let mut rows = Vec::new();
-    let mut line_start = 0usize;
-    let mut saw_segment = false;
-    for segment in input.split_inclusive('\n') {
-        saw_segment = true;
-        let line = segment.strip_suffix('\n').unwrap_or(segment);
-        push_prompt_line_rows(
-            input,
-            line_start,
-            line_start + line.len(),
-            wrap_width,
-            &mut rows,
-        );
-        line_start += segment.len();
-        if segment.ends_with('\n') && line_start == input.len() {
-            rows.push(PromptVisualRow {
-                start: line_start,
-                end: line_start,
-                columns: 0,
-            });
-        }
-    }
-    if !saw_segment {
-        rows.push(PromptVisualRow {
-            start: 0,
-            end: 0,
-            columns: 0,
-        });
-    } else if line_start < input.len() {
-        push_prompt_line_rows(input, line_start, input.len(), wrap_width, &mut rows);
-    }
-    rows
-}
-
-fn push_prompt_line_rows(
-    input: &str,
-    line_start: usize,
-    line_end: usize,
-    wrap_width: usize,
-    rows: &mut Vec<PromptVisualRow>,
-) {
-    if line_start == line_end {
-        rows.push(PromptVisualRow {
-            start: line_start,
-            end: line_end,
-            columns: 0,
-        });
-        return;
-    }
-
-    let mut row_start = line_start;
-    let mut row_width = 0usize;
-    for (offset, ch) in input[line_start..line_end].char_indices() {
-        let byte = line_start + offset;
-        let ch_width = char_display_width(ch);
-        if row_width > 0 && row_width.saturating_add(ch_width) > wrap_width {
-            rows.push(PromptVisualRow {
-                start: row_start,
-                end: byte,
-                columns: row_width,
-            });
-            row_start = byte;
-            row_width = 0;
-        }
-        row_width = row_width.saturating_add(ch_width).min(wrap_width);
-    }
-    rows.push(PromptVisualRow {
-        start: row_start,
-        end: line_end,
-        columns: row_width,
-    });
-}
-
 fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
     let wrap_width = usize::from(wrap_width.max(1));
     text.split('\n')
@@ -1332,20 +1085,6 @@ fn ratatui_word_wrapped_line_rows(line: &str, wrap_width: usize) -> usize {
         rows = rows.saturating_add(1);
     }
     rows.max(1)
-}
-
-fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let wrap_width = usize::from(wrap_width.max(1));
-    text.split('\n')
-        .map(|line| display_width(line).div_ceil(wrap_width).max(1))
-        .sum()
-}
-
-fn display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
 }
 
 fn char_display_width(ch: char) -> usize {
@@ -1621,8 +1360,8 @@ mod tests {
 
     #[test]
     fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
-        assert_eq!(wrapped_visual_rows("🙂🙂a", 4), 2);
-        assert_eq!(wrapped_visual_rows("e\u{301}e", 2), 1);
+        assert_eq!(prompt::visual_rows("🙂🙂a", 4), 2);
+        assert_eq!(prompt::visual_rows("e\u{301}e", 2), 1);
 
         let mut state = MissionControlState {
             input: "a🙂b".to_string(),
@@ -1992,7 +1731,7 @@ mod tests {
             ..Default::default()
         };
 
-        let raw_rows = wrapped_visual_rows(&state.transcript.join("\n"), 18);
+        let raw_rows = prompt::visual_rows(&state.transcript.join("\n"), 18);
         let display_rows = state.transcript_visual_rows(18);
         let expected_overflow = usize_to_u16_saturating(display_rows.saturating_sub(3));
 
