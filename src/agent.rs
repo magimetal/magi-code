@@ -1,7 +1,7 @@
 use crate::{
     context::{
-        compact_session, estimate_messages_tokens, session_context_block, ContextBudget,
-        ContextCache, ContextCacheEntry,
+        compact_session, estimate_messages_tokens, estimate_text_tokens, session_context_block,
+        usage_input_tokens, ContextBudget, ContextCache, ContextCacheEntry,
     },
     instructions::{InstructionFile, InstructionSourceKind},
     output::{
@@ -46,6 +46,7 @@ pub trait AgentOutputSink {
             OutputEvent::ToolResult { call, result, .. } => self.tool_result(&call, &result),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),
         }
     }
@@ -198,6 +199,12 @@ impl AgentSession {
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
                 .with_response_items(conversation_items.clone())
                 .with_tool_results(continuation_results.clone());
+            if let Some(sink) = output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::ContextUsage {
+                    current_tokens: estimate_provider_request_input_tokens(&request),
+                    max_tokens: self.context_budget.max_tokens,
+                })?;
+            }
             let mut tool_calls = Vec::new();
             let mut turn_response_items = Vec::new();
             let mut sink_error = None;
@@ -220,7 +227,19 @@ impl AgentSession {
                         }
                         assistant_chunk_batch.flush_if_full();
                     }
-                    ProviderEvent::Usage(usage) => output.usage = Some(usage),
+                    ProviderEvent::Usage(usage) => {
+                        if let Some(sink) = output_sink.as_deref_mut() {
+                            if let Err(error) = sink.output_event(OutputEvent::ContextUsage {
+                                current_tokens: usage_input_tokens(&usage),
+                                max_tokens: self.context_budget.max_tokens,
+                            }) {
+                                assistant_chunk_batch.flush();
+                                sink_error = Some(error);
+                                return;
+                            }
+                        }
+                        output.usage = Some(usage);
+                    }
                     ProviderEvent::ToolCall(call) => {
                         // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.
                         assistant_chunk_batch.flush();
@@ -516,6 +535,28 @@ fn tool_activity_metadata(call: &ToolCall, result: Option<&ToolResult>) -> Activ
     metadata
 }
 
+fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
+    let message_tokens = estimate_messages_tokens(&request.messages);
+    let response_item_tokens: usize = request
+        .response_items
+        .iter()
+        .map(|item| estimate_text_tokens(&item.to_string()) + 4)
+        .sum();
+    let tool_result_tokens: usize = request
+        .tool_results
+        .iter()
+        .map(|result| {
+            estimate_text_tokens(&result.call_id)
+                + estimate_text_tokens(&result.tool_name)
+                + estimate_text_tokens(&result.output)
+                + 4
+        })
+        .sum();
+    message_tokens
+        .saturating_add(response_item_tokens)
+        .saturating_add(tool_result_tokens)
+}
+
 fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     session: Option<&Session>,
@@ -662,7 +703,7 @@ mod tests {
         fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
             match &event {
                 OutputEvent::AssistantDelta { text } => self.text.push_str(text),
-                OutputEvent::AssistantComplete { .. } => {}
+                OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => {}
                 OutputEvent::ToolResult { call, result, .. } => {
                     self.blocks.push(format_tool_block(call, result));
                 }
@@ -1261,6 +1302,144 @@ mod tests {
     }
 
     #[test]
+    fn context_usage_estimate_emits_before_first_provider_response_with_budget_max() {
+        let provider = ScriptedProvider::new(vec![vec![
+            ProviderEvent::TextDelta("hello".to_string()),
+            ProviderEvent::Done,
+        ]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_context_budget(crate::context::ContextBudget {
+                max_tokens: 777,
+                reserve_tokens: 0,
+                ..crate::context::ContextBudget::default()
+            });
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "say hi",
+                None,
+                None,
+                Path::new("."),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert!(matches!(sink.outputs[0], OutputEvent::UserPrompt { .. }));
+        assert!(matches!(
+            sink.outputs[1],
+            OutputEvent::ContextUsage {
+                current_tokens,
+                max_tokens: 777,
+            } if current_tokens > 0
+        ));
+        assert!(matches!(
+            sink.outputs[2],
+            OutputEvent::AssistantDelta { .. }
+        ));
+    }
+
+    #[test]
+    fn context_usage_emits_again_before_tool_continuation_request() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_context_budget(crate::context::ContextBudget {
+                max_tokens: 888,
+                reserve_tokens: 0,
+                ..crate::context::ContextBudget::default()
+            });
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        let usage_positions = sink
+            .outputs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| match event {
+                OutputEvent::ContextUsage { max_tokens, .. } => {
+                    assert_eq!(*max_tokens, 888);
+                    Some(index)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(usage_positions.len(), 2);
+        let tool_result_position = sink
+            .outputs
+            .iter()
+            .position(|event| matches!(event, OutputEvent::ToolResult { .. }))
+            .unwrap();
+        let second_delta_position = sink
+            .outputs
+            .iter()
+            .position(
+                |event| matches!(event, OutputEvent::AssistantDelta { text } if text == "done"),
+            )
+            .unwrap();
+        assert!(tool_result_position < usage_positions[1]);
+        assert!(usage_positions[1] < second_delta_position);
+    }
+
+    #[test]
+    fn context_usage_refreshes_from_provider_usage_input_tokens() {
+        let provider = ScriptedProvider::new(vec![vec![
+            ProviderEvent::Usage(Usage {
+                input: 42,
+                output: 9000,
+                total: 9042,
+                ..Usage::default()
+            }),
+            ProviderEvent::Done,
+        ]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_context_budget(crate::context::ContextBudget {
+                max_tokens: 999,
+                reserve_tokens: 0,
+                ..crate::context::ContextBudget::default()
+            });
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "usage",
+                None,
+                None,
+                Path::new("."),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert!(sink.outputs.iter().any(|event| matches!(
+            event,
+            OutputEvent::ContextUsage {
+                current_tokens: 42,
+                max_tokens: 999,
+            }
+        )));
+    }
+
+    #[test]
     fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
@@ -1296,9 +1475,11 @@ mod tests {
             sink.outputs.as_slice(),
             [
                 OutputEvent::UserPrompt { .. },
+                OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: first },
                 OutputEvent::AssistantComplete { text: first_complete },
                 OutputEvent::ToolResult { .. },
+                OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: second },
                 OutputEvent::AssistantComplete { text: complete },
             ] if first == "I'll read."
@@ -1343,9 +1524,11 @@ mod tests {
             sink.outputs.as_slice(),
             [
                 OutputEvent::UserPrompt { .. },
+                OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: first_delta },
                 OutputEvent::AssistantComplete { text: first_complete },
                 OutputEvent::ToolResult { .. },
+                OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: second_delta },
                 OutputEvent::AssistantComplete { text: second_complete },
             ] if first_delta == "I'll read."

@@ -19,8 +19,8 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 ## Features
 
 - Interactive terminal coding-agent sessions scoped to the current working directory.
-- One-shot prompt mode with streamed assistant output via `--print` or a trailing prompt.
-- Opt-in Mission Control TUI for interactive prompt entry and live transcript/activity display.
+- One-shot prompt mode with plain, script-safe streamed assistant output via `--print` or a trailing prompt.
+- Opt-in Mission Control TUI for the polished transcript, activity, and tool-context experience.
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots and one-prompt skill injection with `/skill:<name>` in the classic shell.
@@ -90,16 +90,22 @@ Long binary, same runtime:
 cargo run --bin magi-code
 ```
 
-One-shot prompt:
+One-shot prompt with plain output for scripts and pipes:
 
 ```sh
 cargo run --bin mc -- --print "Summarize this repository."
 ```
 
-A trailing prompt without `--print` also runs one-shot print mode:
+A trailing prompt without `--print` also runs the same one-shot print mode:
 
 ```sh
 cargo run --bin mc -- "Find the main entrypoints."
+```
+
+Mission Control TUI:
+
+```sh
+cargo run --bin mc -- --tui
 ```
 
 ### Run built binaries directly
@@ -291,10 +297,18 @@ mc --resume <SESSION_ID>   # resume a specific session
 mc --provider openai       # override provider
 mc --model gpt-5.5         # override model
 mc --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
-mc --print "Prompt"        # one-shot prompt with streamed output
+mc --print "Prompt"        # one-shot prompt with plain, script-safe streamed output
 mc "Prompt"                # same one-shot behavior using a trailing prompt
 mc --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
 ```
+
+## Choosing an interface
+
+Use `mc --tui` when you want the best human transcript and tool-activity experience. Mission Control is the rich visual interface: assistant text streams into a transcript, tool calls are tracked in the activity tree, and selected activity details show safe summarized context.
+
+Use `mc --print "Prompt"` or `mc "Prompt"` when you need simple terminal output for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output and preserves the classic plain tool blocks for visible tool results.
+
+Classic interactive shell output uses terminal styling only when stdout is a TTY; set `NO_COLOR=1` to disable color and unicode styling. Non-TTY classic output and `--print` output use plain rendering.
 
 Interactive slash commands:
 
@@ -314,9 +328,9 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 ## Mission Control TUI
 
-`mc --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md). It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs.
+`mc --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md). It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print` instead.
 
-In TUI mode, assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
+Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
 Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for the first whitespace-delimited token only; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` executes in TUI mode, starts a fresh session, and clears transcript/activity/detail UI. `/quit` also exits when submitted from the prompt. Broader classic-shell slash commands such as `/model`, `/login`, `/resume`, `/compact`, and `/skill:<name>` may be suggested but remain future work in TUI mode.
 
@@ -388,7 +402,7 @@ The model can request these built-in tools:
 - `ffgrep` — search with ripgrep when available, otherwise a Rust regex walker.
 - `parallel_subagents` — run independent delegated tasks in bounded parallel child sessions.
 
-Visible tool-call blocks appear in both interactive and one-shot modes:
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes so existing scripts can parse or archive them safely:
 
 ```text
 --- TOOL START: read ---

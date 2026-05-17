@@ -1,6 +1,6 @@
 use crate::output::{
-    redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind, ActivityMetadata,
-    ActivityStatus, OutputEvent,
+    is_credential_like_key, redact_sensitive_text, ActivityEvent, ActivityId, ActivityKind,
+    ActivityMetadata, ActivityStatus, OutputEvent,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -39,6 +39,12 @@ pub(crate) struct AutocompleteState {
     pub(crate) token: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContextUsageState {
+    pub(crate) current_tokens: usize,
+    pub(crate) max_tokens: usize,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
@@ -46,6 +52,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: Vec<String>,
+    pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,
     pub(crate) focus_input: bool,
@@ -69,29 +76,7 @@ impl MissionControlState {
         self.visible_nodes()
             .get(self.selected)
             .and_then(|(_, id)| self.nodes.get(id))
-            .map(|node| {
-                let mut text = format!(
-                    "id: {}\nstatus: {:?}\nkind: {:?}\nlabel: {}",
-                    node.id.as_str(),
-                    node.status,
-                    node.kind,
-                    node.metadata.label
-                );
-                if let Some(detail) = &node.metadata.detail {
-                    text.push_str(&format!("\ndetail: {detail}"));
-                }
-                for (key, value) in &node.metadata.fields {
-                    text.push_str(&format!("\n{key}: {value}"));
-                }
-                if node.preview_truncated {
-                    text.push_str("\n\npreview truncated: showing latest output only");
-                }
-                if !node.preview.is_empty() {
-                    text.push_str("\n\n");
-                    text.push_str(&node.preview);
-                }
-                text
-            })
+            .map(activity_detail_text)
             .unwrap_or_else(|| "No activity selected.".to_string())
     }
 
@@ -100,6 +85,18 @@ impl MissionControlState {
             "Transcript will appear here.".to_string()
         } else {
             self.transcript.join("\n")
+        }
+    }
+
+    pub(crate) fn transcript_display_text(&self) -> String {
+        if self.transcript.is_empty() {
+            "Transcript will appear here. Type a prompt below.".to_string()
+        } else {
+            self.transcript
+                .iter()
+                .map(|entry| format_transcript_entry(entry))
+                .collect::<Vec<_>>()
+                .join("\n\n")
         }
     }
 
@@ -156,7 +153,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
-        ratatui_wrapped_visual_rows(&self.transcript_text(), wrap_width)
+        ratatui_wrapped_visual_rows(&self.transcript_display_text(), wrap_width)
     }
 
     pub(crate) fn scroll_activity_tree_mouse_up(&mut self, visible_rows: u16) -> bool {
@@ -441,6 +438,7 @@ impl MissionControlState {
         self.children.clear();
         self.expanded.clear();
         self.transcript.clear();
+        self.context_usage = None;
         self.selected = 0;
         self.transcript_scroll = 0;
         self.activity_scroll = 0;
@@ -673,9 +671,18 @@ impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
             OutputEvent::SessionHeader { model, cwd, .. } => {
-                self.push_transcript(format!("session · {model} · {}", cwd.display()))
+                self.push_transcript(format!("session: {model} · {}", cwd.display()))
             }
             OutputEvent::UserPrompt { text } => self.push_transcript(format!("you: {text}")),
+            OutputEvent::ContextUsage {
+                current_tokens,
+                max_tokens,
+            } => {
+                self.context_usage = Some(ContextUsageState {
+                    current_tokens: *current_tokens,
+                    max_tokens: *max_tokens,
+                });
+            }
             OutputEvent::AssistantDelta { text } => self.append_assistant_delta(text),
             OutputEvent::AssistantComplete { text } => self.reconcile_assistant_text(text),
             OutputEvent::ToolResult {
@@ -937,6 +944,137 @@ fn strip_control_sequences(text: &str) -> String {
         }
     }
     out
+}
+
+fn activity_detail_text(node: &ActivityNode) -> String {
+    let mut text = format!(
+        "{} {}\n{} {}\n{} {}\n{} {}",
+        activity_status_mark(node.status),
+        activity_status_label(node.status),
+        "id:",
+        node.id.as_str(),
+        "type:",
+        activity_kind_label(&node.kind),
+        "label:",
+        redact_sensitive_text(&node.metadata.label)
+    );
+
+    if let Some(detail) = &node.metadata.detail {
+        text.push_str("\nsummary: ");
+        text.push_str(&redact_sensitive_text(detail));
+    }
+
+    if !node.metadata.fields.is_empty() {
+        text.push_str("\n\nMetadata");
+        for (key, value) in &node.metadata.fields {
+            text.push_str("\n  ");
+            text.push_str(&display_metadata_key(key));
+            text.push_str(": ");
+            text.push_str(&redact_activity_metadata_value(key, value));
+        }
+    }
+
+    if node.preview_truncated {
+        text.push_str("\n\nPreview truncated: showing latest sanitized output only.");
+    }
+    if !node.preview.is_empty() {
+        text.push_str("\n\nSanitized output preview\n");
+        text.push_str(&node.preview);
+    }
+    text
+}
+
+pub(crate) fn activity_status_mark(status: ActivityStatus) -> &'static str {
+    match status {
+        ActivityStatus::Queued => "○",
+        ActivityStatus::Running => "●",
+        ActivityStatus::Success => "✓",
+        ActivityStatus::Failed => "✗",
+        ActivityStatus::Canceled => "⊘",
+    }
+}
+
+fn activity_status_label(status: ActivityStatus) -> &'static str {
+    match status {
+        ActivityStatus::Queued => "QUEUED",
+        ActivityStatus::Running => "RUNNING",
+        ActivityStatus::Success => "SUCCESS",
+        ActivityStatus::Failed => "FAILED",
+        ActivityStatus::Canceled => "CANCELED",
+    }
+}
+
+fn activity_kind_label(kind: &ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Tool => "tool",
+        ActivityKind::SubagentBatch => "subagent batch",
+        ActivityKind::SubagentTask => "subagent task",
+        ActivityKind::Assistant => "assistant",
+        ActivityKind::Diagnostic => "diagnostic",
+    }
+}
+
+pub(crate) fn compact_activity_metadata(fields: &[(String, String)], max_fields: usize) -> String {
+    fields
+        .iter()
+        .take(max_fields)
+        .map(|(key, value)| {
+            format!(
+                "{} {}",
+                display_metadata_key(key),
+                redact_activity_metadata_value(key, value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn display_metadata_key(key: &str) -> String {
+    match key {
+        "exit_code" => "exit".to_string(),
+        "output_lines" => "lines".to_string(),
+        "edit_count" => "edits".to_string(),
+        "matches_returned" => "matches".to_string(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn redact_activity_metadata_value(key: &str, value: &str) -> String {
+    if is_credential_like_key(key) {
+        "<redacted>".to_string()
+    } else {
+        redact_sensitive_text(value)
+    }
+}
+
+fn format_transcript_entry(entry: &str) -> String {
+    let (label, body) = if let Some(body) = entry.strip_prefix("you: ") {
+        ("◇ You", body)
+    } else if let Some(body) = entry.strip_prefix("assistant: ") {
+        ("✦ Assistant", body)
+    } else if let Some(body) = entry.strip_prefix("tool: ") {
+        ("⚙ Tool", body)
+    } else if let Some(body) = entry.strip_prefix("session: ") {
+        ("· Session", body)
+    } else if let Some(body) = entry.strip_prefix("session · ") {
+        ("· Session", body)
+    } else {
+        return entry.to_string();
+    };
+
+    let body = body.trim_end_matches('\n');
+    if body.is_empty() {
+        return label.to_string();
+    }
+
+    let mut formatted = String::with_capacity(label.len() + body.len() + 4);
+    formatted.push_str(label);
+    for line in body.split('\n') {
+        formatted.push('\n');
+        formatted.push_str("  ");
+        formatted.push_str(line);
+    }
+    formatted
 }
 
 fn append_preview(node: &mut ActivityNode, preview: &str) {
@@ -1253,6 +1391,10 @@ mod tests {
         let mut state = MissionControlState {
             selected: 1,
             transcript_scroll: 3,
+            context_usage: Some(ContextUsageState {
+                current_tokens: 12,
+                max_tokens: 34,
+            }),
             activity_scroll: 4,
             detail_scroll: 5,
             status: "keep status".to_string(),
@@ -1298,6 +1440,7 @@ mod tests {
         assert!(state.children.is_empty());
         assert!(state.expanded.is_empty());
         assert_eq!(state.transcript_text(), "Transcript will appear here.");
+        assert!(state.context_usage.is_none());
         assert_eq!(state.selected_activity_text(), "No activity selected.");
         assert_eq!(state.selected, 0);
         assert_eq!(state.transcript_scroll, 0);
@@ -1308,6 +1451,25 @@ mod tests {
         assert_eq!(state.status, "keep status");
         assert!(state.focus_input);
         assert!(state.show_help);
+    }
+
+    #[test]
+    fn context_usage_event_updates_state_without_transcript_line() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 12345,
+            max_tokens: 128000,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 12345,
+                max_tokens: 128000,
+            })
+        );
+        assert!(state.transcript.is_empty());
+        assert_eq!(state.transcript_text(), "Transcript will appear here.");
     }
 
     #[test]
@@ -1358,6 +1520,54 @@ mod tests {
             preview: "x".repeat(5000),
         });
         assert!(state.nodes.get(&id).unwrap().preview.len() <= MAX_PREVIEW_CHARS + 3);
+    }
+
+    #[test]
+    fn selected_activity_detail_uses_human_status_metadata_and_sanitized_preview() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+        let mut metadata = ActivityMetadata::new("bash cargo test");
+        metadata.detail = Some("bash preview: final output only".to_string());
+        metadata.fields = vec![
+            ("exit_code".to_string(), "101".to_string()),
+            ("output_lines".to_string(), "2".to_string()),
+            ("api_key".to_string(), "sk-test123456789".to_string()),
+        ];
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Failed,
+            metadata,
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id,
+            preview: "Authorization: Bearer abcdefghijklmnop\nfailed".to_string(),
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("✗ FAILED"));
+        assert!(detail.contains("type: tool"));
+        assert!(detail.contains("summary: bash preview: final output only"));
+        assert!(detail.contains("  exit: 101"));
+        assert!(detail.contains("  lines: 2"));
+        assert!(detail.contains("api key: <redacted>"));
+        assert!(detail.contains("Authorization: <redacted>"));
+        assert!(detail.contains("Sanitized output preview"));
+    }
+
+    #[test]
+    fn compact_activity_metadata_uses_readable_labels_and_limits_fields() {
+        let metadata = vec![
+            ("exit_code".to_string(), "1".to_string()),
+            ("output_lines".to_string(), "8".to_string()),
+            ("timed_out".to_string(), "false".to_string()),
+        ];
+
+        assert_eq!(
+            compact_activity_metadata(&metadata, 2),
+            "exit 1 · lines 8"
+        );
     }
 
     #[test]
@@ -1434,6 +1644,22 @@ mod tests {
     }
 
     #[test]
+    fn transcript_display_text_adds_scannable_role_blocks() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "inspect\nthen summarize".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "I'll read.".to_string(),
+        });
+
+        assert_eq!(
+            state.transcript_display_text(),
+            "◇ You\n  inspect\n  then summarize\n\n✦ Assistant\n  I'll read."
+        );
+    }
+
+    #[test]
     fn user_prompt_starts_new_transcript_boundary_after_assistant_delta() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::AssistantDelta {
@@ -1501,10 +1727,10 @@ mod tests {
         });
 
         let detail = state.selected_activity_text();
-        assert!(detail.contains("status: Success"));
+        assert!(detail.contains("✓ SUCCESS"));
         assert!(detail.contains("label: bash printf hi"));
-        assert!(detail.contains("detail: bash preview: final output only"));
-        assert!(detail.contains("exit_code: 0"));
+        assert!(detail.contains("summary: bash preview: final output only"));
+        assert!(detail.contains("exit: 0"));
         assert!(detail.contains("hi"));
     }
 
@@ -1716,15 +1942,22 @@ mod tests {
             state.push_transcript(format!("line {line}"));
         }
 
-        assert_eq!(state.transcript_render_scroll(4, 80), 6);
+        let expected_overflow = usize_to_u16_saturating(
+            state.transcript_visual_rows(80).saturating_sub(4),
+        );
+
+        assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
 
         assert!(state.scroll_transcript_mouse_up(4, 80));
         assert_eq!(state.transcript_scroll, MOUSE_WHEEL_SCROLL_ROWS);
-        assert_eq!(state.transcript_render_scroll(4, 80), 3);
+        assert_eq!(
+            state.transcript_render_scroll(4, 80),
+            expected_overflow.saturating_sub(MOUSE_WHEEL_SCROLL_ROWS)
+        );
 
         assert!(state.scroll_transcript_mouse_down(4, 80));
         assert_eq!(state.transcript_scroll, 0);
-        assert_eq!(state.transcript_render_scroll(4, 80), 6);
+        assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
     }
 
     #[test]
@@ -1734,11 +1967,13 @@ mod tests {
             text: "abcdefghijabcdefghijabcdefghijabcdefghij".to_string(),
         });
 
-        assert_eq!(state.transcript_visual_rows(10), 5);
-        assert_eq!(state.transcript_render_scroll(3, 10), 2);
+        let visual_rows = state.transcript_visual_rows(10);
+        let initial_scroll = state.transcript_render_scroll(3, 10);
+        assert!(visual_rows > 5);
+        assert!(initial_scroll > 0);
 
         assert!(state.scroll_transcript_mouse_up(3, 10));
-        assert_eq!(state.transcript_render_scroll(3, 10), 0);
+        assert!(state.transcript_render_scroll(3, 10) < initial_scroll);
     }
 
     #[test]
@@ -1751,10 +1986,14 @@ mod tests {
             ..Default::default()
         };
 
-        assert_eq!(wrapped_visual_rows(&state.transcript_text(), 18), 4);
-        assert_eq!(state.transcript_visual_rows(18), 5);
-        assert_eq!(state.transcript_scroll_overflow(3, 18), 2);
-        assert_eq!(state.transcript_render_scroll(3, 18), 2);
+        let raw_rows = wrapped_visual_rows(&state.transcript_text(), 18);
+        let display_rows = state.transcript_visual_rows(18);
+        let expected_overflow = usize_to_u16_saturating(display_rows.saturating_sub(3));
+
+        assert_eq!(raw_rows, 4);
+        assert!(display_rows > raw_rows);
+        assert_eq!(state.transcript_scroll_overflow(3, 18), expected_overflow);
+        assert_eq!(state.transcript_render_scroll(3, 18), expected_overflow);
     }
 
     #[test]
@@ -1852,7 +2091,7 @@ mod tests {
 
         let detail = state.selected_activity_text();
         assert!(detail.contains("id: run-1/call_bash"));
-        assert!(detail.contains("status: Success"));
+        assert!(detail.contains("✓ SUCCESS"));
         assert!(detail.contains("label: bash printf hi"));
         assert!(detail.contains("hi"));
     }

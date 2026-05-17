@@ -74,6 +74,10 @@ pub(crate) enum OutputEvent {
     UserPrompt {
         text: String,
     },
+    ContextUsage {
+        current_tokens: usize,
+        max_tokens: usize,
+    },
     AssistantDelta {
         text: String,
     },
@@ -273,6 +277,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
         match event {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),
             OutputEvent::AssistantDelta { text } => {
                 self.writer.write_all(text.as_bytes())?;
@@ -350,7 +355,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         if !self.at_line_start {
             writeln!(self.writer)?;
         }
-        if self.current_section.is_some() {
+        if self.current_section.is_some() || self.header_rendered {
             writeln!(self.writer)?;
         }
         writeln!(self.writer, "{}", self.title(title))?;
@@ -418,7 +423,8 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
     }
 
     fn render_tool(&mut self, summary: &ToolDisplaySummary) -> anyhow::Result<()> {
-        self.begin_section(RichSection::Tool, "Tool")?;
+        let title = format!("Tool · {}", redact_sensitive_text(&summary.tool_name));
+        self.begin_section(RichSection::Tool, &title)?;
         writeln!(
             self.writer,
             "  {} {}",
@@ -453,7 +459,7 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 self.render_indented_block(text)
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
-            OutputEvent::AssistantComplete { .. } => Ok(()),
+            OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
             OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
         }
     }
@@ -787,6 +793,11 @@ mod tests {
             })
             .unwrap();
         renderer
+            .render(&OutputEvent::AssistantComplete {
+                text: "I'll check it.\nDone".to_string(),
+            })
+            .unwrap();
+        renderer
             .render(&OutputEvent::ToolResult {
                 call: Box::new(call),
                 result: Box::new(result),
@@ -796,14 +807,22 @@ mod tests {
         renderer.finish().unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("magi-code · session abc123 · model gpt-test · cwd /repo\n"));
-        assert!(text.contains("You\n  Fix test\n\nAssistant\n  I'll check it.\n  Done\n\nTool\n  FAIL bash cargo test parser\n    exit 101 · lines 1\n"));
+        assert!(text.contains(
+            "magi-code · session abc123 · model gpt-test · cwd /repo\n\nYou\n"
+        ));
+        assert!(text.contains(
+            "You\n  Fix test\n\nAssistant\n  I'll check it.\n  Done\n\nTool · bash\n  FAIL bash cargo test parser\n    exit 101 · lines 1\n"
+        ));
         assert_eq!(text.matches("Assistant").count(), 1);
+        assert_eq!(text.matches("I'll check it.").count(), 1);
         assert!(!text.contains("\x1b["));
     }
 
     #[test]
-    fn rich_renderer_can_emit_color_for_tty_policy() {
+    fn rich_renderer_can_emit_color_and_unicode_for_tty_policy() {
+        let call = call("read", json!({"path":"src/main.rs"}));
+        let result = result("read", true, "hello", json!({}));
+        let summary = tool_display_summary(&call, &result);
         let mut output = Vec::new();
         let mut renderer = RichTranscriptRenderer::new(
             &mut output,
@@ -824,9 +843,48 @@ mod tests {
                 text: "hello".to_string(),
             })
             .unwrap();
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
         renderer.finish().unwrap();
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("\x1b[1mAssistant\x1b[0m"));
+        assert!(text.contains("\x1b[1mTool · read\x1b[0m"));
+        assert!(text.contains("\x1b[32m✓\x1b[0m read src/main.rs"));
+        assert!(!text.contains("OK read src/main.rs"));
+    }
+
+    #[test]
+    fn rich_renderer_no_color_uses_ascii_status_marks() {
+        let call = call("read", json!({"path":"src/main.rs"}));
+        let result = result("read", true, "hello", json!({}));
+        let summary = tool_display_summary(&call, &result);
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Tool · read\n  OK read src/main.rs\n"));
+        assert!(!text.contains('✓'));
+        assert!(!text.contains("\x1b["));
     }
 
     #[test]

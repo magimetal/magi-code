@@ -1,9 +1,12 @@
 use super::{
     input,
-    state::{MissionControlState, MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH},
+    state::{
+        activity_status_mark, compact_activity_metadata, MissionControlState,
+        MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH,
+    },
     theme::MATRIX_GREEN,
 };
-use crate::output::{ActivityKind, ActivityStatus};
+use crate::output::{redact_sensitive_text, ActivityKind};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::{Modifier, Style},
@@ -245,19 +248,56 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = themed_block("Transcript", state.focus_input);
+    let mut block = themed_block("Transcript", state.focus_input);
+    if let Some(context_usage) = state.context_usage {
+        block = block.title(
+            Line::styled(
+                context_usage_title(context_usage.current_tokens, context_usage.max_tokens),
+                MATRIX_GREEN.title(state.focus_input),
+            )
+            .alignment(Alignment::Right),
+        );
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
     frame.render_widget(
-        Paragraph::new(state.transcript_text())
+        Paragraph::new(transcript_lines(state))
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
         text_area,
     );
+}
+
+fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
+    if max_tokens == 0 {
+        format!("ctx {current_tokens}")
+    } else {
+        let percent = current_tokens.saturating_mul(100) / max_tokens;
+        format!("ctx {current_tokens} / {max_tokens} · {percent}%")
+    }
+}
+
+fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
+    state
+        .transcript_display_text()
+        .split('\n')
+        .map(|line| {
+            let style = if line.starts_with('◇') || line.starts_with('✦') || line.starts_with('⚙') {
+                MATRIX_GREEN.accent(state.focus_input).add_modifier(Modifier::BOLD)
+            } else if line.starts_with("· Session") {
+                MATRIX_GREEN.muted(state.focus_input)
+            } else if line == "Transcript will appear here. Type a prompt below." {
+                MATRIX_GREEN.dim(state.focus_input)
+            } else {
+                MATRIX_GREEN.pane()
+            };
+            Line::from(Span::styled(line.to_string(), style))
+        })
+        .collect()
 }
 
 fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -276,7 +316,8 @@ fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
             let base_style = MATRIX_GREEN.label(selected, activity_focused);
-            lines.push(Line::from(vec![
+            let metadata = compact_activity_metadata(&node.metadata.fields, 2);
+            let mut spans = vec![
                 Span::styled(prefix, base_style),
                 Span::styled(
                     marker,
@@ -286,7 +327,7 @@ fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
                 ),
                 Span::styled(" ", base_style),
                 Span::styled(
-                    status_mark(node.status),
+                    activity_status_mark(node.status),
                     MATRIX_GREEN.status(node.status, selected, activity_focused),
                 ),
                 Span::styled(" ", base_style),
@@ -295,8 +336,13 @@ fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
                     MATRIX_GREEN.kind(&node.kind, selected, activity_focused),
                 ),
                 Span::styled(" ", base_style),
-                Span::styled(node.metadata.label.clone(), base_style),
-            ]));
+                Span::styled(redact_sensitive_text(&node.metadata.label), base_style),
+            ];
+            if !metadata.is_empty() {
+                spans.push(Span::styled(" · ", MATRIX_GREEN.dim(activity_focused)));
+                spans.push(Span::styled(metadata, MATRIX_GREEN.muted(activity_focused)));
+            }
+            lines.push(Line::from(spans));
         }
     }
     if lines.is_empty() {
@@ -512,16 +558,6 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(popup_layout[1])[1]
 }
 
-fn status_mark(status: ActivityStatus) -> &'static str {
-    match status {
-        ActivityStatus::Queued => "○",
-        ActivityStatus::Running => "●",
-        ActivityStatus::Success => "✓",
-        ActivityStatus::Failed => "✗",
-        ActivityStatus::Canceled => "⊘",
-    }
-}
-
 fn kind_mark(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "⚙",
@@ -584,6 +620,26 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn render_transcript_shows_context_usage_on_right_border() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 12345,
+            max_tokens: 128000,
+        });
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let transcript = find_text(buffer, "Transcript").unwrap();
+        let usage = find_text(buffer, "ctx 12345 / 128000 · 9%").unwrap();
+        let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+
+        assert_eq!(transcript.1, layout.transcript.y);
+        assert_eq!(usage.1, layout.transcript.y);
+        assert!(usage.0 > layout.transcript.x + layout.transcript.width / 2);
     }
 
     #[test]
@@ -763,8 +819,8 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
+        assert!(rendered.contains("✓ SUCCESS"));
         assert!(rendered.contains("id: a2"));
-        assert!(rendered.contains("status: Success"));
         assert!(rendered.contains("label: read file"));
     }
 
@@ -1199,6 +1255,40 @@ mod tests {
         assert_eq!(transcript_text.0, layout.transcript.x + 2);
         assert_eq!(transcript_text.1, layout.transcript.y + 1);
         assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
+    }
+
+    #[test]
+    fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
+        let mut state = MissionControlState::default();
+        let mut metadata = ActivityMetadata::new("bash cargo test");
+        metadata.detail = Some("bash preview: final output only".to_string());
+        metadata.fields = vec![
+            ("exit_code".to_string(), "101".to_string()),
+            ("output_lines".to_string(), "12".to_string()),
+            ("timed_out".to_string(), "false".to_string()),
+        ];
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Failed,
+            metadata,
+        });
+
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("bash cargo test · exit 101 · lines 12"));
+        assert!(!rendered.contains("timed out false"));
+        assert!(!rendered.contains("final output only"));
     }
 
     #[test]

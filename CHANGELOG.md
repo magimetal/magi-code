@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Live Mission Control TUI transcript context-usage label showing current input context against the configured budget.
 - Built-in Matrix-green Mission Control TUI theming across panes, prompt, status line, help overlay, autocomplete, and activity status/kind styling (PRD-0009).
 - Mission Control TUI `/new` command execution that creates a fresh session, clears transcript/activity/detail UI, rejects active-run execution, and bypasses provider submission (PRD-0008).
 - Mission Control TUI slash-command autocomplete with registry-sourced prefix suggestions, keyboard navigation/accept/dismiss controls, and bounded popup rendering near the prompt (PRD-0007).
@@ -23,6 +24,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Polished Mission Control TUI transcript and activity presentation with scannable role sections, safer metadata summaries, and clearer activity detail text.
 - Show the selected provider and model on the Mission Control TUI prompt pane bottom border.
 - Aligned `parallel_subagents` task/concurrency validation across runtime, tool dispatch, and provider schema while keeping execution bounded.
 - Split internal tool runtime support into focused argument, capability, and process helper modules while preserving the public tool façade.
@@ -57,6 +59,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Updated README and the transcript output redesign plan to position Mission Control as the rich human interface and print mode as plain script-safe output.
 - Added PRD-0009 and the Matrix Mission Control TUI theming implementation plan, preserving the manual real-TTY visual validation caveat.
 - Added the agent Rust quality plan for exact duplicate tool-call prevention, sink failure handling, and cache diagnostics.
 - Added the `src/subagents` audit repair implementation plan and updated README subagent behavior notes.

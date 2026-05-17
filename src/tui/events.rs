@@ -107,6 +107,7 @@ impl AgentOutputSink for TuiOutputSink {
             }
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ToolResult { .. } => {
                 send_critical(&self.sender, TuiEvent::Output(event))
