@@ -807,9 +807,7 @@ mod tests {
         renderer.finish().unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains(
-            "magi-code · session abc123 · model gpt-test · cwd /repo\n\nYou\n"
-        ));
+        assert!(text.contains("magi-code · session abc123 · model gpt-test · cwd /repo\n\nYou\n"));
         assert!(text.contains(
             "You\n  Fix test\n\nAssistant\n  I'll check it.\n  Done\n\nTool · bash\n  FAIL bash cargo test parser\n    exit 101 · lines 1\n"
         ));

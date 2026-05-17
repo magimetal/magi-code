@@ -45,6 +45,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control TUI header rendering so the top border remains visible without leaving the header content one row too low.
 - Fixed Mission Control TUI warning cleanup and render/state test expectations for transcript and activity output behavior.
 - Blocked exact duplicate agent tool calls before repeated persistence, activity emission, or dispatch while preserving distinct tool continuations.
 - Hardened agent sink-failure handling and context-cache diagnostics without exposing prompt or tool payload contents.

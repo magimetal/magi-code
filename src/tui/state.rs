@@ -1555,10 +1555,7 @@ mod tests {
             ("timed_out".to_string(), "false".to_string()),
         ];
 
-        assert_eq!(
-            compact_activity_metadata(&metadata, 2),
-            "exit 1 · lines 8"
-        );
+        assert_eq!(compact_activity_metadata(&metadata, 2), "exit 1 · lines 8");
     }
 
     #[test]
@@ -1932,9 +1929,8 @@ mod tests {
             state.push_transcript(format!("line {line}"));
         }
 
-        let expected_overflow = usize_to_u16_saturating(
-            state.transcript_visual_rows(80).saturating_sub(4),
-        );
+        let expected_overflow =
+            usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
 
         assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
 
@@ -1993,9 +1989,8 @@ mod tests {
             state.push_transcript(format!("line {line}"));
         }
 
-        let expected_overflow = usize_to_u16_saturating(
-            state.transcript_visual_rows(80).saturating_sub(4),
-        );
+        let expected_overflow =
+            usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
         assert_eq!(state.transcript_scroll_overflow(4, 80), expected_overflow);
 
         while state.scroll_transcript_mouse_up(4, 80) {}

@@ -137,7 +137,7 @@ fn themed_block(title: &'static str, active: bool) -> Block<'static> {
         .style(MATRIX_GREEN.app())
 }
 
-fn untitled_themed_block(active: bool) -> Block<'static> {
+fn header_block(active: bool) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_style(MATRIX_GREEN.border(active))
@@ -201,15 +201,16 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
     if matches!(pane, TuiPane::Status) {
         return area;
     }
+    if matches!(pane, TuiPane::Header) {
+        return pane_text_area(header_block(false).inner(area));
+    }
     let block_inner = inset_when_space_allows(area, 1, 1);
     match pane {
-        TuiPane::Header
-        | TuiPane::Transcript
-        | TuiPane::ActivityTree
-        | TuiPane::Detail
-        | TuiPane::Prompt => pane_text_area(block_inner),
+        TuiPane::Transcript | TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Prompt => {
+            pane_text_area(block_inner)
+        }
         TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Status => area,
+        TuiPane::Header | TuiPane::Status => area,
     }
 }
 
@@ -226,7 +227,7 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     } else {
         "activity"
     };
-    let block = untitled_themed_block(state.focus_input);
+    let block = header_block(state.focus_input);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
@@ -286,8 +287,11 @@ fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
         .transcript_display_text()
         .split('\n')
         .map(|line| {
-            let style = if line.starts_with('◇') || line.starts_with('✦') || line.starts_with('⚙') {
-                MATRIX_GREEN.accent(state.focus_input).add_modifier(Modifier::BOLD)
+            let style = if line.starts_with('◇') || line.starts_with('✦') || line.starts_with('⚙')
+            {
+                MATRIX_GREEN
+                    .accent(state.focus_input)
+                    .add_modifier(Modifier::BOLD)
             } else if line.starts_with("· Session") {
                 MATRIX_GREEN.muted(state.focus_input)
             } else if line == "Transcript will appear here. Type a prompt below." {
@@ -620,6 +624,26 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn render_header_keeps_top_border_without_blank_leading_row() {
+        let state = MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let header = find_text(buffer, "MAGI-CODE").unwrap();
+        let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+
+        assert_eq!(layout.header.y, 0);
+        assert_eq!(layout.header.height, 3);
+        assert_eq!(buffer[(layout.header.x, layout.header.y)].symbol(), "┌");
+        assert_eq!(header.1, layout.header.y + 1);
+        assert_eq!(buffer[(layout.header.x, layout.header.y + 2)].symbol(), "└");
     }
 
     #[test]
