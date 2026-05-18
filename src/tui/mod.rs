@@ -370,6 +370,19 @@ fn handle_mouse_event(
                     }),
             )
         }
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::Down(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::ActivityTree)
+            .and_then(|area| {
+                text_cell(mouse.column, mouse.row, render::TuiPane::ActivityTree, area)
+            })
+            .map(|(row, _, text_area)| {
+                let selection_changed = state.clear_selection();
+                let focus_changed = state.focus_input;
+                state.focus_input = false;
+                let activity_changed = state.click_activity_tree_row(row, text_area.height.max(1));
+                MouseHandlingResult::changed(selection_changed || focus_changed || activity_changed)
+            })
+            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
             MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
                 |area| {
@@ -1477,6 +1490,97 @@ mod tests {
             area,
             &mut state,
         ));
+    }
+
+    #[test]
+    fn mouse_activity_tree_click_selects_and_second_click_toggles() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        let parent = crate::output::ActivityId::new("parent");
+        let child = crate::output::ActivityId::new("child");
+        let sibling = crate::output::ActivityId::new("sibling");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("parent item"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: child,
+            parent_id: Some(parent.clone()),
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("child item"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: sibling.clone(),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("sibling item"),
+        });
+
+        let tree = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::ActivityTree)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::ActivityTree, tree);
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x,
+                row: text.y + 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert!(!state.focus_input);
+        assert_eq!(state.selected_activity_id(), Some(sibling.clone()));
+        assert!(state.expanded.contains(&parent));
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.selected_activity_id(), Some(parent.clone()));
+        assert!(state.expanded.contains(&parent));
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.selected_activity_id(), Some(parent.clone()));
+        assert!(!state.expanded.contains(&parent));
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(state.selected_activity_id(), Some(parent.clone()));
+        assert!(state.expanded.contains(&parent));
     }
 
     #[test]

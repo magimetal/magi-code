@@ -254,6 +254,36 @@ impl MissionControlState {
         self.activity_tree_render_scroll(visible_rows) != before
     }
 
+    pub(crate) fn click_activity_tree_row(&mut self, row: u16, visible_rows: u16) -> bool {
+        let visible = self.visible_nodes();
+        if visible.is_empty() {
+            return false;
+        }
+
+        let index = usize::from(self.activity_tree_render_scroll(visible_rows))
+            .saturating_add(usize::from(row));
+        let Some((_, id)) = visible.get(index).cloned() else {
+            return false;
+        };
+
+        if self.selected == index {
+            if !self.has_activity_children(&id) {
+                return false;
+            }
+            let previous_selection = Some(id.clone());
+            if self.expanded.remove(&id) {
+                self.normalize_selection_after_visible_change(previous_selection);
+            } else {
+                self.expanded.insert(id);
+            }
+            return true;
+        }
+
+        self.selected = index;
+        self.reset_detail_scroll();
+        true
+    }
+
     pub(crate) fn activity_tree_render_scroll(&self, visible_rows: u16) -> u16 {
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
         let scroll = self.activity_scroll.min(overflow);
