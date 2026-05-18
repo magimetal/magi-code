@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added OpenAI Codex dynamic model catalog discovery/cache plus classic shell and Mission Control TUI `/model` selection with stale-cache fallback (PRD-0015; ADR-0011).
 - Added Mission Control TUI activity-tree mouse click selection and selected-parent expand/collapse toggling.
 - Added Mission Control TUI mouse drag selection for prompt/transcript text, OSC 52 clipboard copy, copy result toasts, and prompt click cursor placement (PRD-0014; ADR-0010).
 - Added user-owned Ratatui Rust development skill guidance under `.agents/skills/ratatui-rust-development/`.
@@ -61,6 +62,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Codex model catalog client-version handling and transcript context-window display for discovered model metadata.
 - Allowed Alt-Up and Alt-Down to scroll the Mission Control TUI transcript while the prompt remains focused (PRD-0012).
 - Hardened auth file reads with private-permission and symlink checks on Unix.
 - Hardened file mutation paths against symlink target mutation and common active-directory escape cases.
@@ -85,6 +87,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added and completed PRD-0015, added ADR-0011, and updated README guidance for Codex model discovery, cache safety, and `/model` usage.
 - Added and completed PRD-0013 plus its implementation plan for slash-command parity clean-slate behavior.
 - Added implementation plans for accepted quality fixes, `/compact` removal, and automatic context-compaction removal.
 - Updated README guidance for compaction removal, SHA-256 context cache keys, CI audit checks, and filesystem mutation limits.

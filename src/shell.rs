@@ -235,7 +235,7 @@ fn append_shell_diagnostic(state: &ShellState, message: &str) -> anyhow::Result<
 
 pub fn handle_builtin(
     command: BuiltInCommand,
-    _arg: Option<&str>,
+    arg: Option<&str>,
     state: &mut ShellState,
 ) -> anyhow::Result<String> {
     match command {
@@ -246,6 +246,23 @@ pub fn handle_builtin(
                 "new session: {}",
                 state.active_session_id().unwrap_or("<disabled>")
             ))
+        }
+        BuiltInCommand::Model => {
+            let Some(model_id) = arg else {
+                return Ok(crate::model_catalog::model_usage().to_string());
+            };
+            let config = state
+                .config
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("/model requires loaded runtime config"))?;
+            let (model, notice) =
+                crate::model_catalog::switch_model(&config.paths, &state.auth_state, model_id)
+                    .map_err(|error| anyhow::anyhow!(error))?;
+            state.model = model.clone();
+            let suffix = notice
+                .map(|notice| format!(" ({notice})"))
+                .unwrap_or_default();
+            Ok(format!("model switched to openai-codex/{model}{suffix}"))
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
@@ -270,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn line_handler_supports_only_parity_slash_commands() {
+    fn line_handler_supports_parity_slash_commands() {
         let commands = CommandRegistry::mvp();
         assert_eq!(handle_line("/quit", &commands), ShellAction::Quit);
         assert_eq!(
@@ -281,8 +298,11 @@ mod tests {
             }
         );
         assert_eq!(
-            handle_line("/model gpt-next", &commands),
-            ShellAction::UnknownCommand("/model".to_string())
+            handle_line("/model openai-codex/gpt-next", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Model,
+                arg: Some("openai-codex/gpt-next".to_string())
+            }
         );
         assert_eq!(
             handle_line("/skill:review", &commands),
@@ -296,6 +316,103 @@ mod tests {
             handle_line("hello", &commands),
             ShellAction::Prompt("hello".to_string())
         );
+    }
+
+    #[test]
+    fn model_builtin_no_arg_returns_usage() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let output = handle_builtin(BuiltInCommand::Model, None, &mut state).unwrap();
+        assert!(output.contains("usage: /model openai-codex/<model-name>"));
+    }
+
+    #[test]
+    fn model_builtin_switches_from_fresh_catalog_cache_and_persists() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-next",
+            )],
+        )
+        .unwrap();
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("gpt-test".to_string()),
+            no_color: false,
+            api_key: None,
+            auth: None,
+            paths: paths.clone(),
+        };
+        let mut state = test_state(&temp).with_config(config);
+
+        let output = handle_builtin(
+            BuiltInCommand::Model,
+            Some("openai-codex/gpt-next"),
+            &mut state,
+        )
+        .unwrap();
+
+        assert_eq!(state.model, "gpt-next");
+        assert_eq!(
+            crate::config::read_settings(&paths)
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("gpt-next")
+        );
+        assert!(output.contains("model switched to openai-codex/gpt-next"));
+    }
+
+    #[test]
+    fn model_builtin_rejects_fresh_codex_cache_when_active_provider_is_openai() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+                model: Some("gpt-4o".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-next",
+            )],
+        )
+        .unwrap();
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+            model: Some("gpt-4o".to_string()),
+            no_color: false,
+            api_key: None,
+            auth: None,
+            paths: paths.clone(),
+        };
+        let mut state = test_state(&temp).with_config(config);
+
+        let error = handle_builtin(
+            BuiltInCommand::Model,
+            Some("openai-codex/gpt-next"),
+            &mut state,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("/model requires active provider 'openai-codex'"));
+        assert_eq!(state.model, "gpt-test");
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(
+            saved.provider.as_deref(),
+            Some(crate::providers::OPENAI_PROVIDER)
+        );
+        assert_eq!(saved.model.as_deref(), Some("gpt-4o"));
     }
 
     #[test]
@@ -480,9 +597,18 @@ mod tests {
     }
 
     #[test]
-    fn repl_rejects_removed_slash_commands_as_diagnostics_without_prompting() {
+    fn repl_handles_model_diagnostics_and_rejects_removed_slash_commands_without_prompting() {
         let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("gpt-test".to_string()),
+            no_color: false,
+            api_key: None,
+            auth: None,
+            paths,
+        };
+        let mut state = test_state(&temp).with_config(config);
         let commands = CommandRegistry::mvp();
         let input = b"/model gpt-next\n/skill:review\n/quit\n";
         let mut reader = &input[..];
@@ -502,7 +628,7 @@ mod tests {
         .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("unknown command: /model"));
+        assert!(text.contains("model id must use provider/model-name format"));
         assert!(text.contains("unknown command: /skill:review"));
         assert!(prompts.is_empty());
     }

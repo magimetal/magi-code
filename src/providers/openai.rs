@@ -1,13 +1,22 @@
 use crate::{
+    model_catalog::ModelCatalogEntry,
     providers::{
         stream::StreamParser, ChatMessage, HttpRequest, HttpTransport, MessageRole, ProviderEvent,
-        ProviderRequest, ProviderToolResult, CODEX_RESPONSES_URL, OPENAI_RESPONSES_URL,
+        ProviderRequest, ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
+        OPENAI_RESPONSES_URL,
     },
     tools::mvp_tool_definitions_json,
 };
 use base64::Engine;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+/// ChatGPT/Codex backend compatibility version for model catalog discovery.
+///
+/// The Codex `/models` endpoint gates the returned account-available catalog by
+/// client version. The crate package version is not a Codex client version and
+/// can cause the backend to return an artificially narrow catalog.
+pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.128.0";
 
 pub trait Provider: Send + Sync {
     fn stream(
@@ -77,17 +86,53 @@ impl<T> OpenAiCodexProvider<T> {
     }
 
     pub fn build_http_request(&self, request: &ProviderRequest) -> anyhow::Result<HttpRequest> {
-        let account_id = self
-            .account_id
-            .clone()
-            .or_else(|| extract_chatgpt_account_id(&self.access_token).ok())
-            .ok_or_else(|| anyhow::anyhow!("missing ChatGPT account id for provider 'openai-codex'; import provider-keyed OAuth auth with accountId or a JWT access token containing https://api.openai.com/auth.chatgpt_account_id"))?;
+        let account_id = self.codex_account_id()?;
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: CODEX_RESPONSES_URL.to_string(),
             headers: codex_sse_headers(&self.access_token, &account_id),
             body: codex_responses_body(&self.model, request),
         })
+    }
+
+    pub fn build_model_catalog_request(&self) -> anyhow::Result<HttpRequest> {
+        let account_id = self.codex_account_id()?;
+        Ok(HttpRequest {
+            method: "GET".to_string(),
+            url: format!(
+                "{CODEX_MODELS_URL}?client_version={}",
+                CODEX_MODEL_CATALOG_CLIENT_VERSION
+            ),
+            headers: codex_model_catalog_headers(&self.access_token, &account_id),
+            body: Value::Null,
+        })
+    }
+
+    pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let request = self.build_model_catalog_request()?;
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
+        let mut builder = client.get(&request.url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name, value);
+        }
+        let response = builder.send()?;
+        if !response.status().is_success() {
+            anyhow::bail!(
+                "openai-codex model discovery failed with status {}",
+                response.status()
+            );
+        }
+        parse_codex_model_catalog_response(&response.text()?)
+    }
+
+    fn codex_account_id(&self) -> anyhow::Result<String> {
+        self.account_id
+            .clone()
+            .or_else(|| extract_chatgpt_account_id(&self.access_token).ok())
+            .ok_or_else(|| anyhow::anyhow!("missing ChatGPT account id for provider 'openai-codex'; import provider-keyed OAuth auth with accountId or a JWT access token containing https://api.openai.com/auth.chatgpt_account_id"))
     }
 }
 
@@ -149,6 +194,80 @@ fn codex_sse_headers(token: &str, account_id: &str) -> BTreeMap<String, String> 
         "responses=experimental".to_string(),
     );
     headers
+}
+
+fn codex_model_catalog_headers(token: &str, account_id: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("authorization".to_string(), format!("Bearer {token}")),
+        ("chatgpt-account-id".to_string(), account_id.to_string()),
+        ("originator".to_string(), "pi".to_string()),
+        (
+            "user-agent".to_string(),
+            format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
+        ),
+        ("accept".to_string(), "application/json".to_string()),
+    ])
+}
+
+pub(crate) fn parse_codex_model_catalog_response(
+    text: &str,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value: Value = serde_json::from_str(text)?;
+    let models = value
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            anyhow::anyhow!("openai-codex model discovery response missing models array")
+        })?;
+    let mut entries = Vec::new();
+    for model in models {
+        let Some(slug) = model.get("slug").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if slug.is_empty() {
+            continue;
+        }
+        if model
+            .get("supported_in_api")
+            .and_then(Value::as_bool)
+            .is_some_and(|supported| !supported)
+        {
+            continue;
+        }
+        if model
+            .get("visibility")
+            .and_then(Value::as_str)
+            .is_some_and(is_hidden_visibility)
+        {
+            continue;
+        }
+        let mut entry = ModelCatalogEntry::new_codex(slug);
+        entry.display_name = model
+            .get("display_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        entry.description = model
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        entry.context_window = model
+            .get("context_window")
+            .or_else(|| model.get("max_context_window"))
+            .and_then(Value::as_u64);
+        entry.max_context_window = model.get("max_context_window").and_then(Value::as_u64);
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        anyhow::bail!("openai-codex model discovery returned no usable models");
+    }
+    Ok(entries)
+}
+
+fn is_hidden_visibility(visibility: &str) -> bool {
+    let visibility = visibility.trim();
+    visibility.eq_ignore_ascii_case("hide") || visibility.eq_ignore_ascii_case("hidden")
 }
 
 pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> {

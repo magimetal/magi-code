@@ -24,6 +24,37 @@ pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteState};
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelPickerState {
+    pub(crate) entries: Vec<crate::model_catalog::ModelCatalogEntry>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+    pub(crate) current_model_id: String,
+    pub(crate) notice: Option<String>,
+}
+
+impl ModelPickerState {
+    fn clamp(&mut self, visible_rows: usize) {
+        if self.entries.is_empty() {
+            self.selected = 0;
+            self.scroll = 0;
+            return;
+        }
+        self.selected = self.selected.min(self.entries.len() - 1);
+        let visible_rows = visible_rows.max(1);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        }
+        let bottom = self.scroll.saturating_add(visible_rows);
+        if self.selected >= bottom {
+            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
+        }
+        self.scroll = self
+            .scroll
+            .min(self.entries.len().saturating_sub(visible_rows));
+    }
+}
+
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
@@ -64,9 +95,77 @@ pub(crate) struct MissionControlState {
     pub(crate) autocomplete_dismissed_token: Option<String>,
     pub(crate) selection: Option<ActiveSelection>,
     pub(crate) toast: Option<ToastState>,
+    pub(crate) model_picker: Option<ModelPickerState>,
 }
 
 impl MissionControlState {
+    pub(crate) fn open_model_picker(
+        &mut self,
+        entries: Vec<crate::model_catalog::ModelCatalogEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) {
+        let current_model_id = format!("{}/{}", self.provider, self.model);
+        let selected = entries
+            .iter()
+            .position(|entry| entry.id == current_model_id)
+            .unwrap_or(0);
+        let mut picker = ModelPickerState {
+            entries,
+            selected,
+            scroll: 0,
+            current_model_id,
+            notice,
+        };
+        picker.clamp(visible_rows);
+        self.model_picker = Some(picker);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_model_picker(&mut self) -> bool {
+        self.model_picker.take().is_some()
+    }
+
+    pub(crate) fn model_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.model_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        picker.selected = picker.selected.saturating_sub(1);
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn model_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.model_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        if !picker.entries.is_empty() {
+            picker.selected = (picker.selected + 1).min(picker.entries.len() - 1);
+        }
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn selected_model_picker_id(&self) -> Option<String> {
+        self.model_picker
+            .as_ref()
+            .and_then(|picker| picker.entries.get(picker.selected))
+            .map(|entry| entry.id.clone())
+    }
+
+    pub(crate) fn update_context_window(&mut self, max_tokens: usize) {
+        let current_tokens = self
+            .context_usage
+            .map(|usage| usage.current_tokens)
+            .unwrap_or(0);
+        self.context_usage = Some(ContextUsageState {
+            current_tokens,
+            max_tokens,
+        });
+    }
+
     pub(crate) fn selected_activity_text(&self) -> String {
         self.visible_nodes()
             .get(self.selected)
@@ -1202,6 +1301,27 @@ mod tests {
             })
         );
         assert!(state.transcript.is_empty());
+    }
+
+    #[test]
+    fn update_context_window_preserves_current_token_estimate() {
+        let mut state = MissionControlState {
+            context_usage: Some(ContextUsageState {
+                current_tokens: 12345,
+                max_tokens: 128000,
+            }),
+            ..Default::default()
+        };
+
+        state.update_context_window(196000);
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 12345,
+                max_tokens: 196000,
+            })
+        );
     }
 
     #[test]

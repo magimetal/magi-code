@@ -77,3 +77,4 @@ Maintain in `docs/adr/README.md`:
 | 0008 | Settings JSON Covers Non-Secret Environment Configuration | Accepted | 2026-05-16 |
 | 0009 | Reusable Terminal Markdown and Syntax Highlighting | Accepted | 2026-05-17 |
 | 0010 | TUI Mouse Selection, Clipboard, and Toast State | Accepted | 2026-05-18 |
+| 0011 | Dynamic Provider Model Catalog Discovery | Accepted | 2026-05-18 |

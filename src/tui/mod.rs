@@ -57,6 +57,7 @@ pub(crate) enum TuiEvent {
     Output(OutputEvent),
     Activity(ActivityEvent),
     Error(String),
+    ModelCatalog(Result<crate::model_catalog::CatalogForUi, String>),
     Done,
     RunFinished,
 }
@@ -121,6 +122,20 @@ fn drain_tui_events(
                 state.record_error_transcript(&error);
                 state.status = error;
             }
+            TuiEvent::ModelCatalog(result) => match result {
+                Ok(catalog) => {
+                    state.open_model_picker(catalog.entries, catalog.notice, 10);
+                    state.status = if catalog.stale {
+                        "model catalog loaded from stale cache".to_string()
+                    } else {
+                        "model catalog loaded".to_string()
+                    };
+                }
+                Err(error) => {
+                    state.record_error_transcript(&error);
+                    state.status = error;
+                }
+            },
             TuiEvent::Done => {
                 state.finish_assistant_streaming();
                 state.status = "run complete".to_string();
@@ -153,7 +168,9 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
         .filter(|command| {
             matches!(
                 command.kind,
-                CommandKind::BuiltIn(BuiltInCommand::New | BuiltInCommand::Quit)
+                CommandKind::BuiltIn(
+                    BuiltInCommand::New | BuiltInCommand::Model | BuiltInCommand::Quit
+                )
             )
         })
         .map(|command| state::AutocompleteCandidate {
@@ -197,7 +214,7 @@ fn is_quit_command(prompt: &str) -> bool {
 
 fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     let command = slash_command_token(prompt)?;
-    if matches!(command, "/new" | "/quit") {
+    if matches!(command, "/new" | "/model" | "/quit") {
         None
     } else {
         Some(command)
@@ -705,6 +722,9 @@ impl MissionControlApp {
                         input::InputAction::Submit(prompt) => {
                             self.submit(prompt, &mut state, &receiver)
                         }
+                        input::InputAction::SelectModel(model_id) => {
+                            self.select_model(&model_id, &mut state);
+                        }
                         input::InputAction::Exit => {
                             if let Some(status) = self.cancel_active_worker() {
                                 state.status = status;
@@ -790,6 +810,27 @@ impl MissionControlApp {
         }
 
         if prompt.trim().is_empty() {
+            return;
+        }
+
+        if slash_command_token(&prompt) == Some("/model") {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot change model while a prompt is running".to_string()),
+                );
+                return;
+            }
+            let arg = prompt
+                .trim()
+                .split_once(char::is_whitespace)
+                .map(|(_, arg)| arg.trim())
+                .filter(|arg| !arg.is_empty());
+            if let Some(model_id) = arg {
+                self.select_model(model_id, ui_state);
+            } else {
+                self.open_model_picker(ui_state);
+            }
             return;
         }
 
@@ -931,6 +972,81 @@ impl MissionControlApp {
         });
         self.worker = Some(WorkerState { handle, cancel });
     }
+
+    fn select_model(&mut self, model_id: &str, ui_state: &mut state::MissionControlState) {
+        match crate::model_catalog::switch_model(
+            &self.config.paths,
+            &self.state.auth_state,
+            model_id,
+        ) {
+            Ok((model, notice)) => {
+                self.state.model = model.clone();
+                ui_state.model = model.clone();
+                let context_window = crate::model_catalog::cached_model_context_window(
+                    &self.config.paths,
+                    crate::providers::OPENAI_CODEX_PROVIDER,
+                    &model,
+                )
+                .unwrap_or_else(|| {
+                    crate::config::load_context_budget(&self.config)
+                        .map(|budget| budget.max_tokens)
+                        .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens)
+                });
+                ui_state.update_context_window(context_window);
+                ui_state.status = format!("model switched to openai-codex/{model}");
+                if let Some(notice) = notice {
+                    ui_state.status.push_str(&format!(" ({notice})"));
+                }
+            }
+            Err(error) => {
+                let _ = record_session_event(
+                    self.state.current_session.as_ref(),
+                    &self.state.cwd,
+                    "diagnostic",
+                    serde_json::json!({"level":"error", "message": error}),
+                );
+                let _ = send_critical(&self.events, TuiEvent::Error(error));
+            }
+        }
+    }
+
+    fn open_model_picker(&mut self, ui_state: &mut state::MissionControlState) {
+        if let Err(error) =
+            crate::model_catalog::validate_openai_codex_active(&self.state.auth_state)
+        {
+            let _ = record_session_event(
+                self.state.current_session.as_ref(),
+                &self.state.cwd,
+                "diagnostic",
+                serde_json::json!({"level":"error", "message": error}),
+            );
+            ui_state.record_error_transcript(&error);
+            ui_state.status = error;
+            return;
+        }
+        match crate::model_catalog::load_fresh_openai_codex_cache(&self.config.paths) {
+            Some(catalog) => {
+                let catalog = catalog.for_ui();
+                ui_state.open_model_picker(catalog.entries, catalog.notice, 10);
+                ui_state.status = "model catalog loaded".to_string();
+            }
+            None => {
+                ui_state.status = "loading openai-codex model catalog…".to_string();
+                let paths = self.config.paths.clone();
+                let auth_state = self.state.auth_state.clone();
+                let sender = self.events.clone();
+                thread::spawn(move || {
+                    let result = crate::model_catalog::load_openai_codex_catalog(
+                        &paths,
+                        &auth_state,
+                        crate::model_catalog::CachePreference::AllowStale,
+                    )
+                    .map(|catalog| catalog.for_ui());
+                    let _ = send_critical(&sender, TuiEvent::ModelCatalog(result));
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1066,8 +1182,8 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_slash_command_recognizer_keeps_new_and_quit_tokens() {
-        assert_eq!(unsupported_slash_command("/model gpt-next"), Some("/model"));
+    fn unsupported_slash_command_recognizer_keeps_new_model_and_quit_tokens() {
+        assert_eq!(unsupported_slash_command("/model gpt-next"), None);
         assert_eq!(
             unsupported_slash_command("/skill:review"),
             Some("/skill:review")
@@ -1256,7 +1372,7 @@ mod tests {
     }
 
     #[test]
-    fn submit_unknown_model_slash_command_reports_error_and_creates_no_worker() {
+    fn submit_invalid_model_command_reports_error_and_creates_no_worker() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -1268,7 +1384,7 @@ mod tests {
 
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            TuiEvent::Error(message) if message == "unknown command: /model"
+            TuiEvent::Error(message) if message == "model id must use provider/model-name format"
         ));
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
@@ -1276,7 +1392,146 @@ mod tests {
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "diagnostic");
-        assert_eq!(events[0].payload["message"], "unknown command: /model");
+        assert_eq!(
+            events[0].payload["message"],
+            "model id must use provider/model-name format"
+        );
+    }
+
+    #[test]
+    fn submit_model_picker_rejects_fresh_codex_cache_when_active_provider_is_openai() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        crate::model_catalog::write_catalog_cache(
+            &app.config.paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-next",
+            )],
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_PROVIDER.to_string(),
+            model: "test-model".to_string(),
+            ..Default::default()
+        };
+
+        app.submit("/model".to_string(), &mut ui_state, &receiver);
+
+        assert!(ui_state
+            .status
+            .contains("/model requires active provider 'openai-codex'"));
+        assert!(ui_state.model_picker.is_none());
+        assert_eq!(ui_state.model, "test-model");
+        assert!(receiver.try_recv().is_err());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+    }
+
+    #[test]
+    fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.state.auth_state = crate::config::AuthState::Missing {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        crate::config::write_settings(
+            &app.config.paths,
+            &crate::config::Settings {
+                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                model: Some("gpt-old".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-next");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache(
+            &app.config.paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[entry],
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-old".to_string(),
+            context_usage: Some(state::ContextUsageState {
+                current_tokens: 12_345,
+                max_tokens: 128_000,
+            }),
+            ..Default::default()
+        };
+
+        app.select_model("openai-codex/gpt-next", &mut ui_state);
+
+        assert_eq!(app.state.model, "gpt-next");
+        assert_eq!(ui_state.provider, crate::providers::OPENAI_CODEX_PROVIDER);
+        assert_eq!(ui_state.model, "gpt-next");
+        assert_eq!(
+            ui_state.context_usage,
+            Some(state::ContextUsageState {
+                current_tokens: 12_345,
+                max_tokens: 196_000,
+            })
+        );
+        let saved = crate::config::read_settings(&app.config.paths).unwrap();
+        assert_eq!(
+            saved.provider.as_deref(),
+            Some(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
+        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+    }
+
+    #[test]
+    fn tui_direct_model_switch_uses_configured_context_fallback_when_catalog_lacks_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.state.auth_state = crate::config::AuthState::Missing {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        crate::config::write_settings(
+            &app.config.paths,
+            &crate::config::Settings {
+                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                model: Some("gpt-old".to_string()),
+                context: Some(crate::context::ContextBudget {
+                    max_tokens: 64_000,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::model_catalog::write_catalog_cache(
+            &app.config.paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-next",
+            )],
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-old".to_string(),
+            context_usage: Some(state::ContextUsageState {
+                current_tokens: 12_345,
+                max_tokens: 128_000,
+            }),
+            ..Default::default()
+        };
+
+        app.select_model("openai-codex/gpt-next", &mut ui_state);
+
+        assert_eq!(
+            ui_state.context_usage,
+            Some(state::ContextUsageState {
+                current_tokens: 12_345,
+                max_tokens: 64_000,
+            })
+        );
     }
 
     #[test]
@@ -1854,8 +2109,8 @@ mod tests {
             .map(|candidate| candidate.name.as_str())
             .collect::<Vec<_>>();
 
-        assert_eq!(names, vec!["new", "quit"]);
-        assert!(!names.contains(&"model"));
+        assert_eq!(names, vec!["model", "new", "quit"]);
+        assert!(names.contains(&"model"));
         assert!(!names.contains(&"login"));
     }
 

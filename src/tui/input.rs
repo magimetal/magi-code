@@ -47,6 +47,7 @@ const DEFAULT_TRANSCRIPT_VIEWPORT: TranscriptViewport = TranscriptViewport {
 pub(crate) enum InputAction {
     None,
     Submit(String),
+    SelectModel(String),
     Exit,
 }
 
@@ -83,6 +84,31 @@ pub(crate) fn handle_key_with_viewports(
     let transcript_viewport = transcript_viewport
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
+
+    if state.model_picker.is_some() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                state.model_picker_up(10);
+                return InputAction::None;
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                state.model_picker_down(10);
+                return InputAction::None;
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some(model_id) = state.selected_model_picker_id() {
+                    state.close_model_picker();
+                    return InputAction::SelectModel(model_id);
+                }
+                return InputAction::None;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.close_model_picker();
+                return InputAction::None;
+            }
+            _ => return InputAction::None,
+        }
+    }
 
     if state.focus_input && state.autocomplete_visible() {
         match (key.code, key.modifiers) {
@@ -417,8 +443,10 @@ mod tests {
 
     #[test]
     fn f1_toggles_help_and_quit_submit_still_exits() {
-        let mut state = MissionControlState::default();
-        state.help_scroll = 9;
+        let mut state = MissionControlState {
+            help_scroll: 9,
+            ..Default::default()
+        };
         assert!(matches!(
             handle_key(key(KeyCode::F(1)), &mut state),
             InputAction::None
@@ -1177,5 +1205,45 @@ mod tests {
             InputAction::None
         ));
         assert!(state.autocomplete.is_none());
+    }
+
+    #[test]
+    fn model_picker_keys_take_priority_over_autocomplete_and_prompt() {
+        let mut state = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-a".to_string(),
+            input: "/m".to_string(),
+            focus_input: true,
+            ..Default::default()
+        };
+        state.autocomplete = Some(crate::tui::state::AutocompleteState {
+            candidates: vec![AutocompleteCandidate {
+                name: "model".to_string(),
+                description: "select".to_string(),
+            }],
+            selected: 0,
+            token_start: 0,
+            token_end: 2,
+            token: "/m".to_string(),
+        });
+        state.open_model_picker(
+            vec![
+                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a"),
+                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-b"),
+            ],
+            None,
+            1,
+        );
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Down), &mut state),
+            InputAction::None
+        ));
+        assert!(matches!(
+            handle_key(key(KeyCode::Enter), &mut state),
+            InputAction::SelectModel(model) if model == "openai-codex/gpt-b"
+        ));
+        assert!(state.model_picker.is_none());
+        assert_eq!(state.input, "/m");
     }
 }

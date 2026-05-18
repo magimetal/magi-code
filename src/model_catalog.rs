@@ -1,0 +1,593 @@
+use crate::{
+    config::{read_settings, write_settings, AuthState, McPaths, ProviderCredential},
+    persistence::atomic_write,
+    providers::{self, OpenAiCodexProvider, ReqwestHttpTransport},
+};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use std::{fmt, fs, path::PathBuf};
+
+// Version 2 invalidates catalogs fetched with the old Codex model discovery
+// request semantics (`client_version` incorrectly set to this crate version),
+// which could cache a one-model result even for accounts with a larger catalog.
+const CACHE_SCHEMA_VERSION: u32 = 2;
+const CATALOG_TTL_HOURS: i64 = 24;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelId {
+    provider: String,
+    model: String,
+}
+
+impl ModelId {
+    pub fn parse(input: &str) -> Result<Self, ModelIdError> {
+        let (provider, model) = input.split_once('/').ok_or(ModelIdError::MissingSlash)?;
+        if provider.is_empty() {
+            return Err(ModelIdError::EmptyProvider);
+        }
+        if model.is_empty() {
+            return Err(ModelIdError::EmptyModel);
+        }
+        if model.contains('/') {
+            return Err(ModelIdError::Malformed);
+        }
+        if provider != providers::OPENAI_CODEX_PROVIDER {
+            return Err(ModelIdError::UnsupportedProvider(provider.to_string()));
+        }
+        Ok(Self {
+            provider: provider.to_string(),
+            model: model.to_string(),
+        })
+    }
+
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+}
+
+impl fmt::Display for ModelId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.provider, self.model)
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ModelIdError {
+    #[error("model id must use provider/model-name format")]
+    MissingSlash,
+    #[error("model id provider is empty")]
+    EmptyProvider,
+    #[error("model id model name is empty")]
+    EmptyModel,
+    #[error("model id must contain exactly one provider/model-name separator")]
+    Malformed,
+    #[error("unsupported model provider '{0}'; only openai-codex is supported for /model")]
+    UnsupportedProvider(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelCatalogEntry {
+    pub provider: String,
+    pub model: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_cost: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_cost: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<Vec<String>>,
+}
+
+impl ModelCatalogEntry {
+    pub fn new_codex(model: impl Into<String>) -> Self {
+        let model = model.into();
+        Self {
+            id: format!("{}/{}", providers::OPENAI_CODEX_PROVIDER, model),
+            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model,
+            display_name: None,
+            description: None,
+            context_window: None,
+            max_context_window: None,
+            input_cost: None,
+            output_cost: None,
+            modalities: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogForUi {
+    pub entries: Vec<ModelCatalogEntry>,
+    pub stale: bool,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedCatalog {
+    schema_version: u32,
+    provider: String,
+    fetched_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    entries: Vec<ModelCatalogEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogSource {
+    Live,
+    FreshCache,
+    StaleCache { diagnostic: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogLoadResult {
+    pub entries: Vec<ModelCatalogEntry>,
+    pub source: CatalogSource,
+}
+
+impl CatalogLoadResult {
+    pub fn for_ui(&self) -> CatalogForUi {
+        CatalogForUi {
+            entries: self.entries.clone(),
+            stale: matches!(self.source, CatalogSource::StaleCache { .. }),
+            notice: match &self.source {
+                CatalogSource::Live => Some("model catalog refreshed".to_string()),
+                CatalogSource::FreshCache => None,
+                CatalogSource::StaleCache { diagnostic } => Some(diagnostic.clone()),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CachePreference {
+    AllowStale,
+}
+
+pub fn load_fresh_openai_codex_cache(paths: &McPaths) -> Option<CatalogLoadResult> {
+    let cached = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)?;
+    (cached.expires_at > Utc::now()).then_some(CatalogLoadResult {
+        entries: cached.entries,
+        source: CatalogSource::FreshCache,
+    })
+}
+
+pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String> {
+    let provider = auth_state.provider();
+    if provider != providers::OPENAI_CODEX_PROVIDER {
+        return Err(format!(
+            "/model requires active provider '{}'; current provider is '{provider}'",
+            providers::OPENAI_CODEX_PROVIDER
+        ));
+    }
+    Ok(())
+}
+
+pub fn load_openai_codex_catalog(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    preference: CachePreference,
+) -> Result<CatalogLoadResult, String> {
+    validate_openai_codex_active(auth_state)?;
+    if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER) {
+        if cached.expires_at > Utc::now() {
+            return Ok(CatalogLoadResult {
+                entries: cached.entries,
+                source: CatalogSource::FreshCache,
+            });
+        }
+    }
+
+    let live_result = fetch_live_openai_codex_catalog(auth_state).and_then(|entries| {
+        write_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER, &entries)
+            .map_err(|error| format!("openai-codex model catalog cache write failed: {error}"))?;
+        Ok(entries)
+    });
+
+    match live_result {
+        Ok(entries) => Ok(CatalogLoadResult {
+            entries,
+            source: CatalogSource::Live,
+        }),
+        Err(error) => {
+            if preference == CachePreference::AllowStale {
+                if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER) {
+                    if !cached.entries.is_empty() {
+                        return Ok(CatalogLoadResult {
+                            entries: cached.entries,
+                            source: CatalogSource::StaleCache {
+                                diagnostic: format!(
+                                    "using stale openai-codex model catalog; live refresh failed: {error}"
+                                ),
+                            },
+                        });
+                    }
+                }
+            }
+            Err(format!(
+                "openai-codex model discovery unavailable: {error}; sign in with Codex OAuth and retry /model when network access is available"
+            ))
+        }
+    }
+}
+
+fn fetch_live_openai_codex_catalog(
+    auth_state: &AuthState,
+) -> Result<Vec<ModelCatalogEntry>, String> {
+    let AuthState::Ready {
+        provider,
+        credential,
+    } = auth_state
+    else {
+        return Err("provider auth is not configured".to_string());
+    };
+    if provider != providers::OPENAI_CODEX_PROVIDER {
+        return Err(format!(
+            "provider '{provider}' does not support dynamic model discovery"
+        ));
+    }
+    let ProviderCredential::OAuth { access, account_id } = credential else {
+        return Err(
+            "openai-codex model discovery requires provider-keyed OAuth auth, not an API key"
+                .to_string(),
+        );
+    };
+    let provider = OpenAiCodexProvider::new(
+        providers::DEFAULT_CODEX_MODEL,
+        access.clone(),
+        account_id.clone(),
+        ReqwestHttpTransport,
+    );
+    provider
+        .discover_model_catalog()
+        .map_err(|error| error.to_string())
+        .map(enrich_with_models_dev)
+}
+
+fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
+    let Ok(response) = reqwest::blocking::Client::new()
+        .get("https://models.dev/api.json")
+        .header("accept", "application/json")
+        .header(
+            "user-agent",
+            format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+    else {
+        return entries;
+    };
+    let Ok(value) = response.json::<serde_json::Value>() else {
+        return entries;
+    };
+    for entry in &mut entries {
+        let Some(model) = value
+            .get("openai")
+            .and_then(|openai| openai.get("models"))
+            .and_then(|models| models.get(&entry.model))
+        else {
+            continue;
+        };
+        entry.description = entry.description.take().or_else(|| {
+            model
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        });
+        if let Some(limit) = model.get("limit") {
+            entry.context_window = entry.context_window.or_else(|| {
+                limit
+                    .get("context")
+                    .or_else(|| limit.get("input"))
+                    .and_then(serde_json::Value::as_u64)
+            });
+            entry.max_context_window = entry
+                .max_context_window
+                .or_else(|| limit.get("output").and_then(serde_json::Value::as_u64));
+        }
+        if let Some(cost) = model.get("cost") {
+            entry.input_cost = entry
+                .input_cost
+                .take()
+                .or_else(|| cost.get("input").map(|v| v.to_string()));
+            entry.output_cost = entry
+                .output_cost
+                .take()
+                .or_else(|| cost.get("output").map(|v| v.to_string()));
+        }
+        entry.modalities = entry.modalities.take().or_else(|| {
+            model
+                .get("modalities")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+        });
+    }
+    entries
+}
+
+pub fn persist_selected_model(paths: &McPaths, model: &str) -> anyhow::Result<()> {
+    let mut settings = read_settings(paths)?;
+    settings.model = Some(model.to_string());
+    write_settings(paths, &settings)
+}
+
+pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str) -> Option<usize> {
+    let cached = read_catalog_cache(paths, provider)?;
+    let context_window = cached
+        .entries
+        .iter()
+        .find(|entry| entry.provider == provider && entry.model == model)
+        .and_then(|entry| entry.context_window.or(entry.max_context_window))?;
+    usize::try_from(context_window).ok()
+}
+
+pub fn switch_model(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    model_id: &str,
+) -> Result<(String, Option<String>), String> {
+    let model_id = ModelId::parse(model_id).map_err(|error| error.to_string())?;
+    let catalog = load_openai_codex_catalog(paths, auth_state, CachePreference::AllowStale)?;
+    if !catalog
+        .entries
+        .iter()
+        .any(|entry| entry.provider == model_id.provider() && entry.model == model_id.model())
+    {
+        return Err(format!(
+            "model '{}' is not available in the discovered openai-codex catalog",
+            model_id
+        ));
+    }
+    persist_selected_model(paths, model_id.model()).map_err(|error| error.to_string())?;
+    let notice = match catalog.source {
+        CatalogSource::StaleCache { diagnostic } => Some(diagnostic),
+        CatalogSource::Live => Some("model catalog refreshed".to_string()),
+        CatalogSource::FreshCache => None,
+    };
+    Ok((model_id.model().to_string(), notice))
+}
+
+pub fn model_usage() -> &'static str {
+    "usage: /model openai-codex/<model-name> (example: /model openai-codex/<model-name>)"
+}
+
+pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {
+    if provider
+        .chars()
+        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    {
+        Some(
+            paths
+                .cache
+                .join("model-catalog")
+                .join(format!("{provider}.json")),
+        )
+    } else {
+        None
+    }
+}
+
+fn read_catalog_cache(paths: &McPaths, provider: &str) -> Option<CachedCatalog> {
+    let path = catalog_cache_path(paths, provider)?;
+    let text = fs::read_to_string(path).ok()?;
+    let cache: CachedCatalog = serde_json::from_str(&text).ok()?;
+    if cache.schema_version != CACHE_SCHEMA_VERSION
+        || cache.provider != provider
+        || cache.entries.is_empty()
+    {
+        return None;
+    }
+    if cache.entries.iter().any(|entry| {
+        entry.provider != provider
+            || entry.model.is_empty()
+            || entry.id != format!("{}/{}", provider, entry.model)
+    }) {
+        return None;
+    }
+    Some(cache)
+}
+
+pub fn write_catalog_cache(
+    paths: &McPaths,
+    provider: &str,
+    entries: &[ModelCatalogEntry],
+) -> anyhow::Result<()> {
+    let path = catalog_cache_path(paths, provider)
+        .ok_or_else(|| anyhow::anyhow!("invalid model catalog provider cache name"))?;
+    let now = Utc::now();
+    let cache = CachedCatalog {
+        schema_version: CACHE_SCHEMA_VERSION,
+        provider: provider.to_string(),
+        fetched_at: now,
+        expires_at: now + Duration::hours(CATALOG_TTL_HOURS),
+        entries: entries.to_vec(),
+    };
+    atomic_write(&path, serde_json::to_string_pretty(&cache)?.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AuthState;
+    use tempfile::TempDir;
+
+    #[test]
+    fn model_catalog_model_id_parses_strict_provider_model_shape() {
+        let id = ModelId::parse("openai-codex/gpt-5.5").unwrap();
+        assert_eq!(id.provider(), "openai-codex");
+        assert_eq!(id.model(), "gpt-5.5");
+        assert_eq!(id.to_string(), "openai-codex/gpt-5.5");
+        assert_eq!(ModelId::parse("gpt-5.5"), Err(ModelIdError::MissingSlash));
+        assert_eq!(ModelId::parse("/gpt-5.5"), Err(ModelIdError::EmptyProvider));
+        assert_eq!(
+            ModelId::parse("openai-codex/"),
+            Err(ModelIdError::EmptyModel)
+        );
+        assert_eq!(
+            ModelId::parse("openai-codex/a/b"),
+            Err(ModelIdError::Malformed)
+        );
+        assert_eq!(
+            ModelId::parse("openai/gpt-4"),
+            Err(ModelIdError::UnsupportedProvider("openai".to_string()))
+        );
+    }
+
+    #[test]
+    fn model_catalog_cache_round_trips_under_mc_cache_without_secrets() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let entries = vec![ModelCatalogEntry::new_codex("gpt-test")];
+        write_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER, &entries).unwrap();
+        let path = catalog_cache_path(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
+        assert!(path.starts_with(paths.cache.join("model-catalog")));
+        let text = fs::read_to_string(&path).unwrap();
+        for secret_word in [
+            "authorization",
+            "access",
+            "refresh",
+            "api_key",
+            "accountId",
+            "chatgpt-account-id",
+        ] {
+            assert!(
+                !text.contains(secret_word),
+                "cache leaked {secret_word}: {text}"
+            );
+        }
+        let loaded = read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
+        assert_eq!(loaded.entries, entries);
+    }
+
+    #[test]
+    fn cached_model_context_window_reads_selected_catalog_entry() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = ModelCatalogEntry::new_codex("gpt-test");
+        entry.context_window = Some(196_000);
+        write_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
+
+        assert_eq!(
+            cached_model_context_window(&paths, providers::OPENAI_CODEX_PROVIDER, "gpt-test"),
+            Some(196_000)
+        );
+        assert_eq!(
+            cached_model_context_window(&paths, providers::OPENAI_CODEX_PROVIDER, "missing"),
+            None
+        );
+    }
+
+    #[test]
+    fn model_catalog_cache_rejects_bad_provider_path_corrupt_json_and_old_schema() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        assert!(catalog_cache_path(&paths, "../bad").is_none());
+        let path = catalog_cache_path(&paths, providers::OPENAI_CODEX_PROVIDER).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "not json").unwrap();
+        assert!(read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER).is_none());
+
+        let now = Utc::now();
+        fs::write(
+            &path,
+            serde_json::json!({
+                "schema_version": 1,
+                "provider": providers::OPENAI_CODEX_PROVIDER,
+                "fetched_at": now,
+                "expires_at": now + Duration::hours(CATALOG_TTL_HOURS),
+                "entries": [ModelCatalogEntry::new_codex("gpt-5.2")]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(read_catalog_cache(&paths, providers::OPENAI_CODEX_PROVIDER).is_none());
+    }
+
+    #[test]
+    fn model_catalog_switch_uses_fresh_cache_and_preserves_settings() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let settings = crate::config::Settings {
+            provider: Some(providers::OPENAI_CODEX_PROVIDER.to_string()),
+            no_color: Some(true),
+            ..Default::default()
+        };
+        crate::config::write_settings(&paths, &settings).unwrap();
+        write_catalog_cache(
+            &paths,
+            providers::OPENAI_CODEX_PROVIDER,
+            &[ModelCatalogEntry::new_codex("gpt-next")],
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        let (model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        assert_eq!(model, "gpt-next");
+        assert!(notice.is_none());
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(
+            saved.provider.as_deref(),
+            Some(providers::OPENAI_CODEX_PROVIDER)
+        );
+        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.no_color, Some(true));
+    }
+
+    #[test]
+    fn model_catalog_switch_rejects_fresh_cache_when_active_provider_is_not_codex() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let settings = crate::config::Settings {
+            provider: Some(providers::OPENAI_PROVIDER.to_string()),
+            model: Some("gpt-4o".to_string()),
+            ..Default::default()
+        };
+        crate::config::write_settings(&paths, &settings).unwrap();
+        write_catalog_cache(
+            &paths,
+            providers::OPENAI_CODEX_PROVIDER,
+            &[ModelCatalogEntry::new_codex("gpt-next")],
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: providers::OPENAI_PROVIDER.to_string(),
+        };
+
+        let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
+
+        assert!(error.contains("/model requires active provider 'openai-codex'"));
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(saved.provider.as_deref(), Some(providers::OPENAI_PROVIDER));
+        assert_eq!(saved.model.as_deref(), Some("gpt-4o"));
+    }
+
+    #[test]
+    fn model_catalog_no_cache_failure_does_not_persist() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let auth = AuthState::Missing {
+            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
+        assert!(error.contains("openai-codex model discovery unavailable"));
+        assert_eq!(crate::config::read_settings(&paths).unwrap().model, None);
+    }
+}

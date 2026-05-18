@@ -21,7 +21,7 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots for prompt context assembly.
-- Parity slash commands in both classic shell and Mission Control TUI: `/new` and `/quit`.
+- Parity slash commands in both classic shell and Mission Control TUI: `/new`, `/model`, and `/quit`.
 - Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly and local context cache.
@@ -183,7 +183,7 @@ Important paths:
 - `~/.mc/auth.json` — provider-keyed credentials. Keep this private; Unix writes use mode `0600` when written by the CLI.
 - `~/.mc/AGENTS.md` — user-level instructions.
 - `~/.mc/skills/<skill-name>/SKILL.md` — user-level skills.
-- `~/.mc/cache` — local context/cache data.
+- `~/.mc/cache` — local context/cache data, including sanitized model catalogs under `~/.mc/cache/model-catalog/`.
 - `~/.mc/sessions` — JSONL session artifacts.
 - `~/.mc/state` — runtime state.
 
@@ -205,7 +205,7 @@ Settings parity and exclusions:
 | `MC_API_KEY` | None | Provider-keyed credential records in `~/.mc/auth.json`; for `openai`, use `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }`. | Secret process credential. CLI `--api-key` overrides env; env overrides `auth.json`. Never store in settings. Not supported for `openai-codex` OAuth. |
 | `OPENAI_API_KEY` | None | `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }` in `~/.mc/auth.json`. | Secret credential for provider `openai`. CLI `--api-key` and `MC_API_KEY` override it; env overrides `auth.json`. Never store in settings. |
 
-For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example `{ "openai-codex": { "type": "oauth", "access": "<CODEX_ACCESS_TOKEN>", "accountId": "<CHATGPT_ACCOUNT_ID>" } }`. OAuth tokens and account ids are excluded from `settings.json`.
+For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example `{ "openai-codex": { "type": "oauth", "access": "<CODEX_ACCESS_TOKEN>", "accountId": "<CHATGPT_ACCOUNT_ID>" } }`. OAuth tokens and account ids are excluded from `settings.json` and model-catalog caches. Codex model discovery uses this OAuth auth path; it does not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or the standard OpenAI `/v1/models` API.
 
 Example `~/.mc/settings.json`:
 
@@ -312,7 +312,11 @@ Classic interactive shell output uses terminal styling only when stdout is a TTY
 Interactive slash commands are intentionally limited to the parity set shared by the classic shell and Mission Control TUI:
 
 - `/new` — create and switch to a new session.
+- `/model openai-codex/<model-name>` — validate the model against the discovered or cached OpenAI Codex catalog, switch the active session model, and persist `settings.model` while preserving unrelated settings.
+- `/model` — in the classic shell, print usage for the required `provider/model-name` format; in Mission Control TUI, open a keyboard model picker.
 - `/quit` — exit the shell or TUI.
+
+`/model` currently supports dynamic discovery for `openai-codex` only. If live discovery fails but a usable cache exists, selection can use stale cached entries with a diagnostic. If discovery fails and no cache exists, `/model` reports an actionable `openai-codex` error and does not switch or persist a new model; normal prompt submission continues with the current configured/default model.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 
@@ -322,7 +326,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/new` and `/quit` only; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/quit` exits when submitted from the prompt.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/model`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/quit` exits when submitted from the prompt.
 
 Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, prompt, or help pane.
 
@@ -343,6 +347,8 @@ Default context budget:
 If assembled context exceeds budget, the request fails with an actionable diagnostic rather than silently truncating or reducing context.
 
 Reusable context segments may be cached under `~/.mc/cache`. Cache keys are SHA-256 hex digests that include provider, model, system prompt, and assembled message context; cache entries invalidate when keyed inputs change.
+
+OpenAI Codex model catalogs are cached separately under `~/.mc/cache/model-catalog/openai-codex.json`. Catalog cache entries contain only sanitized model identifiers and display metadata; they must not contain OAuth access tokens, refresh tokens, API keys, account IDs, authorization headers, or raw provider responses.
 
 ## Instructions and skills
 

@@ -37,7 +37,16 @@ pub(crate) fn run_provider_once_streaming(
         );
     }
     let auth = config.require_auth()?;
-    let context_budget = load_context_budget(config)?;
+    let mut context_budget = load_context_budget(config)?;
+    if selection.provider == OPENAI_CODEX_PROVIDER {
+        if let Some(context_window) = crate::model_catalog::cached_model_context_window(
+            &config.paths,
+            &selection.provider,
+            &selection.model,
+        ) {
+            context_budget.max_tokens = context_window;
+        }
+    }
     let model = selection.model.clone();
     let agent = AgentSession::new(model.clone(), instructions, skills)
         .with_provider_id(selection.provider.clone())

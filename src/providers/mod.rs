@@ -18,10 +18,14 @@ pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
 pub const OPENAI_RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
+pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
 #[cfg(test)]
 mod tests {
-    use super::openai::extract_chatgpt_account_id;
+    use super::openai::{
+        extract_chatgpt_account_id, parse_codex_model_catalog_response,
+        CODEX_MODEL_CATALOG_CLIENT_VERSION,
+    };
     use super::*;
     use base64::Engine;
     use serde_json::{json, Value};
@@ -201,6 +205,83 @@ mod tests {
         assert_eq!(http.body["tool_choice"], "auto");
         assert_eq!(http.body["parallel_tool_calls"], true);
         assert_tool_schema_contract(&http.body["tools"]);
+    }
+
+    #[test]
+    fn codex_model_catalog_request_uses_chatgpt_models_endpoint_and_oauth_headers() {
+        let token = fake_jwt("acct_123");
+        let provider = OpenAiCodexProvider::new(
+            "codex-test",
+            token.clone(),
+            None,
+            CapturingTransport::default(),
+        );
+        let http = provider.build_model_catalog_request().unwrap();
+        assert_eq!(http.method, "GET");
+        assert_eq!(
+            http.url,
+            format!("{CODEX_MODELS_URL}?client_version={CODEX_MODEL_CATALOG_CLIENT_VERSION}")
+        );
+        assert_ne!(
+            CODEX_MODEL_CATALOG_CLIENT_VERSION,
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(http.headers["authorization"], format!("Bearer {token}"));
+        assert_eq!(http.headers["chatgpt-account-id"], "acct_123");
+        assert_eq!(http.headers["originator"], "pi");
+        assert_eq!(http.headers["accept"], "application/json");
+        assert_eq!(http.body, Value::Null);
+    }
+
+    #[test]
+    fn codex_model_catalog_parser_skips_unusable_entries_and_ignores_unknown_fields() {
+        let entries = parse_codex_model_catalog_response(
+            r#"{"models":[{"slug":"gpt-5.5","display_name":"GPT 5.5","description":"fast","supported_in_api":true,"context_window":123,"unknown":"ignored"},{"slug":""},{"display_name":"missing"},{"slug":"unsupported","supported_in_api":false},{"slug":"codex-auto-review","visibility":"hide"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "openai-codex/gpt-5.5");
+        assert_eq!(entries[0].display_name.as_deref(), Some("GPT 5.5"));
+        assert_eq!(entries[0].description.as_deref(), Some("fast"));
+        assert_eq!(entries[0].context_window, Some(123));
+    }
+
+    #[test]
+    fn codex_model_catalog_parser_preserves_multiple_visible_api_models() {
+        let entries = parse_codex_model_catalog_response(
+            r#"{"models":[{"slug":"gpt-5.2","supported_in_api":true},{"slug":"gpt-5.5","supported_in_api":true,"max_context_window":456},{"slug":"o3","visibility":"show"}]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "openai-codex/gpt-5.2",
+                "openai-codex/gpt-5.5",
+                "openai-codex/o3"
+            ]
+        );
+        assert_eq!(entries[1].context_window, Some(456));
+        assert_eq!(entries[1].max_context_window, Some(456));
+    }
+
+    #[test]
+    fn codex_model_catalog_parser_filters_hidden_visibility_values_case_insensitively() {
+        let entries = parse_codex_model_catalog_response(
+            r#"{"models":[{"slug":"visible-fixture","visibility":"show"},{"slug":"hide-fixture","visibility":"hide"},{"slug":"hidden-fixture","visibility":"hidden"},{"slug":"case-hidden-fixture","visibility":"HiDdEn"}]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["openai-codex/visible-fixture"]
+        );
     }
 
     #[test]

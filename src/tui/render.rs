@@ -5,8 +5,8 @@ use super::{
 };
 use ratatui::{
     layout::{Alignment, Margin, Rect},
-    text::Line,
-    widgets::{Block, Borders, Clear, Paragraph},
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
     Frame,
 };
 
@@ -26,7 +26,94 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     if let Some(help) = layout.help {
         render_header::draw_help(frame, help, state);
     }
+    draw_model_picker(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
+}
+
+fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(picker) = &state.model_picker else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Model Picker");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    let header = format!("current: {}", picker.current_model_id);
+    frame.render_widget(
+        Paragraph::new(header).style(MATRIX_GREEN.pane()),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    let mut list_y = text_area.y.saturating_add(1);
+    if let Some(notice) = &picker.notice {
+        if list_y < text_area.y.saturating_add(text_area.height) {
+            frame.render_widget(
+                Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
+                Rect::new(text_area.x, list_y, text_area.width, 1),
+            );
+            list_y = list_y.saturating_add(1);
+        }
+    }
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    if list_height == 0 {
+        return;
+    }
+    let visible = picker
+        .entries
+        .iter()
+        .skip(picker.scroll)
+        .take(list_height as usize)
+        .map(|entry| {
+            let current = if entry.id == picker.current_model_id {
+                "● "
+            } else {
+                "  "
+            };
+            let mut parts = vec![Span::raw(format!("{current}{}", entry.id))];
+            if let Some(context) = entry.context_window {
+                parts.push(Span::raw(format!("  ctx:{context}")));
+            }
+            if let Some(name) = &entry.display_name {
+                parts.push(Span::raw(format!("  {name}")));
+            }
+            ListItem::new(Line::from(parts))
+        })
+        .collect::<Vec<_>>();
+    let mut list_state =
+        ListState::default().with_selected(Some(picker.selected.saturating_sub(picker.scroll)));
+    frame.render_stateful_widget(
+        List::new(visible)
+            .style(MATRIX_GREEN.pane())
+            .highlight_style(MATRIX_GREEN.selection())
+            .highlight_symbol("> "),
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut list_state,
+    );
 }
 
 fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -925,6 +1012,37 @@ mod tests {
             },
         ]);
         state
+    }
+
+    #[test]
+    fn render_model_picker_modal_shows_current_model_and_available_models() {
+        let mut state = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-current".to_string(),
+            ..Default::default()
+        };
+        state.open_model_picker(
+            vec![
+                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-current"),
+                crate::model_catalog::ModelCatalogEntry::new_codex("gpt-next"),
+            ],
+            Some("using stale openai-codex model catalog".to_string()),
+            5,
+        );
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Model Picker"));
+        assert!(rendered.contains("current: openai-codex/gpt-current"));
+        assert!(rendered.contains("openai-codex/gpt-next"));
+        assert!(rendered.contains("using stale openai-codex model catalog"));
     }
 
     #[test]
