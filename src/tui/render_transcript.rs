@@ -32,6 +32,12 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .alignment(Alignment::Right),
         );
     }
+    if !state.status.is_empty() {
+        block = block.title_bottom(Line::styled(
+            state.status.clone(),
+            MATRIX_GREEN.title(state.focus_input),
+        ));
+    }
     if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
         block = block.title_bottom(
             Line::styled(scroll_label, MATRIX_GREEN.title(state.focus_input))

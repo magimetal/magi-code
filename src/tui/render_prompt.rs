@@ -12,8 +12,21 @@ use ratatui::{
 };
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = themed_block("Prompt (Enter submit · Shift-Enter newline · /quit · Ctrl-C clear · Ctrl-D exit · F1 help)", state.focus_input)
-        .title_bottom(Line::styled(prompt_metadata_title(state), MATRIX_GREEN.muted(state.focus_input)).alignment(Alignment::Right));
+    let block = themed_block("Prompt", state.focus_input)
+        .title(
+            Line::styled(
+                "Enter submit - Shift-Enter newline",
+                MATRIX_GREEN.title(state.focus_input),
+            )
+            .alignment(Alignment::Right),
+        )
+        .title_bottom(
+            Line::styled(
+                prompt_metadata_title(state),
+                MATRIX_GREEN.muted(state.focus_input),
+            )
+            .alignment(Alignment::Right),
+        );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);

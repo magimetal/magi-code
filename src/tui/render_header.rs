@@ -4,7 +4,7 @@ use super::{
 };
 use crate::tui::{state::MissionControlState, theme::MATRIX_GREEN};
 use ratatui::{
-    layout::Rect,
+    layout::{Alignment, Rect},
     style::Modifier,
     text::{Line, Span},
     widgets::{Clear, Paragraph, Wrap},
@@ -27,10 +27,8 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
                 "MAGI-CODE",
                 MATRIX_GREEN.accent(true).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" · focus: ", MATRIX_GREEN.muted(true)),
+            Span::styled(" · TAB focus: ", MATRIX_GREEN.muted(true)),
             Span::styled(focus, MATRIX_GREEN.accent(true)),
-            Span::styled(" · activities: ", MATRIX_GREEN.muted(true)),
-            Span::styled(state.nodes.len().to_string(), MATRIX_GREEN.accent(true)),
         ]))
         .style(MATRIX_GREEN.pane()),
         text_area,
@@ -39,16 +37,37 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
 
 pub(super) fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(state.status.clone(), MATRIX_GREEN.accent(false)),
-            Span::styled(
-                " · F1 help · Ctrl-T activity · Esc prompt",
-                MATRIX_GREEN.status_line(),
-            ),
-        ]))
+        Paragraph::new(Line::from(Span::styled(
+            footer_left_text(state),
+            MATRIX_GREEN.status_line(),
+        )))
         .style(MATRIX_GREEN.status_line()),
         area,
     );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "F1 help",
+            MATRIX_GREEN.status_line(),
+        )))
+        .style(MATRIX_GREEN.status_line())
+        .alignment(Alignment::Right),
+        area,
+    );
+}
+
+fn footer_left_text(state: &MissionControlState) -> String {
+    let mut parts = vec![
+        format!("Sess: {}", state.footer_session),
+        state.footer_cwd.clone(),
+    ];
+    if let Some(branch) = state
+        .footer_git_branch
+        .as_deref()
+        .filter(|branch| !branch.is_empty())
+    {
+        parts.push(branch.to_string());
+    }
+    parts.join(" - ")
 }
 
 pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {

@@ -703,11 +703,12 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
+        let prompt_area = layout_for(Rect::new(0, 0, 80, 20), &state).prompt;
 
-        let alpha = find_text(buffer, "ALPHA").unwrap();
-        let be = find_text(buffer, "BE").unwrap();
-        let cursor = find_text(buffer, "▏").unwrap();
-        let ta = find_text(buffer, "TA").unwrap();
+        let alpha = find_text_in_area(buffer, prompt_area, "ALPHA").unwrap();
+        let be = find_text_in_area(buffer, prompt_area, "BE").unwrap();
+        let cursor = find_text_in_area(buffer, prompt_area, "▏").unwrap();
+        let ta = find_text_in_area(buffer, prompt_area, "TA").unwrap();
 
         assert_eq!(be.1, alpha.1 + 1);
         assert_eq!(cursor.1, be.1);
@@ -840,7 +841,10 @@ mod tests {
     }
 
     fn find_text(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
-        let area = buffer.area;
+        find_text_in_area(buffer, buffer.area, needle)
+    }
+
+    fn find_text_in_area(buffer: &Buffer, area: Rect, needle: &str) -> Option<(u16, u16)> {
         let needle = needle
             .chars()
             .map(|character| character.to_string())

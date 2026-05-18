@@ -29,6 +29,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Refined Mission Control TUI chrome with session/cwd/branch footer context, focused header controls, activity counts in the activity pane, prompt guidance, and transcript-local status text.
 - Reduced classic shell and Mission Control TUI slash commands to the shared `/new` and `/quit` parity set, removing legacy model/auth/session/resume/skill slash-command paths and docs (PRD-0013).
 - Removed the compiled `mc` binary target so the crate ships only `magi-code`; users who prefer `mc` can define an external shell alias.
 - Enhanced Mission Control TUI transcript readability with active assistant streaming labels, scroll-position status, user-turn separators, code gutters, diff-fence styling, and role-tinted transcript bodies.

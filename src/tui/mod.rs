@@ -28,7 +28,8 @@ use crate::{
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use std::{
-    path::PathBuf,
+    fs,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
@@ -220,7 +221,68 @@ fn execute_new_session_command(
 ) -> anyhow::Result<String> {
     let status = handle_builtin(BuiltInCommand::New, None, shell_state)?;
     ui_state.reset_for_new_session();
+    apply_footer_context(ui_state, shell_state.active_session_id(), &shell_state.cwd);
     Ok(status)
+}
+
+fn apply_footer_context(
+    ui_state: &mut state::MissionControlState,
+    session_id: Option<&str>,
+    cwd: &Path,
+) {
+    ui_state.footer_session = session_id
+        .map(short_session_id)
+        .unwrap_or_else(|| "<disabled>".to_string());
+    ui_state.footer_cwd = cwd.display().to_string();
+    ui_state.footer_git_branch = current_git_branch(cwd);
+}
+
+fn short_session_id(session_id: &str) -> String {
+    let char_count = session_id.chars().count();
+    if char_count <= 8 {
+        return session_id.to_string();
+    }
+    let prefix: String = session_id.chars().take(4).collect();
+    let suffix: String = session_id
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{prefix}...{suffix}")
+}
+
+fn current_git_branch(cwd: &Path) -> Option<String> {
+    let git_dir = find_git_dir(cwd)?;
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
+        return Some(branch.to_string());
+    }
+    None
+}
+
+fn find_git_dir(cwd: &Path) -> Option<PathBuf> {
+    for dir in cwd.ancestors() {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            return Some(dot_git);
+        }
+        if dot_git.is_file() {
+            let contents = fs::read_to_string(&dot_git).ok()?;
+            if let Some(path) = contents.trim().strip_prefix("gitdir: ") {
+                let git_dir = PathBuf::from(path);
+                return Some(if git_dir.is_absolute() {
+                    git_dir
+                } else {
+                    dir.join(git_dir)
+                });
+            }
+        }
+    }
+    None
 }
 
 fn handle_mouse_event(
@@ -366,16 +428,15 @@ impl MissionControlApp {
     fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
-        let command_list = self.commands.list();
         let autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
         let mut state = state::MissionControlState {
-            status: format!("Mission Control · {} commands", command_list.len()),
             provider: self.state.auth_state.provider().to_string(),
             model: self.state.model.clone(),
             focus_input: true,
             prompt_cursor_visible: true,
             ..Default::default()
         };
+        apply_footer_context(&mut state, self.state.active_session_id(), &self.state.cwd);
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
