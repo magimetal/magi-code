@@ -24,10 +24,10 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots and one-prompt skill injection with `/skill:<name>` in the classic shell.
-- Classic-shell slash commands for model, auth, sessions, compaction, skills, and exit.
+- Classic-shell slash commands for model, auth, sessions, skills, and exit.
 - Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
-- Token-aware context assembly, local context cache, and manual/automatic compaction.
+- Token-aware context assembly and local context cache.
 - Parallel subagents with bounded task count, concurrency, and nesting.
 
 ## Prerequisites
@@ -65,6 +65,7 @@ cargo fmt --check
 cargo check
 cargo test
 cargo clippy -- -D warnings
+cargo audit # if installed; CI runs a RustSec audit
 ```
 
 Show CLI help:
@@ -334,7 +335,6 @@ Interactive slash commands:
 - `/session` — show active session id.
 - `/new` — create and switch to a new session.
 - `/resume <session-id>` — switch to an existing session.
-- `/compact` — compact/summarize active session context.
 - `/skill:<name>` — load a discovered skill for the next prompt.
 - `/quit` — exit the shell.
 
@@ -346,7 +346,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for the first whitespace-delimited token only; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` executes in TUI mode, starts a fresh session, and clears transcript/activity/detail/help scroll UI. `/quit` also exits when submitted from the prompt. Broader classic-shell slash commands such as `/model`, `/login`, `/resume`, `/compact`, and `/skill:<name>` remain future work in TUI mode.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for the first whitespace-delimited token only; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` executes in TUI mode, starts a fresh session, and clears transcript/activity/detail/help scroll UI. `/quit` also exits when submitted from the prompt. Broader classic-shell slash commands such as `/model`, `/login`, `/resume`, and `/skill:<name>` remain future work in TUI mode.
 
 Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, prompt, or help pane.
 
@@ -356,7 +356,7 @@ v1 bash/shell behavior is running status plus final preview only: stdout/stderr 
 
 Sessions are JSONL files under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active.
 
-The context manager assembles the system prompt, current user prompt, discovered `AGENTS.md` files, loaded skill context, tool-result continuation data, and recent/compacted session context within a token budget.
+The context manager assembles the system prompt, current user prompt, discovered `AGENTS.md` files, loaded skill context, tool-result continuation data, and recent session context within a token budget.
 
 Default context budget:
 
@@ -364,15 +364,9 @@ Default context budget:
 - `reserve_tokens`: `16384`
 - `keep_recent_tokens`: `20000`
 
-If assembled context exceeds budget, the runtime attempts compaction/summarization. If compaction cannot produce valid context under budget, the request fails with an actionable diagnostic rather than silently truncating.
+If assembled context exceeds budget, the request fails with an actionable diagnostic rather than silently truncating or reducing context.
 
-Reusable context segments may be cached under `~/.mc/cache`. Cache keys include provider, model, system prompt, and assembled message context; cache entries invalidate when keyed inputs change.
-
-Manual compaction inside the shell:
-
-```text
-/compact
-```
+Reusable context segments may be cached under `~/.mc/cache`. Cache keys are SHA-256 hex digests that include provider, model, system prompt, and assembled message context; cache entries invalidate when keyed inputs change.
 
 ## Instructions and skills
 
@@ -431,7 +425,8 @@ Safety notes:
 
 - Tool calls and effects are represented in the session transcript.
 - `read` and `ffgrep` are read-only.
-- `edit` and `write` reject paths outside the active working directory and enforce the size/count limits above.
+- `edit` and `write` reject paths outside the active working directory, reject final symlink mutation targets, and enforce the size/count limits above.
+- Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` runs in the active working directory and uses conservative preflight checks for obvious escape attempts. It is not an OS sandbox; no OS-level isolation is provided.
 - Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
@@ -470,7 +465,6 @@ Behavior and limits:
 
 ### Session, context, and skill problems
 
-- `/compact requires an active session`: start without `--no-session` or create a new session with `/new`.
 - Resume fails: verify the session id exists under `~/.mc/sessions`.
 - Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
 - Unexpected instructions: check both `~/.mc/AGENTS.md` and `AGENTS.md` in the directory where you launched `mc`.
@@ -482,6 +476,7 @@ Behavior and limits:
 - Providers are limited to `openai-codex` and `openai`.
 - No extension/package/plugin marketplace or runtime plugin system.
 - `bash` is guarded by conservative preflight and cwd scoping, not by a full OS sandbox.
+- Provider streaming has no total request deadline, but stalled provider reads are bounded by an idle timeout and return an actionable error.
 - Context token estimation is approximate.
 - Subagent concurrency is bounded and nesting is disabled beyond one child level.
 
@@ -489,7 +484,7 @@ Behavior and limits:
 
 - Do not commit `~/.mc/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
 - Use provider-keyed auth records so OpenAI API keys and Codex OAuth tokens cannot be confused.
-- Prefer environment variables for short-lived local smoke tests and `~/.mc/auth.json` with restrictive permissions for longer-lived local use.
+- Prefer environment variables for short-lived local smoke tests and `~/.mc/auth.json` with restrictive permissions for longer-lived local use. On Unix, `auth.json` must be owner-only (`0600` or stricter); CLI writes use `0600`, and symlinked auth files are rejected before parsing.
 - Review tool calls and transcript output when working in sensitive repositories.
 - Set `MC_HOME` to an isolated directory when testing with disposable config/state.
 

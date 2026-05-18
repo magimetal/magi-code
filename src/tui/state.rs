@@ -608,6 +608,22 @@ impl MissionControlState {
     }
 }
 
+fn transcript_tool_label(
+    call: &crate::providers::ToolCall,
+    summary: &crate::output::ToolDisplaySummary,
+) -> String {
+    let tool_name = if call.name.trim().is_empty() {
+        summary.tool_name.as_str()
+    } else {
+        call.name.as_str()
+    };
+
+    match tool_name {
+        "bash" | "shell" => tool_name.to_string(),
+        _ => summary.label.clone(),
+    }
+}
+
 impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
@@ -631,7 +647,7 @@ impl MissionControlState {
                 result,
                 summary,
             } => {
-                self.push_transcript(format!("tool: {}", summary.label));
+                self.push_transcript(format!("tool: {}", transcript_tool_label(call, summary)));
                 if !call.id.trim().is_empty() {
                     self.upsert_tool_result_preview(
                         ActivityId::new(call.id.clone()),
@@ -1600,6 +1616,43 @@ mod tests {
         assert!(detail.contains("✓ SUCCESS"));
         assert!(detail.contains("label: bash printf hi"));
         assert!(detail.contains("hi"));
+    }
+
+    #[test]
+    fn bash_tool_result_transcript_uses_compact_label_but_detail_keeps_command() {
+        let mut state = MissionControlState::default();
+        let command = "printf 'a very long command that belongs in detail, not transcript'";
+        let call = crate::providers::ToolCall {
+            id: "call_bash_long".to_string(),
+            name: "bash".to_string(),
+            arguments: serde_json::json!({"command": command}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: "bash".to_string(),
+            success: true,
+            content: "ok\n".to_string(),
+            metadata: serde_json::json!({"exit_code":0}),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+
+        assert_eq!(state.transcript, vec!["tool: bash".to_string()]);
+        assert!(!state.transcript[0].contains(command));
+
+        let node = state
+            .nodes
+            .get(&ActivityId::new("call_bash_long"))
+            .expect("tool result should upsert an activity node");
+        assert_eq!(node.metadata.label, format!("bash {command}"));
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains(&format!("label: bash {command}")));
+        assert!(detail.contains("ok"));
     }
 
     #[test]

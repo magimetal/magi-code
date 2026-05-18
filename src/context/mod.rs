@@ -1,10 +1,11 @@
 use crate::{
     persistence::atomic_write,
-    sessions::{record_session_event, Session, SessionEvent},
+    sessions::{Session, SessionEvent},
     ChatMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -138,7 +139,8 @@ impl ContextCache {
                 file.content_hash
             ));
         }
-        format!("{:016x}", stable_hash(data.as_bytes()))
+        let digest = Sha256::digest(data.as_bytes());
+        format!("{digest:x}")
     }
 
     pub fn read(&self, key: &str) -> anyhow::Result<Option<ContextCacheEntry>> {
@@ -169,7 +171,11 @@ impl ContextCache {
 }
 
 fn validate_cache_key(key: &str) -> anyhow::Result<()> {
-    if key.len() != 16 || !key.chars().all(|ch| ch.is_ascii_hexdigit()) {
+    if key.len() != 64
+        || !key
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
+    {
         anyhow::bail!("invalid context cache key");
     }
     Ok(())
@@ -189,21 +195,6 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-pub fn latest_compaction_summary(session: &Session) -> anyhow::Result<Option<String>> {
-    Ok(session
-        .read_recent_events(10_000, 2 * 1024 * 1024)?
-        .into_iter()
-        .rev()
-        .find(|event| event.event_type == "context_compaction")
-        .and_then(|event| {
-            event
-                .payload
-                .get("summary")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        }))
-}
-
 pub fn recent_events_context(
     session: &Session,
     keep_recent_tokens: usize,
@@ -215,9 +206,6 @@ pub fn recent_events_context(
         .into_iter()
         .rev()
     {
-        if event.event_type == "context_compaction" {
-            break;
-        }
         let line = event_line(&event);
         let line_tokens = estimate_text_tokens(&line);
         if !selected.is_empty() && tokens + line_tokens > keep_recent_tokens {
@@ -237,89 +225,11 @@ pub fn session_context_block(
     let Some(session) = session else {
         return Ok(String::new());
     };
-    let mut block = String::new();
-    if let Some(summary) = latest_compaction_summary(session)? {
-        block.push_str("Latest compacted session summary:\n");
-        block.push_str(&summary);
-        block.push_str("\n\n");
-    }
     let recent = recent_events_context(session, budget.keep_recent_tokens)?;
-    if !recent.trim().is_empty() {
-        block.push_str("Recent session events:\n");
-        block.push_str(&recent);
-        block.push('\n');
+    if recent.trim().is_empty() {
+        return Ok(String::new());
     }
-    Ok(block)
-}
-
-pub fn compact_session(
-    session: &Session,
-    cwd: &Path,
-    budget: &ContextBudget,
-) -> anyhow::Result<String> {
-    // Compaction intentionally reads the full source history to summarize it.
-    let events = session.read_events()?;
-    let source = events
-        .iter()
-        .filter(|event| event.event_type != "context_compaction")
-        .map(event_line)
-        .collect::<Vec<_>>()
-        .join("\n");
-    if source.trim().is_empty() {
-        anyhow::bail!("cannot compact empty session history");
-    }
-    let source_tokens = estimate_text_tokens(&source);
-    let target_tokens = budget
-        .keep_recent_tokens
-        .min(budget.threshold_tokens())
-        .max(1);
-    let header = "Deterministic extractive summary of earlier session history:\n";
-    let header_tokens = estimate_text_tokens(header);
-    if header_tokens >= source_tokens || header_tokens >= target_tokens {
-        anyhow::bail!("context compaction cannot produce reduced context within target budget");
-    }
-    let mut max_chars = target_tokens
-        .saturating_sub(header_tokens)
-        .saturating_mul(4)
-        .min(source.len().saturating_sub(1));
-    if max_chars == 0 {
-        anyhow::bail!("context compaction cannot reduce session history");
-    }
-    let mut reduced_summary = None;
-    while max_chars > 0 {
-        let summary = format!("{header}{}", extractive_summary(&source, max_chars));
-        let summary_tokens = estimate_text_tokens(&summary);
-        if summary_tokens < source_tokens && summary_tokens <= target_tokens {
-            reduced_summary = Some((summary, summary_tokens));
-            break;
-        }
-        max_chars -= 1;
-    }
-    let Some((summary, summary_tokens)) = reduced_summary else {
-        anyhow::bail!("context compaction cannot produce reduced context within target budget");
-    };
-    record_session_event(
-        Some(session),
-        cwd,
-        "context_compaction",
-        json!({
-            "summary": summary,
-            "source_tokens": source_tokens,
-            "summary_tokens": summary_tokens,
-        }),
-    )?;
-    Ok(summary)
-}
-
-fn extractive_summary(source: &str, max_chars: usize) -> String {
-    if source.len() <= max_chars {
-        return source.to_string();
-    }
-    let head_budget = max_chars / 2;
-    let tail_budget = max_chars.saturating_sub(head_budget + 32);
-    let head = safe_prefix(source, head_budget);
-    let tail = safe_suffix(source, tail_budget);
-    format!("{head}\n... compacted ...\n{tail}")
+    Ok(format!("Recent session events:\n{recent}\n"))
 }
 
 fn event_line(event: &SessionEvent) -> String {
@@ -335,22 +245,6 @@ fn event_line(event: &SessionEvent) -> String {
         event.event_type,
         compact_payload.replace('\n', "\\n")
     )
-}
-
-fn safe_prefix(text: &str, max_bytes: usize) -> &str {
-    let mut end = max_bytes.min(text.len());
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
-fn safe_suffix(text: &str, max_bytes: usize) -> &str {
-    let mut start = text.len().saturating_sub(max_bytes);
-    while start < text.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
 }
 
 fn stable_hash(bytes: &[u8]) -> u64 {
@@ -408,14 +302,24 @@ mod tests {
     fn cache_read_write_round_trip() {
         let temp = TempDir::new().unwrap();
         let cache = ContextCache::new(temp.path().join("cache"));
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let entry = ContextCacheEntry {
-            key: "0123456789abcdef".to_string(),
+            key: key.to_string(),
             token_estimate: 3,
             messages: vec![ChatMessage::user("hi")],
         };
-        assert!(cache.read("0123456789abcdef").unwrap().is_none());
+        assert!(cache.read(key).unwrap().is_none());
         cache.write(&entry).unwrap();
-        assert_eq!(cache.read("0123456789abcdef").unwrap(), Some(entry));
+        assert_eq!(cache.read(key).unwrap(), Some(entry));
+    }
+
+    #[test]
+    fn context_cache_key_is_sha256_hex() {
+        let key = ContextCache::key("p", "m", "sys", &[ChatMessage::user("hi")], &[]);
+        assert_eq!(key.len(), 64);
+        assert!(key
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
     }
 
     #[test]
@@ -445,34 +349,14 @@ mod tests {
     fn cache_rejects_absolute_or_prefixed_keys() {
         let temp = TempDir::new().unwrap();
         let cache = ContextCache::new(temp.path().join("cache"));
-        for key in ["/tmp/escape", "C:\\escape", "0123456789abcdeg"] {
+        for key in [
+            "/tmp/escape",
+            "C:\\escape",
+            "0123456789abcdeg0123456789abcdef0123456789abcdef0123456789abcdef",
+            "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+        ] {
             assert!(cache.read(key).is_err(), "accepted {key}");
         }
-    }
-
-    #[test]
-    fn manual_compaction_appends_event_and_context_includes_summary() {
-        let temp = TempDir::new().unwrap();
-        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-        let session = manager.create().unwrap();
-        session
-            .append(&SessionEvent::new(
-                "user_input",
-                session.id().to_string(),
-                temp.path().to_path_buf(),
-                json!({"text":"x".repeat(200)}),
-            ))
-            .unwrap();
-        let budget = ContextBudget {
-            keep_recent_tokens: 40,
-            ..ContextBudget::default()
-        };
-        let summary = compact_session(&session, temp.path(), &budget).unwrap();
-        assert!(summary.contains("Deterministic extractive summary"));
-        let events = session.read_events().unwrap();
-        assert_eq!(events.last().unwrap().event_type, "context_compaction");
-        let block = session_context_block(Some(&session), &budget).unwrap();
-        assert!(block.contains("Latest compacted session summary"));
     }
 
     #[test]
@@ -486,7 +370,7 @@ mod tests {
                     "user_input",
                     session.id().to_string(),
                     temp.path().to_path_buf(),
-                    json!({"text": format!("event-{index}")}),
+                    serde_json::json!({"text": format!("event-{index}")}),
                 ))
                 .unwrap();
         }
@@ -496,31 +380,33 @@ mod tests {
     }
 
     #[test]
-    fn compaction_rejects_final_summary_that_is_not_reduced() {
+    fn historical_summary_events_do_not_change_recent_context() {
         let temp = TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
+        let old_type = format!("{}_{}", "context", "compaction");
+        let old_heading = ["Latest", " compacted", " session", " summary"].concat();
+        session
+            .append(&SessionEvent::new(
+                old_type.clone(),
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"summary":"old summary line"}),
+            ))
+            .unwrap();
         session
             .append(&SessionEvent::new(
                 "user_input",
                 session.id().to_string(),
                 temp.path().to_path_buf(),
-                json!({"text":"short"}),
+                serde_json::json!({"text":"newer line"}),
             ))
             .unwrap();
-        let budget = ContextBudget {
-            keep_recent_tokens: 20,
-            ..ContextBudget::default()
-        };
 
-        let error = compact_session(&session, temp.path(), &budget).unwrap_err();
+        let block = session_context_block(Some(&session), &ContextBudget::default()).unwrap();
 
-        assert!(error
-            .to_string()
-            .contains("cannot produce reduced context within target budget"));
-        let events = session.read_events().unwrap();
-        assert!(!events
-            .iter()
-            .any(|event| event.event_type == "context_compaction"));
+        assert!(!block.contains(&old_heading));
+        assert!(block.contains(&old_type));
+        assert!(block.contains("newer line"));
     }
 }

@@ -1,8 +1,9 @@
 use crate::output::redact_sensitive_text;
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, time::Duration};
+use std::{collections::BTreeMap, io::Read, sync::mpsc, thread, time::Duration};
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
@@ -43,22 +44,56 @@ impl HttpTransport for ReqwestHttpTransport {
                 request.url
             );
         }
-        let mut response = response;
+        stream_reader_with_idle_timeout(response, PROVIDER_READ_IDLE_TIMEOUT, on_chunk)
+    }
+}
+
+fn stream_reader_with_idle_timeout<R>(
+    mut reader: R,
+    idle_timeout: Duration,
+    on_chunk: &mut dyn FnMut(&str),
+) -> anyhow::Result<()>
+where
+    R: Read + Send + 'static,
+{
+    let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
+    // Blocking reads cannot be force-cancelled safely. The caller is still released
+    // after the idle window; the worker exits when the read returns or the stream ends.
+    thread::spawn(move || {
         let mut buffer = [0_u8; 8192];
-        let mut pending_utf8 = Vec::new();
         loop {
-            let read = response.read(&mut buffer)?;
-            if read == 0 {
+            let message = match reader.read(&mut buffer) {
+                Ok(0) => Ok(Vec::new()),
+                Ok(read) => Ok(buffer[..read].to_vec()),
+                Err(error) => Err(error),
+            };
+            let done = matches!(&message, Ok(bytes) if bytes.is_empty()) || message.is_err();
+            if sender.send(message).is_err() || done {
                 break;
             }
-            dispatch_utf8_bytes(&mut pending_utf8, &buffer[..read], on_chunk)?;
         }
-        if !pending_utf8.is_empty() {
-            let chunk = std::str::from_utf8(&pending_utf8)?;
-            on_chunk(chunk);
+    });
+
+    let mut pending_utf8 = Vec::new();
+    loop {
+        match receiver.recv_timeout(idle_timeout) {
+            Ok(Ok(bytes)) if bytes.is_empty() => break,
+            Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
+            Ok(Err(error)) => return Err(error.into()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                anyhow::bail!(
+                    "provider stream idle timeout after {}s without bytes",
+                    idle_timeout.as_secs()
+                )
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
-        Ok(())
     }
+    if !pending_utf8.is_empty() {
+        let chunk = std::str::from_utf8(&pending_utf8)?;
+        on_chunk(chunk);
+    }
+    Ok(())
 }
 
 pub(crate) fn dispatch_utf8_bytes(
@@ -97,9 +132,7 @@ fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
         .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
         // reqwest 0.12 blocking does not expose async ClientBuilder::read_timeout.
         // Disable the blocking client's total request deadline so valid long-lived SSE
-        // streams are not capped by a semantic timeout. Stalled connections remain
-        // bounded by provider/server closure and OS TCP behavior until reqwest exposes
-        // true blocking read-idle timeout support.
+        // streams are not capped. Idle reads are bounded by stream_reader_with_idle_timeout.
         .timeout(None)
 }
 
@@ -109,11 +142,62 @@ fn redact_response_body(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{provider_client_builder, redact_response_body};
+    use super::{provider_client_builder, redact_response_body, stream_reader_with_idle_timeout};
+    use std::{
+        io::{self, Read},
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn provider_client_uses_connect_and_read_idle_timeouts() {
         provider_client_builder().build().unwrap();
+    }
+
+    struct StalledReader;
+
+    impl Read for StalledReader {
+        fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn provider_stream_idle_timeout_returns_error_with_stalled_reader() {
+        let started = Instant::now();
+        let mut chunks = Vec::new();
+        let error = stream_reader_with_idle_timeout(
+            StalledReader,
+            Duration::from_millis(100),
+            &mut |chunk| chunks.push(chunk.to_string()),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(error.contains("idle timeout"), "{error}");
+        assert!(chunks.is_empty());
+    }
+
+    #[test]
+    fn dispatch_utf8_bytes_preserves_split_sequences() {
+        let mut pending = Vec::new();
+        let mut chunks = Vec::new();
+        super::dispatch_utf8_bytes(&mut pending, "hello ".as_bytes(), &mut |chunk| {
+            chunks.push(chunk.to_string())
+        })
+        .unwrap();
+        let snowman = "☃".as_bytes();
+        super::dispatch_utf8_bytes(&mut pending, &snowman[..1], &mut |chunk| {
+            chunks.push(chunk.to_string())
+        })
+        .unwrap();
+        super::dispatch_utf8_bytes(&mut pending, &snowman[1..], &mut |chunk| {
+            chunks.push(chunk.to_string())
+        })
+        .unwrap();
+
+        assert_eq!(chunks, vec!["hello ".to_string(), "☃".to_string()]);
     }
 
     #[test]

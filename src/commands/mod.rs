@@ -8,19 +8,17 @@ pub enum BuiltInCommand {
     Logout,
     Session,
     New,
-    Compact,
     Resume,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Model,
         Self::Login,
         Self::Logout,
         Self::Session,
         Self::New,
-        Self::Compact,
         Self::Resume,
         Self::Quit,
     ];
@@ -32,7 +30,6 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Session => "session",
             Self::New => "new",
-            Self::Compact => "compact",
             Self::Resume => "resume",
             Self::Quit => "quit",
         }
@@ -45,7 +42,6 @@ impl BuiltInCommand {
             Self::Logout => "clear provider authentication state",
             Self::Session => "show current session details",
             Self::New => "start a new session",
-            Self::Compact => "compact active context",
             Self::Resume => "resume a saved session",
             Self::Quit => "exit magi-code",
         }
@@ -141,7 +137,6 @@ mod tests {
             ("/logout", BuiltInCommand::Logout),
             ("/session", BuiltInCommand::Session),
             ("/new", BuiltInCommand::New),
-            ("/compact", BuiltInCommand::Compact),
             ("/resume", BuiltInCommand::Resume),
             ("/quit", BuiltInCommand::Quit),
         ] {

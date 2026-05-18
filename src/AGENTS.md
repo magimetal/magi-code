@@ -25,7 +25,7 @@ src/
 | Startup flow | `lib.rs`, `cli/mod.rs` | Bins call `run_from_env`; `cli::run` owns cwd, config, roots, mode. |
 | Print/shell modes | `cli/print.rs`, `cli/interactive.rs`, `shell.rs` | Keep slash commands and one-shot output script-safe. |
 | Prompt turn | `agent.rs`, `agent_runner.rs` | Preserve streaming/tool-result continuation order. |
-| Context/session | `context/mod.rs`, `sessions/mod.rs`, `persistence.rs` | Token estimates, compaction, JSONL append, atomic writes. |
+| Context/session | `context/mod.rs`, `sessions/mod.rs`, `persistence.rs` | Token estimates, context cache, JSONL append, atomic writes. |
 | Runtime config | `config/mod.rs` | `MC_HOME`, settings/auth precedence, provider-keyed credentials. |
 | Instructions/skills | `instructions/mod.rs`, `skills/mod.rs` | Explicit roots only; deterministic diagnostics. |
 | Display pipeline | `output.rs`, `rendering/`, `tool_display.rs` | Redact secrets before surfacing events/text. |

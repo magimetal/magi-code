@@ -110,7 +110,7 @@ fn session_from_entry(path: PathBuf) -> Option<(String, PathBuf)> {
 /// Append a session event for paths where persistence is part of user-visible behavior.
 ///
 /// Use this for CLI-managed user input, diagnostics, explicit session creation/resume flows,
-/// and manual context compaction where append failures should be returned to the caller.
+/// and other user-visible append paths where failures should be returned to the caller.
 pub fn record_session_event(
     session: Option<&Session>,
     cwd: &Path,

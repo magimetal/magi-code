@@ -295,7 +295,7 @@ pub(super) fn help_text() -> String {
         "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; Up/Down navigate; Tab/Enter accept; Esc dismiss.".to_string(),
         "TUI slash commands: /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
-        "Classic-shell slash commands such as /model, /login, /resume, /compact, and /skill:<name> are future work in TUI mode.".to_string(),
+        "Classic-shell slash commands such as /model, /login, /resume, and /skill:<name> are future work in TUI mode.".to_string(),
         "Mouse: wheel follows the hovered transcript, activity tree, detail, prompt, or help pane.".to_string(),
         "".to_string(),
     ];

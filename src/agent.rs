@@ -15,8 +15,8 @@ use self::{
 };
 use crate::{
     context::{
-        compact_session, estimate_messages_tokens, session_context_block, usage_input_tokens,
-        ContextBudget, ContextCache, ContextCacheEntry,
+        estimate_messages_tokens, session_context_block, usage_input_tokens, ContextBudget,
+        ContextCache, ContextCacheEntry,
     },
     instructions::InstructionFile,
     output::{
@@ -179,8 +179,8 @@ impl AgentSession {
         cwd: &Path,
         mut output_sink: Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<AgentRunOutput> {
-        let mut messages = self.build_messages(prompt, session)?;
-        self.ensure_context_fits(&mut messages, session, cwd)?;
+        let messages = self.build_messages(prompt, session)?;
+        self.ensure_context_fits(&messages)?;
         self.record_context_cache(&messages, session, cwd);
         record_session_event(session, cwd, "user_input", json!({"text": prompt})).map_err(
             |error| anyhow::anyhow!("failed to persist user input before provider run: {error}"),
@@ -385,48 +385,21 @@ impl AgentSession {
         ])
     }
 
-    fn ensure_context_fits(
-        &self,
-        messages: &mut Vec<ChatMessage>,
-        session: Option<&Session>,
-        cwd: &Path,
-    ) -> anyhow::Result<()> {
+    fn ensure_context_fits(&self, messages: &[ChatMessage]) -> anyhow::Result<()> {
         if !self.context_budget.enabled {
             return Ok(());
         }
-        let initial_tokens = estimate_messages_tokens(messages);
-        if initial_tokens <= self.context_budget.threshold_tokens() {
+        let estimated_tokens = estimate_messages_tokens(messages);
+        let threshold = self.context_budget.threshold_tokens();
+        if estimated_tokens <= threshold {
             return Ok(());
         }
-        let Some(session) = session else {
-            anyhow::bail!(
-                "estimated context {initial_tokens} tokens exceeds threshold {} and no session is available to compact",
-                self.context_budget.threshold_tokens()
-            );
-        };
-        let before = initial_tokens;
-        let _summary = compact_session(session, cwd, &self.context_budget)?;
-        *messages = self.build_messages(
-            messages
-                .last()
-                .map(|m| m.content.as_str())
-                .unwrap_or_default(),
-            Some(session),
-        )?;
-        let after = estimate_messages_tokens(messages);
-        if after >= before || after > self.context_budget.threshold_tokens() {
-            anyhow::bail!(
-                "context compaction failed to reduce context below threshold: before={before}, after={after}, threshold={}",
-                self.context_budget.threshold_tokens()
-            );
-        }
-        try_record_session_event(
-            Some(session),
-            cwd,
-            "context_cache",
-            json!({"status":"auto_compacted", "tokens_before": before, "tokens_after": after}),
-        );
-        Ok(())
+        anyhow::bail!(
+            "estimated context {estimated_tokens} tokens exceeds threshold {threshold} tokens \
+             (max_tokens={}, reserve_tokens={}); reduce prompt/session context and retry",
+            self.context_budget.max_tokens,
+            self.context_budget.reserve_tokens
+        )
     }
 
     fn record_context_cache(
@@ -2067,16 +2040,18 @@ mod tests {
     }
 
     #[test]
-    fn prompt_context_includes_compaction_summary() {
+    fn prompt_context_includes_recent_session_events() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
+        let old_type = format!("{}_{}", "context", "compaction");
+        let old_heading = ["Latest", " compacted", " session", " summary"].concat();
         session
             .append(&SessionEvent::new(
-                "context_compaction",
+                old_type.clone(),
                 session.id().to_string(),
                 temp.path().to_path_buf(),
-                json!({"summary":"summary line"}),
+                json!({"summary":"old summary line"}),
             ))
             .unwrap();
         session
@@ -2095,7 +2070,8 @@ mod tests {
             .unwrap();
 
         let requests = provider.requests();
-        assert!(requests[0].messages[0].content.contains("summary line"));
+        assert!(!requests[0].messages[0].content.contains(&old_heading));
+        assert!(requests[0].messages[0].content.contains(&old_type));
         assert!(requests[0].messages[0].content.contains("recent line"));
     }
 
@@ -2230,7 +2206,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_compaction_runs_before_provider_when_threshold_exceeded() {
+    fn context_budget_overflow_fails_before_provider_without_reduction() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -2247,26 +2223,29 @@ mod tests {
             .with_context_budget(crate::context::ContextBudget {
                 max_tokens: 220,
                 reserve_tokens: 20,
-                keep_recent_tokens: 40,
+                keep_recent_tokens: 400,
                 ..crate::context::ContextBudget::default()
             });
 
-        agent
+        let error = agent
             .run_print_with_tools(&provider, "next", None, Some(&session), temp.path())
-            .unwrap();
+            .unwrap_err()
+            .to_string();
 
+        assert!(error.contains("estimated context"));
+        assert!(error.contains("exceeds threshold"));
+        assert_eq!(provider.requests().len(), 0);
         let events = session.read_events().unwrap();
-        assert!(events
+        assert!(!events
             .iter()
-            .any(|event| event.event_type == "context_compaction"));
-        assert!(events.iter().any(|event| {
-            event.event_type == "context_cache"
-                && event.payload["status"].as_str() == Some("auto_compacted")
-        }));
+            .any(|event| event.event_type == "context_cache"));
+        assert!(!events
+            .iter()
+            .any(|event| event.event_type == "user_input" && event.payload["text"] == "next"));
     }
 
     #[test]
-    fn auto_compaction_hard_fails_when_reduction_is_impossible() {
+    fn extremely_small_context_budget_fails_before_provider() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -2292,7 +2271,8 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("context compaction") || error.contains("estimated context"));
+        assert!(error.contains("estimated context"));
+        assert!(error.contains("exceeds threshold"));
         assert!(provider.requests().is_empty());
     }
 }

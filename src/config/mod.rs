@@ -406,7 +406,33 @@ pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()
 }
 
 pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
+    validate_auth_file_before_read(&paths.auth_file)?;
     read_json_if_exists(&paths.auth_file).map(|auth| auth.unwrap_or_default())
+}
+
+fn validate_auth_file_before_read(path: &Path) -> anyhow::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.file_type().is_symlink() {
+            anyhow::bail!(
+                "auth.json must be a regular private file; symlinked auth files are not allowed"
+            );
+        }
+        if metadata.permissions().mode() & 0o077 != 0 {
+            anyhow::bail!("auth.json permissions must be private/owner-only (0600 or stricter)");
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+    }
+    Ok(())
 }
 
 pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
@@ -500,6 +526,85 @@ mod tests {
         snapshot
     }
 
+    fn write_auth_fixture(path: &Path, text: &str) {
+        fs::write(path, text).unwrap();
+        #[cfg(unix)]
+        set_mode(path, 0o600);
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(mode);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn read_auth_missing_file_returns_default() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        assert_eq!(read_auth(&paths).unwrap(), Auth::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_auth_rejects_group_or_world_accessible_file_on_unix() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.auth_file, r#"{"api_key":"secret"}"#).unwrap();
+        set_mode(&paths.auth_file, 0o644);
+
+        let error = read_auth(&paths).unwrap_err().to_string();
+        assert!(error.contains("auth.json"), "{error}");
+        assert!(error.contains("private/owner-only"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_auth_rejects_insecure_invalid_json_before_parse_on_unix() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.auth_file, "not json").unwrap();
+        set_mode(&paths.auth_file, 0o664);
+
+        let error = read_auth(&paths).unwrap_err().to_string();
+        assert!(error.contains("private/owner-only"), "{error}");
+        assert!(!error.contains("expected"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_auth_rejects_symlink_on_unix() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        let target = temp.path().join("target-auth.json");
+        fs::write(&target, r#"{"api_key":"secret"}"#).unwrap();
+        set_mode(&target, 0o600);
+        symlink(&target, &paths.auth_file).unwrap();
+
+        let error = read_auth(&paths).unwrap_err().to_string();
+        assert!(error.contains("auth.json"), "{error}");
+        assert!(error.contains("symlink"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_auth_uses_private_permissions_on_unix() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        write_auth(&paths, &Auth::default()).unwrap();
+        let mode = fs::metadata(&paths.auth_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
     #[test]
     fn config_precedence_cli_over_env_over_files() {
         let _lock = ENV_LOCK.lock().unwrap();
@@ -512,7 +617,7 @@ mod tests {
             r#"{"provider":"file-provider","model":"file-model"}"#,
         )
         .unwrap();
-        fs::write(&paths.auth_file, r#"{"api_key":"file-key"}"#).unwrap();
+        write_auth_fixture(&paths.auth_file, r#"{"api_key":"file-key"}"#);
 
         env::set_var("MC_PROVIDER", "env-provider");
         env::set_var("MC_MODEL", "env-model");
@@ -549,7 +654,7 @@ mod tests {
             r#"{"provider":"file-provider","model":"file-model"}"#,
         )
         .unwrap();
-        fs::write(&paths.auth_file, r#"{"api_key":"file-key"}"#).unwrap();
+        write_auth_fixture(&paths.auth_file, r#"{"api_key":"file-key"}"#);
 
         env::set_var("MC_PROVIDER", "env-provider");
         env::set_var("MC_MODEL", "env-model");
@@ -648,11 +753,10 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
+        write_auth_fixture(
             &paths.auth_file,
             r#"{"api_key":"legacy-key","openai":{"type":"api_key","key":"provider-key"}}"#,
-        )
-        .unwrap();
+        );
         env::set_var("OPENAI_API_KEY", "env-openai-key");
 
         let config = EffectiveConfig::load(
@@ -681,7 +785,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
-        fs::write(&paths.auth_file, r#"{"api_key":"legacy-key"}"#).unwrap();
+        write_auth_fixture(&paths.auth_file, r#"{"api_key":"legacy-key"}"#);
 
         let openai = EffectiveConfig::load(
             paths.clone(),
@@ -711,11 +815,10 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
+        write_auth_fixture(
             &paths.auth_file,
             r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":123,"accountId":"acct"}}"#,
-        )
-        .unwrap();
+        );
         env::set_var("OPENAI_API_KEY", "must-not-use");
 
         let config = EffectiveConfig::load(

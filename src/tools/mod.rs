@@ -215,11 +215,27 @@ mod tests {
         let (temp, runtime) = runtime();
         let outside = TempDir::new().unwrap();
         fs::write(outside.path().join("target.txt"), "outside").unwrap();
+        fs::write(temp.path().join("inside.txt"), "inside").unwrap();
+        symlink(
+            temp.path().join("inside.txt"),
+            temp.path().join("inside-link.txt"),
+        )
+        .unwrap();
         symlink(
             outside.path().join("target.txt"),
             temp.path().join("link.txt"),
         )
         .unwrap();
+
+        let inside_final_symlink = runtime.dispatch(
+            "write",
+            json!({"path":"inside-link.txt","content":"changed"}),
+        );
+        assert!(!inside_final_symlink.success);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("inside.txt")).unwrap(),
+            "inside"
+        );
 
         let final_symlink =
             runtime.dispatch("write", json!({"path":"link.txt","content":"escaped"}));
@@ -236,6 +252,63 @@ mod tests {
         );
         assert!(!parent_symlink.success);
         assert!(!outside.path().join("new.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn edit_rejects_final_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("target.txt"), "alpha beta").unwrap();
+        symlink(temp.path().join("target.txt"), temp.path().join("link.txt")).unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"link.txt","edits":[{"oldText":"beta","newText":"gamma"}]}),
+        );
+
+        assert!(!result.success);
+        assert!(result.content.contains("symlink"), "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("target.txt")).unwrap(),
+            "alpha beta"
+        );
+    }
+
+    #[test]
+    fn write_revalidates_created_parent_inside_cwd() {
+        let (temp, runtime) = runtime();
+        let result = runtime.dispatch(
+            "write",
+            json!({"path":"new/nested/file.txt","content":"allowed"}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::canonicalize(temp.path().join("new/nested")).unwrap(),
+            temp.path().join("new/nested").canonicalize().unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("new/nested/file.txt")).unwrap(),
+            "allowed"
+        );
+    }
+
+    #[test]
+    fn write_and_edit_preserve_normal_files() {
+        let (temp, runtime) = runtime();
+        let write = runtime.dispatch("write", json!({"path":"normal.txt","content":"alpha beta"}));
+        assert!(write.success, "{}", write.content);
+        let edit = runtime.dispatch(
+            "edit",
+            json!({"path":"normal.txt","edits":[{"oldText":"beta","newText":"gamma"}]}),
+        );
+        assert!(edit.success, "{}", edit.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("normal.txt")).unwrap(),
+            "alpha gamma"
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use crate::{
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::{
-        clear_provider_auth, load_context_budget, read_settings, write_provider_api_key,
-        write_settings, AuthState, EffectiveConfig, ProviderCredential,
+        clear_provider_auth, read_settings, write_provider_api_key, write_settings, AuthState,
+        EffectiveConfig, ProviderCredential,
     },
     sessions::{record_session_event, validate_session_id, Session, SessionManager},
     skills::SkillDiscovery,
@@ -345,21 +345,6 @@ pub fn handle_builtin(
             }
             Ok("auth: logged out".to_string())
         }
-        BuiltInCommand::Compact => {
-            let Some(session) = &state.current_session else {
-                anyhow::bail!("/compact requires an active session");
-            };
-            let budget = state
-                .config
-                .as_ref()
-                .and_then(|config| load_context_budget(config).ok())
-                .unwrap_or_default();
-            let summary = crate::context::compact_session(session, &state.cwd, &budget)?;
-            Ok(format!(
-                "compacted session context: {} estimated tokens",
-                crate::context::estimate_text_tokens(&summary)
-            ))
-        }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
 }
@@ -433,20 +418,16 @@ mod tests {
             "model set: gpt-next"
         );
         assert!(handle_builtin(BuiltInCommand::Resume, Some("missing"), &mut state).is_err());
-        state
-            .current_session
-            .as_ref()
-            .unwrap()
-            .append(&crate::sessions::SessionEvent::new(
-                "user_input",
-                state.current_session.as_ref().unwrap().id().to_string(),
-                temp.path().to_path_buf(),
-                json!({"text":"x".repeat(200)}),
-            ))
-            .unwrap();
-        assert!(handle_builtin(BuiltInCommand::Compact, None, &mut state)
-            .unwrap()
-            .contains("compacted session context"));
+    }
+
+    #[test]
+    fn compact_is_not_a_builtin_command() {
+        let commands = CommandRegistry::mvp(&BTreeMap::new());
+        let removed_command = format!("/{}", "compact");
+        assert_eq!(
+            handle_line(&removed_command, &commands),
+            ShellAction::UnknownCommand(removed_command)
+        );
     }
 
     #[test]
@@ -521,6 +502,15 @@ mod tests {
             }"#,
         )
         .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&config.paths.auth_file)
+                .unwrap()
+                .permissions();
+            permissions.set_mode(0o600);
+            std::fs::set_permissions(&config.paths.auth_file, permissions).unwrap();
+        }
         let mut state = test_state(&temp).with_config(config.clone());
 
         handle_builtin(BuiltInCommand::Logout, None, &mut state).unwrap();

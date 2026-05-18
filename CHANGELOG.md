@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added GitHub Actions CI for format, check, test, clippy, and RustSec dependency audit.
+- Added provider streaming read-idle timeout handling for stalled response streams.
 - Added reusable Mission Control TUI Markdown/code rendering with syntax-highlighted assistant code fences, shared display roles for selected activity detail and future diffs, and plain-output/session safety preserved (PRD-0011; ADR-0009).
 - Added `settings.json` parity for non-secret environment configuration by supporting durable `no_color` output styling alongside existing provider/model settings while keeping credentials and `MC_HOME` excluded (PRD-0010; ADR-0008).
 - Live Mission Control TUI transcript context-usage label showing current input context against the configured budget.
@@ -26,6 +28,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed manual and automatic context compaction so oversize context fails fast instead of summarizing or truncating.
+- Switched context cache keys to provider-aware SHA-256 hex digests.
+- Compact Mission Control TUI bash/shell transcript labels while preserving detailed activity previews.
 - Added bounded tool resource limits for file reads, writes, edits, and bash output capture, with provider schema and README wording aligned around the non-sandboxed shell contract.
 - Moved internal-only foundation coverage into owning Rust module tests while keeping the integration test focused on public API smoke coverage.
 - Refactored source structure boundaries across agent runtime and Mission Control TUI prompt, autocomplete, activity, transcript, render, and keybinding internals while preserving behavior.
@@ -49,6 +54,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Hardened auth file reads with private-permission and symlink checks on Unix.
+- Hardened file mutation paths against symlink target mutation and common active-directory escape cases.
 - Hardened provider/tool execution paths by rejecting malformed tool-call arguments, detecting conflicting provider tool-call fragments, redacting credential-bearing diagnostics, preserving required session input durability, and improving TUI worker cancellation cleanup.
 - Failed closed on provider streams that end without an explicit whole-response completion signal so partial assistant output is not finalized as a successful response.
 - Made the Mission Control TUI help overlay scrollable, refreshed its guidance to match current controls, and reset help scroll with new TUI sessions.
@@ -70,6 +77,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added implementation plans for accepted quality fixes, `/compact` removal, and automatic context-compaction removal.
+- Updated README guidance for compaction removal, SHA-256 context cache keys, CI audit checks, and filesystem mutation limits.
 - Added the approved Rust hardening fixes implementation plan.
 - Added the Rust structure audit cleanup implementation plan.
 - Refreshed generated AGENTS.md knowledge bases for current source, provider, tool, TUI, and governance boundaries.

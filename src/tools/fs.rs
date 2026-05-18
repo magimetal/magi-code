@@ -23,7 +23,13 @@ impl ToolRuntime {
 
     pub(super) fn resolve_for_write(&self, path: &str) -> anyhow::Result<PathBuf> {
         let candidate = self.join_user_path(path);
-        if fs::symlink_metadata(&candidate).is_ok() {
+        if let Ok(metadata) = fs::symlink_metadata(&candidate) {
+            if metadata.file_type().is_symlink() {
+                anyhow::bail!(
+                    "write target '{}' must not be a symlink",
+                    candidate.display()
+                );
+            }
             let canonical = candidate.canonicalize()?;
             self.ensure_inside(&canonical)?;
             return Ok(canonical);
@@ -65,6 +71,14 @@ impl ToolRuntime {
             );
         }
         Ok(())
+    }
+
+    fn ensure_parent_inside_after_creation(&self, parent: &Path) -> anyhow::Result<()> {
+        // Pragmatic TOCTOU hardening: re-check after directory creation and just
+        // before replacement. This reduces accidental/symlink escapes but is not
+        // a full OS sandbox against a malicious concurrent local filesystem race.
+        let canonical = parent.canonicalize()?;
+        self.ensure_inside(&canonical)
     }
 
     pub(super) fn file_lock(&self, path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
@@ -122,6 +136,7 @@ impl ToolRuntime {
             .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            self.ensure_parent_inside_after_creation(parent)?;
         }
         atomic_write(&path, args.content.as_bytes())?;
         Ok(ToolResult {
@@ -155,6 +170,16 @@ impl ToolRuntime {
                     edit.new_text.len()
                 );
             }
+        }
+        let candidate = self.join_user_path(&args.path);
+        if fs::symlink_metadata(&candidate)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            anyhow::bail!(
+                "edit target '{}' must not be a symlink",
+                candidate.display()
+            );
         }
         let path = self.resolve_existing(&args.path)?;
         let target_bytes = fs::metadata(&path)?.len();
@@ -206,6 +231,9 @@ impl ToolRuntime {
                 "edited content is {} bytes; write limit is {FILE_WRITE_MAX_BYTES} bytes",
                 next.len()
             );
+        }
+        if let Some(parent) = path.parent() {
+            self.ensure_parent_inside_after_creation(parent)?;
         }
         atomic_write(&path, next.as_bytes())?;
         Ok(ToolResult {
