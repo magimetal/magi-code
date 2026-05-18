@@ -1,7 +1,15 @@
-use super::{args::BashArgs, process::terminate_child_tree, ToolResult, ToolRuntime};
+use super::{
+    args::{BashArgs, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES},
+    process::{read_bounded_pipe, terminate_child_tree},
+    ToolResult, ToolRuntime,
+};
 use serde_json::json;
 use std::{
     process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -33,36 +41,72 @@ impl ToolRuntime {
             command_builder.process_group(0);
         }
         let mut child = command_builder.spawn()?;
+        let stdout_pipe = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("bash stdout pipe unavailable"))?;
+        let stderr_pipe = child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("bash stderr pipe unavailable"))?;
+        let stdout_truncated = Arc::new(AtomicBool::new(false));
+        let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
+        let stdout_handle = thread::spawn(move || {
+            read_bounded_pipe(
+                stdout_pipe,
+                BASH_STDOUT_MAX_BYTES,
+                stdout_truncated_for_reader,
+            )
+        });
+        let stderr_truncated = Arc::new(AtomicBool::new(false));
+        let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
+        let stderr_handle = thread::spawn(move || {
+            read_bounded_pipe(
+                stderr_pipe,
+                BASH_STDERR_MAX_BYTES,
+                stderr_truncated_for_reader,
+            )
+        });
         let start = Instant::now();
-        let timed_out = loop {
-            if child.try_wait()?.is_some() {
-                break false;
+        let mut timed_out = false;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
+            {
+                terminate_child_tree(&mut child)?;
+                break child.wait()?;
             }
             if start.elapsed() >= timeout {
+                timed_out = true;
                 terminate_child_tree(&mut child)?;
-                break true;
+                break child.wait()?;
             }
             thread::sleep(Duration::from_millis(20));
         };
-        let output = child.wait_with_output()?;
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = if timed_out {
-            None
-        } else {
-            output.status.code()
-        };
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let stdout_truncated = stdout_truncated.load(Ordering::Relaxed);
+        let stderr_truncated = stderr_truncated.load(Ordering::Relaxed);
+        let exit_code = if timed_out { None } else { status.code() };
+        let mut content = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+        if stdout_truncated || stderr_truncated {
+            content.push_str(&format!(
+                "\n[output truncated: stdout limit {BASH_STDOUT_MAX_BYTES} bytes, stderr limit {BASH_STDERR_MAX_BYTES} bytes]"
+            ));
+        }
         Ok(ToolResult {
             tool_name: "bash".to_string(),
-            success: output.status.success() && !timed_out,
-            content: format!("stdout:\n{stdout}\nstderr:\n{stderr}"),
-            metadata: json!({"exit_code": exit_code, "timed_out": timed_out, "stdout": stdout, "stderr": stderr}),
+            success: status.success() && !timed_out && !stdout_truncated && !stderr_truncated,
+            content,
+            metadata: json!({"exit_code": exit_code, "timed_out": timed_out, "stdout": stdout, "stderr": stderr, "stdout_truncated": stdout_truncated, "stderr_truncated": stderr_truncated, "stdout_limit_bytes": BASH_STDOUT_MAX_BYTES, "stderr_limit_bytes": BASH_STDERR_MAX_BYTES}),
         })
     }
 
     pub(super) fn preflight_bash_cwd_scope(&self, command: &str) -> anyhow::Result<()> {
-        // Conservative MVP preflight, not a complete shell sandbox. Deny shell expansion
-        // and path escape forms before execution until an OS-level sandbox is available.
+        // Conservative MVP preflight only; this is not an OS sandbox. Deny shell
+        // expansion and path escape forms before execution as accidental guardrails.
         if let Some(denied) = command
             .chars()
             .find(|ch| matches!(ch, '$' | '~' | '`' | '{' | '}'))

@@ -26,16 +26,18 @@ use crate::{
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
     },
-    sessions::{try_record_session_event, Session},
+    sessions::{record_session_event, try_record_session_event, Session},
     skills::SkillDiscovery,
     tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
+
+const MAX_PROVIDER_TOOL_CONTINUATIONS: usize = 32;
 
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
@@ -180,7 +182,9 @@ impl AgentSession {
         let mut messages = self.build_messages(prompt, session)?;
         self.ensure_context_fits(&mut messages, session, cwd)?;
         self.record_context_cache(&messages, session, cwd);
-        try_record_session_event(session, cwd, "user_input", json!({"text": prompt}));
+        record_session_event(session, cwd, "user_input", json!({"text": prompt})).map_err(
+            |error| anyhow::anyhow!("failed to persist user input before provider run: {error}"),
+        )?;
         if let Some(sink) = output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
                 text: prompt.to_string(),
@@ -194,8 +198,14 @@ impl AgentSession {
         let mut conversation_items = Vec::new();
         let mut continuation_results = Vec::new();
         let mut seen_tool_calls = HashSet::new();
+        let mut seen_tool_call_ids: HashMap<String, ToolCallFingerprint> = HashMap::new();
         let mut iteration = 0;
         loop {
+            if iteration >= MAX_PROVIDER_TOOL_CONTINUATIONS && !continuation_results.is_empty() {
+                anyhow::bail!(
+                    "provider tool continuation budget exceeded after {MAX_PROVIDER_TOOL_CONTINUATIONS} iterations"
+                );
+            }
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
                 .with_response_items(conversation_items.clone())
                 .with_tool_results(continuation_results.clone());
@@ -287,7 +297,17 @@ impl AgentSession {
 
             continuation_results = Vec::new();
             for (tool_index, call) in tool_calls.into_iter().enumerate() {
-                if !seen_tool_calls.insert(ToolCallFingerprint::from(&call)) {
+                let fingerprint = ToolCallFingerprint::from(&call);
+                if !call.id.trim().is_empty() {
+                    if let Some(existing) = seen_tool_call_ids.get(&call.id) {
+                        if existing != &fingerprint {
+                            anyhow::bail!("conflicting duplicate tool call id: {}", call.id);
+                        }
+                    } else {
+                        seen_tool_call_ids.insert(call.id.clone(), fingerprint.clone());
+                    }
+                }
+                if !seen_tool_calls.insert(fingerprint) {
                     anyhow::bail!("duplicate tool call suppressed");
                 }
                 append_tool_call_event(session, cwd, &call);
@@ -1875,7 +1895,41 @@ mod tests {
     }
 
     #[test]
-    fn tool_calls_with_different_arguments_are_not_duplicates() {
+    fn tool_calls_with_different_ids_are_not_duplicates() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt","offset":0}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_2".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({"path":"file.txt","offset":1}),
+                }),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let output = agent
+            .run_print_with_tools(&provider, "read offsets", Some(&tools), None, temp.path())
+            .unwrap();
+
+        assert_eq!(output.tool_results.len(), 2);
+        assert_eq!(provider.requests().len(), 3);
+    }
+
+    #[test]
+    fn conflicting_duplicate_tool_call_id_stops_before_second_dispatch() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
         let provider = ScriptedProvider::new(vec![
@@ -1895,25 +1949,17 @@ mod tests {
                 }),
                 ProviderEvent::Done,
             ],
-            vec![
-                ProviderEvent::ToolCall(ToolCall {
-                    id: "other_id".to_string(),
-                    name: "read".to_string(),
-                    arguments: json!({"path":"file.txt","offset":1}),
-                }),
-                ProviderEvent::Done,
-            ],
-            vec![ProviderEvent::Done],
         ]);
         let tools = ToolRuntime::new(temp.path()).unwrap();
         let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
-        let output = agent
+        let error = agent
             .run_print_with_tools(&provider, "read offsets", Some(&tools), None, temp.path())
-            .unwrap();
+            .unwrap_err()
+            .to_string();
 
-        assert_eq!(output.tool_results.len(), 3);
-        assert_eq!(provider.requests().len(), 4);
+        assert!(error.contains("conflicting duplicate tool call id"));
+        assert_eq!(provider.requests().len(), 2);
     }
 
     #[test]
@@ -1966,6 +2012,58 @@ mod tests {
         assert_eq!(provider.requests().len(), 10);
         let events = session.read_events().unwrap();
         assert!(!events.iter().any(|event| event.event_type == "diagnostic"));
+    }
+
+    #[test]
+    fn provider_tool_loop_stops_at_continuation_budget() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let responses = (0..=MAX_PROVIDER_TOOL_CONTINUATIONS)
+            .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
+            .collect::<Vec<_>>();
+        let provider = ScriptedProvider::new(responses);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools(&provider, "loop", Some(&tools), None, temp.path())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("provider tool continuation budget exceeded"));
+        assert_eq!(provider.requests().len(), MAX_PROVIDER_TOOL_CONTINUATIONS);
+    }
+
+    #[test]
+    fn required_user_input_append_failure_blocks_provider_run() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let sessions_root = temp.path().join("sessions");
+        let manager = crate::sessions::SessionManager::new(sessions_root.clone());
+        let session = manager.create().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o500))
+                .unwrap();
+        }
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(session.path()).unwrap();
+        let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools(&provider, "persist me", None, Some(&session), temp.path())
+            .unwrap_err()
+            .to_string();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&sessions_root, std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+        assert!(error.contains("failed to persist user input before provider run"));
+        assert_eq!(provider.requests().len(), 0);
     }
 
     #[test]

@@ -409,10 +409,10 @@ Malformed or unreadable skill files are reported or skipped without crashing sta
 
 The model can request these built-in tools:
 
-- `read` — read a scoped UTF-8 text file with optional line offset/limit.
-- `bash` / `shell` — run a non-interactive command in the active working directory and return stdout, stderr, and exit status.
-- `edit` — apply exact unique non-overlapping text replacements.
-- `write` — create/overwrite a file and create parent directories as needed.
+- `read` — read a scoped UTF-8 text file up to 1 MiB with optional 1-based line offset and a maximum line limit of 2,000.
+- `bash` / `shell` — run a non-interactive command in the active working directory with conservative cwd preflight, timeout, and bounded captured output (stdout 64 KiB, stderr 16 KiB). It is not an OS sandbox.
+- `edit` — apply up to 64 exact unique non-overlapping text replacements to a UTF-8 file up to 1 MiB; each replacement side is limited to 256 KiB and final content to 1 MiB.
+- `write` — create/overwrite a file and create parent directories as needed, with content limited to 1 MiB.
 - `ffgrep` — search with ripgrep when available, otherwise a Rust regex walker.
 - `parallel_subagents` — run independent delegated tasks in bounded parallel child sessions.
 
@@ -431,8 +431,8 @@ Safety notes:
 
 - Tool calls and effects are represented in the session transcript.
 - `read` and `ffgrep` are read-only.
-- `edit` and `write` reject paths outside the active working directory.
-- `bash` runs in the active working directory and uses conservative preflight checks for obvious escape attempts. It is not a complete OS sandbox.
+- `edit` and `write` reject paths outside the active working directory and enforce the size/count limits above.
+- `bash` runs in the active working directory and uses conservative preflight checks for obvious escape attempts. It is not an OS sandbox; no OS-level isolation is provided.
 - Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 

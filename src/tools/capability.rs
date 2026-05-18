@@ -1,3 +1,7 @@
+use super::args::{
+    BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
+    FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,10 +51,10 @@ impl ToolCapability {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Read => "Read a UTF-8 text file under the current working directory with optional 1-based line offset and limit.",
-            Self::Bash => "Run a non-interactive shell command from the current working directory with conservative cwd-scope preflight; this is not a complete filesystem sandbox.",
-            Self::Edit => "Apply exact unique non-overlapping text replacements to one UTF-8 file under the current working directory.",
-            Self::Write => "Create parent directories as needed and write full UTF-8 content to a file under the current working directory.",
+            Self::Read => "Read a UTF-8 text file under the current working directory with optional 1-based line offset and bounded line/byte limits.",
+            Self::Bash => "Run a non-interactive shell command from the current working directory with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox.",
+            Self::Edit => "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file under the current working directory.",
+            Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file under the current working directory.",
             Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
             Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Results are returned in input order with stable ids g1..gN.",
         }
@@ -63,10 +67,12 @@ impl ToolCapability {
                 "properties": {
                     "path": {"type": "string"},
                     "offset": {"type": "integer", "minimum": 1},
-                    "limit": {"type": "integer", "minimum": 1}
+                    "limit": {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES}
                 },
                 "required": ["path"],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "x-maxBytes": FILE_READ_MAX_BYTES,
+                "x-maxLines": FILE_READ_MAX_LINES
             }),
             Self::Bash => json!({
                 "type": "object",
@@ -75,7 +81,10 @@ impl ToolCapability {
                     "timeout": {"type": "integer", "minimum": 1, "maximum": 300}
                 },
                 "required": ["command"],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
+                "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,
+                "x-notSandboxed": true
             }),
             Self::Edit => json!({
                 "type": "object",
@@ -83,6 +92,8 @@ impl ToolCapability {
                     "path": {"type": "string"},
                     "edits": {
                         "type": "array",
+                        "minItems": 1,
+                        "maxItems": FILE_EDIT_MAX_COUNT,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -95,13 +106,16 @@ impl ToolCapability {
                     }
                 },
                 "required": ["path", "edits"],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "x-targetMaxBytes": FILE_EDIT_TARGET_MAX_BYTES,
+                "x-editTextMaxBytes": FILE_EDIT_TEXT_MAX_BYTES,
+                "x-writeMaxBytes": FILE_WRITE_MAX_BYTES
             }),
             Self::Write => json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
-                    "content": {"type": "string"}
+                    "content": {"type": "string", "maxLength": FILE_WRITE_MAX_BYTES}
                 },
                 "required": ["path", "content"],
                 "additionalProperties": false

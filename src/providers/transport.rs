@@ -1,3 +1,4 @@
+use crate::output::redact_sensitive_text;
 use serde_json::Value;
 use std::{collections::BTreeMap, io::Read, time::Duration};
 
@@ -103,18 +104,7 @@ fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
 }
 
 fn redact_response_body(body: &str) -> String {
-    let mut text = body.to_string();
-    for marker in ["sk-", "eyJ"] {
-        while let Some(index) = text.find(marker) {
-            let token_len = text[index..]
-                .chars()
-                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
-                .map(char::len_utf8)
-                .sum::<usize>();
-            text.replace_range(index..index + token_len, "<redacted>");
-        }
-    }
-    text
+    redact_sensitive_text(body)
 }
 
 #[cfg(test)]
@@ -130,19 +120,28 @@ mod tests {
     fn redact_response_body_removes_failed_response_secrets() {
         let api_key = "sk-fakeKeyOnlyForRedactionCoverage123";
         let jwt = "eyJfakeHeader.eyJfakePayload.fakeSignature";
+        let bearer = "Bearer accessTokenSecret123";
+        let account_id = "acct-secret-123";
+        let access_token = "plain-access-secret";
+        let api_key_json = "plain-api-secret";
         let body = format!(
-            "request failed: status=401 error=invalid credentials \
-             key={api_key} token={jwt} retry=false"
+            r#"{{"status":401,"error":"invalid credentials","key":"{api_key}","authorization":"{bearer}","token":"{jwt}","accountId":"{account_id}","access_token":"{access_token}","api_key":"{api_key_json}","input_tokens":42,"token_estimate":9,"retry":false}}"#
         );
 
         let redacted = redact_response_body(&body);
 
-        assert!(redacted.contains("status=401"));
-        assert!(redacted.contains("error=invalid credentials"));
-        assert!(redacted.contains("retry=false"));
-        assert_eq!(redacted.matches("<redacted>").count(), 2);
+        assert!(redacted.contains(r#""status":401"#));
+        assert!(redacted.contains(r#""error":"invalid credentials""#));
+        assert!(redacted.contains(r#""input_tokens":42"#));
+        assert!(redacted.contains(r#""token_estimate":9"#));
+        assert!(redacted.contains(r#""retry":false"#));
+        assert!(redacted.matches("<redacted>").count() >= 6);
         assert!(!redacted.contains(api_key));
         assert!(!redacted.contains(jwt));
+        assert!(!redacted.contains("accessTokenSecret123"));
+        assert!(!redacted.contains(account_id));
+        assert!(!redacted.contains(access_token));
+        assert!(!redacted.contains(api_key_json));
         assert!(!redacted.contains("sk-"));
         assert!(!redacted.contains("eyJ"));
     }

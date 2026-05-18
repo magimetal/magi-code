@@ -36,6 +36,8 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
             | "idtoken"
             | "client_secret"
             | "clientsecret"
+            | "account_id"
+            | "accountid"
     ) || normalized.ends_with("_api_key")
         || normalized.ends_with("_secret")
 }
@@ -55,7 +57,7 @@ fn assignment_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(
             r#"(?ix)
-            (?P<key>\b(?:authorization|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret)\b)
+            (?P<key>["']?\b(?:authorization|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId)\b["']?)
             (?P<sep>\s*[:=]\s*)
             (?P<value>"[^"]*"|'[^']*'|[^\s,;}]+)
             "#,
@@ -1055,17 +1057,24 @@ mod tests {
     #[test]
     fn redact_sensitive_text_handles_common_secret_shapes_without_counts() {
         let redacted = redact_sensitive_text(
-            "Bearer abcdefghijk password = \"open sesame\" token=tokensecret input_tokens=42 token_estimate: 9 cwd=/tmp/project id=call_123",
+            r#"Bearer abcdefghijk password = "open sesame" token=tokensecret {"accountId":"acct-secret-123","access_token":"plain-secret","api_key":"api-secret","input_tokens":42,"token_estimate":9,"status":"error"} cwd=/tmp/project id=call_123"#,
         );
         assert!(redacted.contains("Bearer <redacted>"));
         assert!(redacted.contains("password = <redacted>"));
         assert!(redacted.contains("token=<redacted>"));
-        assert!(redacted.contains("input_tokens=42"));
-        assert!(redacted.contains("token_estimate: 9"));
+        assert!(redacted.contains(r#""accountId":<redacted>"#));
+        assert!(redacted.contains(r#""access_token":<redacted>"#));
+        assert!(redacted.contains(r#""api_key":<redacted>"#));
+        assert!(redacted.contains(r#""input_tokens":42"#));
+        assert!(redacted.contains(r#""token_estimate":9"#));
+        assert!(redacted.contains(r#""status":"error""#));
         assert!(redacted.contains("cwd=/tmp/project"));
         assert!(!redacted.contains("abcdefghijk"));
         assert!(!redacted.contains("open sesame"));
         assert!(!redacted.contains("tokensecret"));
+        assert!(!redacted.contains("acct-secret-123"));
+        assert!(!redacted.contains("plain-secret"));
+        assert!(!redacted.contains("api-secret"));
     }
 
     #[test]

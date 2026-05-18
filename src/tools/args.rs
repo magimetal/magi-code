@@ -2,6 +2,15 @@ use crate::subagents::SubagentTask;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 
+pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
+pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const FILE_READ_MAX_LINES: usize = 2_000;
+pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
+pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
+pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadArgs {
@@ -17,6 +26,9 @@ impl ReadArgs {
         }
         if self.limit == Some(0) {
             anyhow::bail!("limit must be at least 1");
+        }
+        if self.limit.is_some_and(|limit| limit > FILE_READ_MAX_LINES) {
+            anyhow::bail!("limit must be at most {FILE_READ_MAX_LINES} lines");
         }
         Ok(self)
     }

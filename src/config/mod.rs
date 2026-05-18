@@ -2,7 +2,7 @@ use crate::persistence::{atomic_write, atomic_write_with_permissions};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
 };
 
@@ -60,7 +60,7 @@ pub struct Settings {
     pub context: Option<crate::context::ContextBudget>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Auth {
     #[serde(default)]
     pub api_key: Option<String>,
@@ -68,7 +68,16 @@ pub struct Auth {
     pub providers: BTreeMap<String, AuthProviderRecord>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Auth")
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("providers", &self.providers)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type")]
 pub enum AuthProviderRecord {
     #[serde(rename = "api_key")]
@@ -85,7 +94,27 @@ pub enum AuthProviderRecord {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl fmt::Debug for AuthProviderRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ApiKey { .. } => f
+                .debug_struct("ApiKey")
+                .field("key", &"<redacted>")
+                .finish(),
+            Self::OAuth {
+                refresh, expires, ..
+            } => f
+                .debug_struct("OAuth")
+                .field("access", &"<redacted>")
+                .field("refresh", &refresh.as_ref().map(|_| "<redacted>"))
+                .field("expires", expires)
+                .field("account_id", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum ProviderCredential {
     ApiKey {
         key: String,
@@ -94,6 +123,22 @@ pub enum ProviderCredential {
         access: String,
         account_id: Option<String>,
     },
+}
+
+impl fmt::Debug for ProviderCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ApiKey { .. } => f
+                .debug_struct("ApiKey")
+                .field("key", &"<redacted>")
+                .finish(),
+            Self::OAuth { account_id, .. } => f
+                .debug_struct("OAuth")
+                .field("access", &"<redacted>")
+                .field("account_id", &account_id.as_ref().map(|_| "<redacted>"))
+                .finish(),
+        }
+    }
 }
 
 impl ProviderCredential {
@@ -117,7 +162,7 @@ fn is_auth_ready_for_provider(provider: &str, credential: &ProviderCredential) -
     credential.is_configured() && credential.is_supported_for_provider(provider)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AuthState {
     Ready {
         provider: String,
@@ -126,6 +171,25 @@ pub enum AuthState {
     Missing {
         provider: String,
     },
+}
+
+impl fmt::Debug for AuthState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ready {
+                provider,
+                credential,
+            } => f
+                .debug_struct("Ready")
+                .field("provider", provider)
+                .field("credential", credential)
+                .finish(),
+            Self::Missing { provider } => f
+                .debug_struct("Missing")
+                .field("provider", provider)
+                .finish(),
+        }
+    }
 }
 
 impl AuthState {
@@ -165,7 +229,7 @@ pub struct CliConfigOverrides {
     pub api_key: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EffectiveConfig {
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -174,6 +238,19 @@ pub struct EffectiveConfig {
     pub api_key: Option<String>,
     pub auth: Option<ProviderCredential>,
     pub paths: McPaths,
+}
+
+impl fmt::Debug for EffectiveConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EffectiveConfig")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("no_color", &self.no_color)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("auth", &self.auth)
+            .field("paths", &self.paths)
+            .finish()
+    }
 }
 
 impl EffectiveConfig {
@@ -248,7 +325,7 @@ fn missing_auth_error(provider: &str) -> ConfigError {
     let message = if provider == crate::providers::OPENAI_PROVIDER {
         "missing auth: missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json".to_string()
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
-        "missing auth: missing OAuth auth for provider 'openai-codex'; import provider-keyed OAuth auth with access token and accountId in ~/.mc/auth.json".to_string()
+        "missing auth: missing OAuth auth for provider 'openai-codex'; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; import provider-keyed OAuth auth with access token and accountId in ~/.mc/auth.json".to_string()
     } else {
         format!("missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json")
     };
@@ -394,9 +471,39 @@ mod tests {
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl Drop for EnvSnapshot {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                match value {
+                    Some(value) => env::set_var(key, value),
+                    None => env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    fn isolate_env() -> EnvSnapshot {
+        let keys = [
+            "MC_PROVIDER",
+            "MC_MODEL",
+            "MC_API_KEY",
+            "OPENAI_API_KEY",
+            "MC_HOME",
+            "NO_COLOR",
+        ];
+        let snapshot = EnvSnapshot(keys.map(|key| (key, env::var_os(key))).into());
+        for key in keys {
+            env::remove_var(key);
+        }
+        snapshot
+    }
+
     #[test]
     fn config_precedence_cli_over_env_over_files() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -433,6 +540,7 @@ mod tests {
     #[test]
     fn config_precedence_env_over_files() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -460,7 +568,7 @@ mod tests {
     #[test]
     fn settings_no_color_applies_when_env_is_absent() {
         let _lock = ENV_LOCK.lock().unwrap();
-        env::remove_var("NO_COLOR");
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -474,6 +582,7 @@ mod tests {
     #[test]
     fn no_color_env_presence_overrides_settings_false() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -489,9 +598,7 @@ mod tests {
     #[test]
     fn credential_like_settings_fields_are_ignored_for_auth() {
         let _lock = ENV_LOCK.lock().unwrap();
-        for key in ["MC_API_KEY", "OPENAI_API_KEY"] {
-            env::remove_var(key);
-        }
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -521,6 +628,7 @@ mod tests {
     #[test]
     fn mc_home_selects_runtime_root_before_settings_are_read() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let env_root = temp.path().join("env-root");
         fs::create_dir_all(&env_root).unwrap();
@@ -536,6 +644,7 @@ mod tests {
     #[test]
     fn openai_api_key_env_precedes_provider_keyed_and_legacy_auth() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -568,6 +677,7 @@ mod tests {
     #[test]
     fn legacy_flat_api_key_is_openai_compatibility_only() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -597,6 +707,7 @@ mod tests {
     #[test]
     fn openai_codex_resolves_oauth_and_ignores_openai_api_key_env() {
         let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
@@ -676,6 +787,90 @@ mod tests {
         let error = ConfigError::missing_auth(crate::providers::OPENAI_CODEX_PROVIDER).to_string();
         assert!(error.contains("missing OAuth auth"));
         assert!(error.contains("accountId"));
+    }
+
+    #[test]
+    fn codex_rejects_cli_api_key_with_actionable_diagnostic() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+                api_key: Some("sk-cli-secret".to_string()),
+            },
+        )
+        .unwrap();
+        let error = config.require_auth().unwrap_err().to_string();
+
+        assert!(!config.auth_state().is_ready());
+        assert!(error.contains("--api-key"));
+        assert!(error.contains("unsupported for openai-codex"));
+        assert!(error.contains("OAuth"));
+        assert!(!error.contains("sk-cli-secret"));
+    }
+
+    #[test]
+    fn credential_debug_output_is_redacted() {
+        let auth = Auth {
+            api_key: Some("sk-flat-secret".to_string()),
+            providers: BTreeMap::from([
+                (
+                    "openai".to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "sk-provider-secret".to_string(),
+                    },
+                ),
+                (
+                    "openai-codex".to_string(),
+                    AuthProviderRecord::OAuth {
+                        access: "access-secret".to_string(),
+                        refresh: Some("refresh-secret".to_string()),
+                        expires: Some(123),
+                        account_id: Some("acct-secret".to_string()),
+                    },
+                ),
+            ]),
+        };
+        let temp = TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some("openai-codex".to_string()),
+            model: Some("model".to_string()),
+            no_color: false,
+            api_key: Some("sk-effective-secret".to_string()),
+            auth: Some(ProviderCredential::OAuth {
+                access: "effective-access-secret".to_string(),
+                account_id: Some("effective-acct-secret".to_string()),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let debug = format!(
+            "{auth:?} {:?} {:?} {config:?}",
+            config.auth.as_ref().unwrap(),
+            AuthState::for_provider(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                config.auth.as_ref()
+            )
+        );
+
+        for secret in [
+            "sk-flat-secret",
+            "sk-provider-secret",
+            "access-secret",
+            "refresh-secret",
+            "acct-secret",
+            "sk-effective-secret",
+            "effective-access-secret",
+            "effective-acct-secret",
+        ] {
+            assert!(!debug.contains(secret), "debug leaked {secret}: {debug}");
+        }
+        assert!(debug.contains("<redacted>"));
     }
 
     #[test]

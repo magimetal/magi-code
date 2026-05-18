@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -124,7 +124,7 @@ impl StreamParser {
                 .map(ProviderEvent::ResponseItem),
         );
         events.extend(
-            self.parse_tool_calls(&value)
+            self.parse_tool_calls(&value)?
                 .into_iter()
                 .map(ProviderEvent::ToolCall),
         );
@@ -202,31 +202,50 @@ impl StreamParser {
         }
     }
 
-    fn parse_tool_calls(&mut self, value: &Value) -> Vec<ToolCall> {
+    fn parse_tool_calls(&mut self, value: &Value) -> anyhow::Result<Vec<ToolCall>> {
         let mut calls = Vec::new();
-        self.collect_tool_call(value, &mut calls);
+        let event_type = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let event_is_complete = matches!(
+            event_type,
+            "response.output_item.done" | "response.function_call_arguments.done"
+        );
+        self.collect_tool_call(value, &mut calls, event_is_complete, true)?;
         if let Some(item) = value.pointer("/item") {
-            self.collect_tool_call(item, &mut calls);
+            self.collect_tool_call(
+                item,
+                &mut calls,
+                event_is_complete,
+                !matches!(event_type, "response.output_item.added"),
+            )?;
         }
         if let Some(output) = value.pointer("/response/output").and_then(Value::as_array) {
             for item in output {
-                self.collect_tool_call(item, &mut calls);
+                self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
         if let Some(output) = value.pointer("/output").and_then(Value::as_array) {
             for item in output {
-                self.collect_tool_call(item, &mut calls);
+                self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
         if let Some(tool_calls) = value.pointer("/tool_calls").and_then(Value::as_array) {
             for item in tool_calls {
-                self.collect_tool_call(item, &mut calls);
+                self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
-        calls
+        Ok(calls)
     }
 
-    fn collect_tool_call(&mut self, value: &Value, calls: &mut Vec<ToolCall>) {
+    fn collect_tool_call(
+        &mut self,
+        value: &Value,
+        calls: &mut Vec<ToolCall>,
+        event_is_complete: bool,
+        raw_arguments_can_complete: bool,
+    ) -> anyhow::Result<()> {
         let item_type = value
             .get("type")
             .and_then(Value::as_str)
@@ -257,34 +276,43 @@ impl StreamParser {
                     .arguments_text
                     .push_str(delta);
             }
-            return;
+            return Ok(());
         }
 
         if let Some(key) = key {
             let pending = self.tool_calls.entry(key.to_string()).or_default();
             if let Some(call_id) = call_id {
+                if let Some(existing) = &pending.call_id {
+                    if existing != call_id {
+                        anyhow::bail!(
+                            "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
+                        );
+                    }
+                }
                 pending.call_id = Some(call_id.to_string());
             }
             if pending.call_id.is_none() && key.starts_with("call_") {
                 pending.call_id = Some(key.to_string());
             }
             if let Some(name) = name {
+                if let Some(existing) = &pending.name {
+                    if existing != name {
+                        anyhow::bail!(
+                            "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
+                        );
+                    }
+                }
                 pending.name = Some(name.to_string());
             }
             if let Some(arguments) = raw_arguments {
                 pending.arguments_text = arguments_as_text(arguments);
             }
-            let has_arguments = !pending.arguments_text.trim().is_empty();
-            let is_complete = matches!(
-                item_type,
-                "response.output_item.done" | "response.function_call_arguments.done"
-            ) || (raw_arguments.is_some() && has_arguments);
+            let is_complete =
+                event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
             if is_complete && !pending.emitted {
-                if let (Some(call_id), Some(name), Some(arguments)) = (
-                    pending.call_id.clone(),
-                    pending.name.clone(),
-                    parse_arguments_text(&pending.arguments_text),
-                ) {
+                if let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
+                {
+                    let arguments = parse_arguments_text(&pending.arguments_text)?;
                     pending.emitted = true;
                     calls.push(ToolCall {
                         id: call_id,
@@ -294,6 +322,7 @@ impl StreamParser {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -355,13 +384,16 @@ fn arguments_as_text(arguments: &Value) -> String {
     }
 }
 
-fn parse_arguments_text(text: &str) -> Option<Value> {
+fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
     if text.trim().is_empty() {
-        return Some(Value::Object(Default::default()));
+        return Ok(Value::Object(Default::default()));
     }
-    serde_json::from_str::<Value>(text)
-        .ok()
-        .or_else(|| Some(json!({"raw": text})))
+    serde_json::from_str::<Value>(text).map_err(|error| {
+        anyhow::anyhow!(
+            "malformed non-empty provider tool call arguments: {error}: {}",
+            diagnostic_snippet(text)
+        )
+    })
 }
 
 fn diagnostic_snippet(text: &str) -> String {
@@ -412,6 +444,7 @@ fn parse_usage(value: &Value) -> Option<Usage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn stream_parser_reports_malformed_json() {
@@ -564,5 +597,65 @@ mod tests {
             .unwrap();
         let error = parser.finish().unwrap_err().to_string();
         assert!(error.contains("incomplete tool call arguments"));
+    }
+
+    #[test]
+    fn stream_parser_rejects_malformed_non_empty_tool_arguments() {
+        let mut parser = StreamParser::default();
+        let error = parser
+            .push_chunk(concat!(
+                "data: {\"type\":\"response.output_item.done\",",
+                "\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",",
+                "\"name\":\"read\",\"arguments\":\"{bad\"}}\n\n"
+            ))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("malformed non-empty provider tool call arguments"));
+        assert!(error.contains("{bad"));
+    }
+
+    #[test]
+    fn stream_parser_keeps_empty_tool_arguments_as_object() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                "data: {\"type\":\"response.output_item.done\",",
+                "\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",",
+                "\"name\":\"read\",\"arguments\":\"   \"}}\n\n"
+            ))
+            .unwrap();
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::ResponseItem(json!({
+                    "type":"function_call",
+                    "call_id":"call_1",
+                    "name":"read",
+                    "arguments":"   "
+                })),
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "call_1".to_string(),
+                    name: "read".to_string(),
+                    arguments: json!({}),
+                })
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_parser_rejects_conflicting_duplicate_call_ids() {
+        let mut parser = StreamParser::default();
+        let error = parser
+            .push_chunk(concat!(
+                "data: {\"type\":\"response.output_item.done\",",
+                "\"item\":{\"id\":\"item_1\",\"type\":\"function_call\",",
+                "\"call_id\":\"call_1\",\"name\":\"read\",\"arguments\":{}}}\n\n",
+                "data: {\"type\":\"response.output_item.done\",",
+                "\"item\":{\"id\":\"item_1\",\"type\":\"function_call\",",
+                "\"call_id\":\"call_2\",\"name\":\"read\",\"arguments\":{}}}\n\n"
+            ))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("conflicting duplicate provider tool call id"));
     }
 }

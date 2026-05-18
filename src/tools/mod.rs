@@ -135,7 +135,10 @@ impl ToolRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::args::FfgrepFallbackLimits;
+    use crate::tools::args::{
+        FfgrepFallbackLimits, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+    };
     use serde_json::json;
     use std::{
         fs, thread,
@@ -312,6 +315,98 @@ mod tests {
     }
 
     #[test]
+    fn read_rejects_or_truncates_oversized_files() {
+        let (temp, runtime) = runtime();
+        fs::write(
+            temp.path().join("big.txt"),
+            vec![b'a'; FILE_READ_MAX_BYTES as usize + 1],
+        )
+        .unwrap();
+        let result = runtime.dispatch("read", json!({"path":"big.txt"}));
+        assert!(!result.success);
+        assert!(result.content.contains("read limit"), "{}", result.content);
+
+        fs::write(temp.path().join("lines.txt"), "a\nb\nc\n").unwrap();
+        let limited = runtime.dispatch(
+            "read",
+            json!({"path":"lines.txt", "limit": FILE_READ_MAX_LINES + 1}),
+        );
+        assert!(!limited.success);
+        assert!(
+            limited.content.contains("limit must be at most"),
+            "{}",
+            limited.content
+        );
+    }
+
+    #[test]
+    fn write_and_edit_enforce_content_and_edit_count_bounds() {
+        let (temp, runtime) = runtime();
+        let too_large_write = runtime.dispatch(
+            "write",
+            json!({"path":"too-large.txt", "content":"x".repeat(FILE_WRITE_MAX_BYTES + 1)}),
+        );
+        assert!(!too_large_write.success);
+        assert!(
+            too_large_write.content.contains("write content"),
+            "{}",
+            too_large_write.content
+        );
+
+        fs::write(temp.path().join("a.txt"), "alpha beta").unwrap();
+        let too_many_edits = (0..=FILE_EDIT_MAX_COUNT)
+            .map(|index| json!({"oldText": format!("missing-{index}"), "newText":"x"}))
+            .collect::<Vec<_>>();
+        let edit_count = runtime.dispatch("edit", json!({"path":"a.txt", "edits": too_many_edits}));
+        assert!(!edit_count.success);
+        assert!(
+            edit_count.content.contains("edit count"),
+            "{}",
+            edit_count.content
+        );
+
+        let oversized_text = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt", "edits":[{"oldText":"alpha", "newText":"x".repeat(FILE_EDIT_TEXT_MAX_BYTES + 1)}]}),
+        );
+        assert!(!oversized_text.success);
+        assert!(
+            oversized_text.content.contains("new_text"),
+            "{}",
+            oversized_text.content
+        );
+    }
+
+    #[test]
+    fn bash_output_is_bounded() {
+        let (_temp, runtime) = runtime();
+        let stdout = runtime.dispatch(
+            "bash",
+            json!({"command": format!("yes x | head -c {}", BASH_STDOUT_MAX_BYTES + 4096)}),
+        );
+        assert!(!stdout.success);
+        assert_eq!(
+            stdout.metadata["stdout"].as_str().unwrap().len(),
+            BASH_STDOUT_MAX_BYTES
+        );
+        assert_eq!(stdout.metadata["stdout_truncated"], true);
+        assert_eq!(stdout.metadata["stdout_limit_bytes"], BASH_STDOUT_MAX_BYTES);
+        assert!(stdout.content.contains("output truncated"));
+
+        let stderr = runtime.dispatch(
+            "bash",
+            json!({"command": format!("yes err >&2 | head -c {}", BASH_STDERR_MAX_BYTES + 4096)}),
+        );
+        assert!(!stderr.success);
+        assert_eq!(
+            stderr.metadata["stderr"].as_str().unwrap().len(),
+            BASH_STDERR_MAX_BYTES
+        );
+        assert_eq!(stderr.metadata["stderr_truncated"], true);
+        assert_eq!(stderr.metadata["stderr_limit_bytes"], BASH_STDERR_MAX_BYTES);
+    }
+
+    #[test]
     fn bash_captures_stdout_stderr_and_exit_code() {
         let (_temp, runtime) = runtime();
         let result = runtime.dispatch("bash", json!({"command":"echo out; echo err >&2; exit 7"}));
@@ -421,6 +516,15 @@ mod tests {
         assert!(bash["parameters"].get("anyOf").is_none());
         assert_eq!(bash["parameters"]["required"], json!(["command"]));
         assert_eq!(bash["parameters"]["additionalProperties"], false);
+        assert_eq!(bash["parameters"]["x-notSandboxed"], true);
+        assert_eq!(
+            bash["parameters"]["x-stdoutMaxBytes"],
+            BASH_STDOUT_MAX_BYTES
+        );
+        assert!(bash["description"]
+            .as_str()
+            .unwrap()
+            .contains("not an OS sandbox"));
     }
 
     #[test]

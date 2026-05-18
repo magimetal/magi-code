@@ -66,6 +66,8 @@ enum SubmitDecision {
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
+const CANCEL_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
 static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
@@ -443,6 +445,10 @@ impl MissionControlApp {
             return None;
         };
         worker.cancel.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + CANCEL_JOIN_GRACE_PERIOD;
+        while !worker.handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(CANCEL_JOIN_POLL_INTERVAL);
+        }
         if worker.handle.is_finished() {
             let _ = worker.handle.join();
             self.active_run = false;
@@ -450,7 +456,10 @@ impl MissionControlApp {
         } else {
             self.worker = Some(worker);
             self.active_run = false;
-            Some("cancellation requested; provider worker is still shutting down".to_string())
+            Some(
+                "cancellation requested; provider worker is still shutting down its current blocking call"
+                    .to_string(),
+            )
         }
     }
 
@@ -1186,7 +1195,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_running_worker_sets_cancel_and_reports_limitation_without_joining() {
+    fn cancel_running_worker_joins_if_it_finishes_within_grace_period() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(2);
         let mut app = test_app(&temp, sender);
@@ -1204,9 +1213,37 @@ mod tests {
 
         let status = app.cancel_active_worker();
 
+        assert!(status.is_none());
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn cancel_blocked_worker_reports_blocking_call_limitation_without_joining() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while !worker_cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                thread::sleep(CANCEL_JOIN_GRACE_PERIOD + Duration::from_millis(25));
+            }),
+            cancel: cancel.clone(),
+        });
+
+        let status = app.cancel_active_worker();
+
         assert_eq!(
             status.as_deref(),
-            Some("cancellation requested; provider worker is still shutting down")
+            Some(
+                "cancellation requested; provider worker is still shutting down its current blocking call"
+            )
         );
         assert!(cancel.load(Ordering::SeqCst));
         assert!(!app.active_run);

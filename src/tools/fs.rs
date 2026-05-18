@@ -1,5 +1,8 @@
 use super::{
-    args::{EditArgs, ReadArgs, WriteArgs},
+    args::{
+        EditArgs, ReadArgs, WriteArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+    },
     ToolResult, ToolRuntime,
 };
 use crate::persistence::atomic_write;
@@ -80,11 +83,15 @@ impl ToolRuntime {
 
     pub(super) fn read(&self, args: ReadArgs) -> anyhow::Result<ToolResult> {
         let path = self.resolve_existing(&args.path)?;
+        let byte_len = fs::metadata(&path)?.len();
+        if byte_len > FILE_READ_MAX_BYTES {
+            anyhow::bail!("file is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
+        }
         let text = fs::read_to_string(&path)?;
         let lines = text.lines().collect::<Vec<_>>();
         let offset = args.offset.unwrap_or(1);
         let start = offset.saturating_sub(1);
-        let limit = args.limit.unwrap_or(2000);
+        let limit = args.limit.unwrap_or(FILE_READ_MAX_LINES);
         let selected = lines
             .iter()
             .skip(start)
@@ -97,11 +104,17 @@ impl ToolRuntime {
             tool_name: "read".to_string(),
             success: true,
             content: selected,
-            metadata: json!({"path": path, "offset": offset, "limit": limit, "truncated": truncated, "total_lines": lines.len()}),
+            metadata: json!({"path": path, "offset": offset, "limit": limit, "truncated": truncated, "total_lines": lines.len(), "bytes": byte_len, "byte_limit": FILE_READ_MAX_BYTES, "line_limit": FILE_READ_MAX_LINES}),
         })
     }
 
     pub(super) fn write_file(&self, args: WriteArgs) -> anyhow::Result<ToolResult> {
+        if args.content.len() > FILE_WRITE_MAX_BYTES {
+            anyhow::bail!(
+                "write content is {} bytes; limit is {FILE_WRITE_MAX_BYTES} bytes",
+                args.content.len()
+            );
+        }
         let path = self.resolve_for_write(&args.path)?;
         let lock = self.file_lock(&path)?;
         let _guard = lock
@@ -123,7 +136,33 @@ impl ToolRuntime {
         if args.edits.is_empty() {
             anyhow::bail!("edits must not be empty");
         }
+        if args.edits.len() > FILE_EDIT_MAX_COUNT {
+            anyhow::bail!(
+                "edit count is {}; limit is {FILE_EDIT_MAX_COUNT}",
+                args.edits.len()
+            );
+        }
+        for (index, edit) in args.edits.iter().enumerate() {
+            if edit.old_text.len() > FILE_EDIT_TEXT_MAX_BYTES {
+                anyhow::bail!(
+                    "edit {index} old_text is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
+                    edit.old_text.len()
+                );
+            }
+            if edit.new_text.len() > FILE_EDIT_TEXT_MAX_BYTES {
+                anyhow::bail!(
+                    "edit {index} new_text is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
+                    edit.new_text.len()
+                );
+            }
+        }
         let path = self.resolve_existing(&args.path)?;
+        let target_bytes = fs::metadata(&path)?.len();
+        if target_bytes > FILE_EDIT_TARGET_MAX_BYTES {
+            anyhow::bail!(
+                "edit target is {target_bytes} bytes; limit is {FILE_EDIT_TARGET_MAX_BYTES} bytes"
+            );
+        }
         let lock = self.file_lock(&path)?;
         let _guard = lock
             .lock()
@@ -162,6 +201,12 @@ impl ToolRuntime {
             cursor = end;
         }
         next.push_str(&original[cursor..]);
+        if next.len() > FILE_WRITE_MAX_BYTES {
+            anyhow::bail!(
+                "edited content is {} bytes; write limit is {FILE_WRITE_MAX_BYTES} bytes",
+                next.len()
+            );
+        }
         atomic_write(&path, next.as_bytes())?;
         Ok(ToolResult {
             tool_name: "edit".to_string(),

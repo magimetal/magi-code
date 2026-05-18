@@ -26,6 +26,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Added bounded tool resource limits for file reads, writes, edits, and bash output capture, with provider schema and README wording aligned around the non-sandboxed shell contract.
 - Moved internal-only foundation coverage into owning Rust module tests while keeping the integration test focused on public API smoke coverage.
 - Refactored source structure boundaries across agent runtime and Mission Control TUI prompt, autocomplete, activity, transcript, render, and keybinding internals while preserving behavior.
 - Polished Mission Control TUI transcript and activity presentation with scannable role sections, safer metadata summaries, and clearer activity detail text.
@@ -48,6 +49,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Hardened provider/tool execution paths by rejecting malformed tool-call arguments, detecting conflicting provider tool-call fragments, redacting credential-bearing diagnostics, preserving required session input durability, and improving TUI worker cancellation cleanup.
 - Failed closed on provider streams that end without an explicit whole-response completion signal so partial assistant output is not finalized as a successful response.
 - Made the Mission Control TUI help overlay scrollable, refreshed its guidance to match current controls, and reset help scroll with new TUI sessions.
 - Removed the misleading static Mission Control TUI bash-preview label from header and startup status while preserving per-activity detail previews.
@@ -68,6 +70,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the approved Rust hardening fixes implementation plan.
 - Added the Rust structure audit cleanup implementation plan.
 - Refreshed generated AGENTS.md knowledge bases for current source, provider, tool, TUI, and governance boundaries.
 - Updated README and the transcript output redesign plan to position Mission Control as the rich human interface and print mode as plain script-safe output.

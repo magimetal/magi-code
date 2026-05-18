@@ -109,19 +109,36 @@ mod tests {
         }
         assert_eq!(tools[0]["parameters"]["required"], json!(["path"]));
         assert_eq!(tools[0]["parameters"]["properties"]["offset"]["minimum"], 1);
+        assert_eq!(
+            tools[0]["parameters"]["properties"]["limit"]["maximum"],
+            2000
+        );
+        assert_eq!(tools[0]["parameters"]["x-maxBytes"], 1024 * 1024);
         assert_eq!(tools[1]["parameters"]["required"], json!(["command"]));
         assert_eq!(
             tools[1]["parameters"]["properties"]["timeout"]["maximum"],
             300
         );
+        assert_eq!(tools[1]["parameters"]["x-notSandboxed"], true);
+        assert_eq!(tools[1]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);
+        assert_eq!(tools[1]["parameters"]["x-stderrMaxBytes"], 16 * 1024);
         assert_eq!(tools[2]["parameters"]["required"], json!(["path", "edits"]));
         assert_eq!(
             tools[2]["parameters"]["properties"]["edits"]["items"]["required"],
             json!(["oldText", "newText"])
         );
         assert_eq!(
+            tools[2]["parameters"]["properties"]["edits"]["maxItems"],
+            64
+        );
+        assert_eq!(tools[2]["parameters"]["x-editTextMaxBytes"], 256 * 1024);
+        assert_eq!(
             tools[3]["parameters"]["required"],
             json!(["path", "content"])
+        );
+        assert_eq!(
+            tools[3]["parameters"]["properties"]["content"]["maxLength"],
+            1024 * 1024
         );
         assert_eq!(tools[4]["parameters"]["required"], json!(["pattern"]));
         assert_eq!(
