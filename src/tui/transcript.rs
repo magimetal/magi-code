@@ -190,6 +190,200 @@ pub(crate) fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize 
         .sum()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VisualRow {
+    start: usize,
+    end: usize,
+    columns: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VisualUnit {
+    start: usize,
+    end: usize,
+    columns: usize,
+}
+
+pub(crate) fn text_position_for_visual_cell(
+    text: &str,
+    row: usize,
+    column: usize,
+    wrap_width: u16,
+) -> Option<crate::tui::selection::TextPosition> {
+    let rows = visual_row_ranges(text, wrap_width);
+    let selected = rows.get(row).or_else(|| rows.last())?;
+    let byte = byte_index_for_row_column(text, *selected, column);
+    Some(crate::tui::selection::TextPosition::new(byte, row, column))
+}
+
+fn visual_row_ranges(text: &str, wrap_width: u16) -> Vec<VisualRow> {
+    let wrap_width = usize::from(wrap_width.max(1));
+    let mut rows = Vec::new();
+    let mut line_start = 0usize;
+    let mut saw = false;
+    for segment in text.split_inclusive('\n') {
+        saw = true;
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        push_visual_line_rows(
+            text,
+            line_start,
+            line_start + line.len(),
+            wrap_width,
+            &mut rows,
+        );
+        line_start += segment.len();
+        if segment.ends_with('\n') && line_start == text.len() {
+            rows.push(VisualRow {
+                start: line_start,
+                end: line_start,
+                columns: 0,
+            });
+        }
+    }
+    if !saw {
+        rows.push(VisualRow {
+            start: 0,
+            end: 0,
+            columns: 0,
+        });
+    } else if line_start < text.len() {
+        push_visual_line_rows(text, line_start, text.len(), wrap_width, &mut rows);
+    }
+    rows
+}
+
+fn push_visual_line_rows(
+    text: &str,
+    line_start: usize,
+    line_end: usize,
+    wrap_width: usize,
+    rows: &mut Vec<VisualRow>,
+) {
+    if line_start == line_end {
+        rows.push(VisualRow {
+            start: line_start,
+            end: line_end,
+            columns: 0,
+        });
+        return;
+    }
+
+    let mut line_width = 0usize;
+    let mut word_width = 0usize;
+    let mut whitespace_width = 0usize;
+    let mut pending_line: Vec<VisualUnit> = Vec::new();
+    let mut pending_word: Vec<VisualUnit> = Vec::new();
+    let mut pending_whitespace: VecDeque<VisualUnit> = VecDeque::new();
+    let mut non_whitespace_previous = false;
+
+    for (offset, ch) in text[line_start..line_end].char_indices() {
+        let start = line_start + offset;
+        let unit = VisualUnit {
+            start,
+            end: start + ch.len_utf8(),
+            columns: char_display_width(ch),
+        };
+        if unit.columns > wrap_width {
+            continue;
+        }
+
+        let is_whitespace = ch.is_whitespace();
+        let word_found = non_whitespace_previous && is_whitespace;
+        let untrimmed_overflow = pending_line.is_empty()
+            && word_width
+                .saturating_add(whitespace_width)
+                .saturating_add(unit.columns)
+                > wrap_width;
+
+        if word_found || untrimmed_overflow {
+            line_width = line_width.saturating_add(whitespace_width);
+            pending_line.extend(pending_whitespace.drain(..));
+            whitespace_width = 0;
+            line_width = line_width.saturating_add(word_width);
+            pending_line.append(&mut pending_word);
+            word_width = 0;
+        }
+
+        let line_full = line_width >= wrap_width;
+        let pending_word_overflow = unit.columns > 0
+            && line_width
+                .saturating_add(whitespace_width)
+                .saturating_add(word_width)
+                >= wrap_width;
+
+        if line_full || pending_word_overflow {
+            push_units_as_row(&pending_line, rows);
+            let mut remaining_width = wrap_width.saturating_sub(line_width);
+            pending_line.clear();
+            line_width = 0;
+
+            while let Some(front) = pending_whitespace.front().copied() {
+                if front.columns > remaining_width {
+                    break;
+                }
+                whitespace_width = whitespace_width.saturating_sub(front.columns);
+                remaining_width = remaining_width.saturating_sub(front.columns);
+                pending_whitespace.pop_front();
+            }
+
+            if is_whitespace && pending_whitespace.is_empty() {
+                non_whitespace_previous = false;
+                continue;
+            }
+        }
+
+        if is_whitespace {
+            whitespace_width = whitespace_width.saturating_add(unit.columns);
+            pending_whitespace.push_back(unit);
+        } else {
+            word_width = word_width.saturating_add(unit.columns);
+            pending_word.push(unit);
+        }
+        non_whitespace_previous = !is_whitespace;
+    }
+
+    pending_line.extend(pending_whitespace);
+    pending_line.extend(pending_word);
+    if pending_line.is_empty() {
+        rows.push(VisualRow {
+            start: line_start,
+            end: line_end,
+            columns: 0,
+        });
+    } else {
+        push_units_as_row(&pending_line, rows);
+    }
+}
+
+fn push_units_as_row(units: &[VisualUnit], rows: &mut Vec<VisualRow>) {
+    if let (Some(first), Some(last)) = (units.first(), units.last()) {
+        rows.push(VisualRow {
+            start: first.start,
+            end: last.end,
+            columns: units.iter().map(|unit| unit.columns).sum(),
+        });
+    }
+}
+
+fn byte_index_for_row_column(text: &str, row: VisualRow, column: usize) -> usize {
+    let target = column.min(row.columns);
+    if target == 0 {
+        return row.start;
+    }
+    let mut width = 0usize;
+    for (offset, ch) in text[row.start..row.end].char_indices() {
+        let next_width = width.saturating_add(char_display_width(ch));
+        if next_width > target {
+            return row.start + offset;
+        }
+        width = next_width;
+        if width == target {
+            return row.start + offset + ch.len_utf8();
+        }
+    }
+    row.end
+}
+
 fn ratatui_word_wrapped_line_rows(line: &str, wrap_width: usize) -> usize {
     let mut rows = 0usize;
     let mut line_width = 0usize;

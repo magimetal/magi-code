@@ -18,14 +18,9 @@ pub(crate) fn prompt_text(
     prompt_cursor_visible: bool,
 ) -> String {
     let mut prompt = input.to_string();
-    if focus_input {
+    if focus_input && prompt_cursor_visible {
         let cursor = clamp_char_boundary(&prompt, prompt_cursor);
-        let cursor_glyph = if prompt_cursor_visible || !input.is_empty() {
-            PROMPT_CURSOR_GLYPH
-        } else {
-            ' '
-        };
-        prompt.insert(cursor, cursor_glyph);
+        prompt.insert(cursor, PROMPT_CURSOR_GLYPH);
     }
     prompt
 }
@@ -322,7 +317,45 @@ fn prompt_cursor_visual_position(input: &str, cursor: usize, wrap_width: u16) ->
         .unwrap_or((0, 0))
 }
 
-fn prompt_byte_index_for_visual_position(
+pub(crate) fn prompt_byte_index_for_visual_position(
+    input: &str,
+    row: usize,
+    column: usize,
+    wrap_width: u16,
+) -> usize {
+    byte_index_for_visual_position(input, row, column, wrap_width)
+}
+
+pub(crate) fn prompt_byte_index_for_visual_position_with_cursor(
+    input: &str,
+    row: usize,
+    column: usize,
+    wrap_width: u16,
+    cursor: Option<usize>,
+) -> usize {
+    let Some(cursor) = cursor.map(|cursor| clamp_char_boundary(input, cursor)) else {
+        return prompt_byte_index_for_visual_position(input, row, column, wrap_width);
+    };
+    let mut rendered = String::with_capacity(input.len() + PROMPT_CURSOR_GLYPH.len_utf8());
+    rendered.push_str(&input[..cursor]);
+    rendered.push(PROMPT_CURSOR_GLYPH);
+    rendered.push_str(&input[cursor..]);
+
+    let rendered_byte = byte_index_for_visual_position(&rendered, row, column, wrap_width);
+    let cursor_end = cursor + PROMPT_CURSOR_GLYPH.len_utf8();
+    if rendered_byte <= cursor {
+        rendered_byte
+    } else if rendered_byte <= cursor_end {
+        cursor
+    } else {
+        clamp_char_boundary(
+            input,
+            rendered_byte.saturating_sub(PROMPT_CURSOR_GLYPH.len_utf8()),
+        )
+    }
+}
+
+fn byte_index_for_visual_position(
     input: &str,
     row: usize,
     column: usize,
@@ -439,6 +472,10 @@ fn wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
     text.split('\n')
         .map(|line| display_width(line).div_ceil(wrap_width).max(1))
         .sum()
+}
+
+pub(crate) fn clamped_byte_index(input: &str, byte: usize) -> usize {
+    clamp_char_boundary(input, byte)
 }
 
 fn display_width(text: &str) -> usize {

@@ -1,5 +1,6 @@
 use super::render::{overlay_block, pane_text_area, render_overlay_fill_horizontal, themed_block};
 use crate::tui::{
+    layout::TuiPane,
     state::{MissionControlState, MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH},
     theme::MATRIX_GREEN,
 };
@@ -41,26 +42,106 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
 
 fn prompt_lines(state: &MissionControlState) -> Vec<Line<'static>> {
     let prompt_style = MATRIX_GREEN.pane();
-    state
-        .prompt_text()
-        .split('\n')
-        .map(|line| {
-            if let Some(cursor) = line.find(PROMPT_CURSOR_GLYPH) {
-                let (before, cursor_and_after) = line.split_at(cursor);
-                let after = &cursor_and_after[PROMPT_CURSOR_GLYPH.len_utf8()..];
-                Line::from(vec![
-                    Span::styled(before.to_string(), prompt_style),
-                    Span::styled(
-                        PROMPT_CURSOR_GLYPH.to_string(),
-                        MATRIX_GREEN.cursor(state.focus_input),
-                    ),
-                    Span::styled(after.to_string(), prompt_style),
-                ])
-            } else {
-                Line::from(Span::styled(line.to_string(), prompt_style))
-            }
-        })
-        .collect()
+    let selection = state
+        .selection
+        .as_ref()
+        .filter(|selection| selection.pane == TuiPane::Prompt)
+        .and_then(|selection| selection.byte_range());
+    let cursor = (state.focus_input && state.prompt_cursor_visible).then_some(state.prompt_cursor);
+    lines_with_selection_and_cursor(
+        &state.input,
+        selection,
+        cursor,
+        prompt_style,
+        state.focus_input,
+    )
+}
+
+fn lines_with_selection_and_cursor(
+    text: &str,
+    selection: Option<(usize, usize)>,
+    cursor: Option<usize>,
+    base_style: Style,
+    focus_input: bool,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line_start = 0usize;
+    for segment in text.split_inclusive('\n') {
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        lines.push(line_with_selection_and_cursor(
+            line,
+            line_start,
+            selection,
+            cursor,
+            base_style,
+            focus_input,
+        ));
+        line_start += segment.len();
+    }
+    if text.is_empty() || text.ends_with('\n') {
+        lines.push(line_with_selection_and_cursor(
+            "",
+            text.len(),
+            selection,
+            cursor,
+            base_style,
+            focus_input,
+        ));
+    }
+    lines
+}
+
+fn line_with_selection_and_cursor(
+    line: &str,
+    line_start: usize,
+    selection: Option<(usize, usize)>,
+    cursor: Option<usize>,
+    base_style: Style,
+    focus_input: bool,
+) -> Line<'static> {
+    let line_end = line_start + line.len();
+    let mut points = vec![line_start, line_end];
+    if let Some((start, end)) = selection {
+        points.push(start.clamp(line_start, line_end));
+        points.push(end.clamp(line_start, line_end));
+    }
+    if let Some(cursor) = cursor {
+        points.push(cursor.clamp(line_start, line_end));
+    }
+    points.sort_unstable();
+    points.dedup();
+
+    let mut spans = Vec::new();
+    for window in points.windows(2) {
+        let start = window[0];
+        let end = window[1];
+        if let Some(cursor) = cursor.filter(|cursor| *cursor == start) {
+            let _ = cursor;
+            spans.push(Span::styled(
+                PROMPT_CURSOR_GLYPH.to_string(),
+                MATRIX_GREEN.cursor(focus_input),
+            ));
+        }
+        if start < end {
+            let selected =
+                selection.is_some_and(|(sel_start, sel_end)| start >= sel_start && end <= sel_end);
+            spans.push(Span::styled(
+                line[start - line_start..end - line_start].to_string(),
+                if selected {
+                    MATRIX_GREEN.selection()
+                } else {
+                    base_style
+                },
+            ));
+        }
+    }
+    if cursor == Some(line_end) {
+        spans.push(Span::styled(
+            PROMPT_CURSOR_GLYPH.to_string(),
+            MATRIX_GREEN.cursor(focus_input),
+        ));
+    }
+    Line::from(spans)
 }
 
 fn prompt_metadata_title(state: &MissionControlState) -> String {

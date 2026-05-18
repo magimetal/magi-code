@@ -1,5 +1,6 @@
 mod activity;
 mod autocomplete;
+mod clipboard;
 mod events;
 mod input;
 mod keybindings;
@@ -10,9 +11,11 @@ mod render_activity;
 mod render_header;
 mod render_prompt;
 mod render_transcript;
+mod selection;
 pub(crate) mod state;
 mod terminal;
 mod theme;
+mod toast;
 mod transcript;
 
 use crate::{
@@ -29,6 +32,7 @@ use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use std::{
     fs,
+    ops::Not,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -285,78 +289,132 @@ fn find_git_dir(cwd: &Path) -> Option<PathBuf> {
     None
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MouseHandlingResult {
+    changed: bool,
+    copy: Option<String>,
+}
+
+impl MouseHandlingResult {
+    fn changed(changed: bool) -> Self {
+        Self {
+            changed,
+            copy: None,
+        }
+    }
+
+    fn copy(text: String) -> Self {
+        Self {
+            changed: true,
+            copy: Some(text),
+        }
+    }
+}
+
+impl Not for MouseHandlingResult {
+    type Output = bool;
+
+    fn not(self) -> Self::Output {
+        !self.changed && self.copy.is_none()
+    }
+}
+
 fn handle_mouse_event(
     mouse: crossterm::event::MouseEvent,
     terminal_area: ratatui::layout::Rect,
     state: &mut state::MissionControlState,
-) -> bool {
-    use crossterm::event::MouseEventKind;
+) -> MouseHandlingResult {
+    use crossterm::event::{MouseButton, MouseEventKind};
 
     let layout = render::layout_for(terminal_area, state);
     let pane = layout.pane_at(mouse.column, mouse.row);
 
     match (pane, mouse.kind) {
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => layout
-            .pane_area(render::TuiPane::Transcript)
-            .is_some_and(|area| {
-                let text_area =
-                    render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                state.scroll_transcript_mouse_up(text_area.height, text_area.width.max(1))
-            }),
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => layout
-            .pane_area(render::TuiPane::Transcript)
-            .is_some_and(|area| {
-                let text_area =
-                    render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                state.scroll_transcript_mouse_down(text_area.height, text_area.width.max(1))
-            }),
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp) => layout
-            .pane_area(render::TuiPane::ActivityTree)
-            .is_some_and(|area| {
-                let text_area =
-                    render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                state.scroll_activity_tree_mouse_up(text_area.height)
-            }),
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => layout
-            .pane_area(render::TuiPane::ActivityTree)
-            .is_some_and(|area| {
-                let text_area =
-                    render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                state.scroll_activity_tree_mouse_down(text_area.height)
-            }),
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => layout
-            .pane_area(render::TuiPane::Detail)
-            .is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                state.scroll_detail_mouse_up(text_area.height, text_area.width.max(1))
-            }),
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => layout
-            .pane_area(render::TuiPane::Detail)
-            .is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                state.scroll_detail_mouse_down(text_area.height, text_area.width.max(1))
-            }),
-        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => layout
-            .pane_area(render::TuiPane::Prompt)
-            .is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                state.scroll_prompt_up_by(
-                    state::MOUSE_WHEEL_SCROLL_ROWS,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                )
-            }),
-        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollDown) => layout
-            .pane_area(render::TuiPane::Prompt)
-            .is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                state.scroll_prompt_down_by(
-                    state::MOUSE_WHEEL_SCROLL_ROWS,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                )
-            }),
-        (Some(render::TuiPane::Help), MouseEventKind::ScrollUp) => {
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
+            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
+                |area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Transcript, area);
+                    state.scroll_transcript_mouse_up(text_area.height, text_area.width.max(1))
+                },
+            ))
+        }
+        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => {
+            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
+                |area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Transcript, area);
+                    state.scroll_transcript_mouse_down(text_area.height, text_area.width.max(1))
+                },
+            ))
+        }
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp) => {
+            MouseHandlingResult::changed(
+                layout
+                    .pane_area(render::TuiPane::ActivityTree)
+                    .is_some_and(|area| {
+                        let text_area =
+                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
+                        state.scroll_activity_tree_mouse_up(text_area.height)
+                    }),
+            )
+        }
+        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => {
+            MouseHandlingResult::changed(
+                layout
+                    .pane_area(render::TuiPane::ActivityTree)
+                    .is_some_and(|area| {
+                        let text_area =
+                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
+                        state.scroll_activity_tree_mouse_down(text_area.height)
+                    }),
+            )
+        }
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
+            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
+                |area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Detail, area);
+                    state.scroll_detail_mouse_up(text_area.height, text_area.width.max(1))
+                },
+            ))
+        }
+        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
+            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
+                |area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Detail, area);
+                    state.scroll_detail_mouse_down(text_area.height, text_area.width.max(1))
+                },
+            ))
+        }
+        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => {
+            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
+                |area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                    state.scroll_prompt_up_by(
+                        state::MOUSE_WHEEL_SCROLL_ROWS,
+                        text_area.height.max(1),
+                        text_area.width.max(1),
+                    )
+                },
+            ))
+        }
+        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollDown) => {
+            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
+                |area| {
+                    let text_area =
+                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                    state.scroll_prompt_down_by(
+                        state::MOUSE_WHEEL_SCROLL_ROWS,
+                        text_area.height.max(1),
+                        text_area.width.max(1),
+                    )
+                },
+            ))
+        }
+        (Some(render::TuiPane::Help), MouseEventKind::ScrollUp) => MouseHandlingResult::changed(
             layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
                 let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
                 let help_text = input::help_text();
@@ -365,9 +423,9 @@ fn handle_mouse_event(
                     text_area.width.max(1),
                     &help_text,
                 )
-            })
-        }
-        (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => {
+            }),
+        ),
+        (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => MouseHandlingResult::changed(
             layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
                 let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
                 let help_text = input::help_text();
@@ -376,10 +434,136 @@ fn handle_mouse_event(
                     text_area.width.max(1),
                     &help_text,
                 )
+            }),
+        ),
+        (Some(render::TuiPane::Prompt), MouseEventKind::Down(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Prompt)
+            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
+            .map(|(row, col, text_area)| {
+                let pos = state.prompt_text_position_for_cell(
+                    row,
+                    col,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                );
+                state.start_selection(render::TuiPane::Prompt, pos);
+                MouseHandlingResult::changed(true)
             })
+            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+        (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Transcript)
+            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
+            .and_then(|(row, col, text_area)| {
+                state.transcript_text_position_for_cell(
+                    row,
+                    col,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                )
+            })
+            .map(|pos| {
+                state.start_selection(render::TuiPane::Transcript, pos);
+                MouseHandlingResult::changed(true)
+            })
+            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+        (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Prompt)
+            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
+            .map(|(row, col, text_area)| {
+                let pos = state.prompt_text_position_for_cell(
+                    row,
+                    col,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                );
+                MouseHandlingResult::changed(state.update_selection(render::TuiPane::Prompt, pos))
+            })
+            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+        (Some(render::TuiPane::Transcript), MouseEventKind::Drag(MouseButton::Left)) => layout
+            .pane_area(render::TuiPane::Transcript)
+            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
+            .and_then(|(row, col, text_area)| {
+                state.transcript_text_position_for_cell(
+                    row,
+                    col,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                )
+            })
+            .map(|pos| {
+                MouseHandlingResult::changed(
+                    state.update_selection(render::TuiPane::Transcript, pos),
+                )
+            })
+            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
+        (Some(render::TuiPane::Prompt), MouseEventKind::Up(MouseButton::Left)) => {
+            let copy = state.finish_selection(render::TuiPane::Prompt);
+            if let Some(text) = copy {
+                MouseHandlingResult::copy(text)
+            } else if let Some(area) = layout
+                .pane_area(render::TuiPane::Prompt)
+                .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
+            {
+                let (row, col, text_area) = area;
+                let pos = state.prompt_text_position_for_cell(
+                    row,
+                    col,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                );
+                state.move_prompt_cursor_to(
+                    pos.byte,
+                    text_area.height.max(1),
+                    text_area.width.max(1),
+                );
+                MouseHandlingResult::changed(true)
+            } else {
+                MouseHandlingResult::changed(false)
+            }
         }
-        _ => false,
+        (Some(render::TuiPane::Transcript), MouseEventKind::Up(MouseButton::Left)) => state
+            .finish_selection(render::TuiPane::Transcript)
+            .map(MouseHandlingResult::copy)
+            .unwrap_or_else(|| MouseHandlingResult::changed(false)),
+        (_, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left)) => {
+            MouseHandlingResult::changed(state.clear_selection())
+        }
+        _ => MouseHandlingResult::changed(false),
     }
+}
+
+fn apply_copy_request(
+    text: &str,
+    state: &mut state::MissionControlState,
+    clipboard: &mut impl clipboard::ClipboardWriter,
+    now: Instant,
+) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    if clipboard.copy(text).is_ok() {
+        state.show_copy_success_toast(now);
+    } else {
+        state.show_copy_failure_toast(now);
+    }
+    true
+}
+
+fn text_cell(
+    column: u16,
+    row: u16,
+    pane: render::TuiPane,
+    pane_area: ratatui::layout::Rect,
+) -> Option<(u16, u16, ratatui::layout::Rect)> {
+    let text_area = render::content_text_area_for_pane(pane, pane_area);
+    if column < text_area.x
+        || row < text_area.y
+        || column >= text_area.x.saturating_add(text_area.width)
+        || row >= text_area.y.saturating_add(text_area.height)
+    {
+        return None;
+    }
+    Some((row - text_area.y, column - text_area.x, text_area))
 }
 
 struct MissionControlApp {
@@ -440,6 +624,7 @@ impl MissionControlApp {
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
+        let mut clipboard = clipboard::Osc52Clipboard;
         loop {
             let drain_result = drain_tui_events(&receiver, &mut state);
             if drain_result.run_finished {
@@ -455,6 +640,9 @@ impl MissionControlApp {
                 needs_redraw = true;
             }
             if drain_result.changed {
+                needs_redraw = true;
+            }
+            if state.expire_toast(Instant::now()) {
                 needs_redraw = true;
             }
             if last_prompt_cursor_blink.elapsed() >= PROMPT_CURSOR_BLINK_INTERVAL {
@@ -514,12 +702,15 @@ impl MissionControlApp {
                     }
                     needs_redraw = true;
                 }
-                crossterm::event::Event::Mouse(mouse)
-                    if handle_mouse_event(mouse, last_area, &mut state) =>
-                {
-                    needs_redraw = true;
+                crossterm::event::Event::Mouse(mouse) => {
+                    let result = handle_mouse_event(mouse, last_area, &mut state);
+                    if let Some(text) = result.copy {
+                        needs_redraw |=
+                            apply_copy_request(&text, &mut state, &mut clipboard, Instant::now());
+                    } else if result.changed {
+                        needs_redraw = true;
+                    }
                 }
-                crossterm::event::Event::Mouse(_) => {}
                 crossterm::event::Event::Resize(_, _) => needs_redraw = true,
                 _ => {}
             }
@@ -1286,6 +1477,198 @@ mod tests {
             area,
             &mut state,
         ));
+    }
+
+    #[test]
+    fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState {
+            input: "hello world".to_string(),
+            focus_input: true,
+            ..Default::default()
+        };
+        let prompt = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::Prompt)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::Prompt, prompt);
+
+        let no_down = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+                column: text.x + 1,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert_eq!(no_down.copy, None);
+        assert_eq!(state.prompt_cursor, 1);
+
+        handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+                column: text.x + 6,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        let copied = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+                column: text.x + 6,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert_eq!(copied.copy.as_deref(), Some("hello"));
+        assert!(state.selection.is_none());
+    }
+
+    struct FakeClipboard {
+        result: anyhow::Result<()>,
+        calls: usize,
+    }
+
+    impl clipboard::ClipboardWriter for FakeClipboard {
+        fn copy(&mut self, _text: &str) -> anyhow::Result<()> {
+            self.calls += 1;
+            self.result
+                .as_ref()
+                .map(|_| ())
+                .map_err(|error| anyhow::anyhow!(error.to_string()))
+        }
+    }
+
+    #[test]
+    fn copy_request_updates_toast_for_success_failure_and_empty() {
+        let now = Instant::now();
+        let mut state = state::MissionControlState::default();
+        let mut ok = FakeClipboard {
+            result: Ok(()),
+            calls: 0,
+        };
+        assert!(apply_copy_request("text", &mut state, &mut ok, now));
+        assert_eq!(ok.calls, 1);
+        assert_eq!(state.toast.as_ref().unwrap().message, "Copied to clipboard");
+
+        let mut failed = FakeClipboard {
+            result: Err(anyhow::anyhow!("no clipboard")),
+            calls: 0,
+        };
+        assert!(apply_copy_request("text", &mut state, &mut failed, now));
+        assert_eq!(failed.calls, 1);
+        assert_eq!(
+            state.toast.as_ref().unwrap().message,
+            "Clipboard copy failed"
+        );
+
+        assert!(!apply_copy_request("", &mut state, &mut failed, now));
+        assert_eq!(failed.calls, 1);
+    }
+
+    #[test]
+    fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let mut state = state::MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "abcdef ghij".to_string(),
+        });
+        let transcript = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::Transcript)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
+
+        handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x + 2,
+                row: text.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+                column: text.x + 8,
+                row: text.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        let copied = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+                column: text.x + 8,
+                row: text.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert_eq!(copied.copy.as_deref(), Some("abcdef"));
+    }
+
+    #[test]
+    fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
+        let area = ratatui::layout::Rect::new(0, 0, 32, 40);
+        let mut state = state::MissionControlState {
+            transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()],
+            ..Default::default()
+        };
+        let transcript = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::Transcript)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
+        handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x + 2,
+                row: text.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
+                column: text.x + 4,
+                row: text.y + 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        let copied = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+                column: text.x + 4,
+                row: text.y + 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+
+        assert_eq!(copied.copy.as_deref(), Some("alpha beta supe"));
     }
 
     #[test]

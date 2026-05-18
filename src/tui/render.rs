@@ -4,9 +4,9 @@ use super::{
     theme::MATRIX_GREEN,
 };
 use ratatui::{
-    layout::{Margin, Rect},
+    layout::{Alignment, Margin, Rect},
     text::Line,
-    widgets::{Block, Borders},
+    widgets::{Block, Borders, Clear, Paragraph},
     Frame,
 };
 
@@ -26,6 +26,40 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     if let Some(help) = layout.help {
         render_header::draw_help(frame, help, state);
     }
+    draw_toast(frame, frame.area(), state);
+}
+
+fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(toast) = &state.toast else {
+        return;
+    };
+    if area.width < 8 || area.height < 3 {
+        return;
+    }
+    let width = (toast.message.chars().count() as u16)
+        .saturating_add(4)
+        .min(area.width);
+    let height = 3.min(area.height);
+    let x = area.x + area.width.saturating_sub(width) / 2;
+    let y = area.y + area.height.saturating_sub(height + 1);
+    let toast_area = Rect::new(x, y, width, height);
+    let style = match toast.severity {
+        super::toast::ToastSeverity::Success => MATRIX_GREEN.selection(),
+        super::toast::ToastSeverity::Error => MATRIX_GREEN.transcript_error_body(),
+    };
+    frame.render_widget(Clear, toast_area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(style)
+        .style(style);
+    let inner = block.inner(toast_area);
+    frame.render_widget(block, toast_area);
+    frame.render_widget(
+        Paragraph::new(toast.message.clone())
+            .style(style)
+            .alignment(Alignment::Center),
+        inner,
+    );
 }
 
 const PANE_TEXT_HORIZONTAL_PADDING: u16 = 1;
@@ -658,7 +692,7 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let blink_off_buffer = terminal.backend().buffer();
         assert!(find_text(blink_off_buffer, "hello").is_some());
-        assert!(find_text(blink_off_buffer, "▏").is_some());
+        assert!(find_text(blink_off_buffer, "▏").is_none());
 
         state.focus_input = false;
         state.prompt_cursor_visible = true;

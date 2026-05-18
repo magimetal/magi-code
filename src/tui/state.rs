@@ -1,11 +1,16 @@
 use super::{
     activity::{self, ActivityNode},
-    autocomplete, prompt, transcript,
+    autocomplete, prompt,
+    selection::{ActiveSelection, TextPosition},
+    toast::{ToastSeverity, ToastState, COPIED_TO_CLIPBOARD},
+    transcript,
 };
 use crate::output::{
     ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
 };
+use crate::tui::layout::TuiPane;
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 #[cfg(test)]
 use super::activity::MAX_PREVIEW_CHARS_FOR_TESTS as MAX_PREVIEW_CHARS;
@@ -57,6 +62,8 @@ pub(crate) struct MissionControlState {
     pub(crate) show_help: bool,
     pub(crate) autocomplete: Option<AutocompleteState>,
     pub(crate) autocomplete_dismissed_token: Option<String>,
+    pub(crate) selection: Option<ActiveSelection>,
+    pub(crate) toast: Option<ToastState>,
 }
 
 impl MissionControlState {
@@ -66,6 +73,86 @@ impl MissionControlState {
             .and_then(|(_, id)| self.nodes.get(id))
             .map(activity::activity_detail_text)
             .unwrap_or_else(|| "No activity selected.".to_string())
+    }
+
+    pub(crate) fn start_selection(&mut self, pane: TuiPane, position: TextPosition) {
+        self.selection = Some(ActiveSelection::new(pane, position));
+    }
+
+    pub(crate) fn update_selection(&mut self, pane: TuiPane, position: TextPosition) -> bool {
+        let Some(selection) = &mut self.selection else {
+            return false;
+        };
+        if selection.pane != pane {
+            self.selection = None;
+            return true;
+        }
+        let before = selection.current;
+        selection.set_current(position);
+        before != position
+    }
+
+    pub(crate) fn finish_selection(&mut self, pane: TuiPane) -> Option<String> {
+        let selection = self.selection.take()?;
+        if selection.pane != pane {
+            return None;
+        }
+        let (start, end) = selection.byte_range()?;
+        match pane {
+            TuiPane::Prompt => self.input.get(start..end).map(ToOwned::to_owned),
+            TuiPane::Transcript => self
+                .transcript_visual_text()
+                .get(start..end)
+                .map(ToOwned::to_owned),
+            _ => None,
+        }
+        .filter(|text| !text.is_empty())
+    }
+
+    pub(crate) fn clear_selection(&mut self) -> bool {
+        self.selection.take().is_some()
+    }
+
+    pub(crate) fn transcript_text_position_for_cell(
+        &self,
+        row: u16,
+        column: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> Option<TextPosition> {
+        let text = self.transcript_visual_text();
+        let render_scroll = usize::from(self.transcript_render_scroll(visible_rows, wrap_width));
+        transcript::text_position_for_visual_cell(
+            &text,
+            render_scroll.saturating_add(usize::from(row)),
+            usize::from(column),
+            wrap_width,
+        )
+    }
+
+    pub(crate) fn show_copy_success_toast(&mut self, now: Instant) {
+        self.toast = Some(ToastState::new(
+            COPIED_TO_CLIPBOARD,
+            ToastSeverity::Success,
+            now,
+        ));
+    }
+
+    pub(crate) fn show_copy_failure_toast(&mut self, now: Instant) {
+        self.toast = Some(ToastState::new(
+            "Clipboard copy failed",
+            ToastSeverity::Error,
+            now,
+        ));
+    }
+
+    pub(crate) fn expire_toast(&mut self, now: Instant) -> bool {
+        if self.toast.as_ref().is_some_and(|toast| toast.expired(now)) {
+            self.toast = None;
+            true
+        } else {
+            false
+        }
     }
 
     pub(crate) fn scroll_transcript_mouse_up(
@@ -345,6 +432,45 @@ impl MissionControlState {
         )
     }
 
+    pub(crate) fn prompt_text_position_for_cell(
+        &self,
+        row: u16,
+        column: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> TextPosition {
+        let visual_row = usize::from(self.prompt_render_scroll(visible_rows, wrap_width))
+            .saturating_add(usize::from(row));
+        let byte = prompt::prompt_byte_index_for_visual_position_with_cursor(
+            &self.input,
+            visual_row,
+            usize::from(column),
+            wrap_width,
+            (self.focus_input && self.prompt_cursor_visible).then_some(self.prompt_cursor),
+        );
+        TextPosition::new(byte, visual_row, usize::from(column))
+    }
+
+    pub(crate) fn move_prompt_cursor_to(
+        &mut self,
+        byte: usize,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) {
+        self.prompt_cursor = prompt::clamped_byte_index(&self.input, byte);
+        self.prompt_target_column = None;
+        self.focus_input = true;
+        self.prompt_cursor_visible = true;
+        prompt::ensure_cursor_visible(
+            &self.input,
+            self.prompt_cursor,
+            &mut self.prompt_scroll,
+            visible_rows,
+            wrap_width,
+        );
+        self.clear_autocomplete();
+    }
+
     fn prompt_edit(&mut self) -> prompt::PromptEdit<'_> {
         prompt::PromptEdit {
             input: &mut self.input,
@@ -465,6 +591,8 @@ impl MissionControlState {
         self.activity_scroll = 0;
         self.detail_scroll = 0;
         self.help_scroll = 0;
+        self.selection = None;
+        self.toast = None;
         self.clear_autocomplete();
     }
 
@@ -1410,7 +1538,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_text_keeps_non_empty_cursor_stable_across_blink_ticks() {
+    fn prompt_text_renders_cursor_only_when_focused_and_visible() {
         let mut state = MissionControlState {
             input: "abcd".to_string(),
             focus_input: true,
@@ -1421,14 +1549,43 @@ mod tests {
         assert_eq!(state.prompt_text(), "ab▏cd");
 
         state.prompt_cursor_visible = false;
-        assert_eq!(state.prompt_text(), "ab▏cd");
+        assert_eq!(state.prompt_text(), "abcd");
         assert_eq!(state.prompt_visual_rows(3), 2);
 
+        state.focus_input = false;
+        state.prompt_cursor_visible = true;
+        assert_eq!(state.prompt_text(), "abcd");
+
+        state.focus_input = true;
         state.input.clear();
         state.prompt_cursor = 0;
-        assert_eq!(state.prompt_text(), " ");
+        state.prompt_cursor_visible = false;
+        assert_eq!(state.prompt_text(), "");
         state.prompt_cursor_visible = true;
         assert_eq!(state.prompt_text(), "▏");
+    }
+
+    #[test]
+    fn prompt_cell_mapping_accounts_for_visible_cursor_before_text() {
+        let state = MissionControlState {
+            input: "abcd".to_string(),
+            focus_input: true,
+            prompt_cursor_visible: true,
+            prompt_cursor: 1,
+            ..Default::default()
+        };
+
+        assert_eq!(state.prompt_text(), "a▏bcd");
+        assert_eq!(state.prompt_text_position_for_cell(0, 1, 1, 20).byte, 1);
+        assert_eq!(state.prompt_text_position_for_cell(0, 2, 1, 20).byte, 1);
+        assert_eq!(state.prompt_text_position_for_cell(0, 3, 1, 20).byte, 2);
+
+        let hidden = MissionControlState {
+            prompt_cursor_visible: false,
+            ..state
+        };
+        assert_eq!(hidden.prompt_text(), "abcd");
+        assert_eq!(hidden.prompt_text_position_for_cell(0, 2, 1, 20).byte, 2);
     }
 
     #[test]
@@ -1647,6 +1804,47 @@ mod tests {
         assert!(display_rows > raw_rows);
         assert_eq!(state.transcript_scroll_overflow(3, 18), expected_overflow);
         assert_eq!(state.transcript_render_scroll(3, 18), expected_overflow);
+    }
+
+    #[test]
+    fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
+        let state = MissionControlState {
+            transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()],
+            ..Default::default()
+        };
+        let visual = state.transcript_visual_text();
+
+        assert_eq!(state.transcript_visual_rows(8), 8);
+        assert_eq!(
+            state
+                .transcript_text_position_for_cell(3, 0, 10, 8)
+                .map(|position| position.byte),
+            Some(visual.find("alpha").unwrap().saturating_sub(2))
+        );
+        assert_eq!(
+            state
+                .transcript_text_position_for_cell(3, 2, 10, 8)
+                .map(|position| position.byte),
+            visual.find("alpha")
+        );
+        assert_eq!(
+            state
+                .transcript_text_position_for_cell(4, 0, 10, 8)
+                .map(|position| position.byte),
+            visual.find("beta")
+        );
+        assert_eq!(
+            state
+                .transcript_text_position_for_cell(5, 0, 10, 8)
+                .map(|position| position.byte),
+            visual.find("superca")
+        );
+        assert_eq!(
+            state
+                .transcript_text_position_for_cell(6, 0, 10, 8)
+                .map(|position| position.byte),
+            Some(visual.find("superca").unwrap() + 8)
+        );
     }
 
     #[test]

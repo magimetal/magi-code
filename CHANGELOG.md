@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added Mission Control TUI mouse drag selection for prompt/transcript text, OSC 52 clipboard copy, copy result toasts, and prompt click cursor placement (PRD-0014; ADR-0010).
 - Added user-owned Ratatui Rust development skill guidance under `.agents/skills/ratatui-rust-development/`.
 - Added GitHub Actions CI for format, check, test, clippy, and RustSec dependency audit.
 - Added provider streaming read-idle timeout handling for stalled response streams.

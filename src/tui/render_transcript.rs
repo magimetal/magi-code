@@ -5,6 +5,7 @@ use super::{
 use crate::{
     rendering::{render, DisplayLine, RenderInputKind},
     tui::{
+        layout::TuiPane,
         state::{transcript_entry_parts, MissionControlState},
         theme::MATRIX_GREEN,
     },
@@ -84,6 +85,21 @@ fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
 }
 
 fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
+    if let Some(selection) = state
+        .selection
+        .as_ref()
+        .filter(|selection| selection.pane == TuiPane::Transcript)
+        .and_then(|selection| selection.byte_range())
+    {
+        let text = state.transcript_visual_text();
+        let base = if state.transcript.is_empty() {
+            MATRIX_GREEN.dim(state.focus_input)
+        } else {
+            MATRIX_GREEN.pane()
+        };
+        return lines_with_selection(&text, Some(selection), base);
+    }
+
     if state.transcript.is_empty() {
         return vec![Line::from(Span::styled(
             "Transcript will appear here. Type a prompt below.",
@@ -112,6 +128,58 @@ fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
     lines
 }
 
+fn lines_with_selection(
+    text: &str,
+    selection: Option<(usize, usize)>,
+    base_style: Style,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line_start = 0usize;
+    for segment in text.split_inclusive('\n') {
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        lines.push(line_with_selection(line, line_start, selection, base_style));
+        line_start += segment.len();
+    }
+    if text.is_empty() || text.ends_with('\n') {
+        lines.push(line_with_selection("", text.len(), selection, base_style));
+    }
+    lines
+}
+
+fn line_with_selection(
+    line: &str,
+    line_start: usize,
+    selection: Option<(usize, usize)>,
+    base_style: Style,
+) -> Line<'static> {
+    let line_end = line_start + line.len();
+    let Some((sel_start, sel_end)) = selection else {
+        return Line::from(Span::styled(line.to_string(), base_style));
+    };
+    let start = sel_start.clamp(line_start, line_end);
+    let end = sel_end.clamp(line_start, line_end);
+    if start >= end {
+        return Line::from(Span::styled(line.to_string(), base_style));
+    }
+    let mut spans = Vec::new();
+    if line_start < start {
+        spans.push(Span::styled(
+            line[..start - line_start].to_string(),
+            base_style,
+        ));
+    }
+    spans.push(Span::styled(
+        line[start - line_start..end - line_start].to_string(),
+        MATRIX_GREEN.selection(),
+    ));
+    if end < line_end {
+        spans.push(Span::styled(
+            line[end - line_start..].to_string(),
+            base_style,
+        ));
+    }
+    Line::from(spans)
+}
 fn transcript_entry_kind(entry: &str) -> Option<&'static str> {
     transcript_entry_parts(entry).map(|(_, kind, _)| kind)
 }
