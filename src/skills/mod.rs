@@ -150,3 +150,67 @@ pub fn parse_skill_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, Valu
     }
     Ok((frontmatter, body))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn skill_discovery_parses_frontmatter_and_skips_malformed() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        let legacy_skills = temp.path().join("legacy/skills");
+        fs::create_dir_all(mc_skills.join("review")).unwrap();
+        fs::create_dir_all(repo_skills.join("plan")).unwrap();
+        fs::create_dir_all(legacy_skills.join("bad")).unwrap();
+        fs::write(
+            mc_skills.join("review/SKILL.md"),
+            "---\ndescription: Review code\n---\n# Review\n",
+        )
+        .unwrap();
+        fs::write(repo_skills.join("plan/SKILL.md"), "# Plan\n").unwrap();
+        fs::write(legacy_skills.join("bad/SKILL.md"), "---\nbad-line\n").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills,
+            legacy_agents_skills: legacy_skills,
+        });
+
+        assert!(discovery.skills.contains_key("review"));
+        assert!(discovery.skills.contains_key("plan"));
+        assert_eq!(
+            discovery.skills["review"].frontmatter["description"],
+            "Review code"
+        );
+        assert_eq!(discovery.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn skill_collision_prefers_repo_then_mc_then_legacy() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        let legacy_skills = temp.path().join("legacy/skills");
+        for root in [&mc_skills, &repo_skills, &legacy_skills] {
+            fs::create_dir_all(root.join("same")).unwrap();
+        }
+        fs::write(legacy_skills.join("same/SKILL.md"), "legacy").unwrap();
+        fs::write(mc_skills.join("same/SKILL.md"), "mc").unwrap();
+        fs::write(repo_skills.join("same/SKILL.md"), "repo").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: repo_skills.clone(),
+            legacy_agents_skills: legacy_skills,
+        });
+
+        assert_eq!(discovery.skills["same"].body, "repo");
+        assert_eq!(
+            discovery.skills["same"].path,
+            repo_skills.join("same/SKILL.md")
+        );
+    }
+}

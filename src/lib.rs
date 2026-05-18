@@ -19,10 +19,10 @@ mod tui;
 
 // Intentional public API surface for the MVP library crate:
 // - `run_from_env()` is used by both shipped binaries.
-// - `commands`, `config`, `context`, `instructions`, `sessions`, and `skills` are
-//   kept public because integration tests exercise them as crate-level behavior.
-// Provider, agent, shell, subagent, and tool runtime internals stay private to the
-// crate; binaries reach them through `run_from_env()`.
+// - `commands`, `config`, `context`, `instructions`, `sessions`, and `skills` remain
+//   public for conservative library compatibility until external usage is known.
+// Provider, agent, shell, subagent, TUI, and tool runtime internals stay private to
+// the crate; binaries reach them through `run_from_env()`.
 
 pub use providers::{ChatMessage, MessageRole, Usage};
 

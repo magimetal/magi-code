@@ -114,3 +114,49 @@ impl CommandRegistry {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skills::{discover_skills, SkillRoots};
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn slash_command_registry_contains_mvp_and_skill_commands() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        fs::create_dir_all(mc_skills.join("review")).unwrap();
+        fs::write(mc_skills.join("review/SKILL.md"), "# Review\n").unwrap();
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: temp.path().join("missing-repo"),
+            legacy_agents_skills: temp.path().join("missing-legacy"),
+        });
+        let registry = CommandRegistry::mvp(&discovery.skills);
+
+        for (command, kind) in [
+            ("/model", BuiltInCommand::Model),
+            ("/login", BuiltInCommand::Login),
+            ("/logout", BuiltInCommand::Logout),
+            ("/session", BuiltInCommand::Session),
+            ("/new", BuiltInCommand::New),
+            ("/compact", BuiltInCommand::Compact),
+            ("/resume", BuiltInCommand::Resume),
+            ("/quit", BuiltInCommand::Quit),
+        ] {
+            assert_eq!(
+                registry.get(command).map(|command| &command.kind),
+                Some(&CommandKind::BuiltIn(kind)),
+                "missing or mistyped {command}"
+            );
+        }
+        let skill_command = registry.get("/skill:review").unwrap();
+        assert_eq!(
+            skill_command.kind,
+            CommandKind::Skill {
+                skill_name: "review".to_string()
+            }
+        );
+    }
+}

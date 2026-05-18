@@ -389,6 +389,243 @@ fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use tempfile::TempDir;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn config_precedence_cli_over_env_over_files() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"provider":"file-provider","model":"file-model"}"#,
+        )
+        .unwrap();
+        fs::write(&paths.auth_file, r#"{"api_key":"file-key"}"#).unwrap();
+
+        env::set_var("MC_PROVIDER", "env-provider");
+        env::set_var("MC_MODEL", "env-model");
+        env::set_var("MC_API_KEY", "env-key");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some("cli-provider".to_string()),
+                model: Some("cli-model".to_string()),
+                api_key: Some("cli-key".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(config.provider.as_deref(), Some("cli-provider"));
+        assert_eq!(config.model.as_deref(), Some("cli-model"));
+        assert_eq!(config.api_key.as_deref(), Some("cli-key"));
+
+        env::remove_var("MC_PROVIDER");
+        env::remove_var("MC_MODEL");
+        env::remove_var("MC_API_KEY");
+    }
+
+    #[test]
+    fn config_precedence_env_over_files() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"provider":"file-provider","model":"file-model"}"#,
+        )
+        .unwrap();
+        fs::write(&paths.auth_file, r#"{"api_key":"file-key"}"#).unwrap();
+
+        env::set_var("MC_PROVIDER", "env-provider");
+        env::set_var("MC_MODEL", "env-model");
+        env::set_var("MC_API_KEY", "env-key");
+
+        let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+        assert_eq!(config.provider.as_deref(), Some("env-provider"));
+        assert_eq!(config.model.as_deref(), Some("env-model"));
+        assert_eq!(config.api_key.as_deref(), Some("env-key"));
+
+        env::remove_var("MC_PROVIDER");
+        env::remove_var("MC_MODEL");
+        env::remove_var("MC_API_KEY");
+    }
+
+    #[test]
+    fn settings_no_color_applies_when_env_is_absent() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        env::remove_var("NO_COLOR");
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{"no_color":true}"#).unwrap();
+
+        let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+        assert!(config.no_color);
+    }
+
+    #[test]
+    fn no_color_env_presence_overrides_settings_false() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{"no_color":false}"#).unwrap();
+        env::set_var("NO_COLOR", "");
+
+        let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+        assert!(config.no_color);
+        env::remove_var("NO_COLOR");
+    }
+
+    #[test]
+    fn credential_like_settings_fields_are_ignored_for_auth() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        for key in ["MC_API_KEY", "OPENAI_API_KEY"] {
+            env::remove_var(key);
+        }
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{
+            "provider":"openai",
+            "model":"file-model",
+            "api_key":"settings-should-not-win",
+            "openai_api_key":"settings-should-not-win",
+            "access":"settings-should-not-win",
+            "refresh":"settings-should-not-win",
+            "accountId":"settings-should-not-win",
+            "openai":{"type":"api_key","key":"settings-should-not-win"},
+            "openai-codex":{"type":"oauth","access":"settings-should-not-win","accountId":"settings-should-not-win"}
+        }"#,
+        )
+        .unwrap();
+
+        let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+        assert_eq!(config.provider.as_deref(), Some("openai"));
+        assert!(config.auth.is_none());
+        assert!(config.api_key.is_none());
+    }
+
+    #[test]
+    fn mc_home_selects_runtime_root_before_settings_are_read() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let env_root = temp.path().join("env-root");
+        fs::create_dir_all(&env_root).unwrap();
+        fs::write(env_root.join("settings.json"), r#"{"mc_home":"ignored"}"#).unwrap();
+        env::set_var("MC_HOME", &env_root);
+
+        let paths = McPaths::resolve().unwrap();
+
+        assert_eq!(paths.root, env_root);
+        env::remove_var("MC_HOME");
+    }
+
+    #[test]
+    fn openai_api_key_env_precedes_provider_keyed_and_legacy_auth() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.auth_file,
+            r#"{"api_key":"legacy-key","openai":{"type":"api_key","key":"provider-key"}}"#,
+        )
+        .unwrap();
+        env::set_var("OPENAI_API_KEY", "env-openai-key");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some("openai".to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(config.api_key.as_deref(), Some("env-openai-key"));
+        assert_eq!(
+            config.auth,
+            Some(ProviderCredential::ApiKey {
+                key: "env-openai-key".to_string()
+            })
+        );
+        env::remove_var("OPENAI_API_KEY");
+    }
+
+    #[test]
+    fn legacy_flat_api_key_is_openai_compatibility_only() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.auth_file, r#"{"api_key":"legacy-key"}"#).unwrap();
+
+        let openai = EffectiveConfig::load(
+            paths.clone(),
+            CliConfigOverrides {
+                provider: Some("openai".to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+        let codex = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some("openai-codex".to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(openai.api_key.as_deref(), Some("legacy-key"));
+        assert!(codex.auth.is_none());
+    }
+
+    #[test]
+    fn openai_codex_resolves_oauth_and_ignores_openai_api_key_env() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.auth_file,
+            r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":123,"accountId":"acct"}}"#,
+        )
+        .unwrap();
+        env::set_var("OPENAI_API_KEY", "must-not-use");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some("openai-codex".to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            config.auth,
+            Some(ProviderCredential::OAuth {
+                access: "codex-access".to_string(),
+                account_id: Some("acct".to_string())
+            })
+        );
+        assert!(config.api_key.is_none());
+        env::remove_var("OPENAI_API_KEY");
+    }
 
     #[test]
     fn codex_api_key_is_not_auth_ready() {

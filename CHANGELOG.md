@@ -26,6 +26,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Moved internal-only foundation coverage into owning Rust module tests while keeping the integration test focused on public API smoke coverage.
 - Refactored source structure boundaries across agent runtime and Mission Control TUI prompt, autocomplete, activity, transcript, render, and keybinding internals while preserving behavior.
 - Polished Mission Control TUI transcript and activity presentation with scannable role sections, safer metadata summaries, and clearer activity detail text.
 - Show the selected provider and model on the Mission Control TUI prompt pane bottom border.
@@ -67,6 +68,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added the Rust structure audit cleanup implementation plan.
 - Refreshed generated AGENTS.md knowledge bases for current source, provider, tool, TUI, and governance boundaries.
 - Updated README and the transcript output redesign plan to position Mission Control as the rich human interface and print mode as plain script-safe output.
 - Added PRD-0009 and the Matrix Mission Control TUI theming implementation plan, preserving the manual real-TTY visual validation caveat.

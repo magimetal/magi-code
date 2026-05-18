@@ -325,8 +325,100 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[test]
+    fn session_jsonl_append_and_read_round_trip() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let event = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        session.append(&event).unwrap();
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "user_input");
+        assert_eq!(events[0].payload["text"], "hello");
+    }
+
+    #[test]
+    fn session_open_rejects_unsafe_ids_before_joining_paths() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        for id in [
+            "",
+            "..",
+            "../escape",
+            "nested/id",
+            "nested\\id",
+            "/absolute",
+            "bad.jsonl",
+        ] {
+            assert!(manager.open(id).is_err(), "accepted unsafe id {id:?}");
+        }
+        assert!(manager.open("safe_ID-123").is_ok());
+    }
+
+    #[test]
+    fn session_append_rejects_mismatched_or_unsafe_event_ids() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let mismatched = SessionEvent::new(
+            "user_input",
+            "other".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        assert!(session.append(&mismatched).is_err());
+
+        let unsafe_event = SessionEvent::new(
+            "user_input",
+            "../escape".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        assert!(session.append(&unsafe_event).is_err());
+    }
+
+    #[test]
+    fn continue_uses_most_recent_session_by_latest_event_timestamp() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        fs::create_dir_all(temp.path().join("sessions")).unwrap();
+
+        let z_old = manager.open("zzzz").unwrap();
+        let a_new = manager.open("aaaa").unwrap();
+
+        let mut old_event = SessionEvent::new(
+            "diagnostic",
+            z_old.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({}),
+        );
+        old_event.timestamp = Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap();
+        z_old.append(&old_event).unwrap();
+
+        let mut new_event = SessionEvent::new(
+            "diagnostic",
+            a_new.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({}),
+        );
+        new_event.timestamp = Utc.with_ymd_and_hms(2024, 1, 2, 0, 0, 0).unwrap();
+        a_new.append(&new_event).unwrap();
+
+        let sessions = manager.list().unwrap();
+        assert_eq!(sessions.last().unwrap().id(), "aaaa");
+        assert_eq!(manager.most_recent().unwrap().unwrap().id(), "aaaa");
+    }
 
     #[test]
     fn record_session_event_propagates_append_failure() {
