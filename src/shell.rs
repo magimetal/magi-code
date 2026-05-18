@@ -1,11 +1,7 @@
 use crate::{
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
-    config::{
-        clear_provider_auth, read_settings, write_provider_api_key, write_settings, AuthState,
-        EffectiveConfig, ProviderCredential,
-    },
-    sessions::{record_session_event, validate_session_id, Session, SessionManager},
-    skills::SkillDiscovery,
+    config::{AuthState, EffectiveConfig},
+    sessions::{record_session_event, Session, SessionManager},
 };
 use rustyline::{error::ReadlineError, Config, DefaultEditor};
 use serde_json::json;
@@ -23,7 +19,6 @@ pub enum ShellAction {
         command: BuiltInCommand,
         arg: Option<String>,
     },
-    Skill(String),
     UnknownCommand(String),
 }
 
@@ -34,7 +29,6 @@ pub struct ShellState {
     pub cwd: PathBuf,
     pub model: String,
     pub auth_state: AuthState,
-    pub pending_skill_context: Option<String>,
     pub config: Option<EffectiveConfig>,
 }
 
@@ -52,7 +46,6 @@ impl ShellState {
             cwd,
             model,
             auth_state,
-            pending_skill_context: None,
             config: None,
         }
     }
@@ -65,10 +58,6 @@ impl ShellState {
 
     pub fn active_session_id(&self) -> Option<&str> {
         self.current_session.as_ref().map(|session| session.id())
-    }
-
-    pub fn take_skill_context(&mut self) -> Option<String> {
-        self.pending_skill_context.take()
     }
 }
 
@@ -89,7 +78,6 @@ pub fn handle_line(line: &str, commands: &CommandRegistry) -> ShellAction {
                     command: *command,
                     arg: arg.filter(|value| !value.is_empty()),
                 },
-                CommandKind::Skill { skill_name } => ShellAction::Skill(skill_name.clone()),
             },
             None => ShellAction::UnknownCommand(command_token.to_string()),
         };
@@ -168,22 +156,20 @@ pub fn run_repl<R: BufRead, W: Write>(
     writer: &mut W,
     commands: &CommandRegistry,
     state: &mut ShellState,
-    skills: &SkillDiscovery,
     on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
 ) -> anyhow::Result<()> {
     let mut line_reader = BufReadLineReader::new(reader);
-    run_repl_with_line_reader(&mut line_reader, writer, commands, state, skills, on_prompt)
+    run_repl_with_line_reader(&mut line_reader, writer, commands, state, on_prompt)
 }
 
 pub fn run_tty_repl<W: Write>(
     writer: &mut W,
     commands: &CommandRegistry,
     state: &mut ShellState,
-    skills: &SkillDiscovery,
     on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
 ) -> anyhow::Result<()> {
     let mut line_reader = RustylineLineReader::new()?;
-    run_repl_with_line_reader(&mut line_reader, writer, commands, state, skills, on_prompt)
+    run_repl_with_line_reader(&mut line_reader, writer, commands, state, on_prompt)
 }
 
 pub fn run_repl_with_line_reader<W: Write>(
@@ -191,7 +177,6 @@ pub fn run_repl_with_line_reader<W: Write>(
     writer: &mut W,
     commands: &CommandRegistry,
     state: &mut ShellState,
-    skills: &SkillDiscovery,
     mut on_prompt: impl FnMut(&mut ShellState, &str, &mut W) -> anyhow::Result<String>,
 ) -> anyhow::Result<()> {
     writeln!(writer, "magi-code interactive shell. Type /quit to exit.")?;
@@ -223,21 +208,6 @@ pub fn run_repl_with_line_reader<W: Write>(
                     }
                 }
             }
-            ShellAction::Skill(name) => {
-                let Some(skill) = skills.skills.get(&name) else {
-                    let message = format!("skill not found: {name}");
-                    append_shell_diagnostic(state, &message)?;
-                    writeln!(writer, "{message}")?;
-                    continue;
-                };
-                state.pending_skill_context = Some(format!(
-                    "Skill `{}` instructions from {}:\n{}",
-                    skill.name,
-                    skill.path.display(),
-                    skill.body
-                ));
-                writeln!(writer, "loaded skill for next prompt: {name}")?;
-            }
             ShellAction::UnknownCommand(command) => {
                 let message = format!("unknown command: {command}");
                 append_shell_diagnostic(state, &message)?;
@@ -265,107 +235,26 @@ fn append_shell_diagnostic(state: &ShellState, message: &str) -> anyhow::Result<
 
 pub fn handle_builtin(
     command: BuiltInCommand,
-    arg: Option<&str>,
+    _arg: Option<&str>,
     state: &mut ShellState,
 ) -> anyhow::Result<String> {
     match command {
-        BuiltInCommand::Session => Ok(format!(
-            "session: {}",
-            state.active_session_id().unwrap_or("<disabled>")
-        )),
         BuiltInCommand::New => {
             let session = state.session_manager.create()?;
-            let id = session.id().to_string();
             state.current_session = Some(session);
-            Ok(format!("new session: {id}"))
-        }
-        BuiltInCommand::Resume => {
-            let Some(id) = arg else {
-                anyhow::bail!("/resume requires a session id");
-            };
-            let id = validate_session_id(id.to_string())?;
-            let session = state.session_manager.open(id)?;
-            if !session.path().exists() {
-                anyhow::bail!("session does not exist: {}", session.id());
-            }
-            let id = session.id().to_string();
-            state.current_session = Some(session);
-            Ok(format!("resumed session: {id}"))
-        }
-        BuiltInCommand::Model => {
-            if let Some(model) = arg.filter(|value| !value.trim().is_empty()) {
-                state.model = model.trim().to_string();
-                if let Some(config) = &state.config {
-                    write_model_setting(config, &state.model)?;
-                }
-                Ok(format!("model set: {}", state.model))
-            } else {
-                Ok(format!("model: {}", state.model))
-            }
-        }
-        BuiltInCommand::Login => {
-            if let Some(api_key) = arg.filter(|value| !value.trim().is_empty()) {
-                if let Some(config) = &mut state.config {
-                    write_provider_api_key(config, api_key.trim())?;
-                    config.api_key = Some(api_key.trim().to_string());
-                    config.auth = Some(ProviderCredential::ApiKey {
-                        key: api_key.trim().to_string(),
-                    });
-                    state.auth_state = config.auth_state();
-                } else {
-                    state.auth_state = AuthState::Ready {
-                        provider: crate::providers::OPENAI_PROVIDER.to_string(),
-                        credential: ProviderCredential::ApiKey {
-                            key: api_key.trim().to_string(),
-                        },
-                    };
-                }
-                Ok("auth: API key saved".to_string())
-            } else {
-                Ok(format!(
-                    "auth: {}",
-                    if state.auth_state.is_ready() {
-                        "configured"
-                    } else {
-                        "not configured; pass /login <api-key>"
-                    }
-                ))
-            }
-        }
-        BuiltInCommand::Logout => {
-            if let Some(config) = &mut state.config {
-                clear_provider_auth(config)?;
-                config.api_key = None;
-                config.auth = None;
-                state.auth_state = config.auth_state();
-            } else {
-                state.auth_state = AuthState::Missing {
-                    provider: state.auth_state.provider().to_string(),
-                };
-            }
-            Ok("auth: logged out".to_string())
+            Ok(format!(
+                "new session: {}",
+                state.active_session_id().unwrap_or("<disabled>")
+            ))
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
 }
 
-pub fn write_model_setting(config: &EffectiveConfig, model: &str) -> anyhow::Result<()> {
-    let mut settings = read_settings(&config.paths)?;
-    settings.model = Some(model.to_string());
-    write_settings(&config.paths, &settings)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        commands::CommandRegistry,
-        config::{Auth, AuthProviderRecord, EffectiveConfig, McPaths},
-        sessions::SessionManager,
-        skills::Skill,
-    };
-    use serde_json::Value;
-    use std::collections::BTreeMap;
+    use crate::{commands::CommandRegistry, sessions::SessionManager};
     use tempfile::TempDir;
 
     fn test_state(temp: &TempDir) -> ShellState {
@@ -381,15 +270,23 @@ mod tests {
     }
 
     #[test]
-    fn line_handler_recognizes_mvp_slash_commands_with_args() {
-        let commands = CommandRegistry::mvp(&BTreeMap::new());
+    fn line_handler_supports_only_parity_slash_commands() {
+        let commands = CommandRegistry::mvp();
         assert_eq!(handle_line("/quit", &commands), ShellAction::Quit);
         assert_eq!(
-            handle_line("/model gpt-next", &commands),
+            handle_line("/new", &commands),
             ShellAction::BuiltIn {
-                command: BuiltInCommand::Model,
-                arg: Some("gpt-next".to_string())
+                command: BuiltInCommand::New,
+                arg: None
             }
+        );
+        assert_eq!(
+            handle_line("/model gpt-next", &commands),
+            ShellAction::UnknownCommand("/model".to_string())
+        );
+        assert_eq!(
+            handle_line("/skill:review", &commands),
+            ShellAction::UnknownCommand("/skill:review".to_string())
         );
         assert_eq!(
             handle_line("/missing", &commands),
@@ -402,27 +299,18 @@ mod tests {
     }
 
     #[test]
-    fn builtins_update_state_and_reject_missing_resume() {
+    fn new_builtin_creates_and_activates_session() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        assert_eq!(
-            handle_builtin(BuiltInCommand::Session, None, &mut state).unwrap(),
-            "session: <disabled>"
-        );
         let new_output = handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
         assert!(new_output.starts_with("new session: "));
         assert!(state.active_session_id().is_some());
         assert!(!state.current_session.as_ref().unwrap().path().exists());
-        assert_eq!(
-            handle_builtin(BuiltInCommand::Model, Some("gpt-next"), &mut state).unwrap(),
-            "model set: gpt-next"
-        );
-        assert!(handle_builtin(BuiltInCommand::Resume, Some("missing"), &mut state).is_err());
     }
 
     #[test]
     fn compact_is_not_a_builtin_command() {
-        let commands = CommandRegistry::mvp(&BTreeMap::new());
+        let commands = CommandRegistry::mvp();
         let removed_command = format!("/{}", "compact");
         assert_eq!(
             handle_line(&removed_command, &commands),
@@ -431,114 +319,10 @@ mod tests {
     }
 
     #[test]
-    fn model_and_auth_builtins_persist_existing_config_files() {
-        let temp = TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            api_key: None,
-            auth: None,
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let mut state = test_state(&temp).with_config(config.clone());
-        handle_builtin(BuiltInCommand::Model, Some("gpt-next"), &mut state).unwrap();
-        handle_builtin(BuiltInCommand::Login, Some("secret"), &mut state).unwrap();
-        assert!(std::fs::read_to_string(&config.paths.settings_file)
-            .unwrap()
-            .contains("gpt-next"));
-        assert!(std::fs::read_to_string(&config.paths.auth_file)
-            .unwrap()
-            .contains("secret"));
-        handle_builtin(BuiltInCommand::Logout, None, &mut state).unwrap();
-        assert!(!std::fs::read_to_string(&config.paths.auth_file)
-            .unwrap()
-            .contains("secret"));
-    }
-
-    #[test]
-    fn login_status_reports_codex_oauth_as_configured() {
-        let temp = TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            api_key: None,
-            auth: Some(ProviderCredential::OAuth {
-                access: "codex-access".to_string(),
-                account_id: Some("acct_123".to_string()),
-            }),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let mut state = test_state(&temp).with_config(config);
-
-        assert!(matches!(state.auth_state, AuthState::Ready { .. }));
-        assert_eq!(
-            handle_builtin(BuiltInCommand::Login, None, &mut state).unwrap(),
-            "auth: configured"
-        );
-    }
-
-    #[test]
-    fn logout_preserves_unrelated_provider_auth_and_codex_account_id() {
-        let temp = TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            api_key: Some("openai-secret".to_string()),
-            auth: Some(ProviderCredential::ApiKey {
-                key: "openai-secret".to_string(),
-            }),
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        std::fs::create_dir_all(&config.paths.root).unwrap();
-        std::fs::write(
-            &config.paths.auth_file,
-            r#"{
-              "api_key":"legacy-key",
-              "openai":{"type":"api_key","key":"openai-secret"},
-              "openai-codex":{"type":"oauth","access":"codex-access","accountId":"acct_123"}
-            }"#,
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut permissions = std::fs::metadata(&config.paths.auth_file)
-                .unwrap()
-                .permissions();
-            permissions.set_mode(0o600);
-            std::fs::set_permissions(&config.paths.auth_file, permissions).unwrap();
-        }
-        let mut state = test_state(&temp).with_config(config.clone());
-
-        handle_builtin(BuiltInCommand::Logout, None, &mut state).unwrap();
-
-        let auth: Auth =
-            serde_json::from_str(&std::fs::read_to_string(&config.paths.auth_file).unwrap())
-                .unwrap();
-        assert!(!auth
-            .providers
-            .contains_key(crate::providers::OPENAI_PROVIDER));
-        assert_eq!(auth.api_key, None);
-        assert_eq!(
-            auth.providers.get(crate::providers::OPENAI_CODEX_PROVIDER),
-            Some(&AuthProviderRecord::OAuth {
-                access: "codex-access".to_string(),
-                refresh: None,
-                expires: None,
-                account_id: Some("acct_123".to_string()),
-            })
-        );
-    }
-
-    #[test]
     fn repl_streams_prompt_output_without_duplicate_final_response() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let discovery = SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let input = b"hello\n/quit\n";
         let mut reader = &input[..];
         let mut output = Vec::new();
@@ -548,7 +332,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |_state, _prompt, writer| {
                 write!(writer, "hel")?;
                 writer.flush()?;
@@ -569,8 +352,7 @@ mod tests {
     fn repl_streams_tool_block_once_and_keeps_next_prompt_readable() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let discovery = SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let input = b"hello\n/quit\n";
         let mut reader = &input[..];
         let mut output = Vec::new();
@@ -580,7 +362,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |_state, _prompt, writer| {
                 write!(writer, "before")?;
                 writeln!(writer)?;
@@ -608,8 +389,7 @@ mod tests {
     fn repl_streaming_error_keeps_next_prompt_readable() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let discovery = SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let input = b"hello\n/quit\n";
         let mut reader = &input[..];
         let mut output = Vec::new();
@@ -619,7 +399,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |_state, _prompt, writer| {
                 write!(writer, "partial")?;
                 writer.flush()?;
@@ -638,8 +417,7 @@ mod tests {
     fn repl_eof_exits_cleanly() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let discovery = SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let input = b"";
         let mut reader = &input[..];
         let mut output = Vec::new();
@@ -649,7 +427,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |_state, _prompt, _writer| Ok(String::new()),
         )
         .unwrap();
@@ -684,8 +461,7 @@ mod tests {
     fn repl_ctrl_c_clears_line_and_continues() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let discovery = SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let mut reader =
             ScriptedLineReader::new(vec![LineRead::Interrupted, LineRead::Line("/quit".into())]);
         let mut output = Vec::new();
@@ -695,7 +471,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |_state, _prompt, _writer| Ok(String::new()),
         )
         .unwrap();
@@ -705,79 +480,30 @@ mod tests {
     }
 
     #[test]
-    fn repl_login_and_logout_update_config_seen_by_next_prompt() {
-        let temp = TempDir::new().unwrap();
-        let config = EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
-            model: None,
-            no_color: false,
-            api_key: None,
-            auth: None,
-            paths: McPaths::from_root(temp.path().join("mc")),
-        };
-        let mut state = test_state(&temp).with_config(config);
-        let discovery = SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
-        let input = b"/login repl-secret\nhello\n/logout\nhello\n/quit\n";
-        let mut reader = &input[..];
-        let mut output = Vec::new();
-        run_repl(
-            &mut reader,
-            &mut output,
-            &commands,
-            &mut state,
-            &discovery,
-            |state, _prompt, _writer| {
-                Ok(state
-                    .config
-                    .as_ref()
-                    .unwrap()
-                    .api_key
-                    .clone()
-                    .unwrap_or_default())
-            },
-        )
-        .unwrap();
-        let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("auth: API key saved"));
-        assert!(text.contains("repl-secret"));
-        assert!(text.contains("auth: logged out"));
-        assert!(state.config.as_ref().unwrap().api_key.is_none());
-    }
-
-    #[test]
-    fn repl_loads_skill_context_for_next_prompt() {
+    fn repl_rejects_removed_slash_commands_as_diagnostics_without_prompting() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
-        let mut discovery = SkillDiscovery::default();
-        discovery.skills.insert(
-            "review".to_string(),
-            Skill {
-                name: "review".to_string(),
-                path: temp.path().join("SKILL.md"),
-                frontmatter: BTreeMap::<String, Value>::new(),
-                body: "review hard".to_string(),
-            },
-        );
-        let commands = CommandRegistry::mvp(&discovery.skills);
-        let input = b"/skill:review\nhello\n/quit\n";
+        let commands = CommandRegistry::mvp();
+        let input = b"/model gpt-next\n/skill:review\n/quit\n";
         let mut reader = &input[..];
         let mut output = Vec::new();
+        let mut prompts = Vec::new();
+
         run_repl(
             &mut reader,
             &mut output,
             &commands,
             &mut state,
-            &discovery,
-            |state, prompt, _writer| {
-                let skill = state.take_skill_context().unwrap();
-                Ok(format!("{prompt}: {skill}"))
+            |_state, prompt, _writer| {
+                prompts.push(prompt.to_string());
+                Ok(String::new())
             },
         )
         .unwrap();
+
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("loaded skill for next prompt: review"));
-        assert!(text.contains("hello: Skill `review` instructions"));
-        assert!(text.contains("bye"));
+        assert!(text.contains("unknown command: /model"));
+        assert!(text.contains("unknown command: /skill:review"));
+        assert!(prompts.is_empty());
     }
 }

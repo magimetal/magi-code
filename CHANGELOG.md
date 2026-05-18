@@ -29,6 +29,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Reduced classic shell and Mission Control TUI slash commands to the shared `/new` and `/quit` parity set, removing legacy model/auth/session/resume/skill slash-command paths and docs (PRD-0013).
 - Removed the compiled `mc` binary target so the crate ships only `magi-code`; users who prefer `mc` can define an external shell alias.
 - Enhanced Mission Control TUI transcript readability with active assistant streaming labels, scroll-position status, user-turn separators, code gutters, diff-fence styling, and role-tinted transcript bodies.
 - Removed manual and automatic context compaction so oversize context fails fast instead of summarizing or truncating.
@@ -81,6 +82,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added and completed PRD-0013 plus its implementation plan for slash-command parity clean-slate behavior.
 - Added implementation plans for accepted quality fixes, `/compact` removal, and automatic context-compaction removal.
 - Updated README guidance for compaction removal, SHA-256 context cache keys, CI audit checks, and filesystem mutation limits.
 - Added the approved Rust hardening fixes implementation plan.

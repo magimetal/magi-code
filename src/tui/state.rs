@@ -1565,7 +1565,7 @@ mod tests {
     fn prompt_submit_or_clear_resets_display_only_editor_state() {
         let mut state = MissionControlState {
             input: "hello".to_string(),
-            prompt_cursor: 3,
+            prompt_cursor: 2,
             prompt_scroll: 2,
             prompt_target_column: Some(1),
             ..Default::default()
@@ -2102,16 +2102,12 @@ mod tests {
     fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {
         vec![
             AutocompleteCandidate {
-                name: "model".to_string(),
-                description: "show or change model".to_string(),
+                name: "new".to_string(),
+                description: "start a new session".to_string(),
             },
             AutocompleteCandidate {
-                name: "login".to_string(),
-                description: "auth".to_string(),
-            },
-            AutocompleteCandidate {
-                name: "logout".to_string(),
-                description: "auth".to_string(),
+                name: "quit".to_string(),
+                description: "exit magi-code".to_string(),
             },
         ]
     }
@@ -2119,16 +2115,16 @@ mod tests {
     #[test]
     fn autocomplete_filters_prefix_for_first_slash_token() {
         let mut state = MissionControlState {
-            input: "/mo".to_string(),
-            prompt_cursor: 3,
+            input: "/n".to_string(),
+            prompt_cursor: 2,
             ..Default::default()
         };
         state.recompute_autocomplete(&autocomplete_candidates());
         let autocomplete = state.autocomplete.as_ref().unwrap();
         assert_eq!(autocomplete.token_start, 0);
-        assert_eq!(autocomplete.token_end, 3);
+        assert_eq!(autocomplete.token_end, 2);
         assert_eq!(autocomplete.candidates.len(), 1);
-        assert_eq!(autocomplete.candidates[0].name, "model");
+        assert_eq!(autocomplete.candidates[0].name, "new");
     }
 
     #[test]
@@ -2137,13 +2133,13 @@ mod tests {
         let input = "/mo extra";
         let mut state = MissionControlState {
             input: input.to_string(),
-            prompt_cursor: "/mo".len(),
+            prompt_cursor: "/n".len(),
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
         assert!(state.autocomplete.is_none());
 
-        state.input = "/mo".to_string();
+        state.input = "/n".to_string();
         state.prompt_cursor = state.input.len();
         state.recompute_autocomplete(&candidates);
         assert!(state.autocomplete_visible());
@@ -2164,15 +2160,15 @@ mod tests {
 
         let mut state = MissionControlState {
             input: "/zz".to_string(),
-            prompt_cursor: 3,
+            prompt_cursor: 2,
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
         assert!(state.autocomplete.is_none());
 
         let mut state = MissionControlState {
-            input: "/lo".to_string(),
-            prompt_cursor: 3,
+            input: "/q".to_string(),
+            prompt_cursor: 2,
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
@@ -2185,14 +2181,14 @@ mod tests {
     #[test]
     fn autocomplete_accept_replaces_token_byte_safely_and_preserves_surrounding_text() {
         let mut state = MissionControlState {
-            input: "/mo café".to_string(),
+            input: "/ne café".to_string(),
             prompt_cursor: 2,
             ..Default::default()
         };
         state.recompute_autocomplete(&autocomplete_candidates());
         assert!(state.accept_autocomplete(1, 80));
-        assert_eq!(state.input, "/model café");
-        assert_eq!(state.prompt_cursor, "/model".len());
+        assert_eq!(state.input, "/new café");
+        assert_eq!(state.prompt_cursor, "/new".len());
         assert!(state.autocomplete.is_none());
     }
 
@@ -2200,20 +2196,20 @@ mod tests {
     fn autocomplete_selection_clamps_or_resets_after_filtering_changes() {
         let candidates = autocomplete_candidates();
         let mut state = MissionControlState {
-            input: "/lo".to_string(),
-            prompt_cursor: 3,
+            input: "/q".to_string(),
+            prompt_cursor: 2,
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
         state.move_autocomplete_selection_down();
-        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 1);
+        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 0);
 
-        state.input = "/logi".to_string();
-        state.prompt_cursor = 5;
+        state.input = "/n".to_string();
+        state.prompt_cursor = 2;
         state.recompute_autocomplete(&candidates);
         let autocomplete = state.autocomplete.as_ref().unwrap();
         assert_eq!(autocomplete.candidates.len(), 1);
-        assert_eq!(autocomplete.candidates[0].name, "login");
+        assert_eq!(autocomplete.candidates[0].name, "new");
         assert_eq!(autocomplete.selected, 0);
     }
 
@@ -2221,8 +2217,8 @@ mod tests {
     fn autocomplete_clears_on_prompt_clear_and_submit() {
         let candidates = autocomplete_candidates();
         let mut state = MissionControlState {
-            input: "/mo".to_string(),
-            prompt_cursor: 3,
+            input: "/n".to_string(),
+            prompt_cursor: 2,
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
@@ -2230,11 +2226,11 @@ mod tests {
         state.clear_prompt_input();
         assert!(state.autocomplete.is_none());
 
-        state.input = "/mo".to_string();
+        state.input = "/n".to_string();
         state.prompt_cursor = 3;
         state.recompute_autocomplete(&candidates);
         assert!(state.autocomplete_visible());
-        assert_eq!(state.take_prompt_for_submit(), "/mo");
+        assert_eq!(state.take_prompt_for_submit(), "/n");
         assert!(state.autocomplete.is_none());
     }
 }

@@ -116,7 +116,7 @@ pub fn run(args: CliArgs) -> Result<()> {
     let instructions = discover_agents(&paths.user_agents, &cwd)?;
     let skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
     let skills = discover_skills(&skill_roots);
-    let commands = CommandRegistry::mvp(&skills.skills);
+    let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
     let active_session = if args.no_session {
@@ -597,8 +597,7 @@ mod tests {
         ]);
         let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let discovery = crate::skills::SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let mut state = ShellState::new(
             SessionManager::new(temp.path().join("sessions")),
             None,
@@ -617,7 +616,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |_state, prompt, writer| {
                 let mut sink = CliOutputSink::new(writer);
                 let result = agent.run_print_with_tools_streaming_output(
@@ -658,8 +656,7 @@ mod tests {
             ],
         ]);
         let agent = AgentSession::new("model", &[], &crate::skills::SkillDiscovery::default());
-        let discovery = crate::skills::SkillDiscovery::default();
-        let commands = CommandRegistry::mvp(&discovery.skills);
+        let commands = CommandRegistry::mvp();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
         let mut state = ShellState::new(
@@ -681,7 +678,6 @@ mod tests {
             &mut output,
             &commands,
             &mut state,
-            &discovery,
             |state, prompt, writer| {
                 let mut sink = CliOutputSink::with_mode(
                     writer,

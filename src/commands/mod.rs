@@ -1,48 +1,24 @@
-use crate::skills::Skill;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltInCommand {
-    Model,
-    Login,
-    Logout,
-    Session,
     New,
-    Resume,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 7] = [
-        Self::Model,
-        Self::Login,
-        Self::Logout,
-        Self::Session,
-        Self::New,
-        Self::Resume,
-        Self::Quit,
-    ];
+    pub const ALL: [Self; 2] = [Self::New, Self::Quit];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Model => "model",
-            Self::Login => "login",
-            Self::Logout => "logout",
-            Self::Session => "session",
             Self::New => "new",
-            Self::Resume => "resume",
             Self::Quit => "quit",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Model => "show or change the active model",
-            Self::Login => "configure provider authentication",
-            Self::Logout => "clear provider authentication state",
-            Self::Session => "show current session details",
             Self::New => "start a new session",
-            Self::Resume => "resume a saved session",
             Self::Quit => "exit magi-code",
         }
     }
@@ -51,7 +27,6 @@ impl BuiltInCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandKind {
     BuiltIn(BuiltInCommand),
-    Skill { skill_name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,23 +42,10 @@ pub struct CommandRegistry {
 }
 
 impl CommandRegistry {
-    pub fn mvp(skills: &BTreeMap<String, Skill>) -> Self {
+    pub fn mvp() -> Self {
         let mut registry = Self::default();
         for command in BuiltInCommand::ALL {
             registry.insert_builtin(command);
-        }
-        for name in skills.keys() {
-            let command_name = format!("skill:{name}");
-            registry.commands.insert(
-                command_name.clone(),
-                SlashCommand {
-                    name: command_name,
-                    description: format!("invoke skill {name}"),
-                    kind: CommandKind::Skill {
-                        skill_name: name.clone(),
-                    },
-                },
-            );
         }
         registry
     }
@@ -119,7 +81,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn slash_command_registry_contains_mvp_and_skill_commands() {
+    fn slash_command_registry_contains_only_new_and_quit() {
         let temp = TempDir::new().unwrap();
         let mc_skills = temp.path().join("mc/skills");
         fs::create_dir_all(mc_skills.join("review")).unwrap();
@@ -129,29 +91,35 @@ mod tests {
             repo_skills: temp.path().join("missing-repo"),
             legacy_agents_skills: temp.path().join("missing-legacy"),
         });
-        let registry = CommandRegistry::mvp(&discovery.skills);
+        assert!(discovery.skills.contains_key("review"));
 
-        for (command, kind) in [
-            ("/model", BuiltInCommand::Model),
-            ("/login", BuiltInCommand::Login),
-            ("/logout", BuiltInCommand::Logout),
-            ("/session", BuiltInCommand::Session),
-            ("/new", BuiltInCommand::New),
-            ("/resume", BuiltInCommand::Resume),
-            ("/quit", BuiltInCommand::Quit),
+        let registry = CommandRegistry::mvp();
+        let names: Vec<_> = registry
+            .list()
+            .into_iter()
+            .map(|command| command.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["new", "quit"]);
+        assert_eq!(
+            registry.get("/new").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::New))
+        );
+        assert_eq!(
+            registry.get("/quit").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::Quit))
+        );
+        for removed in [
+            "/model",
+            "/login",
+            "/logout",
+            "/session",
+            "/resume",
+            "/skill:review",
         ] {
-            assert_eq!(
-                registry.get(command).map(|command| &command.kind),
-                Some(&CommandKind::BuiltIn(kind)),
-                "missing or mistyped {command}"
+            assert!(
+                registry.get(removed).is_none(),
+                "{removed} should be absent"
             );
         }
-        let skill_command = registry.get("/skill:review").unwrap();
-        assert_eq!(
-            skill_command.kind,
-            CommandKind::Skill {
-                skill_name: "review".to_string()
-            }
-        );
     }
 }

@@ -107,16 +107,6 @@ impl AgentSession {
         self
     }
 
-    pub fn with_extra_context(mut self, extra_context: String) -> Self {
-        if !extra_context.trim().is_empty() {
-            self.system_prompt
-                .push_str("\nNext prompt extra context:\n");
-            self.system_prompt.push_str(&extra_context);
-            self.system_prompt.push('\n');
-        }
-        self
-    }
-
     pub fn with_context_budget(mut self, budget: ContextBudget) -> Self {
         self.context_budget = budget;
         self

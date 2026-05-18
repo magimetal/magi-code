@@ -29,7 +29,7 @@ pub(super) fn build_system_prompt(
         }
     }
 
-    prompt.push_str("\nAvailable skills for future slash-command loading:\n");
+    prompt.push_str("\nAvailable discovered skills:\n");
     if skills.skills.is_empty() {
         prompt.push_str("- none\n");
     } else {

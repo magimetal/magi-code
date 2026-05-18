@@ -167,7 +167,13 @@ fn apply_action(
     match action {
         TuiAction::SubmitPrompt => {
             let prompt = state.take_prompt_for_submit();
-            if prompt.trim() == "/quit" {
+            if prompt
+                .trim()
+                .split_once(char::is_whitespace)
+                .map(|(command, _)| command)
+                .unwrap_or_else(|| prompt.trim())
+                == "/quit"
+            {
                 return InputAction::Exit;
             }
             return InputAction::Submit(prompt);
@@ -871,9 +877,9 @@ mod tests {
     fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
         let candidates = autocomplete_candidates();
         let mut state = MissionControlState {
-            input: "/lo".to_string(),
+            input: "/q".to_string(),
             focus_input: true,
-            prompt_cursor: 3,
+            prompt_cursor: 2,
             prompt_scroll: 2,
             prompt_target_column: Some(7),
             ..Default::default()
@@ -912,8 +918,8 @@ mod tests {
             InputAction::None
         ));
 
-        assert_eq!(state.input, "/lo");
-        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.input, "/q");
+        assert_eq!(state.prompt_cursor, 2);
         assert_eq!(state.prompt_scroll, 2);
         assert_eq!(state.prompt_target_column, Some(7));
         assert!(state.focus_input);
@@ -986,6 +992,21 @@ mod tests {
     }
 
     #[test]
+    fn quit_with_trailing_args_submits_as_exit() {
+        let mut state = MissionControlState {
+            input: "/quit extra".to_string(),
+            focus_input: true,
+            prompt_cursor: "/quit extra".len(),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_key_with_viewports(key(KeyCode::Enter), &mut state, None, None, &[]),
+            InputAction::Exit
+        ));
+    }
+
+    #[test]
     fn help_text_is_generated_from_keymap() {
         let help = help_text();
         for binding in default_keybindings() {
@@ -1005,22 +1026,18 @@ mod tests {
         assert!(help.contains("mouse wheel over Help scrolls this text"));
         assert!(help.contains("/new starts a fresh session"));
         assert!(help.contains("/quit exits"));
-        assert!(help.contains("future work in TUI mode"));
+        assert!(!help.contains("future work in TUI mode"));
     }
 
     fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {
         vec![
             AutocompleteCandidate {
-                name: "model".to_string(),
-                description: "show model".to_string(),
+                name: "new".to_string(),
+                description: "start a new session".to_string(),
             },
             AutocompleteCandidate {
-                name: "login".to_string(),
-                description: "login".to_string(),
-            },
-            AutocompleteCandidate {
-                name: "logout".to_string(),
-                description: "logout".to_string(),
+                name: "quit".to_string(),
+                description: "exit magi-code".to_string(),
             },
         ]
     }
@@ -1033,8 +1050,8 @@ mod tests {
     #[test]
     fn autocomplete_tab_accepts_when_visible_and_tab_toggles_focus_when_hidden() {
         let mut state = MissionControlState {
-            input: "/mo".to_string(),
-            prompt_cursor: 3,
+            input: "/n".to_string(),
+            prompt_cursor: 2,
             focus_input: true,
             ..Default::default()
         };
@@ -1044,7 +1061,7 @@ mod tests {
             handle_key_with_candidates(key(KeyCode::Tab), &mut state),
             InputAction::None
         ));
-        assert_eq!(state.input, "/model");
+        assert_eq!(state.input, "/new");
         assert!(state.focus_input);
 
         assert!(matches!(
@@ -1057,8 +1074,8 @@ mod tests {
     #[test]
     fn autocomplete_enter_accepts_when_visible_without_submitting() {
         let mut state = MissionControlState {
-            input: "/mo".to_string(),
-            prompt_cursor: 3,
+            input: "/n".to_string(),
+            prompt_cursor: 2,
             focus_input: true,
             ..Default::default()
         };
@@ -1069,15 +1086,15 @@ mod tests {
             handle_key_with_candidates(key(KeyCode::Enter), &mut state),
             InputAction::None
         ));
-        assert_eq!(state.input, "/model");
+        assert_eq!(state.input, "/new");
         assert!(state.focus_input);
     }
 
     #[test]
     fn autocomplete_arrows_navigate_when_visible_and_move_cursor_when_hidden() {
         let mut state = MissionControlState {
-            input: "/lo".to_string(),
-            prompt_cursor: 3,
+            input: "/q".to_string(),
+            prompt_cursor: 2,
             focus_input: true,
             ..Default::default()
         };
@@ -1086,8 +1103,8 @@ mod tests {
             handle_key_with_candidates(key(KeyCode::Down), &mut state),
             InputAction::None
         ));
-        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 1);
-        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.autocomplete.as_ref().unwrap().selected, 0);
+        assert_eq!(state.prompt_cursor, 2);
         assert!(matches!(
             handle_key_with_candidates(key(KeyCode::Up), &mut state),
             InputAction::None
@@ -1107,8 +1124,8 @@ mod tests {
     #[test]
     fn autocomplete_esc_dismisses_before_focus_and_help_behavior() {
         let mut state = MissionControlState {
-            input: "/mo".to_string(),
-            prompt_cursor: 3,
+            input: "/n".to_string(),
+            prompt_cursor: 2,
             focus_input: true,
             show_help: true,
             ..Default::default()
@@ -1143,12 +1160,12 @@ mod tests {
         ));
         assert!(state.autocomplete_visible());
         assert!(matches!(
-            handle_key_with_candidates(key(KeyCode::Char('m')), &mut state),
+            handle_key_with_candidates(key(KeyCode::Char('n')), &mut state),
             InputAction::None
         ));
         assert_eq!(
             state.autocomplete.as_ref().unwrap().candidates[0].name,
-            "model"
+            "new"
         );
         assert!(matches!(
             handle_key_with_candidates(key(KeyCode::Backspace), &mut state),

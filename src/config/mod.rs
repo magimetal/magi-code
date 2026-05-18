@@ -445,25 +445,6 @@ pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn write_provider_api_key(config: &EffectiveConfig, api_key: &str) -> anyhow::Result<Auth> {
-    let provider = config.provider_id();
-    if provider != crate::providers::OPENAI_PROVIDER {
-        anyhow::bail!(
-            "/login <api-key> is supported only for provider 'openai'; import provider-keyed OAuth auth for 'openai-codex'"
-        );
-    }
-    let mut auth = read_auth(&config.paths)?;
-    auth.providers.insert(
-        provider.to_string(),
-        AuthProviderRecord::ApiKey {
-            key: api_key.to_string(),
-        },
-    );
-    auth.api_key = None;
-    write_auth(&config.paths, &auth)?;
-    Ok(auth)
-}
-
 pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
     let provider = config.provider_id();
     let mut auth = read_auth(&config.paths)?;

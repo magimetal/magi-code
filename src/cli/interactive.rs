@@ -48,7 +48,6 @@ pub(super) fn run_interactive(
             &mut writer,
             &commands,
             &mut state,
-            &skills,
             |state, prompt, writer| prompt_context.run(state, prompt, writer),
         )
     } else {
@@ -59,7 +58,6 @@ pub(super) fn run_interactive(
             &mut writer,
             &commands,
             &mut state,
-            &skills,
             |state, prompt, writer| prompt_context.run(state, prompt, writer),
         )
     }
@@ -93,7 +91,6 @@ impl InteractivePromptContext<'_> {
             super::diagnostics::record_error(state.current_session.as_ref(), &state.cwd, &message)?;
             return Ok(message);
         }
-        let skill_context = state.take_skill_context();
         let mut sink = super::CliOutputSink::with_mode(writer, self.mode)
             .suppress_session_header(self.rich_header_rendered);
         let result = crate::agent_runner::run_provider_once_streaming(
@@ -102,7 +99,6 @@ impl InteractivePromptContext<'_> {
             self.skills,
             crate::agent_runner::ProviderRunOptions {
                 prompt,
-                skill_context,
                 session: state.current_session.as_ref(),
                 cwd: &state.cwd,
                 output_sink: Some(&mut sink),

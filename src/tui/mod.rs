@@ -169,8 +169,34 @@ fn send_completion(sender: &Sender<TuiEvent>, final_event: Option<TuiEvent>) {
     }
 }
 
+fn slash_command_token(prompt: &str) -> Option<&str> {
+    let trimmed = prompt.trim();
+    if !trimmed.starts_with('/') {
+        return None;
+    }
+    Some(
+        trimmed
+            .split_once(char::is_whitespace)
+            .map(|(command, _)| command)
+            .unwrap_or(trimmed),
+    )
+}
+
 fn is_new_session_command(prompt: &str) -> bool {
-    prompt.trim() == "/new"
+    slash_command_token(prompt) == Some("/new")
+}
+
+fn is_quit_command(prompt: &str) -> bool {
+    slash_command_token(prompt) == Some("/quit")
+}
+
+fn unsupported_slash_command(prompt: &str) -> Option<&str> {
+    let command = slash_command_token(prompt)?;
+    if matches!(command, "/new" | "/quit") {
+        None
+    } else {
+        Some(command)
+    }
 }
 
 fn submit_decision(active_run: bool, prompt: &str) -> SubmitDecision {
@@ -522,6 +548,22 @@ impl MissionControlApp {
             return;
         }
 
+        if let Some(command) = unsupported_slash_command(&prompt) {
+            let message = format!("unknown command: {command}");
+            let _ = record_session_event(
+                self.state.current_session.as_ref(),
+                &self.state.cwd,
+                "diagnostic",
+                serde_json::json!({"level":"error", "message": message}),
+            );
+            let _ = send_critical(&self.events, TuiEvent::Error(message));
+            return;
+        }
+
+        if is_quit_command(&prompt) {
+            return;
+        }
+
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
             SubmitDecision::IgnoreEmpty => return,
@@ -570,7 +612,6 @@ impl MissionControlApp {
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
         let skills = self.skills.clone();
-        let skill_context = self.state.take_skill_context();
         if !auth_state.is_ready() {
             let message = format!("provider not configured for '{}'", auth_state.provider());
             let _ = record_session_event(
@@ -599,7 +640,6 @@ impl MissionControlApp {
                 &skills,
                 ProviderRunOptions {
                     prompt: &prompt,
-                    skill_context,
                     session: session.as_ref(),
                     cwd: &cwd,
                     output_sink: Some(&mut sink),
@@ -646,6 +686,14 @@ mod tests {
     }
 
     fn test_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
+        test_app_with_active_session(temp, sender, None)
+    }
+
+    fn test_app_with_active_session(
+        temp: &tempfile::TempDir,
+        sender: Sender<TuiEvent>,
+        active_session: Option<Session>,
+    ) -> MissionControlApp {
         MissionControlApp::new(
             TuiSessionConfig {
                 config: EffectiveConfig {
@@ -660,7 +708,7 @@ mod tests {
                 skills: SkillDiscovery::default(),
                 commands: CommandRegistry::default(),
                 manager: SessionManager::new(temp.path().join("sessions")),
-                active_session: None,
+                active_session,
                 cwd: temp.path().to_path_buf(),
             },
             sender,
@@ -741,13 +789,33 @@ mod tests {
     }
 
     #[test]
-    fn new_session_command_recognizer_is_exact_after_trim() {
+    fn slash_command_recognizers_use_command_token_after_trim() {
         assert!(is_new_session_command("/new"));
         assert!(is_new_session_command("  /new  "));
-        assert!(!is_new_session_command("/new please"));
-        assert!(!is_new_session_command("/new\ntext"));
+        assert!(is_new_session_command("/new please"));
+        assert!(is_new_session_command("/new\ntext"));
         assert!(!is_new_session_command("/new-session"));
         assert!(!is_new_session_command("/model"));
+        assert!(is_quit_command(" /quit "));
+        assert!(is_quit_command(" /quit now "));
+    }
+
+    #[test]
+    fn unsupported_slash_command_recognizer_keeps_new_and_quit_tokens() {
+        assert_eq!(unsupported_slash_command("/model gpt-next"), Some("/model"));
+        assert_eq!(
+            unsupported_slash_command("/skill:review"),
+            Some("/skill:review")
+        );
+        assert_eq!(
+            unsupported_slash_command("  /missing arg  "),
+            Some("/missing")
+        );
+        assert_eq!(unsupported_slash_command("/new"), None);
+        assert_eq!(unsupported_slash_command("/new extra"), None);
+        assert_eq!(unsupported_slash_command("/quit"), None);
+        assert_eq!(unsupported_slash_command("/quit extra"), None);
+        assert_eq!(unsupported_slash_command("hello"), None);
     }
 
     #[test]
@@ -789,7 +857,6 @@ mod tests {
                 provider: crate::providers::OPENAI_PROVIDER.to_string(),
             },
         );
-        shell_state.pending_skill_context = Some("keep skill".to_string());
         let mut ui_state = state::MissionControlState {
             help_scroll: 7,
             ..Default::default()
@@ -814,10 +881,6 @@ mod tests {
         assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
         assert!(ui_state.nodes.is_empty());
         assert_eq!(ui_state.help_scroll, 0);
-        assert_eq!(
-            shell_state.pending_skill_context.as_deref(),
-            Some("keep skill")
-        );
     }
 
     #[test]
@@ -843,7 +906,6 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(8);
         let mut app = test_app(&temp, sender.clone());
-        app.state.pending_skill_context = Some("keep skill context".to_string());
         let mut ui_state = state::MissionControlState {
             help_scroll: 7,
             ..Default::default()
@@ -888,11 +950,86 @@ mod tests {
         assert!(app.state.current_session.is_some());
         assert!(app.worker.is_none());
         assert!(!app.active_run);
-        assert_eq!(
-            app.state.pending_skill_context.as_deref(),
-            Some("keep skill context")
-        );
         assert_eq!(drain_after_submit, DrainResult::default());
+    }
+
+    #[test]
+    fn submit_new_with_args_resets_ui_and_creates_no_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "old".to_string(),
+        });
+
+        app.submit("/new extra".to_string(), &mut ui_state, &receiver);
+
+        assert!(ui_state.status.starts_with("new session: "));
+        assert!(ui_state.transcript.is_empty());
+        assert!(app.state.current_session.is_some());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert_eq!(
+            drain_tui_events(&receiver, &mut ui_state),
+            DrainResult::default()
+        );
+    }
+
+    #[test]
+    fn submit_quit_with_args_creates_no_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/quit extra".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn submit_unknown_model_slash_command_reports_error_and_creates_no_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/model gpt-next".to_string(), &mut ui_state, &receiver);
+
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message == "unknown command: /model"
+        ));
+        assert!(receiver.try_recv().is_err());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "diagnostic");
+        assert_eq!(events[0].payload["message"], "unknown command: /model");
+    }
+
+    #[test]
+    fn submit_unknown_skill_slash_command_reports_error_and_creates_no_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/skill:review".to_string(), &mut ui_state, &receiver);
+
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message == "unknown command: /skill:review"
+        ));
+        assert!(receiver.try_recv().is_err());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
     }
 
     #[test]
@@ -1161,7 +1298,7 @@ mod tests {
 
     #[test]
     fn tui_autocomplete_only_includes_supported_commands() {
-        let registry = CommandRegistry::mvp(&std::collections::BTreeMap::new());
+        let registry = CommandRegistry::mvp();
 
         let candidates = tui_autocomplete_candidates(&registry);
         let names = candidates

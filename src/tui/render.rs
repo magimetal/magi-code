@@ -871,19 +871,19 @@ mod tests {
 
     fn state_with_autocomplete() -> MissionControlState {
         let mut state = MissionControlState {
-            input: "/mo".to_string(),
-            prompt_cursor: 3,
+            input: "/n".to_string(),
+            prompt_cursor: 2,
             focus_input: true,
             ..Default::default()
         };
         state.recompute_autocomplete(&[
             crate::tui::state::AutocompleteCandidate {
-                name: "model".to_string(),
-                description: "show or change model".to_string(),
+                name: "new".to_string(),
+                description: "start a new session".to_string(),
             },
             crate::tui::state::AutocompleteCandidate {
-                name: "login".to_string(),
-                description: "configure auth".to_string(),
+                name: "quit".to_string(),
+                description: "exit magi-code".to_string(),
             },
         ]);
         state
@@ -903,8 +903,8 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered.contains("Slash commands"));
-        assert!(rendered.contains("/model"));
-        assert!(rendered.contains("show or change model"));
+        assert!(rendered.contains("/new"));
+        assert!(rendered.contains("start a new session"));
     }
 
     #[test]
@@ -1254,12 +1254,12 @@ mod tests {
         };
         state.recompute_autocomplete(&[
             crate::tui::state::AutocompleteCandidate {
-                name: "model".to_string(),
-                description: "show or change model".to_string(),
+                name: "new".to_string(),
+                description: "start a new session".to_string(),
             },
             crate::tui::state::AutocompleteCandidate {
-                name: "login".to_string(),
-                description: "configure auth".to_string(),
+                name: "quit".to_string(),
+                description: "exit magi-code".to_string(),
             },
         ]);
         let backend = TestBackend::new(80, 20);
@@ -1271,15 +1271,15 @@ mod tests {
         assert_eq!(buffer[title].fg, MATRIX_GREEN.green_neon);
         assert_eq!(buffer[title].bg, MATRIX_GREEN.panel_alt);
 
-        let selected = find_text(buffer, "/model").unwrap();
+        let selected = find_text(buffer, "/new").unwrap();
         assert_eq!(buffer[selected].fg, MATRIX_GREEN.text);
         assert_eq!(buffer[selected].bg, MATRIX_GREEN.selection);
 
-        let description = find_text(buffer, "show or change model").unwrap();
+        let description = find_text(buffer, "start a new session").unwrap();
         assert_eq!(buffer[description].fg, MATRIX_GREEN.text);
         assert_eq!(buffer[description].bg, MATRIX_GREEN.selection);
 
-        let unselected = find_text(buffer, "/login").unwrap();
+        let unselected = find_text(buffer, "/quit").unwrap();
         assert_eq!(buffer[unselected].fg, MATRIX_GREEN.green_bright);
         assert_eq!(buffer[unselected].bg, MATRIX_GREEN.panel_alt);
     }

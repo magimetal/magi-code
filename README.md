@@ -20,8 +20,8 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - Opt-in Mission Control TUI for the polished transcript, activity, and tool-context experience.
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
 - User and active-working-directory instruction discovery through `AGENTS.md`.
-- Skill discovery from supported skill roots and one-prompt skill injection with `/skill:<name>` in the classic shell.
-- Classic-shell slash commands for model, auth, sessions, skills, and exit.
+- Skill discovery from supported skill roots for prompt context assembly.
+- Parity slash commands in both classic shell and Mission Control TUI: `/new` and `/quit`.
 - Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly and local context cache.
@@ -248,17 +248,13 @@ Option B: use provider-keyed `~/.mc/auth.json`:
 }
 ```
 
-Option C: launch or configure the interactive shell with provider `openai`, then save an API key:
+Option C: pass an API key as a process-local runtime override:
 
 ```sh
-magi-code --provider openai
+magi-code --provider openai --api-key <OPENAI_API_KEY>
 ```
 
-```text
-/login <OPENAI_API_KEY>
-```
-
-Provider selection follows the normal CLI/env/settings precedence. `/login <api-key>` is intentionally supported only when the active provider is `openai`.
+Provider selection follows the normal CLI/env/settings precedence. For persistent credentials, use provider-keyed `~/.mc/auth.json`.
 
 ### Codex backend provider: `openai-codex`
 
@@ -313,18 +309,10 @@ Use `magi-code --print "Prompt"` or `magi-code "Prompt"` when you need simple te
 
 Classic interactive shell output uses terminal styling only when stdout is a TTY; set `NO_COLOR=1` or `"no_color": true` in `~/.mc/settings.json` to disable color and unicode styling. `NO_COLOR` presence overrides the settings value. Non-TTY classic output and `--print` output use plain rendering.
 
-Interactive slash commands:
+Interactive slash commands are intentionally limited to the parity set shared by the classic shell and Mission Control TUI:
 
-- `/model` — show current model.
-- `/model <name>` — set current model and persist it to `~/.mc/settings.json`.
-- `/login` — show auth state.
-- `/login <api-key>` — save API-key auth for provider `openai` only.
-- `/logout` — remove auth for the active provider.
-- `/session` — show active session id.
 - `/new` — create and switch to a new session.
-- `/resume <session-id>` — switch to an existing session.
-- `/skill:<name>` — load a discovered skill for the next prompt.
-- `/quit` — exit the shell.
+- `/quit` — exit the shell or TUI.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 
@@ -334,7 +322,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for the first whitespace-delimited token only; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` executes in TUI mode, starts a fresh session, and clears transcript/activity/detail/help scroll UI. `/quit` also exits when submitted from the prompt. Broader classic-shell slash commands such as `/model`, `/login`, `/resume`, and `/skill:<name>` remain future work in TUI mode.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/new` and `/quit` only; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/quit` exits when submitted from the prompt.
 
 Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, prompt, or help pane.
 
@@ -344,7 +332,7 @@ v1 bash/shell behavior is running status plus final preview only: stdout/stderr 
 
 Sessions are JSONL files under `~/.mc/sessions`. They record user prompts, assistant responses, diagnostics, tool calls/results, context/cache events, and subagent summaries where applicable. Slash-command errors are recorded as diagnostics when a session is active.
 
-The context manager assembles the system prompt, current user prompt, discovered `AGENTS.md` files, loaded skill context, tool-result continuation data, and recent session context within a token budget.
+The context manager assembles the system prompt, current user prompt, discovered `AGENTS.md` files, tool-result continuation data, and recent session context within a token budget.
 
 Default context budget:
 
@@ -366,7 +354,7 @@ Instruction files are discovered from:
 Instruction precedence:
 
 ```text
-product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < loaded skill instructions < current user prompt
+product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < current user prompt
 ```
 
 Missing `AGENTS.md` files are not fatal.
@@ -378,12 +366,6 @@ Skills are discovered from these roots:
 - `~/.agents/skills/<skill-name>/SKILL.md`
 
 Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills.
-
-In the classic shell, invoke a skill for the next prompt:
-
-```text
-/skill:<skill-name>
-```
 
 Malformed or unreadable skill files are reported or skipped without crashing startup.
 
@@ -447,7 +429,7 @@ Behavior and limits:
 - `missing auth for provider 'openai-codex'`: add provider-keyed OAuth credentials under `~/.mc/auth.json`.
 - `missing ChatGPT account id`: add `accountId` to the `openai-codex` auth record or use an access token that carries the account id claim.
 - `provider 'openai-codex' requires provider-keyed OAuth auth`: do not use `--api-key` or `MC_API_KEY` for Codex OAuth.
-- `provider 'openai' requires an API key`: use `OPENAI_API_KEY`, `MC_API_KEY`, `--api-key`, `/login <api-key>`, or provider-keyed `openai` auth.
+- `provider 'openai' requires an API key`: use `OPENAI_API_KEY`, `MC_API_KEY`, `--api-key`, or provider-keyed `openai` auth.
 - `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-import credentials; do not paste tokens into logs.
 - Wrong provider selected: check `--provider`, `MC_PROVIDER`, and `~/.mc/settings.json` in precedence order.
 

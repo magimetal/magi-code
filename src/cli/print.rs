@@ -31,7 +31,6 @@ pub(super) fn run_print_mode(
             skills,
             crate::agent_runner::ProviderRunOptions {
                 prompt: &prompt,
-                skill_context: None,
                 session,
                 cwd,
                 output_sink: Some(sink),

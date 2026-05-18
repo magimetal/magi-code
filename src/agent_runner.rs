@@ -13,7 +13,6 @@ use std::{path::Path, sync::Arc};
 
 pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) prompt: &'a str,
-    pub(crate) skill_context: Option<String>,
     pub(crate) session: Option<&'a Session>,
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
@@ -42,7 +41,6 @@ pub(crate) fn run_provider_once_streaming(
     let model = selection.model.clone();
     let agent = AgentSession::new(model.clone(), instructions, skills)
         .with_provider_id(selection.provider.clone())
-        .with_extra_context(options.skill_context.unwrap_or_default())
         .with_context_budget(context_budget)
         .with_context_cache_dir(config.paths.cache.clone());
     if let Some(sink) = options.output_sink.as_deref_mut() {
