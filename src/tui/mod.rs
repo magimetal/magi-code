@@ -111,9 +111,19 @@ fn drain_tui_events(
         match event {
             TuiEvent::Output(event) => state.apply_output_event(&event),
             TuiEvent::Activity(event) => state.apply_activity_event(event),
-            TuiEvent::Error(error) => state.status = error,
-            TuiEvent::Done => state.status = "run complete".to_string(),
-            TuiEvent::RunFinished => result.run_finished = true,
+            TuiEvent::Error(error) => {
+                state.finish_assistant_streaming();
+                state.record_error_transcript(&error);
+                state.status = error;
+            }
+            TuiEvent::Done => {
+                state.finish_assistant_streaming();
+                state.status = "run complete".to_string();
+            }
+            TuiEvent::RunFinished => {
+                state.finish_assistant_streaming();
+                result.run_finished = true;
+            }
         }
         result.changed = true;
     }
@@ -687,7 +697,9 @@ mod tests {
                 },
             ))
             .unwrap();
-        sender.send(TuiEvent::Error("running".to_string())).unwrap();
+        sender
+            .send(TuiEvent::Error("running prompt…".to_string()))
+            .unwrap();
         sender.send(TuiEvent::Done).unwrap();
 
         let mut state = state::MissionControlState::default();

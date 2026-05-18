@@ -565,7 +565,7 @@ fn tool_label(call: &ToolCall) -> String {
             .arguments
             .get("tasks")
             .and_then(Value::as_array)
-            .map(|tasks| format!("parallel_subagents · {} tasks", tasks.len()))
+            .map(|tasks| format!("parallel_subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
         _ => call.name.clone(),
     }
@@ -681,6 +681,11 @@ fn display_metadata_key(key: &str) -> String {
 
 fn string_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+fn task_count_label(count: usize) -> String {
+    let unit = if count == 1 { "task" } else { "tasks" };
+    format!("{count} {unit}")
 }
 
 fn push_arg_or_meta(
@@ -1030,7 +1035,7 @@ mod tests {
                 json!({"summary":{"total":1,"completed":0,"failed":1}}),
             ),
         );
-        assert_eq!(summary.label, "parallel_subagents · 1 tasks");
+        assert_eq!(summary.label, "parallel_subagents · 1 task");
         assert_eq!(
             summary.metadata,
             vec![

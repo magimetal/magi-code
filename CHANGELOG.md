@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added user-owned Ratatui Rust development skill guidance under `.agents/skills/ratatui-rust-development/`.
 - Added GitHub Actions CI for format, check, test, clippy, and RustSec dependency audit.
 - Added provider streaming read-idle timeout handling for stalled response streams.
 - Added reusable Mission Control TUI Markdown/code rendering with syntax-highlighted assistant code fences, shared display roles for selected activity detail and future diffs, and plain-output/session safety preserved (PRD-0011; ADR-0009).
@@ -28,6 +29,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Enhanced Mission Control TUI transcript readability with active assistant streaming labels, scroll-position status, user-turn separators, code gutters, diff-fence styling, and role-tinted transcript bodies.
 - Removed manual and automatic context compaction so oversize context fails fast instead of summarizing or truncating.
 - Switched context cache keys to provider-aware SHA-256 hex digests.
 - Compact Mission Control TUI bash/shell transcript labels while preserving detailed activity previews.

@@ -116,10 +116,15 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
                         DisplayRole::CodeLanguageLabel,
                     ));
                 }
-                lines.extend(render(
-                    code.trim_end_matches('\n'),
-                    RenderInputKind::Code { language },
-                ));
+                let rendered_code = if language.as_deref().is_some_and(is_diff_fence_language) {
+                    render(code.trim_end_matches('\n'), RenderInputKind::Diff)
+                } else {
+                    render(
+                        code.trim_end_matches('\n'),
+                        RenderInputKind::Code { language },
+                    )
+                };
+                lines.extend(add_code_gutter(rendered_code));
                 lines.push(DisplayLine::from_span("```", DisplayRole::CodeFence));
                 push_blank_if_needed(&mut lines);
             }
@@ -187,9 +192,31 @@ fn render_unclosed_fence_fallback(input: &str) -> Vec<DisplayLine> {
         }
     }
     if !code.is_empty() {
-        lines.extend(render(&code.join("\n"), RenderInputKind::Code { language }));
+        let code = code.join("\n");
+        let rendered_code = if language.as_deref().is_some_and(is_diff_fence_language) {
+            render(&code, RenderInputKind::Diff)
+        } else {
+            render(&code, RenderInputKind::Code { language })
+        };
+        lines.extend(add_code_gutter(rendered_code));
     }
     lines
+}
+
+fn add_code_gutter(lines: Vec<DisplayLine>) -> Vec<DisplayLine> {
+    lines
+        .into_iter()
+        .map(|line| {
+            let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
+            spans.push(DisplaySpan::new("│ ", DisplayRole::CodeBlockGutter));
+            spans.extend(line.spans);
+            DisplayLine { spans }
+        })
+        .collect()
+}
+
+fn is_diff_fence_language(language: &str) -> bool {
+    matches!(language.trim(), "diff" | "patch")
 }
 
 fn input_has_unclosed_fence(input: &str) -> bool {
@@ -271,6 +298,13 @@ mod tests {
             .any(|line| line.plain_text() == "language: rust"));
         assert!(lines
             .iter()
+            .any(|line| line.plain_text() == "│ fn main() {}"));
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::CodeBlockGutter));
+        assert!(lines
+            .iter()
             .flat_map(|line| &line.spans)
             .any(|span| matches!(
                 span.role,
@@ -290,6 +324,44 @@ mod tests {
             .flat_map(|line| &line.spans)
             .any(|span| span.role == DisplayRole::FallbackCode));
         assert!(plain_projection(&lines).contains("abc"));
+    }
+
+    #[test]
+    fn diff_and_patch_fences_use_diff_roles() {
+        for language in ["diff", "patch"] {
+            let lines = render_markdown(&format!("```{language}\n-old\n+new\n```"));
+            assert_eq!(
+                lines.first().unwrap().plain_text(),
+                format!("```{language}")
+            );
+            assert!(lines
+                .iter()
+                .any(|line| line.plain_text() == format!("language: {language}")));
+            assert!(lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.text == "-old" && span.role == DisplayRole::DiffRemoved));
+            assert!(lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted));
+        }
+    }
+
+    #[test]
+    fn non_diff_code_fence_keeps_code_highlighting_path() {
+        let lines = render_markdown("```text\n-old\n+new\n```");
+        assert!(!lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| matches!(
+                span.role,
+                DisplayRole::DiffInserted | DisplayRole::DiffRemoved | DisplayRole::DiffFileHeader
+            )));
+        assert!(lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.role == DisplayRole::FallbackCode));
     }
 
     #[test]

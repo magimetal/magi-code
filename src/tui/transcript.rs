@@ -7,9 +7,36 @@ use unicode_width::UnicodeWidthChar;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 
+pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
+
 pub(crate) fn push_transcript(transcript: &mut Vec<String>, line: String) {
     transcript.push(sanitize_preview(&line));
     truncate_transcript(transcript);
+}
+
+pub(crate) fn push_error_transcript(transcript: &mut Vec<String>, message: &str) {
+    let message = compact_error_message(&sanitize_preview(message));
+    if message.is_empty() {
+        return;
+    }
+
+    let line = format!("error: {message}");
+    if transcript.last().is_some_and(|last| last == &line) {
+        return;
+    }
+
+    transcript.push(line);
+    truncate_transcript(transcript);
+}
+
+fn compact_error_message(message: &str) -> String {
+    message
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(crate) fn append_assistant_delta(transcript: &mut Vec<String>, text: &str) {
@@ -81,6 +108,8 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
         Some(("✦ Assistant", "assistant", body))
     } else if let Some(body) = entry.strip_prefix("tool: ") {
         Some(("⚙ Tool", "tool", body))
+    } else if let Some(body) = entry.strip_prefix("error: ") {
+        Some(("! Error", "error", body))
     } else if let Some(body) = entry.strip_prefix("session: ") {
         Some(("· Session", "session", body))
     } else if let Some(body) = entry.strip_prefix("session · ") {
@@ -106,10 +135,14 @@ fn format_transcript_label_and_body(label: &str, body: &str) -> String {
     formatted
 }
 
-pub(crate) fn transcript_entry_visual_text(entry: &str) -> String {
+pub(crate) fn transcript_entry_visual_text_with_label(
+    entry: &str,
+    label_override: Option<&str>,
+) -> String {
     let Some((label, kind, body)) = transcript_entry_parts(entry) else {
         return entry.to_string();
     };
+    let label = label_override.unwrap_or(label);
     let body = body.trim_end_matches('\n');
     if body.is_empty() {
         return label.to_string();
@@ -120,6 +153,34 @@ pub(crate) fn transcript_entry_visual_text(entry: &str) -> String {
     let rendered = render(body, RenderInputKind::Markdown);
     let body_text = plain_projection(&rendered);
     format_transcript_label_and_body(label, &body_text)
+}
+
+pub(crate) fn transcript_visual_text_with_active_assistant(
+    entries: &[String],
+    active_assistant_index: Option<usize>,
+) -> String {
+    let mut formatted = String::new();
+    let mut user_turn_seen = false;
+    for (index, entry) in entries.iter().enumerate() {
+        if index > 0 {
+            formatted.push_str("\n\n");
+        }
+        if matches!(transcript_entry_parts(entry), Some((_, "you", _))) {
+            if user_turn_seen {
+                formatted.push_str(TRANSCRIPT_TURN_SEPARATOR);
+                formatted.push('\n');
+            }
+            user_turn_seen = true;
+        }
+        let label_override = active_assistant_index
+            .filter(|active_index| *active_index == index)
+            .map(|_| "✦ Assistant …");
+        formatted.push_str(&transcript_entry_visual_text_with_label(
+            entry,
+            label_override,
+        ));
+    }
+    formatted
 }
 
 pub(crate) fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {

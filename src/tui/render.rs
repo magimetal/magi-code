@@ -122,7 +122,7 @@ mod tests {
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
         ToolDisplaySummary, ToolStatus,
     };
-    use ratatui::{backend::TestBackend, buffer::Buffer};
+    use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
 
     #[test]
     fn render_has_header_transcript_tree_detail_prompt_and_help() {
@@ -192,6 +192,41 @@ mod tests {
     }
 
     #[test]
+    fn render_transcript_shows_streaming_assistant_label_until_complete() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "working".to_string(),
+        });
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("✦ Assistant …"));
+
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "working".to_string(),
+        });
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let completed = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(completed.contains("✦ Assistant"));
+        assert!(!completed.contains("✦ Assistant …"));
+    }
+
+    #[test]
     fn render_transcript_shows_context_usage_on_right_border() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::ContextUsage {
@@ -209,6 +244,39 @@ mod tests {
         assert_eq!(transcript.1, layout.transcript.y);
         assert_eq!(usage.1, layout.transcript.y);
         assert!(usage.0 > layout.transcript.x + layout.transcript.width / 2);
+    }
+
+    #[test]
+    fn render_transcript_shows_scroll_position_on_bottom_right_border() {
+        let mut state = MissionControlState::default();
+        for line in 0..12 {
+            state.apply_output_event(&OutputEvent::UserPrompt {
+                text: format!("line-{line}"),
+            });
+        }
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+        let title = find_text(buffer, "Transcript").unwrap();
+        let latest = find_text(buffer, "latest").unwrap();
+
+        assert_eq!(title.1, layout.transcript.y);
+        assert!(title.0 < layout.transcript.x + layout.transcript.width / 2);
+        assert_eq!(latest.1, layout.transcript.y + layout.transcript.height - 1);
+        assert!(latest.0 > layout.transcript.x + layout.transcript.width / 2);
+
+        state.transcript_scroll = 3;
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let scrolled = find_text(buffer, "3 lines above latest").unwrap();
+
+        assert_eq!(
+            scrolled.1,
+            layout.transcript.y + layout.transcript.height - 1
+        );
+        assert!(scrolled.0 > layout.transcript.x + layout.transcript.width / 2);
     }
 
     #[test]
@@ -376,7 +444,9 @@ mod tests {
         assert!(rendered.contains("# Plan"));
         assert!(rendered.contains("• use "));
         assert!(rendered.contains("language: rust"));
-        assert!(rendered.contains("fn main"));
+        assert!(rendered.contains("│ fn main"));
+        let code = find_text(buffer, "fn main").unwrap();
+        assert_eq!(buffer[code].bg, MATRIX_GREEN.panel);
         let heading = find_text(buffer, "# Plan").unwrap();
         assert_eq!(
             buffer[heading].style().fg,
@@ -384,6 +454,27 @@ mod tests {
                 .display_role(crate::rendering::DisplayRole::Heading)
                 .fg
         );
+    }
+
+    #[test]
+    fn render_transcript_assistant_diff_fence_uses_diff_styles() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "```diff\n-old\n+new\n```".to_string(),
+        });
+
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        assert!(find_text(buffer, "language: diff").is_some());
+        let removed = find_text(buffer, "-old").unwrap();
+        assert_eq!(buffer[removed].fg, MATRIX_GREEN.lavender_cool);
+        assert_eq!(buffer[removed].bg, MATRIX_GREEN.error_bg);
+        let inserted = find_text(buffer, "+new").unwrap();
+        assert_eq!(buffer[inserted].fg, MATRIX_GREEN.green_neon);
+        assert_eq!(buffer[inserted].bg, MATRIX_GREEN.success_bg);
     }
 
     #[test]
@@ -403,6 +494,84 @@ mod tests {
         assert!(rendered.contains("  • one"), "{rendered}");
         assert!(rendered.contains("  • two"), "{rendered}");
         assert!(rendered.contains("  After"), "{rendered}");
+    }
+
+    #[test]
+    fn render_transcript_tints_non_assistant_body_text_by_role() {
+        let state = MissionControlState {
+            transcript: vec![
+                "you: user body".to_string(),
+                "assistant: assistant body".to_string(),
+                "tool: tool body".to_string(),
+                "error: error body".to_string(),
+                "session: session body".to_string(),
+            ],
+            ..Default::default()
+        };
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let user_body = find_text(buffer, "user body").unwrap();
+        assert_eq!(buffer[user_body].fg, MATRIX_GREEN.mint);
+        assert_eq!(buffer[user_body].bg, MATRIX_GREEN.background);
+        assert!(!buffer[user_body].modifier.contains(Modifier::DIM));
+
+        let assistant_body = find_text(buffer, "assistant body").unwrap();
+        assert_eq!(buffer[assistant_body].fg, MATRIX_GREEN.text);
+        assert_eq!(buffer[assistant_body].bg, MATRIX_GREEN.background);
+
+        let tool_body = find_text(buffer, "tool body").unwrap();
+        assert_eq!(buffer[tool_body].fg, MATRIX_GREEN.cyan_mint);
+        assert_eq!(buffer[tool_body].bg, MATRIX_GREEN.background);
+        assert!(buffer[tool_body].modifier.contains(Modifier::DIM));
+
+        let error_label = find_text(buffer, "! Error").unwrap();
+        assert_eq!(buffer[error_label].fg, MATRIX_GREEN.lavender_cool);
+        assert_eq!(buffer[error_label].bg, MATRIX_GREEN.error_bg);
+        assert!(buffer[error_label].modifier.contains(Modifier::BOLD));
+
+        let error_body = find_text(buffer, "error body").unwrap();
+        assert_eq!(buffer[error_body].fg, MATRIX_GREEN.lavender_cool);
+        assert_eq!(buffer[error_body].bg, MATRIX_GREEN.error_bg);
+        assert!(buffer[error_body].modifier.contains(Modifier::DIM));
+
+        let session_body = find_text(buffer, "session body").unwrap();
+        assert_eq!(buffer[session_body].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[session_body].bg, MATRIX_GREEN.background);
+        assert!(buffer[session_body].modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn render_transcript_adds_muted_separator_before_later_user_turns() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "first prompt".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "answer".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "second prompt".to_string(),
+        });
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+        let rendered = rendered_text_in_area(buffer, layout.transcript);
+
+        assert_eq!(rendered.matches("── user turn ──").count(), 1, "{rendered}");
+        let first_prompt = find_text(buffer, "first prompt").unwrap();
+        let separator = find_text(buffer, "── user turn ──").unwrap();
+        let second_prompt = find_text(buffer, "second prompt").unwrap();
+        assert!(first_prompt.1 < separator.1, "{rendered}");
+        assert!(separator.1 < second_prompt.1, "{rendered}");
+        assert_eq!(buffer[separator].fg, MATRIX_GREEN.green_muted);
+        assert!(buffer[separator].modifier.contains(Modifier::DIM));
     }
 
     #[test]

@@ -1,4 +1,7 @@
-use super::render::{pane_text_area, themed_block};
+use super::{
+    render::{pane_text_area, themed_block},
+    transcript::TRANSCRIPT_TURN_SEPARATOR,
+};
 use crate::{
     rendering::{render, DisplayLine, RenderInputKind},
     tui::{
@@ -8,7 +11,7 @@ use crate::{
 };
 use ratatui::{
     layout::{Alignment, Rect},
-    style::Modifier,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
     Frame,
@@ -16,6 +19,10 @@ use ratatui::{
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let mut block = themed_block("Transcript", state.focus_input);
+    let inner = block.inner(area);
+    let text_area = pane_text_area(inner);
+    let visible_rows = text_area.height;
+    let wrap_width = text_area.width.max(1);
     if let Some(context_usage) = state.context_usage {
         block = block.title(
             Line::styled(
@@ -25,11 +32,13 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .alignment(Alignment::Right),
         );
     }
-    let inner = block.inner(area);
+    if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
+        block = block.title_bottom(
+            Line::styled(scroll_label, MATRIX_GREEN.title(state.focus_input))
+                .alignment(Alignment::Right),
+        );
+    }
     frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height;
-    let wrap_width = text_area.width.max(1);
     frame.render_widget(
         Paragraph::new(transcript_lines(state))
             .style(MATRIX_GREEN.pane())
@@ -37,6 +46,28 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
         text_area,
     );
+}
+
+fn transcript_scroll_label(
+    state: &MissionControlState,
+    visible_rows: u16,
+    wrap_width: u16,
+) -> Option<String> {
+    let overflow = state.transcript_scroll_overflow(visible_rows, wrap_width);
+    if overflow == 0 {
+        return None;
+    }
+
+    let scrollback = state.transcript_scroll.min(overflow);
+    if scrollback == 0 {
+        Some("latest".to_string())
+    } else if scrollback == overflow {
+        Some("top of scrollback".to_string())
+    } else if wrap_width < 24 {
+        Some(format!("↑ {scrollback}"))
+    } else {
+        Some(format!("{scrollback} lines above latest"))
+    }
 }
 
 fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
@@ -55,16 +86,43 @@ fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
     }
 
     let mut lines = Vec::new();
+    let mut user_turn_seen = false;
+    let active_assistant_index = state.active_assistant_transcript_index();
     for (index, entry) in state.transcript.iter().enumerate() {
         if index > 0 {
             lines.push(Line::from(""));
         }
-        append_transcript_entry_lines(&mut lines, entry, state.focus_input);
+        if transcript_entry_kind(entry) == Some("you") {
+            if user_turn_seen {
+                lines.push(transcript_turn_separator_line(state.focus_input));
+            }
+            user_turn_seen = true;
+        }
+        let label_override = active_assistant_index
+            .filter(|active_index| *active_index == index)
+            .map(|_| "✦ Assistant …");
+        append_transcript_entry_lines(&mut lines, entry, state.focus_input, label_override);
     }
     lines
 }
 
-fn append_transcript_entry_lines(lines: &mut Vec<Line<'static>>, entry: &str, active: bool) {
+fn transcript_entry_kind(entry: &str) -> Option<&'static str> {
+    transcript_entry_parts(entry).map(|(_, kind, _)| kind)
+}
+
+fn transcript_turn_separator_line(active: bool) -> Line<'static> {
+    Line::from(Span::styled(
+        TRANSCRIPT_TURN_SEPARATOR,
+        MATRIX_GREEN.muted(active).add_modifier(Modifier::DIM),
+    ))
+}
+
+fn append_transcript_entry_lines(
+    lines: &mut Vec<Line<'static>>,
+    entry: &str,
+    active: bool,
+    label_override: Option<&str>,
+) {
     let Some((label, kind, body)) = transcript_entry_parts(entry) else {
         lines.extend(
             entry
@@ -74,10 +132,11 @@ fn append_transcript_entry_lines(lines: &mut Vec<Line<'static>>, entry: &str, ac
         return;
     };
 
-    let label_style = if kind == "session" {
-        MATRIX_GREEN.muted(active)
-    } else {
-        MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD)
+    let label = label_override.unwrap_or(label);
+    let label_style = match kind {
+        "error" => MATRIX_GREEN.transcript_error_label(),
+        "session" => MATRIX_GREEN.muted(active),
+        _ => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
     };
     lines.push(Line::from(Span::styled(label.to_string(), label_style)));
 
@@ -92,16 +151,21 @@ fn append_transcript_entry_lines(lines: &mut Vec<Line<'static>>, entry: &str, ac
                 .map(|line| indent_display_line(line, "  ")),
         );
     } else {
-        lines.extend(body.split('\n').map(|line| {
-            Line::from(Span::styled(
-                format!("  {line}"),
-                if kind == "session" {
-                    MATRIX_GREEN.muted(active)
-                } else {
-                    MATRIX_GREEN.pane()
-                },
-            ))
-        }));
+        let body_style = transcript_body_style(kind);
+        lines.extend(
+            body.split('\n')
+                .map(|line| Line::from(Span::styled(format!("  {line}"), body_style))),
+        );
+    }
+}
+
+fn transcript_body_style(kind: &str) -> Style {
+    match kind {
+        "you" => MATRIX_GREEN.transcript_user_body(),
+        "tool" => MATRIX_GREEN.transcript_tool_body(),
+        "error" => MATRIX_GREEN.transcript_error_body(),
+        "session" => MATRIX_GREEN.transcript_session_body(),
+        _ => MATRIX_GREEN.pane(),
     }
 }
 

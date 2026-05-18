@@ -106,6 +106,38 @@ impl MissionControlTheme {
         Style::new().fg(self.green_bright).bg(self.background)
     }
 
+    pub(crate) const fn transcript_user_body(self) -> Style {
+        Style::new().fg(self.mint).bg(self.background)
+    }
+
+    pub(crate) const fn transcript_tool_body(self) -> Style {
+        Style::new()
+            .fg(self.cyan_mint)
+            .bg(self.background)
+            .add_modifier(Modifier::DIM)
+    }
+
+    pub(crate) const fn transcript_session_body(self) -> Style {
+        Style::new()
+            .fg(self.green_muted)
+            .bg(self.background)
+            .add_modifier(Modifier::DIM)
+    }
+
+    pub(crate) const fn transcript_error_label(self) -> Style {
+        Style::new()
+            .fg(self.lavender_cool)
+            .bg(self.error_bg)
+            .add_modifier(Modifier::BOLD)
+    }
+
+    pub(crate) const fn transcript_error_body(self) -> Style {
+        Style::new()
+            .fg(self.lavender_cool)
+            .bg(self.error_bg)
+            .add_modifier(Modifier::DIM)
+    }
+
     pub(crate) const fn selection(self) -> Style {
         Style::new().fg(self.text).bg(self.selection)
     }
@@ -188,22 +220,26 @@ impl MissionControlTheme {
             DisplayRole::InlineCode => Style::new().fg(self.cyan_mint).bg(self.panel),
             DisplayRole::CodeFence | DisplayRole::CodeLanguageLabel => Style::new()
                 .fg(self.green_dim)
-                .bg(self.background)
+                .bg(self.panel)
+                .add_modifier(Modifier::DIM),
+            DisplayRole::CodeBlockGutter => Style::new()
+                .fg(self.green_dim)
+                .bg(self.panel)
                 .add_modifier(Modifier::DIM),
             DisplayRole::Keyword => Style::new()
                 .fg(self.green_bright)
-                .bg(self.background)
+                .bg(self.panel)
                 .add_modifier(Modifier::BOLD),
-            DisplayRole::String => Style::new().fg(self.mint).bg(self.background),
+            DisplayRole::String => Style::new().fg(self.mint).bg(self.panel),
             DisplayRole::Comment => Style::new()
                 .fg(self.green_dim)
-                .bg(self.background)
+                .bg(self.panel)
                 .add_modifier(Modifier::ITALIC),
-            DisplayRole::Number => Style::new().fg(self.cyan_mint).bg(self.background),
-            DisplayRole::Function => Style::new().fg(self.green_neon).bg(self.background),
-            DisplayRole::Type => Style::new().fg(self.lavender_cool).bg(self.background),
+            DisplayRole::Number => Style::new().fg(self.cyan_mint).bg(self.panel),
+            DisplayRole::Function => Style::new().fg(self.green_neon).bg(self.panel),
+            DisplayRole::Type => Style::new().fg(self.lavender_cool).bg(self.panel),
             DisplayRole::Operator | DisplayRole::Punctuation => {
-                Style::new().fg(self.green_muted).bg(self.background)
+                Style::new().fg(self.green_muted).bg(self.panel)
             }
             DisplayRole::FallbackCode => Style::new().fg(self.text).bg(self.panel),
             DisplayRole::DiffInserted => Style::new().fg(self.green_neon).bg(self.success_bg),

@@ -30,6 +30,7 @@ pub(crate) enum DisplayRole {
     InlineCode,
     CodeFence,
     CodeLanguageLabel,
+    CodeBlockGutter,
     Keyword,
     String,
     Comment,

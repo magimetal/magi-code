@@ -35,6 +35,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: Vec<String>,
+    pub(crate) assistant_streaming: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,
@@ -124,11 +125,19 @@ impl MissionControlState {
         if self.transcript.is_empty() {
             return "Transcript will appear here. Type a prompt below.".to_string();
         }
-        self.transcript
-            .iter()
-            .map(|entry| transcript::transcript_entry_visual_text(entry))
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        transcript::transcript_visual_text_with_active_assistant(
+            &self.transcript,
+            self.active_assistant_transcript_index(),
+        )
+    }
+
+    pub(crate) fn active_assistant_transcript_index(&self) -> Option<usize> {
+        if !self.assistant_streaming {
+            return None;
+        }
+        self.transcript.iter().rposition(|entry| {
+            transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "assistant")
+        })
     }
 
     pub(crate) fn scroll_activity_tree_mouse_up(&mut self, visible_rows: u16) -> bool {
@@ -446,6 +455,7 @@ impl MissionControlState {
         self.children.clear();
         self.expanded.clear();
         self.transcript.clear();
+        self.assistant_streaming = false;
         self.context_usage = None;
         self.selected = 0;
         self.transcript_scroll = 0;
@@ -608,6 +618,19 @@ impl MissionControlState {
     }
 }
 
+fn transcript_tool_row(
+    call: &crate::providers::ToolCall,
+    summary: &crate::output::ToolDisplaySummary,
+) -> String {
+    let mut parts = vec![format!(
+        "{} {}",
+        summary.unicode_mark,
+        transcript_tool_label(call, summary)
+    )];
+    parts.extend(transcript_tool_metadata(summary).into_iter().take(4));
+    parts.join(" · ")
+}
+
 fn transcript_tool_label(
     call: &crate::providers::ToolCall,
     summary: &crate::output::ToolDisplaySummary,
@@ -624,13 +647,59 @@ fn transcript_tool_label(
     }
 }
 
+fn transcript_tool_metadata(summary: &crate::output::ToolDisplaySummary) -> Vec<String> {
+    summary
+        .metadata
+        .iter()
+        .filter(|(key, _)| !(key == "tasks" && transcript_label_has_task_count(&summary.label)))
+        .filter_map(|(key, value)| transcript_tool_metadata_part(key, value))
+        .collect()
+}
+
+fn transcript_label_has_task_count(label: &str) -> bool {
+    label.split('·').any(|part| {
+        let part = part.trim();
+        part.strip_suffix(" tasks")
+            .or_else(|| part.strip_suffix(" task"))
+            .is_some_and(|count| count.trim().parse::<usize>().is_ok())
+    })
+}
+
+fn transcript_count_label(value: &str, singular: &str, plural: &str) -> String {
+    let unit = if value == "1" { singular } else { plural };
+    format!("{value} {unit}")
+}
+
+fn is_transient_status_error(message: &str) -> bool {
+    matches!(message.trim(), "running prompt…" | "running prompt...")
+}
+
+fn transcript_tool_metadata_part(key: &str, value: &str) -> Option<String> {
+    match key {
+        "exit_code" => Some(format!("exit {value}")),
+        "output_lines" => Some(transcript_count_label(value, "line", "lines")),
+        "edit_count" => Some(transcript_count_label(value, "edit", "edits")),
+        "matches_returned" => Some(transcript_count_label(value, "match", "matches")),
+        "bytes" => Some(format!("{value} bytes")),
+        "tasks" => Some(transcript_count_label(value, "task", "tasks")),
+        "completed" => Some(format!("{value} completed")),
+        "failed" => Some(format!("{value} failed")),
+        "timed_out" if value == "true" => Some("timed out".to_string()),
+        _ => None,
+    }
+}
+
 impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
             OutputEvent::SessionHeader { model, cwd, .. } => {
+                self.assistant_streaming = false;
                 self.push_transcript(format!("session: {model} · {}", cwd.display()))
             }
-            OutputEvent::UserPrompt { text } => self.push_transcript(format!("you: {text}")),
+            OutputEvent::UserPrompt { text } => {
+                self.assistant_streaming = false;
+                self.push_transcript(format!("you: {text}"));
+            }
             OutputEvent::ContextUsage {
                 current_tokens,
                 max_tokens,
@@ -640,14 +709,20 @@ impl MissionControlState {
                     max_tokens: *max_tokens,
                 });
             }
-            OutputEvent::AssistantDelta { text } => self.append_assistant_delta(text),
-            OutputEvent::AssistantComplete { text } => self.reconcile_assistant_text(text),
+            OutputEvent::AssistantDelta { text } => {
+                self.assistant_streaming = true;
+                self.append_assistant_delta(text);
+            }
+            OutputEvent::AssistantComplete { text } => {
+                self.assistant_streaming = false;
+                self.reconcile_assistant_text(text);
+            }
             OutputEvent::ToolResult {
                 call,
                 result,
                 summary,
             } => {
-                self.push_transcript(format!("tool: {}", transcript_tool_label(call, summary)));
+                self.push_transcript(format!("tool: {}", transcript_tool_row(call, summary)));
                 if !call.id.trim().is_empty() {
                     self.upsert_tool_result_preview(
                         ActivityId::new(call.id.clone()),
@@ -666,6 +741,17 @@ impl MissionControlState {
                 }
             }
         }
+    }
+
+    pub(crate) fn finish_assistant_streaming(&mut self) {
+        self.assistant_streaming = false;
+    }
+
+    pub(crate) fn record_error_transcript(&mut self, message: &str) {
+        if is_transient_status_error(message) {
+            return;
+        }
+        transcript::push_error_transcript(&mut self.transcript, message);
     }
 
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
@@ -1094,6 +1180,34 @@ mod tests {
     }
 
     #[test]
+    fn error_transcript_rows_are_sanitized_compact_and_deduplicated() {
+        let mut state = MissionControlState::default();
+        state.record_error_transcript(
+            "\u{1b}[31mprovider failed\u{1b}[0m\ntoken=tokensecret\napi_key='secret-value'\nignored detail",
+        );
+        state.record_error_transcript(
+            "provider failed\ntoken=tokensecret\napi_key='secret-value'\nignored detail",
+        );
+
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(
+            state.transcript[0],
+            "error: provider failed · token=<redacted> · api_key=<redacted>"
+        );
+        assert!(!state.transcript[0].contains('\u{1b}'));
+        assert!(!state.transcript[0].contains("tokensecret"));
+        assert!(!state.transcript[0].contains("secret-value"));
+        assert!(!state.transcript[0].contains("ignored detail"));
+    }
+
+    #[test]
+    fn transient_running_status_does_not_add_error_transcript_spam() {
+        let mut state = MissionControlState::default();
+        state.record_error_transcript("running prompt…");
+        assert!(state.transcript.is_empty());
+    }
+
+    #[test]
     fn unicode_width_drives_wrapping_and_prompt_vertical_movement() {
         assert_eq!(prompt::visual_rows("🙂🙂a", 4), 2);
         assert_eq!(prompt::visual_rows("e\u{301}e", 2), 1);
@@ -1136,7 +1250,63 @@ mod tests {
 
         assert_eq!(
             state.transcript_visual_text(),
-            "◇ You\n  inspect\n  then summarize\n\n✦ Assistant\n  I'll read."
+            "◇ You\n  inspect\n  then summarize\n\n✦ Assistant …\n  I'll read."
+        );
+    }
+
+    #[test]
+    fn assistant_complete_restores_normal_transcript_label() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "Streaming".to_string(),
+        });
+
+        assert!(state.assistant_streaming);
+        assert_eq!(state.transcript_visual_text(), "✦ Assistant …\n  Streaming");
+
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "Streaming done".to_string(),
+        });
+
+        assert!(!state.assistant_streaming);
+        assert_eq!(
+            state.transcript_visual_text(),
+            "✦ Assistant\n  Streaming done"
+        );
+    }
+
+    #[test]
+    fn transcript_run_finish_reset_clears_streaming_assistant_label() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "Still running".to_string(),
+        });
+
+        state.finish_assistant_streaming();
+
+        assert!(!state.assistant_streaming);
+        assert_eq!(
+            state.transcript_visual_text(),
+            "✦ Assistant\n  Still running"
+        );
+    }
+
+    #[test]
+    fn transcript_visual_text_adds_separator_before_later_user_turns() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "first".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "answer".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "second".to_string(),
+        });
+
+        assert_eq!(
+            state.transcript_visual_text(),
+            "◇ You\n  first\n\n✦ Assistant\n  answer\n\n── user turn ──\n◇ You\n  second"
         );
     }
 
@@ -1641,7 +1811,10 @@ mod tests {
             summary: Box::new(summary),
         });
 
-        assert_eq!(state.transcript, vec!["tool: bash".to_string()]);
+        assert_eq!(
+            state.transcript,
+            vec!["tool: ✓ bash · exit 0 · 1 line".to_string()]
+        );
         assert!(!state.transcript[0].contains(command));
 
         let node = state
@@ -1653,6 +1826,169 @@ mod tests {
         let detail = state.selected_activity_text();
         assert!(detail.contains(&format!("label: bash {command}")));
         assert!(detail.contains("ok"));
+    }
+
+    #[test]
+    fn successful_read_tool_result_transcript_shows_status_label_and_lines() {
+        let mut state = MissionControlState::default();
+        let call = crate::providers::ToolCall {
+            id: "call_read_lines".to_string(),
+            name: "read".to_string(),
+            arguments: serde_json::json!({"path":"src/lib.rs"}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: "read".to_string(),
+            success: true,
+            content: "one\ntwo\n".to_string(),
+            metadata: serde_json::json!({}),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec!["tool: ✓ read src/lib.rs · 2 lines".to_string()]
+        );
+    }
+
+    #[test]
+    fn transcript_tool_metadata_uses_singular_and_plural_count_labels() {
+        assert_eq!(
+            transcript_tool_metadata_part("output_lines", "1"),
+            Some("1 line".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("output_lines", "2"),
+            Some("2 lines".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("edit_count", "1"),
+            Some("1 edit".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("edit_count", "3"),
+            Some("3 edits".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("matches_returned", "1"),
+            Some("1 match".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("matches_returned", "4"),
+            Some("4 matches".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("tasks", "1"),
+            Some("1 task".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("tasks", "5"),
+            Some("5 tasks".to_string())
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_omits_duplicate_task_metadata() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "call_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: serde_json::json!({}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "parallel_subagents".to_string(),
+                success: true,
+                content: "done".to_string(),
+                metadata: serde_json::json!({}),
+            }),
+            summary: Box::new(crate::output::ToolDisplaySummary {
+                tool_name: "parallel_subagents".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "parallel_subagents · 2 tasks".to_string(),
+                metadata: vec![
+                    ("tasks".to_string(), "2".to_string()),
+                    ("completed".to_string(), "2".to_string()),
+                ],
+            }),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec!["tool: ✓ parallel_subagents · 2 tasks · 2 completed".to_string()]
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_uses_singular_task_label_without_duplicate_metadata() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "call_subagents_one".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: serde_json::json!({}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "parallel_subagents".to_string(),
+                success: true,
+                content: "done".to_string(),
+                metadata: serde_json::json!({}),
+            }),
+            summary: Box::new(crate::output::ToolDisplaySummary {
+                tool_name: "parallel_subagents".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "parallel_subagents · 1 task".to_string(),
+                metadata: vec![
+                    ("tasks".to_string(), "1".to_string()),
+                    ("completed".to_string(), "1".to_string()),
+                ],
+            }),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec!["tool: ✓ parallel_subagents · 1 task · 1 completed".to_string()]
+        );
+    }
+
+    #[test]
+    fn failed_bash_tool_result_transcript_shows_status_exit_and_lines_without_command() {
+        let mut state = MissionControlState::default();
+        let command = "cargo test super_secret_token=sk-testcredential";
+        let call = crate::providers::ToolCall {
+            id: "call_bash_fail".to_string(),
+            name: "bash".to_string(),
+            arguments: serde_json::json!({"command": command, "timeout": 10}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: "bash".to_string(),
+            success: false,
+            content: "error\nmore\n".to_string(),
+            metadata: serde_json::json!({"exit_code":101,"timed_out":false}),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec!["tool: ✗ bash · exit 101 · 2 lines".to_string()]
+        );
+        assert!(!state.transcript[0].contains(command));
+        assert!(!state.transcript[0].contains("sk-testcredential"));
     }
 
     #[test]
@@ -1697,7 +2033,7 @@ mod tests {
             vec![
                 "you: inspect".to_string(),
                 "assistant: I'll read.".to_string(),
-                "tool: read file.txt".to_string(),
+                "tool: ✓ read file.txt".to_string(),
                 "assistant: Done.".to_string(),
             ]
         );
@@ -1757,7 +2093,7 @@ mod tests {
             vec![
                 "you: inspect".to_string(),
                 "assistant: I'll read.".to_string(),
-                "tool: read file.txt".to_string(),
+                "tool: ✓ read file.txt".to_string(),
                 "assistant: Done.".to_string(),
             ]
         );
