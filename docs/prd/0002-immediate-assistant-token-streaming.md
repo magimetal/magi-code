@@ -14,7 +14,7 @@ This change is needed because the provider layer already uses streaming response
 
 ## User Stories
 
-- As a developer running `mc --print` or a trailing one-shot prompt, I want assistant text to appear incrementally as the provider emits it so that I can read progress immediately instead of waiting for the full turn.
+- As a developer running `magi-code --print` or a trailing one-shot prompt, I want assistant text to appear incrementally as the provider emits it so that I can read progress immediately instead of waiting for the full turn.
 - As a developer in the interactive shell, I want assistant text to stream during a normal prompt so that long answers feel responsive.
 - As a developer using tool-capable agent turns, I want tool calls and tool results to keep their current execution/session behavior so that streaming text does not corrupt continuations or transcripts.
 - As a developer relying on saved sessions, I want streamed chunks and final assistant output to remain recorded consistently so that resuming and compaction still work from the transcript.
@@ -44,7 +44,7 @@ This change is needed because the provider layer already uses streaming response
 
 ## Acceptance Criteria
 
-- [x] In one-shot mode (`mc --print "..."` and trailing prompt mode), assistant text is written to stdout incrementally as `ProviderEvent::TextDelta` events arrive, rather than only after `run_print_with_tools` returns.
+- [x] In one-shot mode (`magi-code --print "..."` and trailing prompt mode), assistant text is written to stdout incrementally as `ProviderEvent::TextDelta` events arrive, rather than only after `run_print_with_tools` returns.
 - [x] In interactive shell mode, assistant text is written to the shell writer incrementally during prompt handling and the prompt loop remains usable for the next command after the turn completes.
 - [x] The final visible assistant answer is not duplicated after streaming completes.
 - [x] `AgentRunOutput.text` still contains the complete assistant text for the turn after streaming finishes.

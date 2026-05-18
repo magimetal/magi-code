@@ -89,8 +89,8 @@ The approved visual direction is the Mission Control split view from the roadmap
 - **Automated:** CLI/shell tests proving `--print`, non-TTY, default interactive line mode, and existing rich transcript behavior remain compatible.
 - **Automated:** Session tests proving lifecycle events and TUI-only labels/state are not persisted to JSONL and are not included in provider tool-result payloads.
 - **Automated:** Terminal lifecycle/unit tests where practical for initialization failure paths, event draining, and input handling. Avoid brittle golden snapshots as the primary proof.
-- **Manual:** In a real TTY, run `mc --tui`, verify open/quit/restore, prompt entry, transcript rendering, running/success/failure tool rows, nested subagent rows, expand/collapse, details pane, help overlay, Ctrl-D or `/quit`, and terminal restoration after errors.
-- **Manual:** Confirm classic `mc` line mode, `mc --print`, redirected output, and `NO_COLOR` behavior outside TUI remain plain and free of unintended control sequences.
+- **Manual:** In a real TTY, run `magi-code --tui`, verify open/quit/restore, prompt entry, transcript rendering, running/success/failure tool rows, nested subagent rows, expand/collapse, details pane, help overlay, Ctrl-D or `/quit`, and terminal restoration after errors.
+- **Manual:** Confirm classic `magi-code` line mode, `magi-code --print`, redirected output, and `NO_COLOR` behavior outside TUI remain plain and free of unintended control sequences.
 
 ## Notes
 

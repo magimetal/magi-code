@@ -11,7 +11,7 @@ Define the MVP architecture for a CLI-first `magi-code` coding agent. This RFC t
 
 ## Architecture Summary
 
-`magi-code` is a Rust CLI/runtime started through either `mc` or `magi-code`. It runs an interactive session scoped to the current working directory, assembles instructions and context, sends prepared requests through OpenAI-family provider transports, executes built-in tools, persists JSONL session artifacts, and may delegate independent work to parallel subagents.
+`magi-code` is a Rust CLI/runtime started through the `magi-code` binary. It runs an interactive session scoped to the current working directory, assembles instructions and context, sends prepared requests through OpenAI-family provider transports, executes built-in tools, persists JSONL session artifacts, and may delegate independent work to parallel subagents. Users who prefer the shorter `mc` command may define their own shell alias.
 
 The runtime uses `~/.mc` for user configuration, credentials or credential references, local cache data, and session/state storage. Repository-local behavior is discovered from the active working directory and supported project files only.
 
@@ -19,7 +19,7 @@ The runtime uses `~/.mc` for user configuration, credentials or credential refer
 
 ### CLI Runtime
 
-- Provides both `mc` and `magi-code` entrypoints.
+- Provides the `magi-code` entrypoint.
 - Starts in CLI-first interactive mode from the current working directory.
 - Parses normal chat input separately from slash commands.
 - Reports concise, path-aware and command-aware diagnostics.
@@ -132,7 +132,7 @@ The MVP architecture does not include:
 
 The original MVP architecture described by this RFC has been implemented and PRD-0001 is marked Completed. The RFC remains useful as the architectural baseline for the original CLI/runtime, provider boundary, tool runtime, context/cache behavior, session persistence, and full-parity subagent model.
 
-Documented original MVP verification included `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, both binary `--help` checks, and interactive no-session smoke. Live provider smoke remains opt-in and is not claimed as passed here.
+Documented original MVP verification included `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, CLI `--help` checks, and interactive no-session smoke. Live provider smoke remains opt-in and is not claimed as passed here.
 
 ## Resolved or Deferred Implementation Details
 

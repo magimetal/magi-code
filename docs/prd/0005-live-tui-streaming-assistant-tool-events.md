@@ -14,7 +14,7 @@ This is needed now because classic CLI streaming and visible tool blocks already
 
 ## User Stories
 
-- As a developer using `mc --tui`, I want assistant text to appear token-by-token or chunk-by-chunk in the transcript so that I can start reading the response immediately.
+- As a developer using `magi-code --tui`, I want assistant text to appear token-by-token or chunk-by-chunk in the transcript so that I can start reading the response immediately.
 - As a developer watching an agent use tools, I want each tool to appear in the run tree as soon as it starts so that long-running work does not look stalled.
 - As a developer focusing a tool node, I want safe recent output/progress to update in the details pane while the tool is running where runtime data is available.
 - As a developer running prompts that include multiple tool iterations, I want assistant text, tool start, tool finish, and continuation text to remain ordered and readable.

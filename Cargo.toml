@@ -10,10 +10,6 @@ name = "magi_code"
 path = "src/lib.rs"
 
 [[bin]]
-name = "mc"
-path = "src/bin/mc.rs"
-
-[[bin]]
 name = "magi-code"
 path = "src/bin/magi-code.rs"
 

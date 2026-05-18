@@ -18,7 +18,7 @@ The first user-facing improvement should make assistant transcript Markdown and 
 - As a developer reading generated code snippets, I want fenced code blocks and inline code to stand out so that commands, paths, and source examples are not lost in plain text.
 - As a developer comparing tool/activity output, I want the rendering approach to be reusable for Selected Activity Detail when that pane shows source, command output, or structured text.
 - As a future maintainer, I want syntax highlighting to support git-style diffs later without rewriting transcript rendering from scratch.
-- As a user piping or scripting `mc --print` output, I want non-TUI output to remain plain and free of styling artifacts.
+- As a user piping or scripting `magi-code --print` output, I want non-TUI output to remain plain and free of styling artifacts.
 
 ## Scope
 

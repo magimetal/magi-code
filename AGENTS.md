@@ -1,15 +1,15 @@
 <!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `AGENTS_CUSTOM.MD`-->
 # ALWAYS READ THESE FILE(S)
-- @AGENTS_CUSTOM.md (if present)
+- @AGENTS_CUSTOM.MD (if present)
 
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-05-17
-**Commit:** a4eabb9
+**Generated:** 2026-05-18
+**Commit:** 294efc4
 **Branch:** main
 
 ## OVERVIEW
-Rust 2021 local CLI coding-agent MVP. One crate (`magi-code`) exposes library `magi_code`, binaries `mc` and `magi-code`, synchronous provider streaming, bounded file/shell tools, JSONL sessions, skills/instructions, subagents, and optional ratatui Mission Control TUI.
+Rust 2021 local CLI coding-agent MVP. One crate (`magi-code`) exposes library `magi_code`, the `magi-code` binary, synchronous provider streaming, bounded file/shell tools, JSONL sessions, skills/instructions, subagents, and optional ratatui Mission Control TUI. Users who want `mc` should define an external shell alias; it is not a compiled binary target.
 
 ## STRUCTURE
 ```text
@@ -27,7 +27,7 @@ Rust 2021 local CLI coding-agent MVP. One crate (`magi-code`) exposes library `m
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Entrypoints | `src/lib.rs`, `src/bin/{mc,magi-code}.rs` | Binaries call `run_from_env()`. |
+| Entrypoints | `src/lib.rs`, `src/bin/magi-code.rs` | Binary calls `run_from_env()`. |
 | CLI modes | `src/cli/`, `README.md` | Flag/env/settings precedence; print/shell/TUI dispatch. |
 | Agent turn | `src/agent.rs`, `src/agent_runner.rs` | Prompt/context, provider stream, tool-call continuation. |
 | Tools | `src/tools/`, `src/tool_display.rs` | Read child doc before changing mutation/shell behavior. |
@@ -70,7 +70,6 @@ cargo fmt --check
 cargo check
 cargo test
 cargo clippy -- -D warnings
-cargo run --bin mc -- --help
 cargo run --bin magi-code -- --help
 ```
 

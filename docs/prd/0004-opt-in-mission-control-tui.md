@@ -14,7 +14,7 @@ This feature introduces an opt-in full-screen Mission Control TUI for interactiv
 
 ## User Stories
 
-- As a developer running complex agent tasks, I want `mc --tui` to show a live Mission Control view so that I can track transcript, tools, subagents, and details in one place.
+- As a developer running complex agent tasks, I want `magi-code --tui` to show a live Mission Control view so that I can track transcript, tools, subagents, and details in one place.
 - As a developer using parallel subagents, I want nested collapsible sections so that I can expand only the workstream or tool call I care about.
 - As a developer debugging tool failures, I want a focused details pane with status and recent output so that I can inspect failures without losing transcript context.
 - As a developer relying on scripts or logs, I want classic mode and `--print` to remain unchanged unless I explicitly opt into the TUI.
@@ -24,7 +24,7 @@ This feature introduces an opt-in full-screen Mission Control TUI for interactiv
 
 ### In Scope
 
-- Add an opt-in full-screen TUI activation path, initially `mc --tui` / `magi-code --tui`, only for interactive TTY sessions.
+- Add an opt-in full-screen TUI activation path, `magi-code --tui`, only for interactive TTY sessions. Users with a local `mc` shell alias can use the same flag through that alias.
 - Implement the recommended Mission Control split view MVP:
   - header with session/model/cwd and live status;
   - transcript pane;
@@ -54,7 +54,7 @@ This feature introduces an opt-in full-screen Mission Control TUI for interactiv
 
 ## Acceptance Criteria
 
-- [ ] `mc --tui` and `magi-code --tui` attempt to launch the full-screen TUI only when attached to an interactive TTY.
+- [ ] `magi-code --tui` attempts to launch the full-screen TUI only when attached to an interactive TTY.
 - [ ] Default interactive mode without `--tui` remains the classic line-oriented shell.
 - [ ] `--print`, trailing prompt mode, non-TTY output, and redirected output remain plain and compatible with existing script/log behavior.
 - [ ] The TUI displays a Mission Control split view with transcript, run tree, details, prompt/status/help, and session/model/cwd context.

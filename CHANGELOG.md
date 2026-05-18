@@ -29,6 +29,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed the compiled `mc` binary target so the crate ships only `magi-code`; users who prefer `mc` can define an external shell alias.
 - Enhanced Mission Control TUI transcript readability with active assistant streaming labels, scroll-position status, user-turn separators, code gutters, diff-fence styling, and role-tinted transcript bodies.
 - Removed manual and automatic context compaction so oversize context fails fast instead of summarizing or truncating.
 - Switched context cache keys to provider-aware SHA-256 hex digests.
@@ -85,6 +86,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added the Rust structure audit cleanup implementation plan.
 - Refreshed generated AGENTS.md knowledge bases for current source, provider, tool, TUI, and governance boundaries.
 - Updated README and the transcript output redesign plan to position Mission Control as the rich human interface and print mode as plain script-safe output.
+- Updated README, PRD, RFC, ADR, and generated AGENTS guidance to describe `magi-code` as the single shipped binary.
 - Added PRD-0009 and the Matrix Mission Control TUI theming implementation plan, preserving the manual real-TTY visual validation caveat.
 - Added the agent Rust quality plan for exact duplicate tool-call prevention, sink failure handling, and cache diagnostics.
 - Added the `src/subagents` audit repair implementation plan and updated README subagent behavior notes.
@@ -108,7 +110,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 #### Added
 
-- Rust CLI coding-agent MVP with both `mc` and `magi-code` binaries invoking the same runtime (PRD-0001; ADR-0001).
+- Rust CLI coding-agent MVP with the `magi-code` binary invoking the runtime (PRD-0001; ADR-0001).
 - Interactive terminal coding-agent sessions scoped to the current working directory (PRD-0001).
 - One-shot print mode for single prompts (PRD-0001).
 - Provider selection and model override through CLI flags, environment variables, and `~/.mc` configuration (PRD-0001; ADR-0002).

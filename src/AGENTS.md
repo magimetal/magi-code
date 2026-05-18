@@ -22,7 +22,7 @@ src/
 ## WHERE TO LOOK
 | Need | Start Here | Contract |
 |------|------------|----------|
-| Startup flow | `lib.rs`, `cli/mod.rs` | Bins call `run_from_env`; `cli::run` owns cwd, config, roots, mode. |
+| Startup flow | `lib.rs`, `cli/mod.rs` | The `magi-code` bin calls `run_from_env`; `cli::run` owns cwd, config, roots, mode. |
 | Print/shell modes | `cli/print.rs`, `cli/interactive.rs`, `shell.rs` | Keep slash commands and one-shot output script-safe. |
 | Prompt turn | `agent.rs`, `agent_runner.rs` | Preserve streaming/tool-result continuation order. |
 | Context/session | `context/mod.rs`, `sessions/mod.rs`, `persistence.rs` | Token estimates, context cache, JSONL append, atomic writes. |

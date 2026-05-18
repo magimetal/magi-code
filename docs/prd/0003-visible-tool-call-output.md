@@ -28,7 +28,7 @@ This is needed because tool activity is part of the user-facing coding-agent exp
 - Include the tool name and tool-specific metadata for each invocation.
 - Include a distinct rendered output block for each tool result, including failures.
 - Cover built-in MVP tools: `read`, `bash`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
-- Support both one-shot output modes (`mc --print` and trailing prompt mode) and interactive shell prompt handling.
+- Support both one-shot output modes (`magi-code --print` and trailing prompt mode) and interactive shell prompt handling.
 - Preserve existing provider tool-call continuation semantics and session transcript event semantics.
 - Preserve current tool safety behavior, cwd scoping, auto-execution rules, and mutation behavior.
 - Keep formatting readable in plain terminals and captured stdout without requiring a TUI or terminal-specific control sequences.

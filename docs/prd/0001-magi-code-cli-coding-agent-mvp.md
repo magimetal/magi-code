@@ -40,7 +40,7 @@ This amendment refines provider scope after MVP completion based on live authent
 
 ### In Scope
 
-- CLI entrypoints for starting an interactive coding-agent session in the current working directory: both `mc` and `magi-code` must ship for the MVP and invoke the same runtime behavior.
+- CLI entrypoint for starting an interactive coding-agent session in the current working directory: `magi-code` ships as the supported binary. Users who prefer `mc` may define a shell alias to `magi-code`.
 - OpenAI Codex provider integration as the MVP model backend.
 - Provider configuration loaded with deterministic precedence: explicit CLI flag values override environment variables, which override `~/.mc/auth.json` and `~/.mc/settings.json` values.
 - Configuration directory support at `~/.mc`.
@@ -79,7 +79,7 @@ This amendment refines provider scope after MVP completion based on live authent
 
 ## Acceptance Criteria
 
-- [ ] Running either `mc` or `magi-code` from a repository starts the same interactive session behavior and identifies the active working directory.
+- [ ] Running `magi-code` from a repository starts the interactive session behavior and identifies the active working directory.
 - [ ] The CLI reads user configuration from `~/.mc` when present and reports a clear actionable error when required provider configuration is missing.
 - [ ] Provider configuration precedence is deterministic and documented: CLI flag > environment variable > `~/.mc/auth.json` / `~/.mc/settings.json`.
 - [ ] The agent can send a prompt to the OpenAI Codex provider and stream or display the provider response in the terminal.
@@ -113,7 +113,7 @@ This amendment refines provider scope after MVP completion based on live authent
 
 ## Technical Surface
 
-- **CLI application:** Dual command-line entrypoints (`mc` and `magi-code`), interactive session loop, command parser, terminal output, and diagnostic reporting.
+- **CLI application:** Single command-line entrypoint (`magi-code`), interactive session loop, command parser, terminal output, and diagnostic reporting. Users may create a local `mc` shell alias if desired.
 - **Provider layer:** OpenAI Codex request/response integration, provider configuration loading with CLI flag > environment > `~/.mc/auth.json` / `~/.mc/settings.json` precedence, streaming/display behavior, and provider error mapping. Post-completion amendment scope requires separate `openai` API-key Responses transport and `openai-codex` Codex-compatible OAuth/token transport, with provider-keyed credential resolution and auth/transport mismatch diagnostics.
 - **Instruction loading:** Discovery and ordered loading for product/system defaults, `~/.mc/AGENTS.md`, repo-root `AGENTS.md`, loaded skills, and the current user prompt.
 - **Skill system:** Filesystem discovery, `SKILL.md` parsing/loading, slash-command registration via `/skill:<name>`, invocation context injection, and malformed skill diagnostics.
@@ -135,7 +135,7 @@ This amendment refines provider scope after MVP completion based on live authent
 
 ## Resolved MVP Decisions
 
-- **CLI names:** Ship both `mc` and `magi-code`; both invoke the same MVP runtime behavior.
+- **CLI name:** Ship `magi-code` as the supported binary; users who want a shorter command may define their own `mc` shell alias.
 - **Provider configuration precedence:** CLI flag values override environment variables, which override `~/.mc/auth.json` and `~/.mc/settings.json`.
 - **Instruction precedence:** product/system defaults < `~/.mc/AGENTS.md` < repo-root `AGENTS.md` < loaded skill instructions < current user prompt.
 - **Tool safety:** all tools are transcript-visible; `read` and `ffgrep` auto-execute; `bash`, `edit`, and `write` are active-working-directory scoped and must reject out-of-scope effects.
@@ -152,7 +152,7 @@ This amendment refines provider scope after MVP completion based on live authent
 
 Completed MVP implementation includes:
 
-- Rust CLI runtime with both `mc` and `magi-code` binaries invoking the same agent behavior.
+- Rust CLI runtime with the `magi-code` binary invoking the agent behavior.
 - `~/.mc` configuration, cache, and session storage with `MC_HOME` override support.
 - OpenAI Codex Responses provider scaffold and response parser.
 - `AGENTS.md` and skill discovery across supported user/repository locations.
@@ -162,7 +162,7 @@ Completed MVP implementation includes:
 - Token-aware context assembly, local context/cache behavior, and manual plus automatic compaction.
 - Parallel subagents with full tool/skill/instruction parity, bounded concurrency, child session artifacts, and changed-file reporting.
 
-Final acceptance sweep verdict: PASS. Verification reported: `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, both binary `--help` checks, and interactive no-session smoke. Known non-blocking gap: live OpenAI/Codex provider smoke was not run due to execution constraint.
+Final acceptance sweep verdict: PASS. Verification reported: `cargo fmt --check`, `cargo check`, `cargo test` (55 tests), `cargo clippy -D warnings`, CLI `--help` checks, and interactive no-session smoke. Known non-blocking gap: live OpenAI/Codex provider smoke was not run due to execution constraint.
 
 ## Post-Completion Amendment Verification
 
@@ -181,7 +181,7 @@ Provider auth/transport amendment implementation is complete when:
 ## Revision History
 
 - 2026-05-13: Draft created
-- 2026-05-13: Closed Phase -1 MVP-blocking decisions for CLI names, provider configuration precedence, instruction precedence, tool safety, slash commands, subagent capabilities, context overflow, cache keying, compatibility target, and `docs/rfc/` allowance.
+- 2026-05-13: Closed Phase -1 MVP-blocking decisions for CLI name, provider configuration precedence, instruction precedence, tool safety, slash commands, subagent capabilities, context overflow, cache keying, compatibility target, and `docs/rfc/` allowance.
 - 2026-05-13: Moved PRD to Active after Phase -1 blockers closed; linked ADR-0005 for subagent parity and tool safety boundaries.
 - 2026-05-13: Marked PRD Completed after final MVP acceptance sweep PASS; recorded implementation summary and verification evidence.
 - 2026-05-13: Added post-completion provider auth/transport amendment for dual `openai` API-key Responses and `openai-codex` Codex-compatible OAuth/token transport support after live auth testing exposed an auth/transport mismatch.

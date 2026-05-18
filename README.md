@@ -2,10 +2,7 @@
 
 `magi-code` is a local Rust CLI coding-agent MVP. It runs inside a repository, loads user and active-working-directory instructions, calls OpenAI-compatible provider transports, exposes a bounded set of file/shell tools, records JSONL sessions, and can delegate independent work to bounded parallel subagents.
 
-The crate builds two command-line binaries from the same runtime in `src/lib.rs`:
-
-- `mc` — short launcher, recommended for day-to-day use.
-- `magi-code` — long launcher with the same behavior.
+The crate builds one command-line binary: `magi-code`. If you prefer a shorter command, define your own shell alias such as `alias mc='magi-code'`.
 
 ## Current status
 
@@ -71,7 +68,6 @@ cargo audit # if installed; CI runs a RustSec audit
 Show CLI help:
 
 ```sh
-cargo run --bin mc -- --help
 cargo run --bin magi-code -- --help
 ```
 
@@ -82,39 +78,32 @@ cargo run --bin magi-code -- --help
 Interactive shell:
 
 ```sh
-cargo run --bin mc
-```
-
-Long binary, same runtime:
-
-```sh
 cargo run --bin magi-code
 ```
 
 One-shot prompt with plain output for scripts and pipes:
 
 ```sh
-cargo run --bin mc -- --print "Summarize this repository."
+cargo run --bin magi-code -- --print "Summarize this repository."
 ```
 
 A trailing prompt without `--print` also runs the same one-shot print mode:
 
 ```sh
-cargo run --bin mc -- "Find the main entrypoints."
+cargo run --bin magi-code -- "Find the main entrypoints."
 ```
 
 Mission Control TUI:
 
 ```sh
-cargo run --bin mc -- --tui
+cargo run --bin magi-code -- --tui
 ```
 
-### Run built binaries directly
+### Run the built binary directly
 
 After `cargo build`:
 
 ```sh
-./target/debug/mc
 ./target/debug/magi-code
 ```
 
@@ -122,12 +111,12 @@ For an optimized local binary:
 
 ```sh
 cargo build --release
-./target/release/mc
+./target/release/magi-code
 ```
 
 ### Install from the clone
 
-To place the binaries in Cargo's bin directory, usually `~/.cargo/bin`:
+To place the binary in Cargo's bin directory, usually `~/.cargo/bin`:
 
 ```sh
 cargo install --path .
@@ -136,7 +125,6 @@ cargo install --path .
 Then run:
 
 ```sh
-mc
 magi-code
 ```
 
@@ -150,29 +138,29 @@ Add that line to your shell profile if needed.
 
 ## Recommended aliases
 
-If you do not want to install the binaries, add aliases that launch the checked-out project through Cargo.
+The project only builds and installs `magi-code`. If you want a short `mc` command, define it yourself after installing or building the binary.
 
 For `zsh` (`~/.zshrc`) or `bash` (`~/.bashrc`):
 
 ```sh
-alias mc-dev='cargo run --manifest-path /absolute/path/to/magi-code/Cargo.toml --bin mc --'
+alias mc='magi-code'
+alias mcp='magi-code --print'
+alias mco='magi-code --provider openai'
+alias mcc='magi-code --continue'
+```
+
+If you do not want to install the binary, add an alias that launches the checked-out project through Cargo:
+
+```sh
 alias magi-code-dev='cargo run --manifest-path /absolute/path/to/magi-code/Cargo.toml --bin magi-code --'
 ```
 
-Use them from any repository:
+Use it from any repository:
 
 ```sh
-mc-dev
-mc-dev --print "Summarize this repo."
-mc-dev --provider openai --model gpt-5.5
-```
-
-If you ran `cargo install --path .`, aliases are optional. You may still want short task aliases:
-
-```sh
-alias mcp='mc --print'
-alias mco='mc --provider openai'
-alias mcc='mc --continue'
+magi-code-dev
+magi-code-dev --print "Summarize this repo."
+magi-code-dev --provider openai --model gpt-5.5
 ```
 
 Reload your shell after editing the profile:
@@ -186,7 +174,7 @@ source ~/.zshrc   # or: source ~/.bashrc
 Runtime state lives under `~/.mc` by default. Set `MC_HOME` to isolate runs for testing or separate profiles:
 
 ```sh
-MC_HOME=.mc-local cargo run --bin mc -- --no-session
+MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
 ```
 
 Important paths:
@@ -246,7 +234,7 @@ Never commit real credentials, copied tokens, account ids, terminal auth output,
 Option A: use an environment variable for a short-lived run:
 
 ```sh
-OPENAI_API_KEY="<OPENAI_API_KEY>" cargo run --bin mc -- --provider openai --print "Reply with only: ok"
+OPENAI_API_KEY="<OPENAI_API_KEY>" cargo run --bin magi-code -- --provider openai --print "Reply with only: ok"
 ```
 
 Option B: use provider-keyed `~/.mc/auth.json`:
@@ -263,7 +251,7 @@ Option B: use provider-keyed `~/.mc/auth.json`:
 Option C: launch or configure the interactive shell with provider `openai`, then save an API key:
 
 ```sh
-mc --provider openai
+magi-code --provider openai
 ```
 
 ```text
@@ -297,7 +285,7 @@ Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API
 Live smoke after `~/.mc/auth.json` contains real Codex credentials:
 
 ```sh
-cargo run --bin mc -- --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
+cargo run --bin magi-code -- --provider openai-codex --model gpt-5.5 --print "Reply with only: ok"
 ```
 
 ## Common commands
@@ -305,23 +293,23 @@ cargo run --bin mc -- --provider openai-codex --model gpt-5.5 --print "Reply wit
 Startup flags:
 
 ```sh
-mc                         # start a new interactive session
-mc --no-session            # interactive shell without session persistence
-mc --continue              # continue the most recent session, or create one if none exists
-mc --resume <SESSION_ID>   # resume a specific session
-mc --provider openai       # override provider
-mc --model gpt-5.5         # override model
-mc --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
-mc --print "Prompt"        # one-shot prompt with plain, script-safe streamed output
-mc "Prompt"                # same one-shot behavior using a trailing prompt
-mc --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
+magi-code                         # start a new interactive session
+magi-code --no-session            # interactive shell without session persistence
+magi-code --continue              # continue the most recent session, or create one if none exists
+magi-code --resume <SESSION_ID>   # resume a specific session
+magi-code --provider openai       # override provider
+magi-code --model gpt-5.5         # override model
+magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
+magi-code --print "Prompt"        # one-shot prompt with plain, script-safe streamed output
+magi-code "Prompt"                # same one-shot behavior using a trailing prompt
+magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
 ```
 
 ## Choosing an interface
 
-Use `mc --tui` when you want the best human transcript and tool-activity experience. Mission Control is the rich visual interface: assistant text streams into a transcript, tool calls are tracked in the activity tree, and selected activity details show safe summarized context.
+Use `magi-code --tui` when you want the best human transcript and tool-activity experience. Mission Control is the rich visual interface: assistant text streams into a transcript, tool calls are tracked in the activity tree, and selected activity details show safe summarized context.
 
-Use `mc --print "Prompt"` or `mc "Prompt"` when you need simple terminal output for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output and preserves the classic plain tool blocks for visible tool results.
+Use `magi-code --print "Prompt"` or `magi-code "Prompt"` when you need simple terminal output for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output and preserves the classic plain tool blocks for visible tool results.
 
 Classic interactive shell output uses terminal styling only when stdout is a TTY; set `NO_COLOR=1` or `"no_color": true` in `~/.mc/settings.json` to disable color and unicode styling. `NO_COLOR` presence overrides the settings value. Non-TTY classic output and `--print` output use plain rendering.
 
@@ -342,7 +330,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 ## Mission Control TUI
 
-`mc --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md). It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print` instead.
+`magi-code --tui` launches the opt-in Mission Control interface from [PRD-0005](docs/prd/0005-live-tui-streaming-assistant-tool-events.md) and the display-event architecture accepted in [ADR-0007](docs/adr/0007-opt-in-ratatui-mission-control-tui.md). It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print` instead.
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
@@ -450,7 +438,7 @@ Behavior and limits:
 ### Build or launch problems
 
 - `cargo: command not found`: install Rust from <https://rustup.rs/> and restart your shell.
-- `mc: command not found`: run through Cargo, install with `cargo install --path .`, or add `~/.cargo/bin` to `PATH`.
+- `magi-code: command not found`: run through Cargo, install with `cargo install --path .`, or add `~/.cargo/bin` to `PATH`. If you want `mc`, define a shell alias such as `alias mc='magi-code'`.
 - Alias runs in the wrong project: use `--manifest-path /absolute/path/to/magi-code/Cargo.toml` in the alias and keep the trailing `--` before CLI flags.
 - `rg: command not found`: install ripgrep for faster `ffgrep`; the fallback search still works without it.
 
@@ -467,7 +455,7 @@ Behavior and limits:
 
 - Resume fails: verify the session id exists under `~/.mc/sessions`.
 - Broken skills: validate each `SKILL.md` is readable and located under a supported skill root.
-- Unexpected instructions: check both `~/.mc/AGENTS.md` and `AGENTS.md` in the directory where you launched `mc`.
+- Unexpected instructions: check both `~/.mc/AGENTS.md` and `AGENTS.md` in the directory where you launched `magi-code`.
 
 ## Known limitations
 
