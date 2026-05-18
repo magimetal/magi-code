@@ -57,6 +57,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Allowed Alt-Up and Alt-Down to scroll the Mission Control TUI transcript while the prompt remains focused (PRD-0012).
 - Hardened auth file reads with private-permission and symlink checks on Unix.
 - Hardened file mutation paths against symlink target mutation and common active-directory escape cases.
 - Hardened provider/tool execution paths by rejecting malformed tool-call arguments, detecting conflicting provider tool-call fragments, redacting credential-bearing diagnostics, preserving required session input durability, and improving TUI worker cancellation cleanup.

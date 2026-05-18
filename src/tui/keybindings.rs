@@ -20,12 +20,12 @@ pub(crate) enum TuiAction {
     SelectRunning,
     ScrollDetailUp,
     ScrollDetailDown,
+    ScrollTranscriptUp,
+    ScrollTranscriptDown,
     MovePromptCursorLeft,
     MovePromptCursorRight,
     MovePromptCursorUp,
     MovePromptCursorDown,
-    ScrollPromptUp,
-    ScrollPromptDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -153,18 +153,18 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "move prompt cursor down",
     },
     KeyBinding {
-        action: TuiAction::ScrollPromptUp,
+        action: TuiAction::ScrollTranscriptUp,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Up, KeyModifiers::ALT),
         label: "Alt-Up",
-        description: "scroll prompt up",
+        description: "scroll transcript up",
     },
     KeyBinding {
-        action: TuiAction::ScrollPromptDown,
+        action: TuiAction::ScrollTranscriptDown,
         context: KeyContext::Prompt,
         key: KeyPattern::new(KeyCode::Down, KeyModifiers::ALT),
         label: "Alt-Down",
-        description: "scroll prompt down",
+        description: "scroll transcript down",
     },
     KeyBinding {
         action: TuiAction::MoveSelectionDown,
@@ -290,7 +290,8 @@ pub(super) fn help_text() -> String {
         "Mission Control Help".to_string(),
         "".to_string(),
         "Prompt: type normally; Enter submits; Shift-Enter inserts a newline; arrows move the cursor.".to_string(),
-        "Long prompt: Alt-Up/Alt-Down or mouse wheel over Prompt scrolls the editor.".to_string(),
+        "Transcript: Alt-Up/Alt-Down scrolls transcript while prompt focus stays active.".to_string(),
+        "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
         "Focus: Ctrl-T activity tree; Esc focuses prompt and closes help; Tab/Shift-Tab toggles focus.".to_string(),
         "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; Up/Down navigate; Tab/Enter accept; Esc dismiss.".to_string(),

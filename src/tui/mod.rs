@@ -387,20 +387,31 @@ impl MissionControlApp {
             }
             match crossterm::event::read()? {
                 crossterm::event::Event::Key(key) => {
-                    let prompt_viewport = render::layout_for(last_area, &state)
-                        .pane_area(render::TuiPane::Prompt)
-                        .map(|area| {
-                            let text_area =
-                                render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                            input::PromptViewport {
+                    let layout = render::layout_for(last_area, &state);
+                    let prompt_viewport = layout.pane_area(render::TuiPane::Prompt).map(|area| {
+                        let text_area =
+                            render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                        input::PromptViewport {
+                            visible_rows: text_area.height.max(1),
+                            wrap_width: text_area.width.max(1),
+                        }
+                    });
+                    let transcript_viewport =
+                        layout.pane_area(render::TuiPane::Transcript).map(|area| {
+                            let text_area = render::content_text_area_for_pane(
+                                render::TuiPane::Transcript,
+                                area,
+                            );
+                            input::TranscriptViewport {
                                 visible_rows: text_area.height.max(1),
                                 wrap_width: text_area.width.max(1),
                             }
                         });
-                    match input::handle_key_with_viewport(
+                    match input::handle_key_with_viewports(
                         key,
                         &mut state,
                         prompt_viewport,
+                        transcript_viewport,
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {

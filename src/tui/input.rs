@@ -19,7 +19,27 @@ impl PromptViewport {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TranscriptViewport {
+    pub(crate) visible_rows: u16,
+    pub(crate) wrap_width: u16,
+}
+
+impl TranscriptViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+            wrap_width: self.wrap_width.max(1),
+        }
+    }
+}
+
 const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
+    visible_rows: 1,
+    wrap_width: 80,
+};
+
+const DEFAULT_TRANSCRIPT_VIEWPORT: TranscriptViewport = TranscriptViewport {
     visible_rows: 1,
     wrap_width: 80,
 };
@@ -42,13 +62,27 @@ pub(crate) fn handle_key(key: KeyEvent, state: &mut MissionControlState) -> Inpu
     handle_key_with_viewport(key, state, None, &[])
 }
 
+#[cfg(test)]
 pub(crate) fn handle_key_with_viewport(
     key: KeyEvent,
     state: &mut MissionControlState,
     prompt_viewport: Option<PromptViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
+    handle_key_with_viewports(key, state, prompt_viewport, None, autocomplete_candidates)
+}
+
+pub(crate) fn handle_key_with_viewports(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+    transcript_viewport: Option<TranscriptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
     let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+    let transcript_viewport = transcript_viewport
+        .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
+        .safe();
 
     if state.focus_input && state.autocomplete_visible() {
         match (key.code, key.modifiers) {
@@ -79,8 +113,13 @@ pub(crate) fn handle_key_with_viewport(
     };
 
     if let Some(action) = action_for_key(key, active_context) {
-        let result = apply_action(action, state, viewport);
-        refresh_autocomplete_after_key(state, autocomplete_candidates);
+        let result = apply_action(action, state, viewport, transcript_viewport);
+        if !matches!(
+            action,
+            TuiAction::ScrollTranscriptUp | TuiAction::ScrollTranscriptDown
+        ) {
+            refresh_autocomplete_after_key(state, autocomplete_candidates);
+        }
         return result;
     }
 
@@ -122,6 +161,7 @@ fn apply_action(
     action: TuiAction,
     state: &mut MissionControlState,
     prompt_viewport: PromptViewport,
+    transcript_viewport: TranscriptViewport,
 ) -> InputAction {
     let has_activity = !state.visible_nodes().is_empty();
     match action {
@@ -217,6 +257,20 @@ fn apply_action(
         }
         TuiAction::ScrollDetailUp => state.scroll_detail_up(),
         TuiAction::ScrollDetailDown => state.scroll_detail_down(),
+        TuiAction::ScrollTranscriptUp => {
+            state.scroll_transcript_up_by(
+                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
+                transcript_viewport.visible_rows,
+                transcript_viewport.wrap_width,
+            );
+        }
+        TuiAction::ScrollTranscriptDown => {
+            state.scroll_transcript_down_by(
+                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
+                transcript_viewport.visible_rows,
+                transcript_viewport.wrap_width,
+            );
+        }
         TuiAction::MovePromptCursorLeft => {
             state.move_prompt_cursor_left(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
         }
@@ -228,20 +282,6 @@ fn apply_action(
         }
         TuiAction::MovePromptCursorDown => {
             state.move_prompt_cursor_down(prompt_viewport.visible_rows, prompt_viewport.wrap_width)
-        }
-        TuiAction::ScrollPromptUp => {
-            state.scroll_prompt_up_by(
-                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
-        }
-        TuiAction::ScrollPromptDown => {
-            state.scroll_prompt_down_by(
-                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
-                prompt_viewport.visible_rows,
-                prompt_viewport.wrap_width,
-            );
         }
         _ => {}
     }
@@ -481,6 +521,38 @@ mod tests {
     }
 
     #[test]
+    fn alt_up_down_keybindings_are_context_specific() {
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::ScrollTranscriptUp)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::ScrollTranscriptDown)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
+                KeyContext::Activity
+            ),
+            Some(TuiAction::ScrollDetailUp)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
+                KeyContext::Activity
+            ),
+            Some(TuiAction::ScrollDetailDown)
+        );
+    }
+
+    #[test]
     fn left_and_right_collapse_and_expand_selected_activity() {
         let mut state = state_with_parent_and_child();
         assert_eq!(state.visible_nodes().len(), 2);
@@ -679,40 +751,174 @@ mod tests {
     }
 
     #[test]
-    fn prompt_alt_up_down_scroll_prompt_not_detail_when_prompt_focused() {
+    fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused() {
         let mut state = state_with_activity();
         state.focus_input = true;
         state.input = "x".repeat(30);
         state.prompt_cursor = 0;
-        let viewport = Some(PromptViewport {
+        for line in 0..10 {
+            state.transcript.push(format!("user: line {line}"));
+        }
+        let prompt_viewport = Some(PromptViewport {
             visible_rows: 2,
             wrap_width: 5,
         });
+        let transcript_viewport = Some(TranscriptViewport {
+            visible_rows: 4,
+            wrap_width: 80,
+        });
 
         assert!(matches!(
-            handle_key_with_viewport(
-                modified_key(KeyCode::Down, KeyModifiers::ALT),
+            handle_key_with_viewports(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
                 &mut state,
-                viewport,
+                prompt_viewport,
+                transcript_viewport,
                 &[]
             ),
             InputAction::None
         ));
         assert_eq!(
-            state.prompt_scroll,
+            state.transcript_scroll,
             crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS
         );
+        assert_eq!(state.prompt_scroll, 0);
         assert_eq!(state.detail_scroll, 0);
+        assert!(state.focus_input);
+
         assert!(matches!(
-            handle_key_with_viewport(
-                modified_key(KeyCode::Up, KeyModifiers::ALT),
+            handle_key_with_viewports(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
                 &mut state,
-                viewport,
+                prompt_viewport,
+                transcript_viewport,
                 &[]
             ),
             InputAction::None
         ));
+        assert_eq!(state.transcript_scroll, 0);
         assert_eq!(state.prompt_scroll, 0);
+        assert_eq!(state.detail_scroll, 0);
+    }
+
+    #[test]
+    fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        for line in 0..6 {
+            state.transcript.push(format!("user: line {line}"));
+        }
+        let transcript_viewport = Some(TranscriptViewport {
+            visible_rows: 4,
+            wrap_width: 80,
+        });
+        let overflow = state.transcript_scroll_overflow(4, 80);
+        assert!(overflow > 0);
+
+        while state.transcript_scroll < overflow {
+            assert!(matches!(
+                handle_key_with_viewports(
+                    modified_key(KeyCode::Up, KeyModifiers::ALT),
+                    &mut state,
+                    None,
+                    transcript_viewport,
+                    &[]
+                ),
+                InputAction::None
+            ));
+        }
+        assert_eq!(state.transcript_scroll, overflow);
+        assert!(matches!(
+            handle_key_with_viewports(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
+                &mut state,
+                None,
+                transcript_viewport,
+                &[]
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.transcript_scroll, overflow);
+
+        while state.transcript_scroll > 0 {
+            assert!(matches!(
+                handle_key_with_viewports(
+                    modified_key(KeyCode::Down, KeyModifiers::ALT),
+                    &mut state,
+                    None,
+                    transcript_viewport,
+                    &[]
+                ),
+                InputAction::None
+            ));
+        }
+        assert!(matches!(
+            handle_key_with_viewports(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
+                &mut state,
+                None,
+                transcript_viewport,
+                &[]
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.transcript_scroll, 0);
+    }
+
+    #[test]
+    fn prompt_alt_up_down_preserve_prompt_text_cursor_focus_and_autocomplete() {
+        let candidates = autocomplete_candidates();
+        let mut state = MissionControlState {
+            input: "/lo".to_string(),
+            focus_input: true,
+            prompt_cursor: 3,
+            prompt_scroll: 2,
+            prompt_target_column: Some(7),
+            ..Default::default()
+        };
+        for line in 0..10 {
+            state.transcript.push(format!("user: line {line}"));
+        }
+        state.recompute_autocomplete(&candidates);
+        state.autocomplete.as_mut().unwrap().selected = 1;
+        state.autocomplete_dismissed_token = Some("/ignored".to_string());
+        let autocomplete_before = state.autocomplete.clone();
+        let dismissed_before = state.autocomplete_dismissed_token.clone();
+        let transcript_viewport = Some(TranscriptViewport {
+            visible_rows: 4,
+            wrap_width: 80,
+        });
+
+        assert!(matches!(
+            handle_key_with_viewports(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
+                &mut state,
+                None,
+                transcript_viewport,
+                &candidates
+            ),
+            InputAction::None
+        ));
+        assert!(matches!(
+            handle_key_with_viewports(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
+                &mut state,
+                None,
+                transcript_viewport,
+                &candidates
+            ),
+            InputAction::None
+        ));
+
+        assert_eq!(state.input, "/lo");
+        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.prompt_scroll, 2);
+        assert_eq!(state.prompt_target_column, Some(7));
+        assert!(state.focus_input);
+        assert_eq!(state.autocomplete, autocomplete_before);
+        assert_eq!(state.autocomplete_dismissed_token, dismissed_before);
     }
 
     #[test]
@@ -791,6 +997,11 @@ mod tests {
             );
         }
         assert!(help.contains("type normally"));
+        assert!(help.contains("Alt-Up/Alt-Down scrolls transcript"));
+        assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));
+        assert!(!help.contains("Alt-Up/Alt-Down or mouse wheel over Prompt"));
+        assert!(!help.contains("scroll prompt up"));
+        assert!(!help.contains("scroll prompt down"));
         assert!(help.contains("mouse wheel over Help scrolls this text"));
         assert!(help.contains("/new starts a fresh session"));
         assert!(help.contains("/quit exits"));
