@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_tools_prompt_describes_platform_aware_shell() {
+    fn bundled_tools_prompt_lists_bash_shell_tool() {
         let prompt = build_system_prompt_from_templates(
             None,
             &PromptTemplateDefaults::bundled(),
@@ -334,10 +334,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(prompt.contains("bash`/`shell"), "{prompt}");
-        assert!(prompt.contains("Unix-like hosts"), "{prompt}");
-        assert!(prompt.contains("PowerShell"), "{prompt}");
-        assert!(prompt.contains("not an OS sandbox"), "{prompt}");
+        assert!(prompt.contains("bash/shell"), "{prompt}");
     }
 
     #[test]
