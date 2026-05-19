@@ -2,7 +2,7 @@
 # docs KNOWLEDGE BASE
 
 ## OVERVIEW
-Governance memory: PRDs define product scope, ADRs record technical decisions, RFCs hold design narrative, and plans are historical execution aids. Current indexes: PRD through 0011, ADR through 0009.
+Governance memory. PRDs define product scope, ADRs record technical decisions, RFCs hold design narrative, and plans are historical execution aids. Current indexes: PRD through 0017, ADR through 0012.
 
 ## STRUCTURE
 ```text
@@ -21,7 +21,7 @@ docs/
 | ADR policy/index | `docs/adr/README.md` | Trigger rubric, lifecycle, accepted/superseded state. |
 | Architecture rationale | `docs/adr/NNNN-*.md` | Why/tradeoffs/reversals. |
 | Design narrative | `docs/rfc/README.md`, `docs/rfc/0001-magi-code-mvp-architecture.md` | Implemented historical architecture. |
-| Execution history | `docs/plans/*.md` | Sequencing evidence only. |
+| Execution history | `docs/plans/*.md` | Sequencing evidence only; source/README/tests win. |
 
 ## CONVENTIONS
 - Number governance docs as `NNNN-short-slug.md`; templates use `0000-template.md`.
@@ -29,7 +29,8 @@ docs/
 - ADRs are `Accepted` on creation; material reversals require a new ADR and old status `Superseded by ADR-XXXX`.
 - Status changes require document body and README index row to agree.
 - Cross-link PRDs and ADRs when product scope and architecture decision cover the same work.
-- Mission Control behavior spans PRD-0004 through PRD-0011 and ADR-0007/0009; read newest matching doc first.
+- Mission Control spans PRD-0004 through PRD-0015 and ADR-0007/0009/0010/0011; read newest matching doc first.
+- OpenAI Codex OAuth/model behavior spans PRD-0015 through PRD-0017 and ADR-0006/0011/0012.
 
 ## ANTI-PATTERNS
 - Do not duplicate root source/build/provider/TUI rules here; this file is governance-only.
