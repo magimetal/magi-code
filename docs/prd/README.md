@@ -102,3 +102,4 @@ Maintain in `docs/prd/README.md`:
 | 0017 | Logout Provider Auth Command | Completed | 2026-05-19 | Implementation/review PASS; `/logout` provider-selection and confirmed local auth removal delivered with no secret leakage |
 | 0018 | Runtime Prompt Template Files | Completed | 2026-05-19 | Implementation/review PASS; runtime markdown prompt fragments, user override precedence, template variables, docs, and tests delivered |
 | 0019 | /system-prompt Command | Completed | 2026-05-19 | Implementation/review PASS; TUI-only read-only current system prompt inspection modal delivered with command discovery/docs and tests |
+| 0020 | Remove Fixed Provider Tool-Continuation Cap | Completed | 2026-05-19 | Implementation/review PASS; removed local 32-iteration continuation cutoff with 40-cycle regression coverage; clippy caveat unrelated existing warning in `src/tools/mod.rs` |

@@ -56,7 +56,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Hardened Mission Control TUI worker cancellation and completion handling, limited slash-command autocomplete to executable TUI commands, and switched prompt/display wrapping to Unicode column width.
 - Refactored CLI print, interactive, diagnostics, and provider-runner internals into smaller maintainability seams while preserving current runtime behavior.
 - Allowed Enter to accept the selected Mission Control TUI autocomplete item like Tab while the autocomplete menu is visible.
-- Removed the fixed provider/tool continuation iteration cap so agent runs can continue past eight tool calls while preserving tool execution and transcript semantics.
+- Removed the fixed provider/tool continuation iteration cap so agent runs can continue past 32 tool-call continuations while preserving tool execution and transcript semantics.
 - Hardened provider streaming, auth diagnostics, context cache confinement, session encapsulation, TUI worker lifecycle, redaction boundaries, skill diagnostics, and `ffgrep` fallback behavior from the Rust audit findings plan.
 - Batched persisted assistant streaming chunks, bounded recent session/context reads, and made context-cache keys provider-aware to reduce live-path filesystem and cache contention.
 - Bounded `ffgrep` output collection with timeout-safe process cleanup and sorted sessions using one activity scan per session.

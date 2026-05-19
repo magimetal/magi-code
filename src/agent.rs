@@ -37,8 +37,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_PROVIDER_TOOL_CONTINUATIONS: usize = 32;
-
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
@@ -220,11 +218,6 @@ impl AgentSession {
         let mut seen_tool_call_ids: HashMap<String, ToolCallFingerprint> = HashMap::new();
         let mut iteration = 0;
         loop {
-            if iteration >= MAX_PROVIDER_TOOL_CONTINUATIONS && !continuation_results.is_empty() {
-                anyhow::bail!(
-                    "provider tool continuation budget exceeded after {MAX_PROVIDER_TOOL_CONTINUATIONS} iterations"
-                );
-            }
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
                 .with_response_items(conversation_items.clone())
                 .with_tool_results(continuation_results.clone());
@@ -2007,23 +2000,55 @@ mod tests {
     }
 
     #[test]
-    fn provider_tool_loop_stops_at_continuation_budget() {
+    fn agent_continues_past_former_provider_tool_budget() {
         let temp = tempfile::TempDir::new().unwrap();
         std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
-        let responses = (0..=MAX_PROVIDER_TOOL_CONTINUATIONS)
+        let mut responses = (0..40)
             .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
             .collect::<Vec<_>>();
+        responses.push(vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ]);
         let provider = ScriptedProvider::new(responses);
         let tools = ToolRuntime::new(temp.path()).unwrap();
         let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
-        let error = agent
+        let output = agent
             .run_print_with_tools(&provider, "loop", Some(&tools), None, temp.path())
-            .unwrap_err()
-            .to_string();
+            .unwrap();
 
-        assert!(error.contains("provider tool continuation budget exceeded"));
-        assert_eq!(provider.requests().len(), MAX_PROVIDER_TOOL_CONTINUATIONS);
+        assert_eq!(output.text, "done");
+        assert_eq!(output.tool_results.len(), 40);
+        assert!(output.tool_results.iter().all(|result| result.success));
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 41);
+        let continuation_call_ids = requests
+            .iter()
+            .skip(1)
+            .map(|request| request.tool_results[0].call_id.as_str())
+            .collect::<Vec<_>>();
+        let expected_call_ids = (0..40)
+            .map(|index| format!("call_{index}"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            continuation_call_ids,
+            expected_call_ids
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(requests[32].tool_results[0].call_id, "call_31");
+        assert_eq!(requests[33].tool_results[0].call_id, "call_32");
+        assert!(requests[33].response_items.len() >= requests[32].response_items.len());
+        assert!(requests[33].response_items.iter().any(|item| {
+            item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+                && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
+        }));
+        assert!(requests[33].response_items.iter().any(|item| {
+            item.get("type").and_then(serde_json::Value::as_str) == Some("function_call_output")
+                && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
+        }));
     }
 
     #[test]
