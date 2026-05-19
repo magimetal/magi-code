@@ -164,6 +164,7 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: Vec<String>,
     pub(crate) assistant_streaming: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
+    pub(crate) pending_tool_result_context_usage: bool,
     pub(crate) selected: usize,
     pub(crate) input: String,
     pub(crate) focus_input: bool,
@@ -1079,6 +1080,7 @@ impl MissionControlState {
         self.transcript.clear();
         self.assistant_streaming = false;
         self.context_usage = None;
+        self.pending_tool_result_context_usage = false;
         self.selected = 0;
         self.transcript_scroll = 0;
         self.activity_scroll = 0;
@@ -1329,10 +1331,7 @@ impl MissionControlState {
                 current_tokens,
                 max_tokens,
             } => {
-                self.context_usage = Some(ContextUsageState {
-                    current_tokens: *current_tokens,
-                    max_tokens: *max_tokens,
-                });
+                self.update_context_usage_from_event(*current_tokens, *max_tokens);
             }
             OutputEvent::AssistantDelta { text } => {
                 self.assistant_streaming = true;
@@ -1347,6 +1346,7 @@ impl MissionControlState {
                 result,
                 summary,
             } => {
+                self.pending_tool_result_context_usage = true;
                 self.push_transcript(format!("tool: {}", transcript_tool_row(call, summary)));
                 if !call.id.trim().is_empty() {
                     self.upsert_tool_result_preview(
@@ -1494,6 +1494,22 @@ impl MissionControlState {
                 .get(&parent_id)
                 .and_then(|node| node.parent_id.clone());
         }
+    }
+
+    fn update_context_usage_from_event(&mut self, current_tokens: usize, max_tokens: usize) {
+        let current_tokens = if current_tokens == 0 && self.pending_tool_result_context_usage {
+            self.context_usage
+                .filter(|usage| usage.current_tokens > 0)
+                .map(|usage| usage.current_tokens)
+                .unwrap_or(current_tokens)
+        } else {
+            current_tokens
+        };
+        self.pending_tool_result_context_usage = false;
+        self.context_usage = Some(ContextUsageState {
+            current_tokens,
+            max_tokens,
+        });
     }
 
     fn push_transcript(&mut self, line: String) {
@@ -1685,6 +1701,97 @@ mod tests {
             Some(ContextUsageState {
                 current_tokens: 12345,
                 max_tokens: 196000,
+            })
+        );
+    }
+
+    #[test]
+    fn context_usage_preserves_nonzero_count_after_tool_result_before_continuation_usage() {
+        let call = crate::providers::ToolCall {
+            id: "call_read".to_string(),
+            name: "read".to_string(),
+            arguments: serde_json::json!({"path":"src/lib.rs"}),
+        };
+        let result = crate::tools::ToolResult {
+            tool_name: "read".to_string(),
+            success: true,
+            content: "contents".to_string(),
+            metadata: serde_json::json!({}),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+        let mut state = MissionControlState {
+            context_usage: Some(ContextUsageState {
+                current_tokens: 12345,
+                max_tokens: 128000,
+            }),
+            ..Default::default()
+        };
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("call_read"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read src/lib.rs"),
+        });
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: ActivityId::new("call_read"),
+            status: ActivityStatus::Success,
+            metadata: Some(ActivityMetadata::new("read src/lib.rs")),
+        });
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 0,
+            max_tokens: 128000,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 12345,
+                max_tokens: 128000,
+            })
+        );
+
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 13000,
+            max_tokens: 128000,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 13000,
+                max_tokens: 128000,
+            })
+        );
+    }
+
+    #[test]
+    fn context_usage_accepts_initial_zero_without_prior_estimate() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read"),
+        });
+
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 0,
+            max_tokens: 128000,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 0,
+                max_tokens: 128000,
             })
         );
     }

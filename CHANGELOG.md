@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control TUI transcript context usage so a tool-result lifecycle update cannot temporarily reset a prior nonzero token count to zero before continuation usage arrives.
+
 ## [0.2.0] - 2026-05-19
 
 ### Added
