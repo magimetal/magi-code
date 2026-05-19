@@ -323,6 +323,22 @@ mod tests {
     }
 
     #[test]
+    fn bundled_tools_prompt_describes_platform_aware_shell() {
+        let prompt = build_system_prompt_from_templates(
+            None,
+            &PromptTemplateDefaults::bundled(),
+            &[],
+            &SkillDiscovery::default(),
+        )
+        .unwrap();
+
+        assert!(prompt.contains("bash`/`shell"), "{prompt}");
+        assert!(prompt.contains("Unix-like hosts"), "{prompt}");
+        assert!(prompt.contains("PowerShell"), "{prompt}");
+        assert!(prompt.contains("not an OS sandbox"), "{prompt}");
+    }
+
+    #[test]
     fn skills_list_is_deterministic_and_empty_is_none() {
         let mut skills = SkillDiscovery::default();
         skills.skills.insert("zeta".to_string(), skill("zeta"));

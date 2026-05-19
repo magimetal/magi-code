@@ -450,6 +450,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn bash_output_is_bounded() {
         let (_temp, runtime) = runtime();
@@ -479,6 +480,7 @@ mod tests {
         assert_eq!(stderr.metadata["stderr_limit_bytes"], BASH_STDERR_MAX_BYTES);
     }
 
+    #[cfg(unix)]
     #[test]
     fn bash_captures_stdout_stderr_and_exit_code() {
         let (_temp, runtime) = runtime();
@@ -489,6 +491,22 @@ mod tests {
         assert!(result.metadata["stderr"].as_str().unwrap().contains("err"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn bash_runs_powershell_stdout_stderr_and_exit_code() {
+        let (_temp, runtime) = runtime();
+        let result = runtime.dispatch(
+            "bash",
+            json!({"command":"Write-Output ok; Write-Error err; exit 7"}),
+        );
+        assert!(!result.success);
+        assert_eq!(result.tool_name, "bash");
+        assert_eq!(result.metadata["exit_code"], 7);
+        assert!(result.metadata["stdout"].as_str().unwrap().contains("ok"));
+        assert!(result.metadata["stderr"].as_str().unwrap().contains("err"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn bash_argument_validation_accepts_command_and_cmd_alias() {
         let (_temp, runtime) = runtime();
@@ -532,6 +550,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn shell_alias_dispatches_to_bash_and_unknown_tool_reports_original_name() {
         let (_temp, runtime) = runtime();
@@ -594,10 +613,10 @@ mod tests {
             bash["parameters"]["x-stdoutMaxBytes"],
             BASH_STDOUT_MAX_BYTES
         );
-        assert!(bash["description"]
-            .as_str()
-            .unwrap()
-            .contains("not an OS sandbox"));
+        let bash_description = bash["description"].as_str().unwrap();
+        assert!(bash_description.contains("Unix"));
+        assert!(bash_description.contains("PowerShell"));
+        assert!(bash_description.contains("not an OS sandbox"));
     }
 
     #[test]
@@ -682,8 +701,19 @@ mod tests {
         for command in [
             "pwd > ../magi-code-outside-marker",
             "cat ../magi-code-outside-marker",
+            "type ..\\magi-code-outside-marker",
+            "type foo\\..\\magi-code-outside-marker",
             "cd .. && pwd",
             "cat /etc/passwd",
+            "type C:\\Windows\\win.ini",
+            "type \"C:\\Windows\\win.ini\"",
+            "type 'C:\\Windows\\win.ini'",
+            "type '..\\magi-code-outside-marker'",
+            "type \"..\\magi-code-outside-marker\"",
+            "type \\Windows\\win.ini",
+            "type \"\\Windows\\win.ini\"",
+            "type \\\\server\\share\\secret.txt",
+            "type \"\\\\server\\share\\secret.txt\"",
             "echo escaped > /tmp/magi-code-outside-marker",
             "cd $HOME && pwd",
             "echo escaped > $HOME/magi-code-outside-marker",
@@ -723,6 +753,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn bash_allows_safe_relative_commands() {
         let (temp, runtime) = runtime();

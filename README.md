@@ -22,7 +22,7 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots for prompt context assembly.
 - Slash commands in both classic shell and Mission Control TUI for `/login`, `/logout`, `/new`, `/model`, and `/quit`, plus TUI-only `/system-prompt` prompt inspection.
-- Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
+- Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`; shell execution is platform-aware (`bash` on Unix-like hosts, PowerShell on native Windows).
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly and local context cache.
 - Parallel subagents with bounded task count, concurrency, and nesting.
@@ -391,7 +391,7 @@ Malformed or unreadable skill files are reported or skipped without crashing sta
 The model can request these built-in tools:
 
 - `read` — read a scoped UTF-8 text file up to 1 MiB with optional 1-based line offset and a maximum line limit of 2,000.
-- `bash` / `shell` — run a non-interactive command in the active working directory with conservative cwd preflight, timeout, and bounded captured output (stdout 64 KiB, stderr 16 KiB). It is not an OS sandbox.
+- `bash` / `shell` — run a non-interactive command in the active working directory with conservative cwd preflight, timeout, and bounded captured output (stdout 64 KiB, stderr 16 KiB). Unix-like hosts execute through `/bin/bash -lc`; native Windows hosts execute through PowerShell (`pwsh` when available, otherwise `powershell.exe`) with `-NoProfile -NonInteractive -Command`. It is not an OS sandbox.
 - `edit` — apply up to 64 exact unique non-overlapping text replacements to a UTF-8 file up to 1 MiB; each replacement side is limited to 256 KiB and final content to 1 MiB.
 - `write` — create/overwrite a file and create parent directories as needed, with content limited to 1 MiB.
 - `ffgrep` — search with ripgrep when available, otherwise a Rust regex walker.
@@ -414,7 +414,7 @@ Safety notes:
 - `read` and `ffgrep` are read-only.
 - `edit` and `write` reject paths outside the active working directory, reject final symlink mutation targets, and enforce the size/count limits above.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
-- `bash` runs in the active working directory and uses conservative preflight checks for obvious escape attempts. It is not an OS sandbox; no OS-level isolation is provided.
+- `bash` / `shell` runs in the active working directory using the host shell (`bash` on Unix-like hosts, PowerShell on native Windows) and uses conservative preflight checks for obvious escape attempts. It is not an OS sandbox; no OS-level isolation is provided. Use command syntax appropriate for the host OS.
 - Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 
@@ -462,7 +462,7 @@ Behavior and limits:
 - No Codex WebSocket transport; Codex calls use the Codex backend responses endpoint.
 - Providers are limited to `openai-codex` and `openai`.
 - No extension/package/plugin marketplace or runtime plugin system.
-- `bash` is guarded by conservative preflight and cwd scoping, not by a full OS sandbox.
+- `bash` / `shell` is guarded by conservative preflight and cwd scoping, not by a full OS sandbox; Windows uses PowerShell internally but does not gain OS-level isolation.
 - Provider streaming has no total request deadline, but stalled provider reads are bounded by an idle timeout and return an actionable error.
 - Context token estimation is approximate.
 - Subagent concurrency is bounded and nesting is disabled beyond one child level.
