@@ -2,7 +2,7 @@ use super::{
     keybindings::{action_for_key, help_text as keybindings_help_text, KeyContext, TuiAction},
     state::{AutocompleteCandidate, MissionControlState},
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PromptViewport {
@@ -88,6 +88,10 @@ pub(crate) fn handle_key_with_viewports(
     transcript_viewport: Option<TranscriptViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
+    if key.kind == KeyEventKind::Release {
+        return InputAction::None;
+    }
+
     let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
     let transcript_viewport = transcript_viewport
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
@@ -428,6 +432,10 @@ mod tests {
         KeyEvent::new(code, modifiers)
     }
 
+    fn key_with_kind(code: KeyCode, kind: crossterm::event::KeyEventKind) -> KeyEvent {
+        KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind)
+    }
+
     fn state_with_activity() -> MissionControlState {
         let mut state = MissionControlState::default();
         state.apply_activity_event(ActivityEvent::Started {
@@ -490,6 +498,36 @@ mod tests {
             InputAction::Submit(prompt) => assert_eq!(prompt, "hf"),
             _ => panic!("expected submit"),
         }
+    }
+
+    #[test]
+    fn key_release_events_do_not_edit_prompt() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            input: "ab".to_string(),
+            prompt_cursor: 2,
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_key(
+                key_with_kind(KeyCode::Char('/'), crossterm::event::KeyEventKind::Release),
+                &mut state
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "ab");
+        assert_eq!(state.prompt_cursor, 2);
+
+        assert!(matches!(
+            handle_key(
+                key_with_kind(KeyCode::Backspace, crossterm::event::KeyEventKind::Release),
+                &mut state
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "ab");
+        assert_eq!(state.prompt_cursor, 2);
     }
 
     #[test]
