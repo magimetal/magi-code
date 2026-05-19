@@ -123,7 +123,8 @@ pub(crate) fn run_provider_once_streaming(
         ),
     };
     let tool_settings = crate::config::read_settings(&config.paths)?.tools;
-    let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings)?;
+    let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings)?
+        .with_skills(skills);
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
         provider: Arc::clone(&provider),

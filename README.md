@@ -23,7 +23,7 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots for prompt context assembly.
 - Slash commands in both classic shell and Mission Control TUI for `/login`, `/logout`, `/new`, `/model`, and `/quit`, plus TUI-only `/system-prompt` prompt inspection.
-- Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`; shell execution is platform-aware (`bash` on Unix-like hosts, PowerShell on native Windows).
+- Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, and `parallel_subagents`; shell execution is platform-aware (`bash` on Unix-like hosts, PowerShell on native Windows).
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly and local context cache.
 - Parallel subagents with bounded task count, concurrency, and nesting.
@@ -449,6 +449,18 @@ Skills are discovered from these roots:
 
 Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills.
 
+The built-in `skill` tool loads detailed skill content on demand. Parameters are `name` (required, exactly one discovered skill name) and `reference` (optional, a relative file path under that selected skill directory):
+
+```json
+{ "name": "docs-product-requirement-document" }
+```
+
+```json
+{ "name": "docs-product-requirement-document", "reference": "references/prd-template.md" }
+```
+
+Without `reference`, the tool returns the exact UTF-8 contents of the selected `SKILL.md`, including frontmatter. With `reference`, it returns the exact UTF-8 contents of that skill-local file. Skill precedence stays unchanged: the selected skill is the same active-working-directory/`~/.mc`/legacy entry shown in the prompt. The tool does not rediscover skills and unknown names do not fall back to filesystem paths.
+
 Malformed or unreadable skill files are reported or skipped without crashing startup.
 
 ## Tools and safety model
@@ -460,6 +472,7 @@ The model can request these built-in tools:
 - `edit` — apply up to 64 exact unique non-overlapping text replacements to a UTF-8 file up to 1 MiB; each replacement side is limited to 256 KiB and final content to 1 MiB.
 - `write` — create/overwrite a file and create parent directories as needed, with content limited to 1 MiB.
 - `ffgrep` — search with ripgrep when available, otherwise a Rust regex walker.
+- `skill` — load a discovered skill's full `SKILL.md` or one relative reference file from the selected skill directory, up to 1 MiB.
 - `parallel_subagents` — run independent delegated tasks in bounded parallel child sessions.
 
 Visible tool-call blocks remain plain in `--print` and trailing-prompt modes so existing scripts can parse or archive them safely:
@@ -480,6 +493,7 @@ Safety notes:
 - `edit` and `write` reject paths outside the active working directory, reject final symlink mutation targets, and enforce the size/count limits above.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs in the active working directory using the host shell (`bash` on Unix-like hosts, PowerShell on native Windows) and uses conservative preflight checks for obvious escape attempts. It is not an OS sandbox; no OS-level isolation is provided. Use command syntax appropriate for the host OS.
+- `skill` resolves `name` only against the already-discovered skill list. Reference paths are relative to the selected skill directory; absolute paths, traversal/`..`, root or Windows prefix components, directories, missing files, symlinks/symlink escapes, non-regular files, non-UTF-8 files, and files over 1 MiB are rejected. Default `SKILL.md` loads use the same selected-directory boundary and pre-read byte limit.
 - Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 

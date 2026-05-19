@@ -11,15 +11,17 @@ pub enum ToolCapability {
     Edit,
     Write,
     Ffgrep,
+    Skill,
     ParallelSubagents,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 6] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 7] = [
     ToolCapability::Read,
     ToolCapability::Bash,
     ToolCapability::Edit,
     ToolCapability::Write,
     ToolCapability::Ffgrep,
+    ToolCapability::Skill,
     ToolCapability::ParallelSubagents,
 ];
 
@@ -31,6 +33,7 @@ impl ToolCapability {
             Self::Edit => "edit",
             Self::Write => "write",
             Self::Ffgrep => "ffgrep",
+            Self::Skill => "skill",
             Self::ParallelSubagents => "parallel_subagents",
         }
     }
@@ -56,6 +59,7 @@ impl ToolCapability {
             Self::Edit => "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file under the current working directory.",
             Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file under the current working directory.",
             Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
+            Self::Skill => "Load the full SKILL.md for a skill listed in the system prompt, or one UTF-8 reference file relative to that selected skill directory, with traversal, symlink, non-regular-file, and size checks.",
             Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Results are returned in input order with stable ids g1..gN.",
         }
     }
@@ -130,6 +134,16 @@ impl ToolCapability {
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
+            }),
+            Self::Skill => json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "reference": {"type": "string"}
+                },
+                "required": ["name"],
+                "additionalProperties": false,
+                "x-maxBytes": FILE_READ_MAX_BYTES
             }),
             Self::ParallelSubagents => json!({
                 "type": "object",

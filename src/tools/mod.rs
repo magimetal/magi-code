@@ -1,8 +1,8 @@
-use crate::output::ToolDispatchContext;
+use crate::{output::ToolDispatchContext, skills::SkillDiscovery};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -13,8 +13,9 @@ mod capability;
 mod fs;
 mod grep;
 mod process;
+mod skill;
 
-use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs};
+use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs};
 pub use capability::{mvp_tool_definitions_json, ToolCapability};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,6 +62,7 @@ pub struct ToolRuntime {
     cwd_canonical: PathBuf,
     read_absolute_paths: bool,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
 }
 
@@ -71,6 +73,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("cwd", &self.cwd)
             .field("cwd_canonical", &self.cwd_canonical)
             .field("read_absolute_paths", &self.read_absolute_paths)
+            .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .finish_non_exhaustive()
     }
@@ -93,8 +96,14 @@ impl ToolRuntime {
             cwd_canonical,
             read_absolute_paths: settings.read.absolute_paths,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
+            skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
         })
+    }
+
+    pub fn with_skills(mut self, skills: &SkillDiscovery) -> Self {
+        self.skills = Arc::new(skills.skills.clone());
+        self
     }
 
     pub fn with_parallel_subagents(
@@ -116,6 +125,7 @@ impl ToolRuntime {
             cwd_canonical,
             read_absolute_paths: self.read_absolute_paths,
             mutation_locks: Arc::clone(&self.mutation_locks),
+            skills: Arc::clone(&self.skills),
             parallel_subagents: None,
         })
     }
@@ -160,6 +170,9 @@ impl ToolRuntime {
             ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
             ToolCapability::Ffgrep => {
                 self.ffgrep(serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?)
+            }
+            ToolCapability::Skill => {
+                self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
             }
             ToolCapability::ParallelSubagents => {
                 let tool_args: ParallelSubagentsArgs = serde_json::from_value(arguments)?;
@@ -653,6 +666,7 @@ mod tests {
                 "edit",
                 "write",
                 "ffgrep",
+                "skill",
                 "parallel_subagents"
             ]
         );
@@ -663,13 +677,23 @@ mod tests {
         assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
         let definitions = mvp_tool_definitions_json();
         let definitions = definitions.as_array().unwrap();
-        assert_eq!(definitions.len(), 6);
+        assert_eq!(definitions.len(), 7);
         assert!(!definitions
             .iter()
             .any(|definition| definition["name"] == "shell"));
         assert!(!definitions
             .iter()
             .any(|definition| definition["name"] == "cmd"));
+        let skill = definitions
+            .iter()
+            .find(|definition| definition["name"] == "skill")
+            .unwrap();
+        assert_eq!(skill["parameters"]["required"], json!(["name"]));
+        assert_eq!(skill["parameters"]["additionalProperties"], false);
+        assert!(skill["parameters"]["properties"].get("name").is_some());
+        assert!(skill["parameters"]["properties"].get("reference").is_some());
+        assert_eq!(skill["parameters"]["x-maxBytes"], FILE_READ_MAX_BYTES);
+
         let bash = definitions
             .iter()
             .find(|definition| definition["name"] == "bash")
@@ -758,6 +782,10 @@ mod tests {
             "{}",
             parallel.content
         );
+
+        let skill = runtime.dispatch("skill", json!({"name":"test", "unexpected": true}));
+        assert!(!skill.success);
+        assert!(skill.content.contains("unknown field"), "{}", skill.content);
     }
 
     #[test]

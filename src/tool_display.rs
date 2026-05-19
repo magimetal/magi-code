@@ -103,6 +103,11 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, "ENGINE", &result.metadata, "engine");
             push_meta_value(lines, "EXIT_CODE", &result.metadata, "exit_code");
         }
+        "skill" => {
+            push_arg_string(lines, "SKILL", &call.arguments, "name");
+            push_arg_string(lines, "REFERENCE", &call.arguments, "reference");
+            push_meta_value(lines, "KIND", &result.metadata, "kind");
+        }
         "parallel_subagents" => {
             if let Some(tasks) = call.arguments.get("tasks").and_then(Value::as_array) {
                 lines.push(format!("TASK_COUNT: {}", tasks.len()));
@@ -287,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_ffgrep_and_parallel_subagents_metadata() {
+    fn formats_ffgrep_skill_and_parallel_subagents_metadata() {
         let grep = format_tool_block(
             &call(
                 "ffgrep",
@@ -303,6 +308,16 @@ mod tests {
         assert!(grep.contains("PATTERN: fn main"));
         assert!(grep.contains("CONTEXT: 2"));
         assert!(grep.contains("ENGINE: rg"));
+        let skill = format_tool_block(
+            &call(
+                "skill",
+                json!({"name":"rust-dev","reference":"references/checklist.md"}),
+            ),
+            &result("skill", true, "body", json!({"kind":"reference"})),
+        );
+        assert!(skill.contains("SKILL: rust-dev"));
+        assert!(skill.contains("REFERENCE: references/checklist.md"));
+        assert!(skill.contains("KIND: reference"));
         let sub = format_tool_block(
             &call(
                 "parallel_subagents",

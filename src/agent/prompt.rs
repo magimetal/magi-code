@@ -178,6 +178,7 @@ fn render_tools_list() -> String {
         "edit",
         "write",
         "ffgrep",
+        "skill",
         "parallel_subagents",
     ]
     .into_iter()
@@ -282,6 +283,7 @@ mod tests {
         assert!(prompt.contains("/repo/AGENTS.md"));
         assert!(prompt.contains("- review"));
         assert!(prompt.contains("- bash/shell"));
+        assert!(prompt.contains("- skill"));
     }
 
     #[test]
@@ -357,6 +359,7 @@ mod tests {
             "edit",
             "write",
             "ffgrep",
+            "skill",
             "parallel_subagents",
         ] {
             assert!(tools.contains(&format!("- {name}")), "{tools}");

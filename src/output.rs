@@ -536,7 +536,7 @@ pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> Tool
     } else {
         ToolStatus::Failure
     };
-    let label = redact_sensitive_text(&tool_label(call));
+    let label = tool_display_label(call);
     let metadata = tool_metadata(call, result)
         .into_iter()
         .map(|(key, value)| (key, redact_sensitive_text(&value)))
@@ -551,6 +551,10 @@ pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> Tool
     }
 }
 
+pub(crate) fn tool_display_label(call: &ToolCall) -> String {
+    redact_sensitive_text(&tool_label(call))
+}
+
 fn tool_label(call: &ToolCall) -> String {
     match call.name.as_str() {
         "bash" | "shell" => string_arg(&call.arguments, "command")
@@ -562,6 +566,9 @@ fn tool_label(call: &ToolCall) -> String {
             .unwrap_or_else(|| call.name.clone()),
         "ffgrep" => string_arg(&call.arguments, "pattern")
             .map(|pattern| format!("{} {pattern}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
+        "skill" => string_arg(&call.arguments, "name")
+            .map(|name| format!("{} {name}", call.name))
             .unwrap_or_else(|| call.name.clone()),
         "parallel_subagents" => call
             .arguments
@@ -991,6 +998,16 @@ mod tests {
                 ("output_lines".to_string(), "1".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn skill_summary_uses_loaded_skill_name_in_label() {
+        let summary = tool_display_summary(
+            &call("skill", json!({"name":"rust-dev"})),
+            &result("skill", true, "# Rust Dev", json!({"kind":"skill"})),
+        );
+
+        assert_eq!(summary.label, "skill rust-dev");
     }
 
     #[test]

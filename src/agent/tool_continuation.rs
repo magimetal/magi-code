@@ -1,5 +1,5 @@
 use crate::{
-    output::{tool_display_summary, ActivityId, ActivityMetadata},
+    output::{tool_display_label, tool_display_summary, ActivityId, ActivityMetadata},
     providers::{ProviderToolResult, ToolCall},
     tools::ToolResult,
 };
@@ -75,7 +75,7 @@ pub(super) fn tool_activity_metadata(
         summary
             .as_ref()
             .map(|summary| summary.label.clone())
-            .unwrap_or_else(|| call.name.clone()),
+            .unwrap_or_else(|| tool_display_label(call)),
     );
     if let Some(summary) = summary {
         metadata.fields = summary.metadata;
@@ -107,5 +107,18 @@ mod tests {
             activity_id_for_call(2, 1, &second).as_str(),
             "turn-2/tool-1-read"
         );
+    }
+
+    #[test]
+    fn running_skill_activity_metadata_includes_skill_name() {
+        let call = ToolCall {
+            id: "call_1".to_string(),
+            name: "skill".to_string(),
+            arguments: json!({"name":"rust-dev"}),
+        };
+
+        let metadata = tool_activity_metadata(&call, None);
+
+        assert_eq!(metadata.label, "skill rust-dev");
     }
 }

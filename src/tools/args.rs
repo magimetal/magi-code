@@ -106,6 +106,30 @@ impl FfgrepArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct SkillArgs {
+    pub(crate) name: String,
+    pub(crate) reference: Option<String>,
+}
+
+impl SkillArgs {
+    pub(crate) fn validate(self) -> anyhow::Result<Self> {
+        if self.name.trim().is_empty() {
+            anyhow::bail!("skill name must not be empty");
+        }
+        if let Some(reference) = self.reference.as_deref() {
+            if reference.trim().is_empty() {
+                anyhow::bail!("reference must not be empty");
+            }
+            if PathBuf::from(reference).is_absolute() {
+                anyhow::bail!("reference path must be relative to the selected skill directory");
+            }
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ParallelSubagentsArgs {
     pub(crate) tasks: Vec<ParallelSubagentTaskArgs>,
     pub(crate) concurrency: Option<usize>,

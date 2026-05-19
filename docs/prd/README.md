@@ -105,3 +105,4 @@ Maintain in `docs/prd/README.md`:
 | 0020 | Remove Fixed Provider Tool-Continuation Cap | Completed | 2026-05-19 | Implementation/review PASS; removed local 32-iteration continuation cutoff with 40-cycle regression coverage; clippy caveat unrelated existing warning in `src/tools/mod.rs` |
 | 0021 | Custom Provider Login and Multi-Provider Model Selection | Completed | 2026-05-19 | Implementation/review PASS; custom provider login, env-var auth, multi-provider `/model`, stale-cache guard, duplicate confirmation, docs/tests delivered |
 | 0022 | Custom Provider TUI Setup UX Refinement | Completed | 2026-05-19 | Implementation/review PASS; multi-step TUI setup, label-derived provider ID, readable modal formatting, optional blank/no-auth API-key env var, no Authorization fallback, docs/tests delivered |
+| 0023 | Built-in Skill Tool | Completed | 2026-05-19 | Implementation/review PASS; built-in on-demand skill/reference loader delivered with safety tests |
