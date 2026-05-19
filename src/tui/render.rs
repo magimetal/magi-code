@@ -6,7 +6,7 @@ use super::{
 use ratatui::{
     layout::{Alignment, Margin, Rect},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
@@ -27,6 +27,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
         render_header::draw_help(frame, help, state);
     }
     draw_model_picker(frame, frame.area(), state);
+    draw_login_picker(frame, frame.area(), state);
+    draw_active_login(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
 }
 
@@ -114,6 +116,179 @@ fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         Rect::new(text_area.x, list_y, text_area.width, list_height),
         &mut list_state,
     );
+}
+
+fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(picker) = &state.login_picker else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Login Providers");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    let help = "Enter: connect  Esc: cancel";
+    frame.render_widget(
+        Paragraph::new(help).style(MATRIX_GREEN.muted(false)),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    let mut list_y = text_area.y.saturating_add(1);
+    if let Some(notice) = &picker.notice {
+        if list_y < text_area.y.saturating_add(text_area.height) {
+            frame.render_widget(
+                Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
+                Rect::new(text_area.x, list_y, text_area.width, 1),
+            );
+            list_y = list_y.saturating_add(1);
+        }
+    }
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    if list_height == 0 {
+        return;
+    }
+    let visible = picker
+        .entries
+        .iter()
+        .skip(picker.scroll)
+        .take(list_height as usize)
+        .map(|entry| {
+            ListItem::new(Line::from(vec![Span::raw(format!(
+                "{} ({}) [{}] — {}",
+                entry.label, entry.id, entry.status, entry.description
+            ))]))
+        })
+        .collect::<Vec<_>>();
+    let mut list_state =
+        ListState::default().with_selected(Some(picker.selected.saturating_sub(picker.scroll)));
+    frame.render_stateful_widget(
+        List::new(visible)
+            .style(MATRIX_GREEN.pane())
+            .highlight_style(MATRIX_GREEN.selection())
+            .highlight_symbol("> "),
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut list_state,
+    );
+}
+
+fn draw_active_login(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(login) = &state.active_login else {
+        return;
+    };
+    if area.width < 12 || area.height < 7 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(9)
+        .saturating_div(10)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(2)
+        .saturating_div(3)
+        .clamp(7, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("OpenAI Codex Login");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    let fallback_mask = if login.fallback_input.is_empty() {
+        "<paste redirect URL or authorization code, then Enter>".to_string()
+    } else {
+        "<redacted input staged; press Enter to submit>".to_string()
+    };
+    let mut lines = vec![Line::from(Span::raw(
+        "Ctrl-Y: copy URL  Ctrl-O: open browser  Esc: cancel",
+    ))];
+    if login.url.is_empty() {
+        lines.extend(
+            login
+                .instructions
+                .lines()
+                .map(|line| Line::from(Span::raw(line.to_string()))),
+        );
+    } else {
+        lines.extend([
+            Line::from(Span::raw("Open this URL in your browser, or use Ctrl-O.")),
+            Line::from(Span::raw(
+                "If needed, paste the redirect URL or authorization code below.",
+            )),
+        ]);
+        lines.push(Line::from(Span::raw("")));
+        lines.extend(wrapped_prefixed_lines(
+            "URL: ",
+            &login.url,
+            text_area.width.max(1),
+        ));
+    }
+    lines.extend([
+        Line::from(Span::raw("")),
+        Line::from(Span::raw(
+            "Manual fallback input is transient and redacted.",
+        )),
+        Line::from(Span::raw(fallback_mask)),
+        Line::from(Span::raw(
+            "Enter: submit fallback  Esc: cancel without writing credentials",
+        )),
+    ]);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false }),
+        text_area,
+    );
+}
+
+fn wrapped_prefixed_lines(prefix: &str, text: &str, width: u16) -> Vec<Line<'static>> {
+    let width = width.max(1) as usize;
+    let prefix_len = prefix.chars().count();
+    let first_chunk_len = width.saturating_sub(prefix_len).max(1);
+    let mut chunks = text.chars();
+    let mut lines = Vec::new();
+    let first = chunks.by_ref().take(first_chunk_len).collect::<String>();
+    lines.push(Line::from(Span::raw(format!("{prefix}{first}"))));
+    loop {
+        let chunk = chunks.by_ref().take(width).collect::<String>();
+        if chunk.is_empty() {
+            break;
+        }
+        lines.push(Line::from(Span::raw(chunk)));
+    }
+    lines
 }
 
 fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -290,6 +465,37 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn active_login_modal_wraps_long_oauth_url_and_shows_keyboard_actions() {
+        let mut state = MissionControlState::default();
+        state.start_active_login("openai-codex".to_string());
+        let url = "https://auth.openai.com/oauth/authorize?code_challenge=abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz&originator=pi";
+        state.set_login_instructions(
+            url.to_string(),
+            format!(
+                "OpenAI Codex login: open this URL in your browser:\n{url}\nWaiting for browser callback. If callback cannot reach this terminal, paste the final redirect URL or authorization code into the active login prompt."
+            ),
+        );
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Ctrl-Y: copy URL"));
+        assert!(rendered.contains("Ctrl-O: open browser"));
+        assert!(rendered.contains("Manual fallback input is transient and redacted."));
+        assert!(rendered.contains("Enter: submit fallback"));
+        assert!(rendered.contains("originator=pi"));
+        assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);
     }
 
     #[test]

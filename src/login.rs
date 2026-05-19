@@ -1,0 +1,759 @@
+use crate::config::{self, AuthProviderRecord, AuthState, McPaths, ProviderCredential};
+use crate::providers::OPENAI_CODEX_PROVIDER;
+use anyhow::Context;
+use base64::Engine;
+use chrono::Utc;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::fmt;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::Receiver,
+    Arc,
+};
+use std::time::{Duration, Instant};
+
+pub(crate) const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
+const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
+const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
+const CALLBACK_ADDR: &str = "127.0.0.1:1455";
+const SCOPE: &str = "openid profile email offline_access";
+const REFRESH_SKEW_SECS: i64 = 300;
+const LOGIN_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginProvider {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) description: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoginProviderStatus {
+    Missing,
+    Configured,
+    NeedsRelogin,
+}
+
+impl LoginProviderStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Configured => "configured/refreshable",
+            Self::NeedsRelogin => "needs re-login",
+        }
+    }
+}
+
+pub(crate) fn providers() -> Vec<LoginProvider> {
+    vec![LoginProvider {
+        id: OPENAI_CODEX_PROVIDER,
+        label: "OpenAI Codex",
+        description: "ChatGPT account OAuth for Codex-backed assistant models",
+    }]
+}
+
+pub(crate) fn provider_status(paths: &McPaths, provider_id: &str) -> LoginProviderStatus {
+    let Ok(auth) = config::read_auth(paths) else {
+        return LoginProviderStatus::NeedsRelogin;
+    };
+    match auth.providers.get(provider_id) {
+        Some(AuthProviderRecord::OAuth {
+            access,
+            refresh,
+            account_id,
+            ..
+        }) if !access.is_empty() && account_id.as_ref().is_some_and(|id| !id.is_empty()) => {
+            LoginProviderStatus::Configured
+        }
+        Some(AuthProviderRecord::OAuth {
+            refresh,
+            account_id,
+            ..
+        }) if refresh.as_ref().is_some_and(|value| !value.is_empty())
+            && account_id.as_ref().is_some_and(|id| !id.is_empty()) =>
+        {
+            LoginProviderStatus::Configured
+        }
+        Some(_) => LoginProviderStatus::NeedsRelogin,
+        None => LoginProviderStatus::Missing,
+    }
+}
+
+pub(crate) fn provider_list_text(paths: &McPaths) -> String {
+    let mut out = String::from("login providers:\n");
+    for provider in providers() {
+        let status = provider_status(paths, provider.id).label();
+        out.push_str(&format!(
+            "- {} ({}) [{status}]: {}\n",
+            provider.label, provider.id, provider.description
+        ));
+    }
+    out.push_str("usage: /login openai-codex");
+    out
+}
+
+#[derive(Clone)]
+pub(crate) struct OAuthAttempt {
+    verifier: String,
+    state: String,
+    challenge: String,
+}
+
+impl fmt::Debug for OAuthAttempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthAttempt")
+            .field("verifier", &"<redacted>")
+            .field("state", &"<redacted>")
+            .field("challenge", &"<redacted>")
+            .finish()
+    }
+}
+
+impl OAuthAttempt {
+    pub(crate) fn new() -> Self {
+        let verifier = random_urlsafe(64);
+        let state = random_urlsafe(32);
+        let digest = Sha256::digest(verifier.as_bytes());
+        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
+        Self {
+            verifier,
+            state,
+            challenge,
+        }
+    }
+
+    pub(crate) fn authorization_url(&self) -> String {
+        let pairs = [
+            ("response_type", "code"),
+            ("client_id", OPENAI_CODEX_CLIENT_ID),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", SCOPE),
+            ("code_challenge", self.challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("state", self.state.as_str()),
+            ("id_token_add_organizations", "true"),
+            ("codex_cli_simplified_flow", "true"),
+            ("originator", "pi"),
+        ];
+        let query = pairs
+            .into_iter()
+            .map(|(k, v)| format!("{}={}", pct(k), pct(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        format!("{AUTHORIZE_URL}?{query}")
+    }
+}
+
+pub(crate) struct LoginResult {
+    pub(crate) message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginInstructions {
+    pub(crate) url: String,
+    pub(crate) message: String,
+}
+
+pub(crate) fn login_openai_codex(paths: &McPaths) -> anyhow::Result<LoginResult> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    login_openai_codex_with_controls(paths, Arc::clone(&cancel), None, |instructions| {
+        eprintln!("{}", instructions.message);
+    })
+}
+
+pub(crate) fn login_openai_codex_with_controls(
+    paths: &McPaths,
+    cancel: Arc<AtomicBool>,
+    manual_rx: Option<Receiver<String>>,
+    mut progress: impl FnMut(LoginInstructions) + Send + 'static,
+) -> anyhow::Result<LoginResult> {
+    let attempt = OAuthAttempt::new();
+    let url = attempt.authorization_url();
+    progress(LoginInstructions {
+        url: url.clone(),
+        message: format!(
+            "OpenAI Codex login: open this URL in your browser:\n{url}\nWaiting up to 5 minutes for browser callback on {REDIRECT_URI}. If callback cannot reach this terminal, paste the final redirect URL or authorization code into the active login prompt."
+        ),
+    });
+    let code = capture_loopback_or_manual_code(
+        &attempt.state,
+        LOGIN_WAIT_TIMEOUT,
+        &cancel,
+        manual_rx.as_ref(),
+    )?;
+    if cancel.load(Ordering::SeqCst) {
+        anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
+    }
+    let token = exchange_code(&attempt, &code)?;
+    if cancel.load(Ordering::SeqCst) {
+        anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
+    }
+    persist_token(paths, token)?;
+    Ok(LoginResult {
+        message: "OpenAI Codex configured".to_string(),
+    })
+}
+
+pub(crate) fn codex_credential_from_store(paths: &McPaths) -> anyhow::Result<ProviderCredential> {
+    let auth = config::read_auth(paths)?;
+    let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
+        anyhow::bail!("missing OAuth auth for provider 'openai-codex'; run /login openai-codex")
+    };
+    let AuthProviderRecord::OAuth {
+        access,
+        refresh,
+        expires,
+        account_id,
+    } = record
+    else {
+        anyhow::bail!("provider 'openai-codex' requires OAuth auth; run /login openai-codex")
+    };
+    let now = Utc::now().timestamp();
+    let near_expiry = expires.is_none_or(|expires| expires <= now + REFRESH_SKEW_SECS);
+    if !near_expiry && !access.is_empty() && account_id.as_ref().is_some_and(|id| !id.is_empty()) {
+        return Ok(ProviderCredential::OAuth { access, account_id });
+    }
+    let refresh = refresh.filter(|value| !value.is_empty()).ok_or_else(|| {
+        anyhow::anyhow!("openai-codex OAuth credentials need re-login; run /login openai-codex")
+    })?;
+    let token = refresh_token(&refresh)?;
+    persist_token(paths, token.clone())?;
+    Ok(ProviderCredential::OAuth {
+        access: token.access,
+        account_id: Some(token.account_id),
+    })
+}
+
+pub(crate) fn refreshed_auth_state(
+    paths: &McPaths,
+    current: &AuthState,
+) -> anyhow::Result<AuthState> {
+    if current.provider() != OPENAI_CODEX_PROVIDER {
+        return Ok(current.clone());
+    }
+    let credential = codex_credential_from_store(paths)?;
+    Ok(AuthState::Ready {
+        provider: OPENAI_CODEX_PROVIDER.to_string(),
+        credential,
+    })
+}
+
+fn persist_token(paths: &McPaths, token: NormalizedToken) -> anyhow::Result<()> {
+    let mut auth = config::read_auth(paths)?;
+    let previous_refresh = match auth.providers.get(OPENAI_CODEX_PROVIDER) {
+        Some(AuthProviderRecord::OAuth { refresh, .. }) => refresh.clone(),
+        _ => None,
+    };
+    auth.providers.insert(
+        OPENAI_CODEX_PROVIDER.to_string(),
+        AuthProviderRecord::OAuth {
+            access: token.access,
+            refresh: token.refresh.or(previous_refresh),
+            expires: token.expires,
+            account_id: Some(token.account_id),
+        },
+    );
+    config::write_auth(paths, &auth)
+}
+
+fn capture_loopback_or_manual_code(
+    expected_state: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    manual_rx: Option<&Receiver<String>>,
+) -> anyhow::Result<String> {
+    let listener = match TcpListener::bind(CALLBACK_ADDR) {
+        Ok(listener) => {
+            listener.set_nonblocking(true)?;
+            Some(listener)
+        }
+        Err(_error) if manual_rx.is_some() => None,
+        Err(error) => return Err(error).with_context(|| "could not bind OAuth callback on 127.0.0.1:1455; use manual paste fallback if available, or retry from a terminal with local loopback access"),
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
+        }
+        if let Some(rx) = manual_rx {
+            match rx.try_recv() {
+                Ok(input) => return parse_manual_fallback_input(&input, expected_state),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(listener) = &listener {
+            match listener.accept() {
+                Ok((mut stream, _)) => return handle_callback_stream(&mut stream, expected_state),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if Instant::now() >= deadline {
+            anyhow::bail!(
+                "OAuth callback timed out; retry /login openai-codex or use manual paste fallback"
+            )
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> anyhow::Result<String> {
+    let mut buf = [0_u8; 4096];
+    let n = stream.read(&mut buf)?;
+    let request = String::from_utf8_lossy(&buf[..n]);
+    let first = request.lines().next().unwrap_or_default();
+    let result = parse_callback_request_line(first, expected_state);
+    let (status, body) = if result.is_ok() {
+        (
+            "200 OK",
+            "OpenAI Codex login complete. You can close this tab.",
+        )
+    } else {
+        (
+            "400 Bad Request",
+            "OpenAI Codex login failed. Return to your terminal.",
+        )
+    };
+    let response = format!("HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    let _ = stream.write_all(response.as_bytes());
+    result
+}
+
+fn parse_callback_request_line(line: &str, expected_state: &str) -> anyhow::Result<String> {
+    let Some(target) = line
+        .strip_prefix("GET ")
+        .and_then(|rest| rest.split_whitespace().next())
+    else {
+        anyhow::bail!("OAuth callback was malformed")
+    };
+    parse_redirect_target(target, expected_state)
+}
+
+pub(crate) fn parse_manual_fallback_input(
+    input: &str,
+    expected_state: &str,
+) -> anyhow::Result<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("manual OAuth fallback was empty")
+    }
+    if trimmed.contains("?") || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let target = trimmed
+            .split_once("://")
+            .and_then(|(_, rest)| rest.find('/').map(|idx| &rest[idx..]))
+            .unwrap_or(trimmed);
+        return parse_redirect_target(target, expected_state).map_err(|error| {
+            anyhow::anyhow!(
+                "manual OAuth fallback rejected: {}",
+                redact_oauth_text(&error.to_string())
+            )
+        });
+    }
+    if trimmed.contains(char::is_whitespace) || trimmed.contains('&') || trimmed.contains('=') {
+        anyhow::bail!("manual OAuth fallback was malformed; paste the full redirect URL or authorization code")
+    }
+    Ok(trimmed.to_string())
+}
+
+fn parse_redirect_target(target: &str, expected_state: &str) -> anyhow::Result<String> {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if !path.ends_with("/auth/callback") {
+        anyhow::bail!("OAuth callback used an unexpected path")
+    }
+    let params = parse_query(query);
+    if let Some(error) = params.iter().find(|(k, _)| k == "error").map(|(_, v)| v) {
+        anyhow::bail!(
+            "OAuth provider rejected login: {}",
+            redact_oauth_text(error)
+        )
+    }
+    let state = params
+        .iter()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or_default();
+    if state != expected_state {
+        anyhow::bail!("OAuth callback state did not match; login was not completed")
+    }
+    params
+        .iter()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.clone())
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("OAuth callback did not include an authorization code"))
+}
+
+#[derive(Debug, Clone)]
+struct NormalizedToken {
+    access: String,
+    refresh: Option<String>,
+    expires: Option<i64>,
+    account_id: String,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<i64>,
+    #[serde(rename = "accountId")]
+    account_id_camel: Option<String>,
+    account_id: Option<String>,
+    id_token: Option<String>,
+}
+
+fn exchange_code(attempt: &OAuthAttempt, code: &str) -> anyhow::Result<NormalizedToken> {
+    let body = [
+        ("grant_type", "authorization_code"),
+        ("client_id", OPENAI_CODEX_CLIENT_ID),
+        ("redirect_uri", REDIRECT_URI),
+        ("code", code),
+        ("code_verifier", attempt.verifier.as_str()),
+    ];
+    post_token_form(&body)
+}
+
+fn refresh_token(refresh: &str) -> anyhow::Result<NormalizedToken> {
+    let body = [
+        ("grant_type", "refresh_token"),
+        ("client_id", OPENAI_CODEX_CLIENT_ID),
+        ("refresh_token", refresh),
+    ];
+    post_token_form(&body)
+}
+
+fn post_token_form(body: &[(&str, &str)]) -> anyhow::Result<NormalizedToken> {
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .post(TOKEN_URL)
+        .form(body)
+        .send()?;
+    let status = response.status();
+    if !status.is_success() {
+        anyhow::bail!("OpenAI Codex OAuth token exchange failed with status {status}")
+    }
+    normalize_token_response(response.json::<TokenResponse>()?)
+}
+
+fn normalize_token_response(response: TokenResponse) -> anyhow::Result<NormalizedToken> {
+    let access = response
+        .access_token
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("OAuth token response missing access token"))?;
+    let account_id = response
+        .account_id_camel
+        .or(response.account_id)
+        .or_else(|| extract_account_id_from_jwt(&access))
+        .or_else(|| {
+            response
+                .id_token
+                .as_deref()
+                .and_then(extract_account_id_from_jwt)
+        })
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("OAuth token response missing ChatGPT account id"))?;
+    Ok(NormalizedToken {
+        access,
+        refresh: response.refresh_token.filter(|value| !value.is_empty()),
+        expires: response
+            .expires_in
+            .map(|seconds| Utc::now().timestamp() + seconds),
+        account_id,
+    })
+}
+
+fn extract_account_id_from_jwt(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    value
+        .get("https://api.openai.com/auth.chatgpt_account_id")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            value
+                .get("https://api.openai.com/auth")
+                .and_then(|auth| auth.get("chatgpt_account_id"))
+                .and_then(serde_json::Value::as_str)
+        })
+        .or_else(|| {
+            value
+                .get("chatgpt_account_id")
+                .and_then(serde_json::Value::as_str)
+        })
+        .or_else(|| value.get("accountId").and_then(serde_json::Value::as_str))
+        .map(str::to_string)
+}
+
+pub(crate) fn redact_oauth_text(text: &str) -> String {
+    crate::output::redact_sensitive_text(text)
+        .split("code=")
+        .next()
+        .map(|prefix| {
+            if prefix.len() == text.len() {
+                prefix.to_string()
+            } else {
+                format!("{prefix}code=<redacted>")
+            }
+        })
+        .unwrap_or_else(|| "<redacted>".to_string())
+}
+
+fn random_urlsafe(bytes: usize) -> String {
+    let mut out = Vec::new();
+    while out.len() < bytes {
+        out.extend_from_slice(uuid::Uuid::new_v4().as_bytes());
+    }
+    out.truncate(bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(out)
+}
+
+fn pct(input: &str) -> String {
+    let mut out = String::new();
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(b))
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn parse_query(query: &str) -> Vec<(String, String)> {
+    query
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (k, v) = part.split_once('=').unwrap_or((part, ""));
+            (decode_pct(k), decode_pct(v))
+        })
+        .collect()
+}
+
+fn decode_pct(input: &str) -> String {
+    let mut out = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
+                out.push(hex);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn provider_list_contains_openai_codex_only() {
+        let list = providers();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
+        assert_eq!(list[0].label, "OpenAI Codex");
+    }
+
+    #[test]
+    fn login_wait_timeout_is_five_minutes() {
+        assert_eq!(LOGIN_WAIT_TIMEOUT.as_secs(), 300);
+    }
+
+    #[test]
+    fn authorization_url_contains_codex_oauth_parameters() {
+        let attempt = OAuthAttempt {
+            verifier: "verifier".into(),
+            state: "state value".into(),
+            challenge: "challenge".into(),
+        };
+        let url = attempt.authorization_url();
+        assert!(url.starts_with(AUTHORIZE_URL));
+        assert!(url.contains("client_id=app_EMoamEEZ73f0CkXaXp7hrann"));
+        assert!(url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"));
+        assert!(url.contains("scope=openid%20profile%20email%20offline_access"));
+        assert!(url.contains("code_challenge=challenge"));
+        assert!(url.contains("code_challenge_method=S256"));
+        assert!(url.contains("state=state%20value"));
+        assert!(url.contains("id_token_add_organizations=true"));
+        assert!(url.contains("codex_cli_simplified_flow=true"));
+        assert!(url.contains("originator=pi"));
+    }
+
+    #[test]
+    fn callback_parser_validates_state_and_redacts_failures() {
+        let code_key = "code";
+        assert_eq!(
+            parse_callback_request_line(
+                &format!("GET /auth/callback?{code_key}=placeholder&state=s HTTP/1.1"),
+                "s",
+            )
+            .unwrap(),
+            "placeholder"
+        );
+        let err = parse_callback_request_line(
+            &format!("GET /auth/callback?{code_key}=placeholder&state=wrong HTTP/1.1"),
+            "s",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("state did not match"));
+        assert!(!err.contains("placeholder"));
+    }
+
+    #[test]
+    fn manual_fallback_parses_redirect_url_and_validates_state() {
+        assert_eq!(
+            parse_manual_fallback_input(
+                "http://localhost:1455/auth/callback?code=manual-code&state=expected",
+                "expected",
+            )
+            .unwrap(),
+            "manual-code"
+        );
+        assert_eq!(
+            parse_manual_fallback_input(
+                "http://127.0.0.1:1455/auth/callback?code=manual-code&state=expected",
+                "expected",
+            )
+            .unwrap(),
+            "manual-code"
+        );
+        let err = parse_manual_fallback_input(
+            "http://127.0.0.1:1455/auth/callback?code=manual-code&state=wrong",
+            "expected",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("state did not match"));
+        assert!(!err.contains("manual-code"));
+        assert_eq!(
+            parse_manual_fallback_input("raw-code", "expected").unwrap(),
+            "raw-code"
+        );
+    }
+
+    fn fake_jwt(payload_json: &str) -> String {
+        let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#);
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload_json);
+        format!("{header}.{payload}.")
+    }
+
+    #[test]
+    fn token_response_extracts_nested_pi_chatgpt_account_id_from_access_token() {
+        let token = normalize_token_response(TokenResponse {
+            access_token: Some(fake_jwt(
+                r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acct_pi"}}"#,
+            )),
+            refresh_token: None,
+            expires_in: None,
+            account_id_camel: None,
+            account_id: None,
+            id_token: None,
+        })
+        .unwrap();
+
+        assert_eq!(token.account_id, "acct_pi");
+    }
+
+    #[test]
+    fn auth_persist_preserves_unrelated_records() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            "openai".to_string(),
+            AuthProviderRecord::ApiKey {
+                key: "secret".into(),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+        persist_token(
+            &paths,
+            NormalizedToken {
+                access: "access".into(),
+                refresh: Some("refresh".into()),
+                expires: Some(9),
+                account_id: "acct".into(),
+            },
+        )
+        .unwrap();
+        let auth = config::read_auth(&paths).unwrap();
+        assert!(matches!(
+            auth.providers.get("openai"),
+            Some(AuthProviderRecord::ApiKey { .. })
+        ));
+        assert!(matches!(
+            auth.providers.get(OPENAI_CODEX_PROVIDER),
+            Some(AuthProviderRecord::OAuth { .. })
+        ));
+    }
+
+    #[test]
+    fn persist_token_preserves_previous_refresh_when_response_omits_replacement() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: "old-access".into(),
+                refresh: Some("old-refresh".into()),
+                expires: Some(1),
+                account_id: Some("acct".into()),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+
+        persist_token(
+            &paths,
+            NormalizedToken {
+                access: "new-access".into(),
+                refresh: None,
+                expires: Some(2),
+                account_id: "acct".into(),
+            },
+        )
+        .unwrap();
+
+        let auth = config::read_auth(&paths).unwrap();
+        let Some(AuthProviderRecord::OAuth {
+            access, refresh, ..
+        }) = auth.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "new-access");
+        assert_eq!(refresh.as_deref(), Some("old-refresh"));
+    }
+
+    #[test]
+    fn debug_redacts_attempt_secrets() {
+        let text = format!(
+            "{:?}",
+            OAuthAttempt {
+                verifier: "verifier-secret".into(),
+                state: "state-secret".into(),
+                challenge: "challenge-secret".into()
+            }
+        );
+        assert!(!text.contains("verifier-secret"));
+        assert!(!text.contains("state-secret"));
+        assert!(!text.contains("challenge-secret"));
+    }
+}

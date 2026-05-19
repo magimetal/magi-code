@@ -38,6 +38,8 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
             | "clientsecret"
             | "account_id"
             | "accountid"
+            | "code"
+            | "chatgpt_account_id"
     ) || normalized.ends_with("_api_key")
         || normalized.ends_with("_secret")
 }
@@ -57,7 +59,7 @@ fn assignment_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(
             r#"(?ix)
-            (?P<key>["']?\b(?:authorization|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId)\b["']?)
+            (?P<key>["']?\b(?:authorization|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id|code)\b["']?)
             (?P<sep>\s*[:=]\s*)
             (?P<value>"[^"]*"|'[^']*'|[^\s,;}]+)
             "#,

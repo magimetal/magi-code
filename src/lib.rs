@@ -5,6 +5,7 @@ pub mod commands;
 pub mod config;
 pub mod context;
 pub mod instructions;
+mod login;
 mod model_catalog;
 mod output;
 mod persistence;

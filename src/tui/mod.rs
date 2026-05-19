@@ -34,9 +34,10 @@ use std::{
     fs,
     ops::Not,
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        mpsc, Arc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -58,6 +59,8 @@ pub(crate) enum TuiEvent {
     Activity(ActivityEvent),
     Error(String),
     ModelCatalog(Result<crate::model_catalog::CatalogForUi, String>),
+    LoginInstructions(crate::login::LoginInstructions),
+    LoginFinished(Result<String, String>),
     Done,
     RunFinished,
 }
@@ -136,6 +139,22 @@ fn drain_tui_events(
                     state.status = error;
                 }
             },
+            TuiEvent::LoginInstructions(instructions) => {
+                state.set_login_instructions(instructions.url, instructions.message);
+                state.status = "OpenAI Codex login waiting for browser callback or pasted redirect"
+                    .to_string();
+            }
+            TuiEvent::LoginFinished(result) => match result {
+                Ok(message) => {
+                    state.clear_active_login();
+                    state.status = message;
+                }
+                Err(error) => {
+                    state.clear_active_login();
+                    state.record_error_transcript(&error);
+                    state.status = error;
+                }
+            },
             TuiEvent::Done => {
                 state.finish_assistant_streaming();
                 state.status = "run complete".to_string();
@@ -169,7 +188,10 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
             matches!(
                 command.kind,
                 CommandKind::BuiltIn(
-                    BuiltInCommand::New | BuiltInCommand::Model | BuiltInCommand::Quit
+                    BuiltInCommand::Login
+                        | BuiltInCommand::New
+                        | BuiltInCommand::Model
+                        | BuiltInCommand::Quit
                 )
             )
         })
@@ -214,7 +236,7 @@ fn is_quit_command(prompt: &str) -> bool {
 
 fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     let command = slash_command_token(prompt)?;
-    if matches!(command, "/new" | "/model" | "/quit") {
+    if matches!(command, "/login" | "/new" | "/model" | "/quit") {
         None
     } else {
         Some(command)
@@ -579,6 +601,44 @@ fn apply_copy_request(
     true
 }
 
+fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        command
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = url;
+        anyhow::bail!("opening a browser is not supported on this platform");
+    }
+
+    #[cfg(any(unix, target_os = "windows"))]
+    {
+        let mut child = command.spawn()?;
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+}
+
 fn text_cell(
     column: u16,
     row: u16,
@@ -610,6 +670,7 @@ struct MissionControlApp {
 struct WorkerState {
     handle: JoinHandle<()>,
     cancel: Arc<AtomicBool>,
+    login_manual: Option<mpsc::Sender<String>>,
 }
 
 impl MissionControlApp {
@@ -725,6 +786,48 @@ impl MissionControlApp {
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
                         }
+                        input::InputAction::SelectLoginProvider(provider_id) => {
+                            self.start_login(&provider_id, &mut state);
+                        }
+                        input::InputAction::SubmitLoginFallback(input) => {
+                            self.submit_login_fallback(input, &mut state);
+                        }
+                        input::InputAction::CopyLoginUrl => {
+                            if let Some(url) =
+                                state.active_login.as_ref().map(|login| login.url.clone())
+                            {
+                                apply_copy_request(
+                                    &url,
+                                    &mut state,
+                                    &mut clipboard,
+                                    Instant::now(),
+                                );
+                            }
+                        }
+                        input::InputAction::OpenLoginUrl => {
+                            state.status =
+                                match state.active_login.as_ref().map(|login| login.url.as_str()) {
+                                    Some(url) if !url.is_empty() => {
+                                        match open_url_in_browser(url) {
+                                            Ok(()) => "opened OAuth URL in browser".to_string(),
+                                            Err(error) => format!(
+                                        "could not open browser: {error}; press Ctrl-Y to copy URL"
+                                    ),
+                                        }
+                                    }
+                                    _ => "OAuth URL is not ready yet".to_string(),
+                                };
+                        }
+                        input::InputAction::CancelLogin => {
+                            if let Some(status) = self.cancel_active_worker() {
+                                state.status = status;
+                            } else {
+                                state.status =
+                                    "OpenAI Codex login cancelled; credentials unchanged"
+                                        .to_string();
+                            }
+                            state.clear_active_login();
+                        }
                         input::InputAction::Exit => {
                             if let Some(status) = self.cancel_active_worker() {
                                 state.status = status;
@@ -810,6 +913,27 @@ impl MissionControlApp {
         }
 
         if prompt.trim().is_empty() {
+            return;
+        }
+
+        if slash_command_token(&prompt) == Some("/login") {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot start login while a prompt is running".to_string()),
+                );
+                return;
+            }
+            let arg = prompt
+                .trim()
+                .split_once(char::is_whitespace)
+                .map(|(_, arg)| arg.trim())
+                .filter(|arg| !arg.is_empty());
+            if let Some(provider_id) = arg {
+                self.start_login(provider_id, ui_state);
+            } else {
+                self.open_login_picker(ui_state);
+            }
             return;
         }
 
@@ -913,7 +1037,21 @@ impl MissionControlApp {
             .clone()
             .unwrap_or_else(|| self.config.clone());
         run_config.model = Some(self.state.model.clone());
-        let auth_state = self.state.auth_state.clone();
+        let auth_state =
+            match crate::login::refreshed_auth_state(&run_config.paths, &self.state.auth_state) {
+                Ok(auth_state) => auth_state,
+                Err(error) => {
+                    let message = format!(
+                        "openai-codex credential refresh failed: {error}; run /login openai-codex"
+                    );
+                    let _ = send_critical(&sender, TuiEvent::Error(message));
+                    return;
+                }
+            };
+        if auth_state.is_ready() {
+            self.state.auth_state = auth_state.clone();
+            run_config.auth = auth_state.credential().cloned();
+        }
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
@@ -970,7 +1108,93 @@ impl MissionControlApp {
                 }
             }
         });
-        self.worker = Some(WorkerState { handle, cancel });
+        self.worker = Some(WorkerState {
+            handle,
+            cancel,
+            login_manual: None,
+        });
+    }
+
+    fn open_login_picker(&mut self, ui_state: &mut state::MissionControlState) {
+        let entries = crate::login::providers()
+            .into_iter()
+            .map(|provider| state::LoginProviderEntry {
+                id: provider.id.to_string(),
+                label: provider.label.to_string(),
+                description: provider.description.to_string(),
+                status: crate::login::provider_status(&self.config.paths, provider.id)
+                    .label()
+                    .to_string(),
+            })
+            .collect();
+        ui_state.open_login_picker(entries, None, 10);
+        ui_state.status = "select login provider".to_string();
+    }
+
+    fn start_login(&mut self, provider_id: &str, ui_state: &mut state::MissionControlState) {
+        if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
+            let message = format!(
+                "unsupported login provider '{provider_id}'; supported provider: openai-codex"
+            );
+            let _ = send_critical(&self.events, TuiEvent::Error(message));
+            return;
+        }
+        if self.active_run || self.worker.is_some() {
+            let _ = send_critical(
+                &self.events,
+                TuiEvent::Error("cannot start login while a prompt is running".to_string()),
+            );
+            return;
+        }
+        ui_state.status = "starting OpenAI Codex login…".to_string();
+        ui_state.start_active_login(provider_id.to_string());
+        let paths = self.config.paths.clone();
+        let sender = self.events.clone();
+        self.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (manual_tx, manual_rx) = mpsc::channel();
+        let progress_sender = sender.clone();
+        let handle = thread::spawn(move || {
+            if worker_cancel.load(Ordering::SeqCst) {
+                send_completion(&sender, None);
+                return;
+            }
+            let result = crate::login::login_openai_codex_with_controls(
+                &paths,
+                Arc::clone(&worker_cancel),
+                Some(manual_rx),
+                move |instructions| {
+                    let _ =
+                        send_critical(&progress_sender, TuiEvent::LoginInstructions(instructions));
+                },
+            )
+            .map(|result| result.message);
+            let event = TuiEvent::LoginFinished(result.map_err(|error| error.to_string()));
+            send_completion(&sender, Some(event));
+        });
+        self.worker = Some(WorkerState {
+            handle,
+            cancel,
+            login_manual: Some(manual_tx),
+        });
+    }
+
+    fn submit_login_fallback(&mut self, input: String, ui_state: &mut state::MissionControlState) {
+        let Some(worker) = &self.worker else {
+            ui_state.clear_active_login();
+            ui_state.status = "no active login to receive fallback input".to_string();
+            return;
+        };
+        if let Some(sender) = &worker.login_manual {
+            if sender.send(input).is_ok() {
+                ui_state.status = "manual OAuth redirect submitted; exchanging token…".to_string();
+            } else {
+                ui_state.status = "login worker is no longer accepting fallback input".to_string();
+            }
+        } else {
+            ui_state.status = "active worker is not a login flow".to_string();
+        }
     }
 
     fn select_model(&mut self, model_id: &str, ui_state: &mut state::MissionControlState) {
@@ -1011,6 +1235,23 @@ impl MissionControlApp {
     }
 
     fn open_model_picker(&mut self, ui_state: &mut state::MissionControlState) {
+        match crate::login::refreshed_auth_state(&self.config.paths, &self.state.auth_state) {
+            Ok(auth_state) => self.state.auth_state = auth_state,
+            Err(error) => {
+                let message = format!(
+                    "openai-codex credential refresh failed: {error}; run /login openai-codex"
+                );
+                let _ = record_session_event(
+                    self.state.current_session.as_ref(),
+                    &self.state.cwd,
+                    "diagnostic",
+                    serde_json::json!({"level":"error", "message": message}),
+                );
+                ui_state.record_error_transcript(&message);
+                ui_state.status = message;
+                return;
+            }
+        }
         if let Err(error) =
             crate::model_catalog::validate_openai_codex_active(&self.state.auth_state)
         {
@@ -2081,6 +2322,7 @@ mod tests {
         app.worker = Some(WorkerState {
             handle: thread::spawn(|| {}),
             cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
@@ -2100,7 +2342,7 @@ mod tests {
     }
 
     #[test]
-    fn tui_autocomplete_only_includes_supported_commands() {
+    fn tui_autocomplete_includes_supported_commands() {
         let registry = CommandRegistry::mvp();
 
         let candidates = tui_autocomplete_candidates(&registry);
@@ -2109,9 +2351,9 @@ mod tests {
             .map(|candidate| candidate.name.as_str())
             .collect::<Vec<_>>();
 
-        assert_eq!(names, vec!["model", "new", "quit"]);
+        assert_eq!(names, vec!["login", "model", "new", "quit"]);
         assert!(names.contains(&"model"));
-        assert!(!names.contains(&"login"));
+        assert!(names.contains(&"login"));
     }
 
     #[test]
@@ -2123,6 +2365,7 @@ mod tests {
         app.worker = Some(WorkerState {
             handle: thread::spawn(|| {}),
             cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
@@ -2144,6 +2387,7 @@ mod tests {
         app.worker = Some(WorkerState {
             handle: thread::spawn(|| {}),
             cancel: cancel.clone(),
+            login_manual: None,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
@@ -2172,6 +2416,7 @@ mod tests {
                 }
             }),
             cancel: cancel.clone(),
+            login_manual: None,
         });
 
         let status = app.cancel_active_worker();
@@ -2198,6 +2443,7 @@ mod tests {
                 thread::sleep(CANCEL_JOIN_GRACE_PERIOD + Duration::from_millis(25));
             }),
             cancel: cancel.clone(),
+            login_manual: None,
         });
 
         let status = app.cancel_active_worker();

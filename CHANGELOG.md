@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `/login` for OpenAI Codex ChatGPT OAuth in classic shell and Mission Control TUI, including loopback/manual fallback flow, provider-keyed credential persistence, refresh-before-use lifecycle, and user-facing docs (PRD-0016; ADR-0012).
 - Added OpenAI Codex dynamic model catalog discovery/cache plus classic shell and Mission Control TUI `/model` selection with stale-cache fallback (PRD-0015; ADR-0011).
 - Added Mission Control TUI activity-tree mouse click selection and selected-parent expand/collapse toggling.
 - Added Mission Control TUI mouse drag selection for prompt/transcript text, OSC 52 clipboard copy, copy result toasts, and prompt click cursor placement (PRD-0014; ADR-0010).

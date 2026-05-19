@@ -190,11 +190,15 @@ pub fn load_openai_codex_catalog(
         }
     }
 
-    let live_result = fetch_live_openai_codex_catalog(auth_state).and_then(|entries| {
-        write_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER, &entries)
-            .map_err(|error| format!("openai-codex model catalog cache write failed: {error}"))?;
-        Ok(entries)
-    });
+    let live_result = crate::login::refreshed_auth_state(paths, auth_state)
+        .map_err(|error| format!("credential refresh failed: {error}"))
+        .and_then(|refreshed_auth_state| fetch_live_openai_codex_catalog(&refreshed_auth_state))
+        .and_then(|entries| {
+            write_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER, &entries).map_err(
+                |error| format!("openai-codex model catalog cache write failed: {error}"),
+            )?;
+            Ok(entries)
+        });
 
     match live_result {
         Ok(entries) => Ok(CatalogLoadResult {
@@ -217,7 +221,7 @@ pub fn load_openai_codex_catalog(
                 }
             }
             Err(format!(
-                "openai-codex model discovery unavailable: {error}; sign in with Codex OAuth and retry /model when network access is available"
+                "openai-codex model discovery unavailable: {error}; run /login openai-codex and retry /model when network access is available"
             ))
         }
     }

@@ -48,6 +48,11 @@ pub(crate) enum InputAction {
     None,
     Submit(String),
     SelectModel(String),
+    SelectLoginProvider(String),
+    SubmitLoginFallback(String),
+    CopyLoginUrl,
+    OpenLoginUrl,
+    CancelLogin,
     Exit,
 }
 
@@ -84,6 +89,56 @@ pub(crate) fn handle_key_with_viewports(
     let transcript_viewport = transcript_viewport
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
+
+    if state.active_login.is_some() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc, KeyModifiers::NONE) => return InputAction::CancelLogin,
+            (KeyCode::Char('y'), KeyModifiers::CONTROL) => return InputAction::CopyLoginUrl,
+            (KeyCode::Char('o'), KeyModifiers::CONTROL) => return InputAction::OpenLoginUrl,
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some(input) = state.take_login_fallback_input() {
+                    return InputAction::SubmitLoginFallback(input);
+                }
+                return InputAction::None;
+            }
+            (KeyCode::Backspace, KeyModifiers::NONE) => {
+                state.backspace_login_fallback();
+                return InputAction::None;
+            }
+            (KeyCode::Char(ch), modifiers)
+                if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+            {
+                state.insert_login_fallback_char(ch);
+                return InputAction::None;
+            }
+            _ => return InputAction::None,
+        }
+    }
+
+    if state.login_picker.is_some() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                state.login_picker_up(10);
+                return InputAction::None;
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                state.login_picker_down(10);
+                return InputAction::None;
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some(provider_id) = state.selected_login_provider_id() {
+                    state.close_login_picker();
+                    return InputAction::SelectLoginProvider(provider_id);
+                }
+                return InputAction::None;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.close_login_picker();
+                return InputAction::None;
+            }
+            _ => return InputAction::None,
+        }
+    }
 
     if state.model_picker.is_some() {
         match (key.code, key.modifiers) {
@@ -539,6 +594,41 @@ mod tests {
         assert!(matches!(handle_key(ctrl_c, &mut state), InputAction::None));
         assert!(state.input.is_empty());
         assert!(matches!(handle_key(ctrl_c, &mut state), InputAction::Exit));
+    }
+
+    #[test]
+    fn active_login_exposes_copy_and_open_shortcuts_without_staging_fallback() {
+        let mut state = MissionControlState::default();
+        state.start_active_login("openai-codex".to_string());
+        state.set_login_instructions("https://example.test/auth".to_string(), "open".to_string());
+
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('y'), KeyModifiers::CONTROL),
+                &mut state
+            ),
+            InputAction::CopyLoginUrl
+        ));
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('o'), KeyModifiers::CONTROL),
+                &mut state
+            ),
+            InputAction::OpenLoginUrl
+        ));
+        assert_eq!(state.active_login.as_ref().unwrap().fallback_input, "");
+    }
+
+    #[test]
+    fn active_login_plain_characters_still_stage_manual_fallback() {
+        let mut state = MissionControlState::default();
+        state.start_active_login("openai-codex".to_string());
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Char('c')), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.active_login.as_ref().unwrap().fallback_input, "c");
     }
 
     #[test]

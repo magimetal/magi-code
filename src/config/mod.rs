@@ -325,7 +325,7 @@ fn missing_auth_error(provider: &str) -> ConfigError {
     let message = if provider == crate::providers::OPENAI_PROVIDER {
         "missing auth: missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json".to_string()
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
-        "missing auth: missing OAuth auth for provider 'openai-codex'; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; import provider-keyed OAuth auth with access token and accountId in ~/.mc/auth.json".to_string()
+        "missing auth: missing OAuth auth for provider 'openai-codex'; run /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
     } else {
         format!("missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json")
     };
@@ -344,12 +344,14 @@ pub fn resolve_provider_credential(
     auth: &Auth,
     cli_api_key: Option<String>,
 ) -> anyhow::Result<Option<ProviderCredential>> {
-    if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
-        return Ok(Some(ProviderCredential::ApiKey { key }));
-    }
-    if let Ok(key) = env::var("MC_API_KEY") {
-        if !key.is_empty() {
+    if provider != crate::providers::OPENAI_CODEX_PROVIDER {
+        if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
             return Ok(Some(ProviderCredential::ApiKey { key }));
+        }
+        if let Ok(key) = env::var("MC_API_KEY") {
+            if !key.is_empty() {
+                return Ok(Some(ProviderCredential::ApiKey { key }));
+            }
         }
     }
     if provider == crate::providers::OPENAI_PROVIDER {

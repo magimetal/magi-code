@@ -24,6 +24,15 @@ pub(crate) fn run_provider_once_streaming(
     skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
+    let mut refreshed_config;
+    let config = if config.provider_id() == OPENAI_CODEX_PROVIDER {
+        refreshed_config = config.clone();
+        let credential = crate::login::codex_credential_from_store(&config.paths)?;
+        refreshed_config.auth = Some(credential);
+        &refreshed_config
+    } else {
+        config
+    };
     let selection = ProviderSelection::from_config(config)?;
     if !matches!(
         selection.provider.as_str(),

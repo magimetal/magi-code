@@ -2,16 +2,18 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltInCommand {
+    Login,
     New,
     Model,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 3] = [Self::New, Self::Model, Self::Quit];
+    pub const ALL: [Self; 4] = [Self::Login, Self::New, Self::Model, Self::Quit];
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Login => "login",
             Self::New => "new",
             Self::Model => "model",
             Self::Quit => "quit",
@@ -20,6 +22,7 @@ impl BuiltInCommand {
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::Login => "connect an auth provider",
             Self::New => "start a new session",
             Self::Model => "select an openai-codex model",
             Self::Quit => "exit magi-code",
@@ -84,7 +87,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn slash_command_registry_contains_new_model_and_quit() {
+    fn slash_command_registry_contains_new_model_login_and_quit() {
         let temp = TempDir::new().unwrap();
         let mc_skills = temp.path().join("mc/skills");
         fs::create_dir_all(mc_skills.join("review")).unwrap();
@@ -102,7 +105,11 @@ mod tests {
             .into_iter()
             .map(|command| command.name.as_str())
             .collect();
-        assert_eq!(names, vec!["model", "new", "quit"]);
+        assert_eq!(names, vec!["login", "model", "new", "quit"]);
+        assert_eq!(
+            registry.get("/login").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::Login))
+        );
         assert_eq!(
             registry.get("/new").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::New))
@@ -115,7 +122,7 @@ mod tests {
             registry.get("/quit").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::Quit))
         );
-        for removed in ["/login", "/logout", "/session", "/resume", "/skill:review"] {
+        for removed in ["/logout", "/session", "/resume", "/skill:review"] {
             assert!(
                 registry.get(removed).is_none(),
                 "{removed} should be absent"

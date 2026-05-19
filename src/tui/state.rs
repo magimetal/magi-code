@@ -25,6 +25,52 @@ pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginProviderEntry {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) description: String,
+    pub(crate) status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginPickerState {
+    pub(crate) entries: Vec<LoginProviderEntry>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+    pub(crate) notice: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActiveLoginState {
+    pub(crate) provider_id: String,
+    pub(crate) instructions: String,
+    pub(crate) url: String,
+    pub(crate) fallback_input: String,
+}
+
+impl LoginPickerState {
+    fn clamp(&mut self, visible_rows: usize) {
+        if self.entries.is_empty() {
+            self.selected = 0;
+            self.scroll = 0;
+            return;
+        }
+        self.selected = self.selected.min(self.entries.len() - 1);
+        let visible_rows = visible_rows.max(1);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        }
+        let bottom = self.scroll.saturating_add(visible_rows);
+        if self.selected >= bottom {
+            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
+        }
+        self.scroll = self
+            .scroll
+            .min(self.entries.len().saturating_sub(visible_rows));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelPickerState {
     pub(crate) entries: Vec<crate::model_catalog::ModelCatalogEntry>,
     pub(crate) selected: usize,
@@ -96,9 +142,105 @@ pub(crate) struct MissionControlState {
     pub(crate) selection: Option<ActiveSelection>,
     pub(crate) toast: Option<ToastState>,
     pub(crate) model_picker: Option<ModelPickerState>,
+    pub(crate) login_picker: Option<LoginPickerState>,
+    pub(crate) active_login: Option<ActiveLoginState>,
 }
 
 impl MissionControlState {
+    pub(crate) fn start_active_login(&mut self, provider_id: String) {
+        self.active_login = Some(ActiveLoginState {
+            provider_id,
+            instructions: "Starting login…".to_string(),
+            url: String::new(),
+            fallback_input: String::new(),
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn set_login_instructions(&mut self, url: String, instructions: String) {
+        if let Some(login) = &mut self.active_login {
+            login.url = url;
+            login.instructions = instructions;
+            login.fallback_input.clear();
+        }
+    }
+
+    pub(crate) fn clear_active_login(&mut self) {
+        if let Some(login) = &mut self.active_login {
+            login.fallback_input.clear();
+        }
+        self.active_login = None;
+    }
+
+    pub(crate) fn insert_login_fallback_char(&mut self, ch: char) {
+        if let Some(login) = &mut self.active_login {
+            login.fallback_input.push(ch);
+        }
+    }
+
+    pub(crate) fn backspace_login_fallback(&mut self) {
+        if let Some(login) = &mut self.active_login {
+            login.fallback_input.pop();
+        }
+    }
+
+    pub(crate) fn take_login_fallback_input(&mut self) -> Option<String> {
+        let login = self.active_login.as_mut()?;
+        if login.fallback_input.trim().is_empty() {
+            return None;
+        }
+        Some(std::mem::take(&mut login.fallback_input))
+    }
+    pub(crate) fn open_login_picker(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) {
+        let mut picker = LoginPickerState {
+            entries,
+            selected: 0,
+            scroll: 0,
+            notice,
+        };
+        picker.clamp(visible_rows);
+        self.login_picker = Some(picker);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_login_picker(&mut self) -> bool {
+        self.login_picker.take().is_some()
+    }
+
+    pub(crate) fn login_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.login_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        picker.selected = picker.selected.saturating_sub(1);
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn login_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.login_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        if !picker.entries.is_empty() {
+            picker.selected = (picker.selected + 1).min(picker.entries.len() - 1);
+        }
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn selected_login_provider_id(&self) -> Option<String> {
+        self.login_picker
+            .as_ref()
+            .and_then(|picker| picker.entries.get(picker.selected))
+            .map(|entry| entry.id.clone())
+    }
+
     pub(crate) fn open_model_picker(
         &mut self,
         entries: Vec<crate::model_catalog::ModelCatalogEntry>,

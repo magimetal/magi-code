@@ -8,6 +8,11 @@ use serde_json::json;
 use std::{
     io::{BufRead, Write},
     path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    thread,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +99,14 @@ pub enum LineRead {
 
 pub trait LineReader {
     fn read_line(&mut self, prompt: &str, writer: &mut dyn Write) -> anyhow::Result<LineRead>;
+
+    fn read_sensitive_line(
+        &mut self,
+        prompt: &str,
+        writer: &mut dyn Write,
+    ) -> anyhow::Result<LineRead> {
+        self.read_line(prompt, writer)
+    }
 }
 
 pub struct BufReadLineReader<'a, R: BufRead> {
@@ -149,6 +162,20 @@ impl LineReader for RustylineLineReader {
             Err(error) => Err(error.into()),
         }
     }
+
+    fn read_sensitive_line(
+        &mut self,
+        prompt: &str,
+        writer: &mut dyn Write,
+    ) -> anyhow::Result<LineRead> {
+        writer.flush()?;
+        match self.editor.readline(prompt) {
+            Ok(line) => Ok(LineRead::Line(line)),
+            Err(ReadlineError::Eof) => Ok(LineRead::Eof),
+            Err(ReadlineError::Interrupted) => Ok(LineRead::Interrupted),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 pub fn run_repl<R: BufRead, W: Write>(
@@ -199,7 +226,13 @@ pub fn run_repl_with_line_reader<W: Write>(
                 break;
             }
             ShellAction::BuiltIn { command, arg } => {
-                match handle_builtin(command, arg.as_deref(), state) {
+                match handle_builtin_interactive(
+                    command,
+                    arg.as_deref(),
+                    state,
+                    line_reader,
+                    writer,
+                ) {
                     Ok(output) => writeln!(writer, "{output}")?,
                     Err(error) => {
                         let message = error.to_string();
@@ -233,6 +266,102 @@ fn append_shell_diagnostic(state: &ShellState, message: &str) -> anyhow::Result<
     )
 }
 
+fn handle_builtin_interactive(
+    command: BuiltInCommand,
+    arg: Option<&str>,
+    state: &mut ShellState,
+    line_reader: &mut dyn LineReader,
+    writer: &mut dyn Write,
+) -> anyhow::Result<String> {
+    if command == BuiltInCommand::Login {
+        return handle_login_builtin_interactive(arg, state, line_reader, writer);
+    }
+    handle_builtin(command, arg, state)
+}
+
+fn handle_login_builtin_interactive(
+    arg: Option<&str>,
+    state: &mut ShellState,
+    line_reader: &mut dyn LineReader,
+    writer: &mut dyn Write,
+) -> anyhow::Result<String> {
+    let config = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("/login requires loaded runtime config"))?;
+    let Some(provider) = arg else {
+        return Ok(crate::login::provider_list_text(&config.paths));
+    };
+    if provider != crate::providers::OPENAI_CODEX_PROVIDER {
+        anyhow::bail!("unsupported login provider '{provider}'; supported provider: openai-codex");
+    }
+
+    let paths = config.paths.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    let (manual_tx, manual_rx) = mpsc::channel();
+    let (progress_tx, progress_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+
+    let handle = thread::spawn(move || {
+        let result = crate::login::login_openai_codex_with_controls(
+            &paths,
+            worker_cancel,
+            Some(manual_rx),
+            move |instructions| {
+                let _ = progress_tx.send(instructions);
+            },
+        )
+        .map(|result| result.message)
+        .map_err(|error| error.to_string());
+        let _ = result_tx.send(result);
+    });
+
+    let instructions = progress_rx
+        .recv()
+        .map_err(|_| anyhow::anyhow!("login worker exited before producing OAuth instructions"))?;
+    writeln!(writer, "{}", instructions.message)?;
+    writeln!(
+        writer,
+        "Paste redirect URL/code and press Enter, or press Enter to continue waiting for loopback callback. Input is not added to shell history."
+    )?;
+    writer.flush()?;
+
+    match line_reader.read_sensitive_line("oauth> ", writer)? {
+        LineRead::Line(input) if !input.trim().is_empty() => {
+            let _ = manual_tx.send(input);
+        }
+        LineRead::Line(_) => {}
+        LineRead::Eof | LineRead::Interrupted => {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+    drop(manual_tx);
+
+    let message = result_rx
+        .recv()
+        .map_err(|_| anyhow::anyhow!("login worker exited without reporting a result"))?
+        .map_err(|error| anyhow::anyhow!(error))?;
+    handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("login worker panicked"))?;
+    refresh_codex_auth_state(state);
+    Ok(message)
+}
+
+fn refresh_codex_auth_state(state: &mut ShellState) {
+    let Some(config) = &mut state.config else {
+        return;
+    };
+    if let Ok(credential) = crate::login::codex_credential_from_store(&config.paths) {
+        state.auth_state = AuthState::Ready {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            credential: credential.clone(),
+        };
+        config.auth = Some(credential);
+    }
+}
+
 pub fn handle_builtin(
     command: BuiltInCommand,
     arg: Option<&str>,
@@ -246,6 +375,23 @@ pub fn handle_builtin(
                 "new session: {}",
                 state.active_session_id().unwrap_or("<disabled>")
             ))
+        }
+        BuiltInCommand::Login => {
+            let config = state
+                .config
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("/login requires loaded runtime config"))?;
+            let Some(provider) = arg else {
+                return Ok(crate::login::provider_list_text(&config.paths));
+            };
+            if provider != crate::providers::OPENAI_CODEX_PROVIDER {
+                anyhow::bail!(
+                    "unsupported login provider '{provider}'; supported provider: openai-codex"
+                );
+            }
+            let result = crate::login::login_openai_codex(&config.paths)?;
+            refresh_codex_auth_state(state);
+            Ok(result.message)
         }
         BuiltInCommand::Model => {
             let Some(model_id) = arg else {
@@ -295,6 +441,13 @@ mod tests {
             ShellAction::BuiltIn {
                 command: BuiltInCommand::New,
                 arg: None
+            }
+        );
+        assert_eq!(
+            handle_line("/login openai-codex", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Login,
+                arg: Some("openai-codex".to_string())
             }
         );
         assert_eq!(
