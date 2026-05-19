@@ -1,6 +1,6 @@
 use super::{
     args::{FfgrepArgs, FfgrepFallbackLimits, DEFAULT_FFGREP_FALLBACK_LIMITS},
-    process::{read_bounded_pipe, terminate_child_tree},
+    process::{read_bounded_pipe, terminate_child_tree_and_wait},
     ToolResult, ToolRuntime,
 };
 use regex::Regex;
@@ -92,17 +92,15 @@ impl ToolRuntime {
         let mut timed_out = false;
         let status = loop {
             if let Some(status) = child.try_wait()? {
-                break status;
+                break Some(status);
             }
             if stdout_truncated.load(Ordering::Relaxed) {
                 // Performance-sensitive: bounded output plus termination avoids rg stalls; change only with a proven faster equivalent.
-                terminate_child_tree(&mut child)?;
-                break child.wait()?;
+                break terminate_child_tree_and_wait(&mut child)?;
             }
             if start.elapsed() >= timeout {
                 timed_out = true;
-                terminate_child_tree(&mut child)?;
-                break child.wait()?;
+                break terminate_child_tree_and_wait(&mut child)?;
             }
             thread::sleep(Duration::from_millis(20));
         };
@@ -118,9 +116,11 @@ impl ToolRuntime {
         Ok(Some(ToolResult {
             tool_name: "ffgrep".to_string(),
             success: !timed_out
-                && (status.success() || status.code() == Some(1) || intentional_local_truncation),
+                && (status.as_ref().is_some_and(|status| status.success())
+                    || status.as_ref().and_then(|status| status.code()) == Some(1)
+                    || intentional_local_truncation),
             content,
-            metadata: json!({"engine": "rg", "exit_code": status.code(), "matches_returned": returned_lines, "truncated": truncated, "timed_out": timed_out, "stderr": stderr}),
+            metadata: json!({"engine": "rg", "exit_code": status.as_ref().and_then(|status| status.code()), "matches_returned": returned_lines, "truncated": truncated, "timed_out": timed_out, "stderr": stderr}),
         }))
     }
 

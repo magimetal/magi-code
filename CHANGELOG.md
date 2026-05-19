@@ -64,6 +64,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed shell-backed tool timeout and truncation cleanup so Unix process-group descendants cannot survive after the direct child exits.
 - Fixed Mission Control TUI keyboard handling on Windows by ignoring key release events so PowerShell does not duplicate prompt input.
 - Fixed Mission Control TUI provider readiness and login guidance so successful background logins do not mark a different active provider ready and unavailable providers prompt `/login` instead of showing stale model metadata.
 - Fixed Codex model catalog client-version handling and transcript context-window display for discovered model metadata.

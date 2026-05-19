@@ -1,6 +1,6 @@
 use super::{
     args::{BashArgs, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES},
-    process::{read_bounded_pipe, terminate_child_tree},
+    process::{read_bounded_pipe, terminate_child_tree_and_wait},
     ToolResult, ToolRuntime,
 };
 use serde_json::json;
@@ -71,17 +71,15 @@ impl ToolRuntime {
         let mut timed_out = false;
         let status = loop {
             if let Some(status) = child.try_wait()? {
-                break status;
+                break Some(status);
             }
             if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
             {
-                terminate_child_tree(&mut child)?;
-                break child.wait()?;
+                break terminate_child_tree_and_wait(&mut child)?;
             }
             if start.elapsed() >= timeout {
                 timed_out = true;
-                terminate_child_tree(&mut child)?;
-                break child.wait()?;
+                break terminate_child_tree_and_wait(&mut child)?;
             }
             thread::sleep(Duration::from_millis(20));
         };
@@ -89,7 +87,11 @@ impl ToolRuntime {
         let stderr = stderr_handle.join().unwrap_or_default();
         let stdout_truncated = stdout_truncated.load(Ordering::Relaxed);
         let stderr_truncated = stderr_truncated.load(Ordering::Relaxed);
-        let exit_code = if timed_out { None } else { status.code() };
+        let exit_code = if timed_out {
+            None
+        } else {
+            status.as_ref().and_then(|status| status.code())
+        };
         let mut content = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
         if stdout_truncated || stderr_truncated {
             content.push_str(&format!(
@@ -98,7 +100,10 @@ impl ToolRuntime {
         }
         Ok(ToolResult {
             tool_name: "bash".to_string(),
-            success: status.success() && !timed_out && !stdout_truncated && !stderr_truncated,
+            success: status.as_ref().is_some_and(|status| status.success())
+                && !timed_out
+                && !stdout_truncated
+                && !stderr_truncated,
             content,
             metadata: json!({"exit_code": exit_code, "timed_out": timed_out, "stdout": stdout, "stderr": stderr, "stdout_truncated": stdout_truncated, "stderr_truncated": stderr_truncated, "stdout_limit_bytes": BASH_STDOUT_MAX_BYTES, "stderr_limit_bytes": BASH_STDERR_MAX_BYTES}),
         })
