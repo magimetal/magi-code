@@ -60,7 +60,10 @@ pub(crate) enum TuiEvent {
     Error(String),
     ModelCatalog(Result<crate::model_catalog::CatalogForUi, String>),
     LoginInstructions(crate::login::LoginInstructions),
-    LoginFinished(Result<String, String>),
+    LoginFinished {
+        provider_id: String,
+        result: Result<String, String>,
+    },
     Done,
     RunFinished,
 }
@@ -144,9 +147,15 @@ fn drain_tui_events(
                 state.status = "OpenAI Codex login waiting for browser callback or pasted redirect"
                     .to_string();
             }
-            TuiEvent::LoginFinished(result) => match result {
+            TuiEvent::LoginFinished {
+                provider_id,
+                result,
+            } => match result {
                 Ok(message) => {
                     state.clear_active_login();
+                    if state.provider == provider_id {
+                        state.provider_ready = true;
+                    }
                     state.status = message;
                 }
                 Err(error) => {
@@ -707,6 +716,7 @@ impl MissionControlApp {
         let mut state = state::MissionControlState {
             provider: self.state.auth_state.provider().to_string(),
             model: self.state.model.clone(),
+            provider_ready: self.state.auth_state.is_ready(),
             focus_input: true,
             prompt_cursor_visible: true,
             ..Default::default()
@@ -1041,6 +1051,7 @@ impl MissionControlApp {
             match crate::login::refreshed_auth_state(&run_config.paths, &self.state.auth_state) {
                 Ok(auth_state) => auth_state,
                 Err(error) => {
+                    ui_state.provider_ready = false;
                     let message = format!(
                         "openai-codex credential refresh failed: {error}; run /login openai-codex"
                     );
@@ -1050,7 +1061,10 @@ impl MissionControlApp {
             };
         if auth_state.is_ready() {
             self.state.auth_state = auth_state.clone();
+            ui_state.provider_ready = true;
             run_config.auth = auth_state.credential().cloned();
+        } else {
+            ui_state.provider_ready = false;
         }
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
@@ -1170,7 +1184,10 @@ impl MissionControlApp {
                 },
             )
             .map(|result| result.message);
-            let event = TuiEvent::LoginFinished(result.map_err(|error| error.to_string()));
+            let event = TuiEvent::LoginFinished {
+                provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+                result: result.map_err(|error| error.to_string()),
+            };
             send_completion(&sender, Some(event));
         });
         self.worker = Some(WorkerState {
@@ -1236,8 +1253,12 @@ impl MissionControlApp {
 
     fn open_model_picker(&mut self, ui_state: &mut state::MissionControlState) {
         match crate::login::refreshed_auth_state(&self.config.paths, &self.state.auth_state) {
-            Ok(auth_state) => self.state.auth_state = auth_state,
+            Ok(auth_state) => {
+                ui_state.provider_ready = auth_state.is_ready();
+                self.state.auth_state = auth_state;
+            }
             Err(error) => {
+                ui_state.provider_ready = false;
                 let message = format!(
                     "openai-codex credential refresh failed: {error}; run /login openai-codex"
                 );
@@ -1408,6 +1429,64 @@ mod tests {
         assert!(result.changed);
         assert!(result.run_finished);
         assert_eq!(state.status, "failed");
+    }
+
+    #[test]
+    fn provider_ready_stays_false_when_login_finishes_for_non_active_provider() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender
+            .send(TuiEvent::LoginFinished {
+                provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+                result: Ok("OpenAI Codex configured".to_string()),
+            })
+            .unwrap();
+
+        let mut state = state::MissionControlState {
+            provider: crate::providers::OPENAI_PROVIDER.to_string(),
+            provider_ready: false,
+            ..Default::default()
+        };
+        state.start_active_login(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.changed);
+        assert!(!state.provider_ready);
+        assert!(state.active_login.is_none());
+        assert_eq!(state.status, "OpenAI Codex configured");
+    }
+
+    #[test]
+    fn provider_ready_becomes_false_when_refresh_fails_before_prompt_run() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.state.auth_state = crate::config::AuthState::Ready {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            credential: crate::config::ProviderCredential::OAuth {
+                access: "expired-token".to_string(),
+                account_id: Some("acct".to_string()),
+            },
+        };
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "test-model".to_string(),
+            provider_ready: true,
+            ..Default::default()
+        };
+
+        app.submit("hello".to_string(), &mut ui_state, &receiver);
+
+        assert!(!ui_state.provider_ready);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message)
+                if message.starts_with("openai-codex credential refresh failed:")
+                    && message.ends_with("; run /login openai-codex")
+        ));
+        assert!(receiver.try_recv().is_err());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
     }
 
     #[test]

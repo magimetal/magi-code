@@ -136,6 +136,7 @@ pub(crate) struct MissionControlState {
     pub(crate) footer_git_branch: Option<String>,
     pub(crate) provider: String,
     pub(crate) model: String,
+    pub(crate) provider_ready: bool,
     pub(crate) show_help: bool,
     pub(crate) autocomplete: Option<AutocompleteState>,
     pub(crate) autocomplete_dismissed_token: Option<String>,

@@ -63,6 +63,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control TUI provider readiness and login guidance so successful background logins do not mark a different active provider ready and unavailable providers prompt `/login` instead of showing stale model metadata.
 - Fixed Codex model catalog client-version handling and transcript context-window display for discovered model metadata.
 - Allowed Alt-Up and Alt-Down to scroll the Mission Control TUI transcript while the prompt remains focused (PRD-0012).
 - Hardened auth file reads with private-permission and symlink checks on Unix.

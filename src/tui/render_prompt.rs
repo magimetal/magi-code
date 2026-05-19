@@ -145,6 +145,10 @@ fn line_with_selection_and_cursor(
 }
 
 fn prompt_metadata_title(state: &MissionControlState) -> String {
+    if !state.provider_ready {
+        return "Use /login to add a provider".to_string();
+    }
+
     let provider = state.provider.trim();
     let model = state.model.trim();
     if provider.is_empty() && model.is_empty() {
