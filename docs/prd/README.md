@@ -100,3 +100,4 @@ Maintain in `docs/prd/README.md`:
 | 0015 | OpenAI Codex Dynamic Model Discovery and /model Selection | Completed | 2026-05-18 | Implementation/review PASS; dynamic discovery/cache and cross-surface `/model` selection delivered; live credential/network smoke not exercised |
 | 0016 | /login Command and OpenAI Codex ChatGPT OAuth | Completed | 2026-05-18 | Implementation/review PASS; `/login` provider list, TUI modal, OpenAI Codex PKCE loopback/manual OAuth, provider-keyed persistence, refresh-before-use, and docs delivered; live OAuth smoke not exercised |
 | 0017 | Logout Provider Auth Command | Completed | 2026-05-19 | Implementation/review PASS; `/logout` provider-selection and confirmed local auth removal delivered with no secret leakage |
+| 0018 | Runtime Prompt Template Files | Completed | 2026-05-19 | Implementation/review PASS; runtime markdown prompt fragments, user override precedence, template variables, docs, and tests delivered |

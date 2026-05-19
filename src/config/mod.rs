@@ -15,6 +15,7 @@ pub struct McPaths {
     pub state: PathBuf,
     pub sessions: PathBuf,
     pub skills: PathBuf,
+    pub prompts: PathBuf,
     pub user_agents: PathBuf,
     pub settings_file: PathBuf,
     pub auth_file: PathBuf,
@@ -37,6 +38,7 @@ impl McPaths {
             state: root.join("state"),
             sessions: root.join("sessions"),
             skills: root.join("skills"),
+            prompts: root.join("prompts"),
             user_agents: root.join("AGENTS.md"),
             settings_file: root.join("settings.json"),
             auth_file: root.join("auth.json"),
@@ -852,7 +854,16 @@ mod tests {
         let paths = McPaths::resolve().unwrap();
 
         assert_eq!(paths.root, env_root);
+        assert_eq!(paths.prompts, env_root.join("prompts"));
         env::remove_var("MC_HOME");
+    }
+
+    #[test]
+    fn mc_paths_from_root_includes_prompt_override_directory() {
+        let root = PathBuf::from("/tmp/mc-test-root");
+        let paths = McPaths::from_root(root.clone());
+
+        assert_eq!(paths.prompts, root.join("prompts"));
     }
 
     #[test]

@@ -79,3 +79,4 @@ Maintain in `docs/adr/README.md`:
 | 0010 | TUI Mouse Selection, Clipboard, and Toast State | Accepted | 2026-05-18 |
 | 0011 | Dynamic Provider Model Catalog Discovery | Accepted | 2026-05-18 |
 | 0012 | OpenAI Codex OAuth Callback and Token Lifecycle | Accepted | 2026-05-18 |
+| 0013 | Runtime Markdown Prompt Templates | Accepted | 2026-05-19 |

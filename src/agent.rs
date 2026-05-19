@@ -3,7 +3,7 @@ mod tool_continuation;
 mod util;
 
 use self::{
-    prompt::build_system_prompt,
+    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir},
     tool_continuation::{
         activity_id_for_call, function_call_item, function_call_output_item,
         has_function_call_item, tool_activity_metadata, ToolCallFingerprint,
@@ -87,19 +87,44 @@ pub struct AgentRunOutput {
 }
 
 impl AgentSession {
+    #[cfg(test)]
     pub fn new(
         model: impl Into<String>,
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
     ) -> Self {
+        Self::try_new(model, instructions, skills)
+            .expect("bundled prompt templates must render successfully")
+    }
+
+    #[cfg(test)]
+    pub fn try_new(
+        model: impl Into<String>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+    ) -> anyhow::Result<Self> {
+        Self::new_with_prompt_dir(model, None, instructions, skills)
+    }
+
+    pub fn new_with_prompt_dir(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+    ) -> anyhow::Result<Self> {
         let model = normalize_agent_identifier(model.into(), "model");
-        Self {
+        Ok(Self {
             provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             model,
-            system_prompt: build_system_prompt(instructions, skills),
+            system_prompt: match prompt_dir {
+                Some(prompt_dir) => {
+                    build_system_prompt_with_prompt_dir(Some(prompt_dir), instructions, skills)?
+                }
+                None => build_system_prompt(instructions, skills)?,
+            },
             context_budget: ContextBudget::default(),
             context_cache_dir: None,
-        }
+        })
     }
 
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {

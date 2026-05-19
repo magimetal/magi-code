@@ -182,6 +182,7 @@ Important paths:
 - `~/.mc/settings.json` — non-secret provider, model, output styling, and context budget settings.
 - `~/.mc/auth.json` — provider-keyed credentials. Keep this private; Unix writes use mode `0600` when written by the CLI.
 - `~/.mc/AGENTS.md` — user-level instructions.
+- `~/.mc/prompts/*.md` — optional user overrides for runtime prompt fragments (`$MC_HOME/prompts/*.md` when `MC_HOME` is set).
 - `~/.mc/skills/<skill-name>/SKILL.md` — user-level skills.
 - `~/.mc/cache` — local context/cache data, including sanitized model catalogs under `~/.mc/cache/model-catalog/`.
 - `~/.mc/sessions` — JSONL session artifacts.
@@ -370,6 +371,8 @@ product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md <
 ```
 
 Missing `AGENTS.md` files are not fatal.
+
+Runtime prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled defaults live at `prompts/system.md`, `prompts/tools.md`, and `prompts/skills.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md` when `MC_HOME` is set. Each fragment falls back independently, so overriding only `system.md` still uses bundled `tools.md` and `skills.md`. Final order is rendered `system.md`, rendered `tools.md`, rendered `skills.md`, then dynamically discovered `AGENTS.md` instructions. Supported variables are only `{{TOOLS_LIST}}` and `{{SKILLS_LIST}}`; unknown or malformed variables fail prompt construction with an actionable error. Prompt templates are sent to providers and included in prompt/cache context, so do not put secrets in them.
 
 Skills are discovered from these roots:
 

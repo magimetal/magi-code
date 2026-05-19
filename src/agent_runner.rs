@@ -57,10 +57,15 @@ pub(crate) fn run_provider_once_streaming(
         }
     }
     let model = selection.model.clone();
-    let agent = AgentSession::new(model.clone(), instructions, skills)
-        .with_provider_id(selection.provider.clone())
-        .with_context_budget(context_budget)
-        .with_context_cache_dir(config.paths.cache.clone());
+    let agent = AgentSession::new_with_prompt_dir(
+        model.clone(),
+        Some(&config.paths.prompts),
+        instructions,
+        skills,
+    )?
+    .with_provider_id(selection.provider.clone())
+    .with_context_budget(context_budget)
+    .with_context_cache_dir(config.paths.cache.clone());
     if let Some(sink) = options.output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::SessionHeader {
             session_id: options.session.map(|session| session.id().to_string()),
