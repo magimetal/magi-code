@@ -21,6 +21,21 @@ impl ToolRuntime {
         Ok(canonical)
     }
 
+    pub(super) fn resolve_existing_for_read(&self, path: &str) -> anyhow::Result<PathBuf> {
+        let user_path = PathBuf::from(path);
+        let is_absolute = user_path.is_absolute();
+        let candidate = if is_absolute {
+            user_path
+        } else {
+            self.cwd.join(user_path)
+        };
+        let canonical = candidate.canonicalize()?;
+        if !is_absolute || !self.read_absolute_paths {
+            self.ensure_inside(&canonical)?;
+        }
+        Ok(canonical)
+    }
+
     pub(super) fn resolve_for_write(&self, path: &str) -> anyhow::Result<PathBuf> {
         let candidate = self.join_user_path(path);
         if let Ok(metadata) = fs::symlink_metadata(&candidate) {
@@ -96,7 +111,7 @@ impl ToolRuntime {
     }
 
     pub(super) fn read(&self, args: ReadArgs) -> anyhow::Result<ToolResult> {
-        let path = self.resolve_existing(&args.path)?;
+        let path = self.resolve_existing_for_read(&args.path)?;
         let byte_len = fs::metadata(&path)?.len();
         if byte_len > FILE_READ_MAX_BYTES {
             anyhow::bail!("file is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");

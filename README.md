@@ -220,9 +220,16 @@ Example `~/.mc/settings.json`:
     "max_tokens": 128000,
     "reserve_tokens": 16384,
     "keep_recent_tokens": 20000
+  },
+  "tools": {
+    "read": {
+      "absolute_paths": true
+    }
   }
 }
 ```
+
+Tool-specific settings live under the optional `tools` section. `tools.read.absolute_paths` defaults to `true`: relative `read` paths are still resolved from the runtime cwd and cannot escape it, while absolute `read` paths may target files outside cwd. Set it to `false` to restore cwd-bounded absolute-path behavior for `read`. Mutation tools (`write`, `edit`) and `ffgrep` remain cwd-scoped.
 
 ## Provider authentication
 

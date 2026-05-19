@@ -51,7 +51,7 @@ impl ToolCapability {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Read => "Read a UTF-8 text file under the current working directory with optional 1-based line offset and bounded line/byte limits.",
+            Self::Read => "Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
             Self::Bash => "Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox.",
             Self::Edit => "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file under the current working directory.",
             Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file under the current working directory.",

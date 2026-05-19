@@ -92,7 +92,8 @@ pub(crate) fn run_provider_once_streaming(
         ),
         _ => unreachable!("provider support checked above"),
     };
-    let base_tools = crate::tools::ToolRuntime::new(options.cwd)?;
+    let tool_settings = crate::config::read_settings(&config.paths)?.tools;
+    let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings)?;
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
         provider: Arc::clone(&provider),

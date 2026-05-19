@@ -25,10 +25,49 @@ pub struct ToolResult {
     pub metadata: Value,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolSettings {
+    #[serde(default)]
+    pub read: ReadToolSettings,
+}
+
+impl Default for ToolSettings {
+    fn default() -> Self {
+        Self {
+            read: ReadToolSettings::default(),
+        }
+    }
+}
+
+impl ToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReadToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+}
+
+impl Default for ReadToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone)]
 pub struct ToolRuntime {
     cwd: PathBuf,
     cwd_canonical: PathBuf,
+    read_absolute_paths: bool,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
 }
@@ -39,18 +78,28 @@ impl std::fmt::Debug for ToolRuntime {
             .debug_struct("ToolRuntime")
             .field("cwd", &self.cwd)
             .field("cwd_canonical", &self.cwd_canonical)
+            .field("read_absolute_paths", &self.read_absolute_paths)
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl ToolRuntime {
+    #[allow(dead_code)]
     pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
+        Self::new_with_settings(cwd, ToolSettings::default())
+    }
+
+    pub fn new_with_settings(
+        cwd: impl Into<PathBuf>,
+        settings: ToolSettings,
+    ) -> anyhow::Result<Self> {
         let cwd = cwd.into();
         let cwd_canonical = cwd.canonicalize()?;
         Ok(Self {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
+            read_absolute_paths: settings.read.absolute_paths,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             parallel_subagents: None,
         })
@@ -73,6 +122,7 @@ impl ToolRuntime {
         Ok(Self {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
+            read_absolute_paths: self.read_absolute_paths,
             mutation_locks: Arc::clone(&self.mutation_locks),
             parallel_subagents: None,
         })
@@ -171,6 +221,36 @@ mod tests {
 
         let escaped = runtime.dispatch("read", json!({"path":"../nope"}));
         assert!(!escaped.success);
+    }
+
+    #[test]
+    fn read_allows_absolute_paths_by_default_and_can_disable_them() {
+        let (temp, runtime) = runtime();
+        let outside = TempDir::new().unwrap();
+        let outside_file = outside.path().join("outside.txt");
+        fs::write(&outside_file, "outside").unwrap();
+
+        let allowed = runtime.dispatch("read", json!({"path": outside_file}));
+        assert!(allowed.success, "{}", allowed.content);
+        assert_eq!(allowed.content, "outside");
+
+        let restricted = ToolRuntime::new_with_settings(
+            temp.path(),
+            ToolSettings {
+                read: ReadToolSettings {
+                    absolute_paths: false,
+                },
+            },
+        )
+        .unwrap();
+        let blocked =
+            restricted.dispatch("read", json!({"path": outside.path().join("outside.txt")}));
+        assert!(!blocked.success);
+        assert!(
+            blocked.content.contains("escapes cwd"),
+            "{}",
+            blocked.content
+        );
     }
 
     #[test]

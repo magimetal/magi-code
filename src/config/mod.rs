@@ -60,6 +60,11 @@ pub struct Settings {
     pub model: Option<String>,
     pub no_color: Option<bool>,
     pub context: Option<crate::context::ContextBudget>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tools::ToolSettings::is_default"
+    )]
+    pub tools: crate::tools::ToolSettings,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

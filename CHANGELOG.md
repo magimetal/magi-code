@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added configurable absolute-path support for the `read` tool via `tools.read.absolute_paths`, defaulting to enabled while keeping mutation tools and `ffgrep` cwd-scoped.
 - Added platform-aware `bash`/`shell` execution that keeps Unix on `/bin/bash -lc` and uses PowerShell on native Windows, with provider guidance, docs, guarded tests, and an implementation plan.
 - Added Mission Control TUI `/system-prompt` read-only modal for inspecting the current fully computed system prompt, including command discovery, scrolling controls, docs, and focused tests (PRD-0019).
 - Added runtime markdown prompt templates with bundled `prompts/system.md`, `prompts/tools.md`, and `prompts/skills.md`, plus per-fragment user overrides from `~/.mc/prompts/` or `$MC_HOME/prompts/` with deterministic template-variable rendering (PRD-0018; ADR-0013).
