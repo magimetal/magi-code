@@ -2,9 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections. No release tags were found in the repository, so the history below is backfilled under `Unreleased` instead of inventing versions or release dates.
+This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-05-19
 
 ### Added
 
@@ -99,6 +101,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added Git-first release and update documentation with stable tag install/update commands, the `v0.1.0` release checklist, and intended update-check policy.
 - Added and completed PRD-0018, added ADR-0013 and its implementation plan, and updated README guidance for runtime prompt template override paths, fragment order, and supported variables.
 - Added and completed PRD-0017 plus its implementation plan, and updated README guidance for local-only `/logout` provider auth removal.
 - Added and completed PRD-0015, added ADR-0011, and updated README guidance for Codex model discovery, cache safety, and `/model` usage.

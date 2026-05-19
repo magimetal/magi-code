@@ -115,13 +115,27 @@ cargo build --release
 ./target/release/magi-code
 ```
 
-### Install from the clone
+### Install the latest release from GitHub
 
-To place the binary in Cargo's bin directory, usually `~/.cargo/bin`:
+After the first public release is tagged, the default user install path is the latest immutable release tag from GitHub. Replace `vX.Y.Z` with an existing release tag:
 
 ```sh
-cargo install --path .
+cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
 ```
+
+To update frequently, replace `vX.Y.Z` with the latest release tag and force Cargo to replace the installed binary:
+
+```sh
+cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+```
+
+`--locked` uses the repository lockfile for reproducible dependency resolution. `main` is a moving development target, not the normal user install target. If you explicitly want a development snapshot:
+
+```sh
+cargo install --git https://github.com/magimetal/magi-code.git --branch main --locked --force
+```
+
+See [docs/release.md](docs/release.md) for the maintainer release checklist, update policy, and the intended update-check behavior.
 
 Then run:
 
@@ -136,6 +150,14 @@ export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
 Add that line to your shell profile if needed.
+
+### Install from the clone
+
+For local development, install from a checked-out clone:
+
+```sh
+cargo install --path .
+```
 
 ## Recommended aliases
 
