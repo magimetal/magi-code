@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-05-19
+
+### Changed
+
+- Updated prompt guidance so discovered skills explicitly encourage proactive `skill` tool loading when relevant, while removing duplicated shell/skill guidance from the built-in tools prompt.
+
 ### Fixed
 
 - Fixed Mission Control TUI transcript context usage so a tool-result lifecycle update cannot temporarily reset a prior nonzero token count to zero before continuation usage arrives.
