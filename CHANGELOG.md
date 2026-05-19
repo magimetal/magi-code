@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-05-19
+
+### Added
+
+- Added the built-in `skill` tool so agent runs can load repository or user skills through the normal provider tool-call path.
+- Added safe skill reference loading with path/root validation, bounded reads, and explicit diagnostics for missing or invalid skill names.
+- Integrated Skill Tool prompt templates, provider tool schemas, display output, README guidance, and PRD documentation.
+
+### Changed
+
+- Updated Mission Control TUI activity-tree labels to show `skill <name>` for Skill Tool calls.
+- Hardened Skill Tool tests and safety coverage around argument parsing, reference resolution, and provider-facing behavior.
+
 ## [0.1.0] - 2026-05-19
 
 ### Added
