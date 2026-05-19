@@ -198,6 +198,7 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
                 command.kind,
                 CommandKind::BuiltIn(
                     BuiltInCommand::Login
+                        | BuiltInCommand::Logout
                         | BuiltInCommand::New
                         | BuiltInCommand::Model
                         | BuiltInCommand::Quit
@@ -243,9 +244,18 @@ fn is_quit_command(prompt: &str) -> bool {
     slash_command_token(prompt) == Some("/quit")
 }
 
+fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {
+    let error = error.to_string();
+    if error.contains("run /login openai-codex") {
+        format!("openai-codex credential refresh failed: {error}")
+    } else {
+        format!("openai-codex credential refresh failed: {error}; run /login openai-codex")
+    }
+}
+
 fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     let command = slash_command_token(prompt)?;
-    if matches!(command, "/login" | "/new" | "/model" | "/quit") {
+    if matches!(command, "/login" | "/logout" | "/new" | "/model" | "/quit") {
         None
     } else {
         Some(command)
@@ -799,6 +809,9 @@ impl MissionControlApp {
                         input::InputAction::SelectLoginProvider(provider_id) => {
                             self.start_login(&provider_id, &mut state);
                         }
+                        input::InputAction::SelectLogoutProvider(provider_id) => {
+                            self.logout_provider(&provider_id, &mut state);
+                        }
                         input::InputAction::SubmitLoginFallback(input) => {
                             self.submit_login_fallback(input, &mut state);
                         }
@@ -837,6 +850,12 @@ impl MissionControlApp {
                                         .to_string();
                             }
                             state.clear_active_login();
+                        }
+                        input::InputAction::ConfirmLogout(provider_id) => {
+                            self.remove_logout_provider(&provider_id, &mut state);
+                        }
+                        input::InputAction::CancelLogout => {
+                            state.status = "logout cancelled; credentials unchanged".to_string();
                         }
                         input::InputAction::Exit => {
                             if let Some(status) = self.cancel_active_worker() {
@@ -947,6 +966,27 @@ impl MissionControlApp {
             return;
         }
 
+        if slash_command_token(&prompt) == Some("/logout") {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot logout while a prompt is running".to_string()),
+                );
+                return;
+            }
+            let arg = prompt
+                .trim()
+                .split_once(char::is_whitespace)
+                .map(|(_, arg)| arg.trim())
+                .filter(|arg| !arg.is_empty());
+            if let Some(provider_id) = arg {
+                self.logout_provider(provider_id, ui_state);
+            } else {
+                self.open_logout_picker(ui_state);
+            }
+            return;
+        }
+
         if slash_command_token(&prompt) == Some("/model") {
             if self.active_run || self.worker.is_some() {
                 let _ = send_critical(
@@ -1052,9 +1092,7 @@ impl MissionControlApp {
                 Ok(auth_state) => auth_state,
                 Err(error) => {
                     ui_state.provider_ready = false;
-                    let message = format!(
-                        "openai-codex credential refresh failed: {error}; run /login openai-codex"
-                    );
+                    let message = codex_refresh_error_message(error);
                     let _ = send_critical(&sender, TuiEvent::Error(message));
                     return;
                 }
@@ -1143,6 +1181,110 @@ impl MissionControlApp {
             .collect();
         ui_state.open_login_picker(entries, None, 10);
         ui_state.status = "select login provider".to_string();
+    }
+
+    fn open_logout_picker(&mut self, ui_state: &mut state::MissionControlState) {
+        let entries_result: anyhow::Result<Vec<_>> = crate::login::providers()
+            .into_iter()
+            .map(|provider| {
+                Ok(state::LoginProviderEntry {
+                    id: provider.id.to_string(),
+                    label: provider.label.to_string(),
+                    description: provider.description.to_string(),
+                    status: crate::login::logout_provider_status(&self.config.paths, provider.id)?
+                        .label()
+                        .to_string(),
+                })
+            })
+            .collect();
+        match entries_result {
+            Ok(entries) => {
+                ui_state.open_logout_picker(entries, None, 10);
+                ui_state.status = "select logout provider".to_string();
+            }
+            Err(error) => {
+                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+            }
+        }
+    }
+
+    fn logout_provider(&mut self, provider_id: &str, ui_state: &mut state::MissionControlState) {
+        if self.active_run || self.worker.is_some() {
+            let _ = send_critical(
+                &self.events,
+                TuiEvent::Error("cannot logout while a prompt is running".to_string()),
+            );
+            return;
+        }
+        let provider = match crate::login::validate_logout_provider(provider_id) {
+            Ok(provider) => provider,
+            Err(error) => {
+                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                return;
+            }
+        };
+        match crate::login::logout_provider_status(&self.config.paths, provider.id) {
+            Ok(crate::login::LogoutProviderStatus::Missing) => {
+                ui_state.status = format!(
+                    "{} ({}) is not configured; credentials unchanged",
+                    provider.label, provider.id
+                );
+            }
+            Ok(_) => {
+                ui_state
+                    .open_logout_confirmation(provider.id.to_string(), provider.label.to_string());
+                ui_state.status =
+                    format!("confirm logout for {} ({})", provider.label, provider.id);
+            }
+            Err(error) => {
+                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+            }
+        }
+    }
+
+    fn remove_logout_provider(
+        &mut self,
+        provider_id: &str,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        let provider = match crate::login::validate_logout_provider(provider_id) {
+            Ok(provider) => provider,
+            Err(error) => {
+                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                return;
+            }
+        };
+        match crate::config::remove_provider_auth(&self.config.paths, provider.id) {
+            Ok(removal) if removal.removed => {
+                if self.state.auth_state.provider() == provider.id {
+                    self.state.auth_state = crate::config::AuthState::Missing {
+                        provider: provider.id.to_string(),
+                    };
+                    ui_state.provider_ready = false;
+                }
+                if let Some(config) = &mut self.state.config {
+                    if config.provider_id() == provider.id {
+                        config.auth = None;
+                    }
+                }
+                if self.config.provider_id() == provider.id {
+                    self.config.auth = None;
+                }
+                ui_state.status = format!(
+                    "removed local auth for {} ({})",
+                    provider.label, provider.id
+                );
+            }
+            Ok(_) => {
+                ui_state.status = format!(
+                    "{} ({}) is not configured; credentials unchanged",
+                    provider.label, provider.id
+                );
+            }
+            Err(error) => {
+                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+            }
+        }
     }
 
     fn start_login(&mut self, provider_id: &str, ui_state: &mut state::MissionControlState) {
@@ -1259,9 +1401,7 @@ impl MissionControlApp {
             }
             Err(error) => {
                 ui_state.provider_ready = false;
-                let message = format!(
-                    "openai-codex credential refresh failed: {error}; run /login openai-codex"
-                );
+                let message = codex_refresh_error_message(error);
                 let _ = record_session_event(
                     self.state.current_session.as_ref(),
                     &self.state.cwd,
@@ -1356,6 +1496,39 @@ mod tests {
             },
             sender,
         )
+    }
+
+    fn write_codex_auth(paths: &crate::config::McPaths) {
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "access".into(),
+                refresh: Some("refresh".into()),
+                expires: None,
+                account_id: Some("acct".into()),
+            },
+        );
+        crate::config::write_auth(paths, &auth).unwrap();
+    }
+
+    fn ready_codex_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
+        let mut app = test_app(temp, sender);
+        app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+        app.config.auth = Some(crate::config::ProviderCredential::OAuth {
+            access: "access".into(),
+            account_id: Some("acct".into()),
+        });
+        app.state.config = Some(app.config.clone());
+        app.state.auth_state = crate::config::AuthState::Ready {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            credential: crate::config::ProviderCredential::OAuth {
+                access: "access".into(),
+                account_id: Some("acct".into()),
+            },
+        };
+        write_codex_auth(&app.config.paths);
+        app
     }
 
     #[test]
@@ -2430,9 +2603,204 @@ mod tests {
             .map(|candidate| candidate.name.as_str())
             .collect::<Vec<_>>();
 
-        assert_eq!(names, vec!["login", "model", "new", "quit"]);
+        assert_eq!(names, vec!["login", "logout", "model", "new", "quit"]);
         assert!(names.contains(&"model"));
         assert!(names.contains(&"login"));
+    }
+
+    #[test]
+    fn logout_direct_provider_opens_confirmation_without_worker_or_prompt() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+        app.state.config = Some(app.config.clone());
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "access".into(),
+                refresh: Some("refresh".into()),
+                expires: None,
+                account_id: Some("acct".into()),
+            },
+        );
+        crate::config::write_auth(&app.config.paths, &auth).unwrap();
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/logout openai-codex".to_string(), &mut ui_state, &receiver);
+
+        assert!(ui_state.logout_confirmation.is_some());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(receiver.try_recv().is_err());
+        assert!(crate::config::read_auth(&app.config.paths)
+            .unwrap()
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+    }
+
+    #[test]
+    fn logout_confirmation_removes_auth_and_clears_runtime_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = ready_codex_app(&temp, sender);
+        let mut ui_state = state::MissionControlState {
+            provider_ready: true,
+            ..Default::default()
+        };
+
+        app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
+
+        assert!(!crate::config::read_auth(&app.config.paths)
+            .unwrap()
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(!app.state.auth_state.is_ready());
+        assert!(!ui_state.provider_ready);
+        assert!(app.config.auth.is_none());
+        assert!(app.state.config.as_ref().unwrap().auth.is_none());
+    }
+
+    #[test]
+    fn logout_picker_escape_preserves_auth_runtime_state_and_workers() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let app = ready_codex_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_logout_picker(
+            vec![state::LoginProviderEntry {
+                id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+                label: "OpenAI Codex".to_string(),
+                description: "codex".to_string(),
+                status: "configured".to_string(),
+            }],
+            None,
+            10,
+        );
+
+        let action = input::handle_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &mut ui_state,
+        );
+
+        assert!(matches!(action, input::InputAction::None));
+        assert!(ui_state.login_picker.is_none());
+        assert!(crate::config::read_auth(&app.config.paths)
+            .unwrap()
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(app.state.auth_state.is_ready());
+        assert!(app.config.auth.is_some());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn logout_bad_provider_and_auth_read_failures_do_not_start_workers_or_submit_prompts() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = ready_codex_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/logout bad-provider".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message.contains("unsupported logout provider 'bad-provider'")
+        ));
+        assert!(crate::config::read_auth(&app.config.paths)
+            .unwrap()
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+
+        std::fs::write(&app.config.paths.auth_file, b"not json").unwrap();
+        app.submit("/logout openai-codex".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message.contains("expected ident") || message.contains("key must be a string")
+        ));
+        assert!(ui_state.logout_confirmation.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logout_unsafe_auth_file_failure_does_not_start_worker_or_submit_prompt() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = ready_codex_app(&temp, sender);
+        let mut permissions = std::fs::metadata(&app.config.paths.auth_file)
+            .unwrap()
+            .permissions();
+        permissions.set_mode(0o644);
+        std::fs::set_permissions(&app.config.paths.auth_file, permissions).unwrap();
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/logout openai-codex".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message.contains("auth.json permissions must be private")
+        ));
+        assert!(ui_state.logout_confirmation.is_none());
+    }
+
+    #[test]
+    fn post_logout_prompt_requires_relogin_without_starting_provider_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = ready_codex_app(&temp, sender);
+        let mut ui_state = state::MissionControlState {
+            provider_ready: true,
+            ..Default::default()
+        };
+
+        app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
+        app.submit("hello".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(!ui_state.provider_ready);
+        let message = match receiver.try_recv().unwrap() {
+            TuiEvent::Error(message) => message,
+            other => panic!("expected provider configuration error, got {other:?}"),
+        };
+        assert!(
+            message.contains("openai-codex credential refresh failed")
+                && message.contains("run /login openai-codex"),
+            "unexpected message: {message}"
+        );
+    }
+
+    #[test]
+    fn post_logout_model_discovery_requires_relogin() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = ready_codex_app(&temp, sender);
+        let mut ui_state = state::MissionControlState {
+            provider_ready: true,
+            ..Default::default()
+        };
+
+        app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
+        app.open_model_picker(&mut ui_state);
+
+        assert!(!ui_state.provider_ready);
+        assert!(ui_state.model_picker.is_none());
+        assert!(ui_state.status.contains("run /login openai-codex"));
     }
 
     #[test]

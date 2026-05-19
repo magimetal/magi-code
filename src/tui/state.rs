@@ -32,12 +32,19 @@ pub(crate) struct LoginProviderEntry {
     pub(crate) status: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthPickerMode {
+    Login,
+    Logout,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginPickerState {
     pub(crate) entries: Vec<LoginProviderEntry>,
     pub(crate) selected: usize,
     pub(crate) scroll: usize,
     pub(crate) notice: Option<String>,
+    pub(crate) mode: AuthPickerMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +53,12 @@ pub(crate) struct ActiveLoginState {
     pub(crate) instructions: String,
     pub(crate) url: String,
     pub(crate) fallback_input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LogoutConfirmationState {
+    pub(crate) provider_id: String,
+    pub(crate) label: String,
 }
 
 impl LoginPickerState {
@@ -145,9 +158,19 @@ pub(crate) struct MissionControlState {
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) login_picker: Option<LoginPickerState>,
     pub(crate) active_login: Option<ActiveLoginState>,
+    pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
 }
 
 impl MissionControlState {
+    pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {
+        self.logout_confirmation = Some(LogoutConfirmationState { provider_id, label });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_logout_confirmation(&mut self) -> bool {
+        self.logout_confirmation.take().is_some()
+    }
+
     pub(crate) fn start_active_login(&mut self, provider_id: String) {
         self.active_login = Some(ActiveLoginState {
             provider_id,
@@ -198,11 +221,31 @@ impl MissionControlState {
         notice: Option<String>,
         visible_rows: usize,
     ) {
+        self.open_auth_picker(entries, notice, visible_rows, AuthPickerMode::Login);
+    }
+
+    pub(crate) fn open_logout_picker(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) {
+        self.open_auth_picker(entries, notice, visible_rows, AuthPickerMode::Logout);
+    }
+
+    fn open_auth_picker(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+        mode: AuthPickerMode,
+    ) {
         let mut picker = LoginPickerState {
             entries,
             selected: 0,
             scroll: 0,
             notice,
+            mode,
         };
         picker.clamp(visible_rows);
         self.login_picker = Some(picker);

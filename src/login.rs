@@ -96,6 +96,68 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     out
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogoutProviderStatus {
+    Missing,
+    Configured,
+    NeedsRelogin,
+}
+
+impl LogoutProviderStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Missing => "not configured",
+            Self::Configured => "configured",
+            Self::NeedsRelogin => "needs re-login",
+        }
+    }
+}
+
+pub(crate) fn logout_provider_status(
+    paths: &McPaths,
+    provider_id: &str,
+) -> anyhow::Result<LogoutProviderStatus> {
+    let auth = config::read_auth(paths)?;
+    Ok(match auth.providers.get(provider_id) {
+        Some(AuthProviderRecord::OAuth {
+            access,
+            refresh,
+            account_id,
+            ..
+        }) if (!access.is_empty() || refresh.as_ref().is_some_and(|value| !value.is_empty()))
+            && account_id.as_ref().is_some_and(|id| !id.is_empty()) =>
+        {
+            LogoutProviderStatus::Configured
+        }
+        Some(_) => LogoutProviderStatus::NeedsRelogin,
+        None => LogoutProviderStatus::Missing,
+    })
+}
+
+pub(crate) fn logout_provider_list_text(paths: &McPaths) -> anyhow::Result<String> {
+    let mut out = String::from("logout providers:\n");
+    for provider in providers() {
+        let status = logout_provider_status(paths, provider.id)?.label();
+        out.push_str(&format!(
+            "- {} ({}) [{status}]: {}\n",
+            provider.label, provider.id, provider.description
+        ));
+    }
+    out.push_str("usage: /logout openai-codex");
+    Ok(out)
+}
+
+pub(crate) fn validate_logout_provider(provider_id: &str) -> anyhow::Result<LoginProvider> {
+    providers()
+        .into_iter()
+        .find(|provider| provider.id == provider_id)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "unsupported logout provider '{provider_id}'; supported provider: openai-codex"
+            )
+        })
+}
+
 #[derive(Clone)]
 pub(crate) struct OAuthAttempt {
     verifier: String,
@@ -740,6 +802,58 @@ mod tests {
         };
         assert_eq!(access, "new-access");
         assert_eq!(refresh.as_deref(), Some("old-refresh"));
+    }
+
+    #[test]
+    fn logout_provider_list_matches_login_provider_ids() {
+        let login_ids: Vec<_> = providers()
+            .into_iter()
+            .map(|provider| provider.id)
+            .collect();
+        let logout_ids: Vec<_> = providers()
+            .into_iter()
+            .map(|provider| provider.id)
+            .collect();
+        assert_eq!(logout_ids, login_ids);
+        assert_eq!(logout_ids, vec![OPENAI_CODEX_PROVIDER]);
+    }
+
+    #[test]
+    fn logout_provider_status_labels_are_secret_free() {
+        let labels = [
+            LogoutProviderStatus::Missing.label(),
+            LogoutProviderStatus::Configured.label(),
+            LogoutProviderStatus::NeedsRelogin.label(),
+        ];
+        for label in labels {
+            assert!(!label.contains("access"));
+            assert!(!label.contains("refresh"));
+            assert!(!label.contains("acct"));
+        }
+    }
+
+    #[test]
+    fn logout_provider_status_propagates_auth_read_errors() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        std::fs::create_dir_all(&paths.root).unwrap();
+        std::fs::write(&paths.auth_file, "not json").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&paths.auth_file).unwrap().permissions();
+            permissions.set_mode(0o600);
+            std::fs::set_permissions(&paths.auth_file, permissions).unwrap();
+        }
+
+        let error = logout_provider_status(&paths, OPENAI_CODEX_PROVIDER)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("expected") || error.contains("key"),
+            "{error}"
+        );
     }
 
     #[test]

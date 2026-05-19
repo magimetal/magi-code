@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `/logout` for local OpenAI Codex auth removal in classic shell and Mission Control TUI, including provider selection, confirmation/cancel handling, provider-keyed credential deletion, stale readiness cleanup, secret-free statuses, and user-facing docs (PRD-0017).
 - Added `/login` for OpenAI Codex ChatGPT OAuth in classic shell and Mission Control TUI, including loopback/manual fallback flow, provider-keyed credential persistence, refresh-before-use lifecycle, and user-facing docs (PRD-0016; ADR-0012).
 - Added OpenAI Codex dynamic model catalog discovery/cache plus classic shell and Mission Control TUI `/model` selection with stale-cache fallback (PRD-0015; ADR-0011).
 - Added Mission Control TUI activity-tree mouse click selection and selected-parent expand/collapse toggling.
@@ -89,6 +90,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Added and completed PRD-0017 plus its implementation plan, and updated README guidance for local-only `/logout` provider auth removal.
 - Added and completed PRD-0015, added ADR-0011, and updated README guidance for Codex model discovery, cache safety, and `/model` usage.
 - Added and completed PRD-0013 plus its implementation plan for slash-command parity clean-slate behavior.
 - Added implementation plans for accepted quality fixes, `/compact` removal, and automatic context-compaction removal.

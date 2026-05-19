@@ -28,6 +28,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     }
     draw_model_picker(frame, frame.area(), state);
     draw_login_picker(frame, frame.area(), state);
+    draw_logout_confirmation(frame, frame.area(), state);
     draw_active_login(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
 }
@@ -142,14 +143,23 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         height,
     );
     frame.render_widget(Clear, modal);
-    let block = overlay_block("Login Providers");
+    let title = if picker.mode == crate::tui::state::AuthPickerMode::Logout {
+        "Logout Providers"
+    } else {
+        "Login Providers"
+    };
+    let block = overlay_block(title);
     let inner = block.inner(modal);
     frame.render_widget(block, modal);
     let text_area = render_overlay_fill(frame, inner);
     if text_area.height == 0 {
         return;
     }
-    let help = "Enter: connect  Esc: cancel";
+    let help = if picker.mode == crate::tui::state::AuthPickerMode::Logout {
+        "Enter: remove local auth  Esc: cancel"
+    } else {
+        "Enter: connect  Esc: cancel"
+    };
     frame.render_widget(
         Paragraph::new(help).style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
@@ -192,6 +202,42 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
             .highlight_symbol("> "),
         Rect::new(text_area.x, list_y, text_area.width, list_height),
         &mut list_state,
+    );
+}
+
+fn draw_logout_confirmation(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(confirmation) = &state.logout_confirmation else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = 7.min(area.height).max(5);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Confirm Logout");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    let text = format!(
+        "Remove local auth for {} ({})?\n\nEnter: remove local auth   Esc: cancel",
+        confirmation.label, confirmation.provider_id
+    );
+    frame.render_widget(
+        Paragraph::new(text)
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false }),
+        text_area,
     );
 }
 
@@ -642,6 +688,34 @@ mod tests {
         assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
         assert!(metadata.0 > layout.prompt.x + layout.prompt.width / 2);
         assert!(find_text(buffer, "openai-codex · gpt-5.5").is_none());
+    }
+
+    #[test]
+    fn render_logout_confirmation_shows_provider_and_keyboard_controls() {
+        let mut state = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-5.5".to_string(),
+            provider_ready: true,
+            ..Default::default()
+        };
+        state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Confirm Logout"));
+        assert!(rendered.contains("Remove local auth for OpenAI Codex (openai-codex)?"));
+        assert!(rendered.contains("Enter: remove local auth"));
+        assert!(rendered.contains("Esc: cancel"));
+        assert!(rendered.contains("openai-codex · gpt-5.5"));
     }
 
     #[test]

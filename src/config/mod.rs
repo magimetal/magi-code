@@ -447,15 +447,39 @@ pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogoutAuthRemoval {
+    pub provider_id: String,
+    pub removed: bool,
+    pub auth: Auth,
+}
+
+pub fn remove_provider_auth(
+    paths: &McPaths,
+    provider_id: &str,
+) -> anyhow::Result<LogoutAuthRemoval> {
+    let mut auth = read_auth(paths)?;
+    let removed = auth.providers.remove(provider_id).is_some();
+    if removed {
+        write_auth(paths, &auth)?;
+    }
+    Ok(LogoutAuthRemoval {
+        provider_id: provider_id.to_string(),
+        removed,
+        auth,
+    })
+}
+
 pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
     let provider = config.provider_id();
-    let mut auth = read_auth(&config.paths)?;
-    auth.providers.remove(provider);
     if provider == crate::providers::OPENAI_PROVIDER {
+        let mut auth = read_auth(&config.paths)?;
+        auth.providers.remove(provider);
         auth.api_key = None;
+        write_auth(&config.paths, &auth)?;
+        return Ok(auth);
     }
-    write_auth(&config.paths, &auth)?;
-    Ok(auth)
+    Ok(remove_provider_auth(&config.paths, provider)?.auth)
 }
 
 pub fn load_context_budget(
@@ -586,6 +610,108 @@ mod tests {
         write_auth(&paths, &Auth::default()).unwrap();
         let mode = fs::metadata(&paths.auth_file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn remove_provider_auth_removes_only_selected_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(
+            &paths.auth_file,
+            r#"{
+  "api_key":"legacy-key",
+  "openai-codex":{"type":"oauth","access":"codex-access","refresh":"codex-refresh","accountId":"acct"},
+  "other":{"type":"api_key","key":"other-key"}
+}"#,
+        );
+
+        let removal =
+            remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER).unwrap();
+        let saved = read_auth(&paths).unwrap();
+
+        assert!(removal.removed);
+        assert!(!saved
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(saved.providers.contains_key("other"));
+        assert_eq!(saved.api_key.as_deref(), Some("legacy-key"));
+    }
+
+    #[test]
+    fn remove_provider_auth_missing_provider_is_noop_without_write() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(&paths.auth_file, r#"{"api_key":"legacy-key"}"#);
+        let before = fs::metadata(&paths.auth_file).unwrap().modified().unwrap();
+
+        let removal =
+            remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER).unwrap();
+        let after = fs::metadata(&paths.auth_file).unwrap().modified().unwrap();
+
+        assert!(!removal.removed);
+        assert_eq!(before, after);
+        assert_eq!(
+            read_auth(&paths).unwrap().api_key.as_deref(),
+            Some("legacy-key")
+        );
+    }
+
+    #[test]
+    fn remove_provider_auth_respects_mc_home_paths() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("custom-mc-home"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(
+            &paths.auth_file,
+            r#"{"openai-codex":{"type":"oauth","access":"codex-access","accountId":"acct"}}"#,
+        );
+
+        remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER).unwrap();
+
+        assert!(paths.auth_file.exists());
+        assert!(!read_auth(&paths)
+            .unwrap()
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+    }
+
+    #[test]
+    fn remove_provider_auth_malformed_auth_fails_without_write() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(&paths.auth_file, "not json");
+
+        let error = remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("expected") || error.contains("key"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&paths.auth_file).unwrap(), "not json");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_provider_auth_unsafe_auth_file_fails_without_mutation() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        let original =
+            r#"{"openai-codex":{"type":"oauth","access":"codex-access","accountId":"acct"}}"#;
+        fs::write(&paths.auth_file, original).unwrap();
+        set_mode(&paths.auth_file, 0o644);
+
+        let error = remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("private/owner-only"), "{error}");
+        assert_eq!(fs::read_to_string(&paths.auth_file).unwrap(), original);
     }
 
     #[test]

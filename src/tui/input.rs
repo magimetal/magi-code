@@ -49,10 +49,13 @@ pub(crate) enum InputAction {
     Submit(String),
     SelectModel(String),
     SelectLoginProvider(String),
+    SelectLogoutProvider(String),
     SubmitLoginFallback(String),
     CopyLoginUrl,
     OpenLoginUrl,
     CancelLogin,
+    ConfirmLogout(String),
+    CancelLogout,
     Exit,
 }
 
@@ -90,6 +93,23 @@ pub(crate) fn handle_key_with_viewports(
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
 
+    if state.logout_confirmation.is_some() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some(confirmation) = state.logout_confirmation.clone() {
+                    state.close_logout_confirmation();
+                    return InputAction::ConfirmLogout(confirmation.provider_id);
+                }
+                return InputAction::None;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.close_logout_confirmation();
+                return InputAction::CancelLogout;
+            }
+            _ => return InputAction::None,
+        }
+    }
+
     if state.active_login.is_some() {
         match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) => return InputAction::CancelLogin,
@@ -126,9 +146,14 @@ pub(crate) fn handle_key_with_viewports(
                 return InputAction::None;
             }
             (KeyCode::Enter, KeyModifiers::NONE) => {
+                let mode = state.login_picker.as_ref().map(|picker| picker.mode);
                 if let Some(provider_id) = state.selected_login_provider_id() {
                     state.close_login_picker();
-                    return InputAction::SelectLoginProvider(provider_id);
+                    return if mode == Some(super::state::AuthPickerMode::Logout) {
+                        InputAction::SelectLogoutProvider(provider_id)
+                    } else {
+                        InputAction::SelectLoginProvider(provider_id)
+                    };
                 }
                 return InputAction::None;
             }
@@ -1125,7 +1150,65 @@ mod tests {
     }
 
     #[test]
-    fn help_text_is_generated_from_keymap() {
+    fn logout_picker_escape_cancels_without_provider_selection() {
+        let mut state = MissionControlState::default();
+        state.open_logout_picker(
+            vec![super::super::state::LoginProviderEntry {
+                id: "openai-codex".to_string(),
+                label: "OpenAI Codex".to_string(),
+                description: "codex".to_string(),
+                status: "configured".to_string(),
+            }],
+            None,
+            10,
+        );
+
+        let action = handle_key(key(KeyCode::Esc), &mut state);
+
+        assert!(matches!(action, InputAction::None));
+        assert!(state.login_picker.is_none());
+    }
+
+    #[test]
+    fn logout_picker_up_down_navigation_scrolls_and_selects_logout_provider() {
+        let mut state = MissionControlState::default();
+        let entries = (0..12)
+            .map(|index| super::super::state::LoginProviderEntry {
+                id: format!("provider-{index}"),
+                label: format!("Provider {index}"),
+                description: "test provider".to_string(),
+                status: "configured".to_string(),
+            })
+            .collect::<Vec<_>>();
+        state.open_logout_picker(entries, None, 10);
+
+        for _ in 0..11 {
+            assert!(matches!(
+                handle_key(key(KeyCode::Down), &mut state),
+                InputAction::None
+            ));
+        }
+        let picker = state.login_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 11);
+        assert_eq!(picker.scroll, 2);
+        assert!(matches!(
+            handle_key(key(KeyCode::Up), &mut state),
+            InputAction::None
+        ));
+        let picker = state.login_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 10);
+        assert_eq!(picker.scroll, 2);
+
+        let action = handle_key(key(KeyCode::Enter), &mut state);
+
+        assert!(
+            matches!(action, InputAction::SelectLogoutProvider(provider) if provider == "provider-10")
+        );
+        assert!(state.login_picker.is_none());
+    }
+
+    #[test]
+    fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
         let help = help_text();
         for binding in default_keybindings() {
             assert!(help.contains(binding.label), "missing {}", binding.label);
@@ -1142,6 +1225,8 @@ mod tests {
         assert!(!help.contains("scroll prompt up"));
         assert!(!help.contains("scroll prompt down"));
         assert!(help.contains("mouse wheel over Help scrolls this text"));
+        assert!(help.contains("/login openai-codex authenticates"));
+        assert!(help.contains("/logout openai-codex removes local auth"));
         assert!(help.contains("/new starts a fresh session"));
         assert!(help.contains("/quit exits"));
         assert!(!help.contains("future work in TUI mode"));

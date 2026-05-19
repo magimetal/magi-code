@@ -21,7 +21,7 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots for prompt context assembly.
-- Parity slash commands in both classic shell and Mission Control TUI: `/login`, `/new`, `/model`, and `/quit`.
+- Parity slash commands in both classic shell and Mission Control TUI: `/login`, `/logout`, `/new`, `/model`, and `/quit`.
 - Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly and local context cache.
@@ -278,6 +278,8 @@ Example stored `~/.mc/auth.json` shape with redacted values:
 
 Do not pass Codex OAuth tokens through `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY`. The runtime refuses API-key/runtime-token auth for `openai-codex` to avoid sending the wrong secret to the wrong transport. Expired or nearly expired Codex access tokens are refreshed before provider requests and model discovery when a refresh token is available; refresh failures surface an actionable `/login openai-codex` diagnostic instead of silently using stale access tokens. If the provider omits a replacement refresh token during refresh, Magi-code preserves the prior refresh token in `auth.json`.
 
+Use `/logout` to list logout-capable providers and `/logout openai-codex` to remove only the local OpenAI Codex OAuth record from `~/.mc/auth.json` or `$MC_HOME/auth.json`. Logout is local-only: it does not revoke remote provider tokens or sign out browser sessions, and it does not remove settings, sessions, transcripts, model caches, standard `openai` API-key auth, or unrelated provider records. Classic shell logout asks for explicit confirmation: `yes`/`y` deletes; `no`/`n`, empty input, malformed input, EOF, and interrupted input preserve credentials. In Mission Control TUI, `/logout` opens a provider modal; select with `Enter` or cancel with `Esc`. Logout status and errors avoid credential material.
+
 Live smoke after `/login openai-codex` succeeds or `~/.mc/auth.json` contains real Codex credentials:
 
 ```sh
@@ -313,6 +315,8 @@ Interactive slash commands are intentionally limited to the parity set shared by
 
 - `/login` — list login providers in the classic shell; in Mission Control TUI, open a login provider modal.
 - `/login openai-codex` — start OpenAI Codex ChatGPT account OAuth in the classic shell. It displays a browser URL, waits for the local callback, and also accepts a one-time sensitive manual paste of the final redirect URL or authorization code when loopback is unavailable. Manual fallback input is not added to shell history. Tokens, auth codes, account ids, and bearer headers are not printed or recorded in sessions.
+- `/logout` — list logout-capable providers in the classic shell; in Mission Control TUI, open a logout provider modal.
+- `/logout openai-codex` — remove local OpenAI Codex auth from `~/.mc/auth.json` or `$MC_HOME/auth.json` after confirmation/cancel handling; this does not revoke remote provider sessions or remove unrelated auth/settings/sessions/caches.
 - `/new` — create and switch to a new session.
 - `/model openai-codex/<model-name>` — validate the model against the discovered or cached OpenAI Codex catalog, switch the active session model, and persist `settings.model` while preserving unrelated settings.
 - `/model` — in the classic shell, print usage for the required `provider/model-name` format; in Mission Control TUI, open a keyboard model picker.
@@ -328,7 +332,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/login`, `/model`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/login` opens a provider modal; select OpenAI Codex with `Enter` or cancel with `Esc`. During login the TUI shows wrapped OAuth URL/instructions in a modal, `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, typed/pasted text is treated as transient redacted manual fallback input, and `Esc` cancels the worker without writing credentials. `/quit` exits when submitted from the prompt.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/login`, `/logout`, `/model`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/login` opens a provider modal; select OpenAI Codex with `Enter` or cancel with `Esc`. `/logout` opens a local-auth removal modal; select OpenAI Codex with `Enter` or cancel with `Esc`. During login the TUI shows wrapped OAuth URL/instructions in a modal, `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, typed/pasted text is treated as transient redacted manual fallback input, and `Esc` cancels the worker without writing credentials. `/quit` exits when submitted from the prompt.
 
 Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, prompt, or help pane.
 

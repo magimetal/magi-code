@@ -276,6 +276,9 @@ fn handle_builtin_interactive(
     if command == BuiltInCommand::Login {
         return handle_login_builtin_interactive(arg, state, line_reader, writer);
     }
+    if command == BuiltInCommand::Logout {
+        return handle_logout_builtin_interactive(arg, state, line_reader, writer);
+    }
     handle_builtin(command, arg, state)
 }
 
@@ -362,6 +365,72 @@ fn refresh_codex_auth_state(state: &mut ShellState) {
     }
 }
 
+fn clear_runtime_auth_for_provider(state: &mut ShellState, provider_id: &str) {
+    if state.auth_state.provider() == provider_id {
+        state.auth_state = AuthState::Missing {
+            provider: provider_id.to_string(),
+        };
+    }
+    if let Some(config) = &mut state.config {
+        if config.provider_id() == provider_id {
+            config.auth = None;
+            if provider_id == crate::providers::OPENAI_PROVIDER {
+                config.api_key = None;
+            }
+        }
+    }
+}
+
+fn handle_logout_builtin_interactive(
+    arg: Option<&str>,
+    state: &mut ShellState,
+    line_reader: &mut dyn LineReader,
+    writer: &mut dyn Write,
+) -> anyhow::Result<String> {
+    let config = state
+        .config
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("/logout requires loaded runtime config"))?;
+    let Some(provider_id) = arg else {
+        return crate::login::logout_provider_list_text(&config.paths);
+    };
+    let provider = crate::login::validate_logout_provider(provider_id)?;
+    let status = crate::login::logout_provider_status(&config.paths, provider.id)?;
+    if status == crate::login::LogoutProviderStatus::Missing {
+        return Ok(format!(
+            "{} ({}) is not configured; credentials unchanged",
+            provider.label, provider.id
+        ));
+    }
+    writeln!(
+        writer,
+        "Remove local auth for {} ({})? Type yes to confirm: ",
+        provider.label, provider.id
+    )?;
+    match line_reader.read_sensitive_line("logout> ", writer)? {
+        LineRead::Line(input) if matches!(input.trim(), "yes" | "y") => {}
+        LineRead::Line(_) | LineRead::Eof | LineRead::Interrupted => {
+            return Ok(format!(
+                "logout cancelled; {} ({}) credentials unchanged",
+                provider.label, provider.id
+            ));
+        }
+    }
+    let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
+    if removal.removed {
+        clear_runtime_auth_for_provider(state, provider.id);
+        Ok(format!(
+            "removed local auth for {} ({})",
+            provider.label, provider.id
+        ))
+    } else {
+        Ok(format!(
+            "{} ({}) is not configured; credentials unchanged",
+            provider.label, provider.id
+        ))
+    }
+}
+
 pub fn handle_builtin(
     command: BuiltInCommand,
     arg: Option<&str>,
@@ -392,6 +461,29 @@ pub fn handle_builtin(
             let result = crate::login::login_openai_codex(&config.paths)?;
             refresh_codex_auth_state(state);
             Ok(result.message)
+        }
+        BuiltInCommand::Logout => {
+            let config = state
+                .config
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("/logout requires loaded runtime config"))?;
+            let Some(provider_id) = arg else {
+                return crate::login::logout_provider_list_text(&config.paths);
+            };
+            let provider = crate::login::validate_logout_provider(provider_id)?;
+            let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
+            if removal.removed {
+                clear_runtime_auth_for_provider(state, provider.id);
+                Ok(format!(
+                    "removed local auth for {} ({})",
+                    provider.label, provider.id
+                ))
+            } else {
+                Ok(format!(
+                    "{} ({}) is not configured; credentials unchanged",
+                    provider.label, provider.id
+                ))
+            }
         }
         BuiltInCommand::Model => {
             let Some(model_id) = arg else {
@@ -432,6 +524,35 @@ mod tests {
         )
     }
 
+    fn write_codex_auth(paths: &crate::config::McPaths) {
+        let mut auth = crate::config::Auth::default();
+        auth.providers.insert(
+            crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::OAuth {
+                access: "access".into(),
+                refresh: Some("refresh".into()),
+                expires: None,
+                account_id: Some("acct".into()),
+            },
+        );
+        crate::config::write_auth(paths, &auth).unwrap();
+    }
+
+    fn ready_codex_state(temp: &TempDir, paths: &crate::config::McPaths) -> ShellState {
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("gpt-test".to_string()),
+            no_color: false,
+            api_key: None,
+            auth: Some(crate::config::ProviderCredential::OAuth {
+                access: "access".into(),
+                account_id: Some("acct".into()),
+            }),
+            paths: paths.clone(),
+        };
+        test_state(temp).with_config(config)
+    }
+
     #[test]
     fn line_handler_supports_parity_slash_commands() {
         let commands = CommandRegistry::mvp();
@@ -447,6 +568,13 @@ mod tests {
             handle_line("/login openai-codex", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Login,
+                arg: Some("openai-codex".to_string())
+            }
+        );
+        assert_eq!(
+            handle_line("/logout openai-codex", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Logout,
                 arg: Some("openai-codex".to_string())
             }
         );
@@ -576,6 +704,88 @@ mod tests {
         assert!(new_output.starts_with("new session: "));
         assert!(state.active_session_id().is_some());
         assert!(!state.current_session.as_ref().unwrap().path().exists());
+    }
+
+    #[test]
+    fn logout_direct_provider_removes_codex_after_confirmation() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        write_codex_auth(&paths);
+        let mut state = ready_codex_state(&temp, &paths);
+        let mut reader = ScriptedLineReader::new(vec![LineRead::Line("yes".into())]);
+        let mut output = Vec::new();
+
+        let message = handle_logout_builtin_interactive(
+            Some(crate::providers::OPENAI_CODEX_PROVIDER),
+            &mut state,
+            &mut reader,
+            &mut output,
+        )
+        .unwrap();
+
+        assert!(message.contains("removed local auth"));
+        assert!(!crate::config::read_auth(&paths)
+            .unwrap()
+            .providers
+            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(!state.auth_state.is_ready());
+        assert!(state.config.as_ref().unwrap().auth.is_none());
+    }
+
+    #[test]
+    fn logout_cancel_preserves_auth_and_state() {
+        for cancellation in [
+            LineRead::Line(String::new()),
+            LineRead::Line("definitely not yes".into()),
+            LineRead::Eof,
+            LineRead::Interrupted,
+        ] {
+            let temp = TempDir::new().unwrap();
+            let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+            write_codex_auth(&paths);
+            let mut state = ready_codex_state(&temp, &paths);
+            let mut reader = ScriptedLineReader::new(vec![cancellation]);
+            let mut output = Vec::new();
+
+            let message = handle_logout_builtin_interactive(
+                Some(crate::providers::OPENAI_CODEX_PROVIDER),
+                &mut state,
+                &mut reader,
+                &mut output,
+            )
+            .unwrap();
+
+            assert!(message.contains("cancelled"));
+            assert!(crate::config::read_auth(&paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+            assert!(state.auth_state.is_ready());
+            assert!(state.config.as_ref().unwrap().auth.is_some());
+        }
+    }
+
+    #[test]
+    fn logout_unknown_provider_is_actionable_and_secret_free() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let config = crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("gpt-test".to_string()),
+            no_color: false,
+            api_key: None,
+            auth: None,
+            paths,
+        };
+        let mut state = test_state(&temp).with_config(config);
+
+        let error = handle_builtin(BuiltInCommand::Logout, Some("bad-provider"), &mut state)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("unsupported logout provider 'bad-provider'"));
+        assert!(!error.contains("access"));
+        assert!(!error.contains("refresh"));
     }
 
     #[test]
