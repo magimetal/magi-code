@@ -34,6 +34,21 @@ impl TranscriptViewport {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SystemPromptViewport {
+    pub(crate) visible_rows: u16,
+    pub(crate) wrap_width: u16,
+}
+
+impl SystemPromptViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+            wrap_width: self.wrap_width.max(1),
+        }
+    }
+}
+
 const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
     visible_rows: 1,
     wrap_width: 80,
@@ -41,6 +56,11 @@ const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
 
 const DEFAULT_TRANSCRIPT_VIEWPORT: TranscriptViewport = TranscriptViewport {
     visible_rows: 1,
+    wrap_width: 80,
+};
+
+const DEFAULT_SYSTEM_PROMPT_VIEWPORT: SystemPromptViewport = SystemPromptViewport {
+    visible_rows: 10,
     wrap_width: 80,
 };
 
@@ -81,11 +101,48 @@ pub(crate) fn handle_key_with_viewport(
     handle_key_with_viewports(key, state, prompt_viewport, None, autocomplete_candidates)
 }
 
+pub(crate) fn handle_key_with_all_viewports(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+    transcript_viewport: Option<TranscriptViewport>,
+    system_prompt_viewport: Option<SystemPromptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    handle_key_inner(
+        key,
+        state,
+        prompt_viewport,
+        transcript_viewport,
+        system_prompt_viewport,
+        autocomplete_candidates,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn handle_key_with_viewports(
     key: KeyEvent,
     state: &mut MissionControlState,
     prompt_viewport: Option<PromptViewport>,
     transcript_viewport: Option<TranscriptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    handle_key_inner(
+        key,
+        state,
+        prompt_viewport,
+        transcript_viewport,
+        None,
+        autocomplete_candidates,
+    )
+}
+
+fn handle_key_inner(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+    transcript_viewport: Option<TranscriptViewport>,
+    system_prompt_viewport: Option<SystemPromptViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
     if key.kind == KeyEventKind::Release {
@@ -96,6 +153,61 @@ pub(crate) fn handle_key_with_viewports(
     let transcript_viewport = transcript_viewport
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
+    let system_prompt_viewport = system_prompt_viewport
+        .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
+        .safe();
+
+    if state.system_prompt_modal_visible() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc | KeyCode::Char('q'), KeyModifiers::NONE) => {
+                state.close_system_prompt_modal();
+            }
+            (KeyCode::Up, KeyModifiers::NONE | KeyModifiers::ALT) => {
+                state.scroll_system_prompt_up_by(
+                    1,
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.wrap_width,
+                );
+            }
+            (KeyCode::Down, KeyModifiers::NONE | KeyModifiers::ALT) => {
+                state.scroll_system_prompt_down_by(
+                    1,
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.wrap_width,
+                );
+            }
+            (KeyCode::PageUp, KeyModifiers::NONE) => {
+                state.scroll_system_prompt_up_by(
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.wrap_width,
+                );
+            }
+            (KeyCode::PageDown, KeyModifiers::NONE) => {
+                state.scroll_system_prompt_down_by(
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.wrap_width,
+                );
+            }
+            (KeyCode::Home, KeyModifiers::NONE) => {
+                state.scroll_system_prompt_up_by(
+                    u16::MAX,
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.wrap_width,
+                );
+            }
+            (KeyCode::End, KeyModifiers::NONE) => {
+                state.scroll_system_prompt_down_by(
+                    u16::MAX,
+                    system_prompt_viewport.visible_rows,
+                    system_prompt_viewport.wrap_width,
+                );
+            }
+            _ => {}
+        }
+        return InputAction::None;
+    }
 
     if state.logout_confirmation.is_some() {
         match (key.code, key.modifiers) {
@@ -938,6 +1050,94 @@ mod tests {
     }
 
     #[test]
+    fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
+        let mut state = state_with_activity();
+        state.focus_input = true;
+        state.input = "line one\nline two".to_string();
+        state.prompt_cursor = state.input.len();
+        state.prompt_scroll = 1;
+        state.transcript_scroll = 2;
+        state.activity_scroll = 3;
+        state.detail_scroll = 4;
+        state.open_system_prompt_modal(
+            (0..12)
+                .map(|line| format!("modal line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let viewport = Some(SystemPromptViewport {
+            visible_rows: 3,
+            wrap_width: 80,
+        });
+
+        assert!(matches!(
+            handle_key_with_all_viewports(
+                modified_key(KeyCode::Down, KeyModifiers::ALT),
+                &mut state,
+                None,
+                None,
+                viewport,
+                &[]
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.system_prompt_render_scroll(3, 80), 1);
+        assert_eq!(state.prompt_cursor, "line one\nline two".len());
+        assert_eq!(state.prompt_scroll, 1);
+        assert_eq!(state.transcript_scroll, 2);
+        assert_eq!(state.activity_scroll, 3);
+        assert_eq!(state.detail_scroll, 4);
+
+        assert!(matches!(
+            handle_key_with_all_viewports(
+                modified_key(KeyCode::Up, KeyModifiers::ALT),
+                &mut state,
+                None,
+                None,
+                viewport,
+                &[]
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.system_prompt_render_scroll(3, 80), 0);
+        assert_eq!(state.prompt_cursor, "line one\nline two".len());
+        assert_eq!(state.prompt_scroll, 1);
+        assert_eq!(state.transcript_scroll, 2);
+        assert_eq!(state.activity_scroll, 3);
+        assert_eq!(state.detail_scroll, 4);
+    }
+
+    #[test]
+    fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
+        let mut state = MissionControlState {
+            input: "alpha\nbeta\ngamma".to_string(),
+            prompt_cursor: "alpha\nbeta".len(),
+            focus_input: true,
+            transcript_scroll: 2,
+            detail_scroll: 3,
+            help_scroll: 4,
+            ..Default::default()
+        };
+        state.open_system_prompt_modal("modal".to_string());
+        state.close_system_prompt_modal();
+        let viewport = Some(PromptViewport {
+            visible_rows: 2,
+            wrap_width: 80,
+        });
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Up), &mut state, viewport, &[]),
+            InputAction::None
+        ));
+        assert!(state.prompt_cursor < "alpha\nbeta".len());
+        assert_eq!(state.prompt_scroll, 0);
+        assert_eq!(state.transcript_scroll, 2);
+        assert_eq!(state.detail_scroll, 3);
+        assert_eq!(state.help_scroll, 4);
+        assert!(state.system_prompt_modal.is_none());
+    }
+
+    #[test]
     fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused() {
         let mut state = state_with_activity();
         state.focus_input = true;
@@ -1257,12 +1457,15 @@ mod tests {
             );
         }
         assert!(help.contains("type normally"));
+        assert!(help.contains("arrows move the cursor"));
         assert!(help.contains("Alt-Up/Alt-Down scrolls transcript"));
         assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));
         assert!(!help.contains("Alt-Up/Alt-Down or mouse wheel over Prompt"));
         assert!(!help.contains("scroll prompt up"));
         assert!(!help.contains("scroll prompt down"));
         assert!(help.contains("mouse wheel over Help scrolls this text"));
+        assert!(help.contains("Mouse: wheel follows the hovered scrollable pane"));
+        assert!(help.contains("System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll."));
         assert!(help.contains("/login openai-codex authenticates"));
         assert!(help.contains("/logout openai-codex removes local auth"));
         assert!(help.contains("/new starts a fresh session"));

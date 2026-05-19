@@ -26,11 +26,101 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     if let Some(help) = layout.help {
         render_header::draw_help(frame, help, state);
     }
+    draw_system_prompt_modal(frame, frame.area(), state);
     draw_model_picker(frame, frame.area(), state);
     draw_login_picker(frame, frame.area(), state);
     draw_logout_confirmation(frame, frame.area(), state);
     draw_active_login(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
+}
+
+pub(crate) fn system_prompt_text_area(area: Rect) -> Option<Rect> {
+    if area.width < 12 || area.height < 5 {
+        return None;
+    }
+    let width = area
+        .width
+        .saturating_mul(9)
+        .saturating_div(10)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    let block = overlay_block("Current System Prompt");
+    let inner = block.inner(modal);
+    let text_area = inner.inner(Margin {
+        vertical: 1,
+        horizontal: 1,
+    });
+    (text_area.height > 1).then_some(Rect::new(
+        text_area.x,
+        text_area.y.saturating_add(1),
+        text_area.width,
+        text_area.height.saturating_sub(1),
+    ))
+}
+
+fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(modal_state) = &state.system_prompt_modal else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(9)
+        .saturating_div(10)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Current System Prompt");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new("Esc/q: close  Up/Down/Alt-Up/Alt-Down/PgUp/PgDn/Home/End/wheel: scroll")
+            .style(MATRIX_GREEN.muted(false)),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    let content_area = Rect::new(
+        text_area.x,
+        text_area.y.saturating_add(1),
+        text_area.width,
+        text_area.height.saturating_sub(1),
+    );
+    if content_area.height == 0 {
+        return;
+    }
+    let scroll = state.system_prompt_render_scroll(content_area.height, content_area.width.max(1));
+    frame.render_widget(
+        Paragraph::new(modal_state.content.clone())
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false })
+            .scroll((scroll, 0)),
+        content_area,
+    );
 }
 
 fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {

@@ -19,6 +19,7 @@ mod toast;
 mod transcript;
 
 use crate::{
+    agent::AgentSession,
     agent_runner::{run_provider_once_streaming, ProviderRunOptions},
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::EffectiveConfig,
@@ -201,6 +202,7 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
                         | BuiltInCommand::Logout
                         | BuiltInCommand::New
                         | BuiltInCommand::Model
+                        | BuiltInCommand::SystemPrompt
                         | BuiltInCommand::Quit
                 )
             )
@@ -255,7 +257,10 @@ fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {
 
 fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     let command = slash_command_token(prompt)?;
-    if matches!(command, "/login" | "/logout" | "/new" | "/model" | "/quit") {
+    if matches!(
+        command,
+        "/login" | "/logout" | "/new" | "/model" | "/system-prompt" | "/quit"
+    ) {
         None
     } else {
         Some(command)
@@ -383,6 +388,31 @@ fn handle_mouse_event(
     state: &mut state::MissionControlState,
 ) -> MouseHandlingResult {
     use crossterm::event::{MouseButton, MouseEventKind};
+
+    if state.system_prompt_modal_visible()
+        && matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        )
+    {
+        let changed = render::system_prompt_text_area(terminal_area).is_some_and(|area| {
+            point_in_rect(mouse.column, mouse.row, area)
+                && match mouse.kind {
+                    MouseEventKind::ScrollUp => state.scroll_system_prompt_up_by(
+                        state::MOUSE_WHEEL_SCROLL_ROWS,
+                        area.height.max(1),
+                        area.width.max(1),
+                    ),
+                    MouseEventKind::ScrollDown => state.scroll_system_prompt_down_by(
+                        state::MOUSE_WHEEL_SCROLL_ROWS,
+                        area.height.max(1),
+                        area.width.max(1),
+                    ),
+                    _ => false,
+                }
+        });
+        return MouseHandlingResult::changed(changed);
+    }
 
     let layout = render::layout_for(terminal_area, state);
     let pane = layout.pane_at(mouse.column, mouse.row);
@@ -658,6 +688,13 @@ fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
     }
 }
 
+fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
+    column >= area.x
+        && row >= area.y
+        && column < area.x.saturating_add(area.width)
+        && row < area.y.saturating_add(area.height)
+}
+
 fn text_cell(
     column: u16,
     row: u16,
@@ -793,11 +830,19 @@ impl MissionControlApp {
                                 wrap_width: text_area.width.max(1),
                             }
                         });
-                    match input::handle_key_with_viewports(
+                    let system_prompt_viewport =
+                        render::system_prompt_text_area(last_area).map(|area| {
+                            input::SystemPromptViewport {
+                                visible_rows: area.height.max(1),
+                                wrap_width: area.width.max(1),
+                            }
+                        });
+                    match input::handle_key_with_all_viewports(
                         key,
                         &mut state,
                         prompt_viewport,
                         transcript_viewport,
+                        system_prompt_viewport,
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
@@ -1004,6 +1049,36 @@ impl MissionControlApp {
                 self.select_model(model_id, ui_state);
             } else {
                 self.open_model_picker(ui_state);
+            }
+            return;
+        }
+
+        if slash_command_token(&prompt) == Some("/system-prompt") {
+            let mut run_config = self
+                .state
+                .config
+                .clone()
+                .unwrap_or_else(|| self.config.clone());
+            run_config.model = Some(self.state.model.clone());
+            match AgentSession::new_with_prompt_dir(
+                run_config
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+                Some(&run_config.paths.prompts),
+                &self.instructions,
+                &self.skills,
+            ) {
+                Ok(agent) => {
+                    ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
+                    ui_state.status = "showing current computed system prompt".to_string();
+                }
+                Err(error) => {
+                    ui_state.open_system_prompt_modal(format!(
+                        "Failed to compute system prompt: {error}"
+                    ));
+                    ui_state.status = "failed to compute system prompt".to_string();
+                }
             }
             return;
         }
@@ -1676,8 +1751,10 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_slash_command_recognizer_keeps_new_model_and_quit_tokens() {
+    fn unsupported_slash_command_recognizer_keeps_new_model_system_prompt_and_quit_tokens() {
         assert_eq!(unsupported_slash_command("/model gpt-next"), None);
+        assert_eq!(unsupported_slash_command("/system-prompt"), None);
+        assert_eq!(unsupported_slash_command("/system-prompt ignored"), None);
         assert_eq!(
             unsupported_slash_command("/skill:review"),
             Some("/skill:review")
@@ -1691,6 +1768,39 @@ mod tests {
         assert_eq!(unsupported_slash_command("/quit"), None);
         assert_eq!(unsupported_slash_command("/quit extra"), None);
         assert_eq!(unsupported_slash_command("hello"), None);
+    }
+
+    #[test]
+    fn submit_system_prompt_opens_modal_without_worker_or_session_event() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+        let mut ui_state = state::MissionControlState {
+            input: "preserved draft".to_string(),
+            prompt_cursor: "preserved draft".len(),
+            transcript: vec!["existing transcript".to_string()],
+            detail_scroll: 3,
+            model: "test-model".to_string(),
+            provider_ready: false,
+            ..Default::default()
+        };
+
+        app.submit("/system-prompt".to_string(), &mut ui_state, &receiver);
+
+        let modal = ui_state.system_prompt_modal.as_ref().unwrap();
+        assert!(!modal.content.trim().is_empty());
+        assert!(modal.content.contains("Available built-in tools:"));
+        assert_eq!(modal.scroll, 0);
+        assert_eq!(ui_state.input, "preserved draft");
+        assert_eq!(ui_state.transcript, vec!["existing transcript"]);
+        assert_eq!(ui_state.detail_scroll, 3);
+        assert!(!app.active_run);
+        assert!(app.worker.is_none());
+        assert!(receiver.try_recv().is_err());
+        assert!(session.read_events().unwrap().is_empty());
     }
 
     #[test]
@@ -2044,6 +2154,104 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
         assert!(!app.active_run);
+    }
+
+    #[test]
+    fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState::default();
+        for line in 0..30 {
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: format!("transcript line {line}"),
+            });
+        }
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: crate::output::ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("long detail"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id: crate::output::ActivityId::new("tool-1"),
+            preview: (0..20)
+                .map(|line| format!("detail line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+        state.input = "x".repeat(1000);
+        state.open_system_prompt_modal(
+            (0..40)
+                .map(|line| format!("system prompt line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let modal_content = render::system_prompt_text_area(area).unwrap();
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: modal_content.x + modal_content.width / 2,
+                row: modal_content.y + modal_content.height / 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(
+            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
+            state::MOUSE_WHEEL_SCROLL_ROWS
+        );
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.prompt_scroll, 0);
+        assert_eq!(state.activity_scroll, 0);
+        assert_eq!(state.detail_scroll, 0);
+        assert_eq!(state.help_scroll, 0);
+
+        assert!(handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: modal_content.x + modal_content.width / 2,
+                row: modal_content.y + modal_content.height / 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(
+            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
+            0
+        );
+
+        let before = (
+            state.transcript_scroll,
+            state.prompt_scroll,
+            state.activity_scroll,
+            state.detail_scroll,
+            state.help_scroll,
+            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
+        );
+        assert!(!handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 1,
+                row: 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        ));
+        assert_eq!(
+            before,
+            (
+                state.transcript_scroll,
+                state.prompt_scroll,
+                state.activity_scroll,
+                state.detail_scroll,
+                state.help_scroll,
+                state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
+            )
+        );
     }
 
     #[test]
@@ -2605,9 +2813,13 @@ mod tests {
             .map(|candidate| candidate.name.as_str())
             .collect::<Vec<_>>();
 
-        assert_eq!(names, vec!["login", "logout", "model", "new", "quit"]);
+        assert_eq!(
+            names,
+            vec!["login", "logout", "model", "new", "quit", "system-prompt"]
+        );
         assert!(names.contains(&"model"));
         assert!(names.contains(&"login"));
+        assert!(names.contains(&"system-prompt"));
     }
 
     #[test]

@@ -502,6 +502,9 @@ pub fn handle_builtin(
                 .unwrap_or_default();
             Ok(format!("model switched to openai-codex/{model}{suffix}"))
         }
+        BuiltInCommand::SystemPrompt => {
+            anyhow::bail!("/system-prompt is only available in Mission Control TUI")
+        }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
 }

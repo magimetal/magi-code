@@ -21,7 +21,7 @@ See [Known limitations](#known-limitations) before relying on this in sensitive 
 - Provider/model selection through CLI flags, environment variables, and `~/.mc/settings.json`.
 - User and active-working-directory instruction discovery through `AGENTS.md`.
 - Skill discovery from supported skill roots for prompt context assembly.
-- Parity slash commands in both classic shell and Mission Control TUI: `/login`, `/logout`, `/new`, `/model`, and `/quit`.
+- Slash commands in both classic shell and Mission Control TUI for `/login`, `/logout`, `/new`, `/model`, and `/quit`, plus TUI-only `/system-prompt` prompt inspection.
 - Built-in tools: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, and `parallel_subagents`.
 - JSONL session persistence under `~/.mc/sessions`.
 - Token-aware context assembly and local context cache.
@@ -312,7 +312,7 @@ Use `magi-code --print "Prompt"` or `magi-code "Prompt"` when you need simple te
 
 Classic interactive shell output uses terminal styling only when stdout is a TTY; set `NO_COLOR=1` or `"no_color": true` in `~/.mc/settings.json` to disable color and unicode styling. `NO_COLOR` presence overrides the settings value. Non-TTY classic output and `--print` output use plain rendering.
 
-Interactive slash commands are intentionally limited to the parity set shared by the classic shell and Mission Control TUI:
+Interactive slash commands include a parity set shared by the classic shell and Mission Control TUI:
 
 - `/login` — list login providers in the classic shell; in Mission Control TUI, open a login provider modal.
 - `/login openai-codex` — start OpenAI Codex ChatGPT account OAuth in the classic shell. It displays a browser URL, waits for the local callback, and also accepts a one-time sensitive manual paste of the final redirect URL or authorization code when loopback is unavailable. Manual fallback input is not added to shell history. Tokens, auth codes, account ids, and bearer headers are not printed or recorded in sessions.
@@ -322,6 +322,8 @@ Interactive slash commands are intentionally limited to the parity set shared by
 - `/model openai-codex/<model-name>` — validate the model against the discovered or cached OpenAI Codex catalog, switch the active session model, and persist `settings.model` while preserving unrelated settings.
 - `/model` — in the classic shell, print usage for the required `provider/model-name` format; in Mission Control TUI, open a keyboard model picker.
 - `/quit` — exit the shell or TUI.
+
+Mission Control TUI also supports `/system-prompt`, which opens a read-only modal showing the current fully computed system prompt for the active runtime context. It does not edit, reload, save, export, or mutate prompt templates, provider state, auth, sessions, or model selection.
 
 `/model` currently supports dynamic discovery for `openai-codex` only. If live discovery fails but a usable cache exists, selection can use stale cached entries with a diagnostic. If discovery fails and no cache exists, `/model` reports an actionable `openai-codex` error and does not switch or persist a new model; normal prompt submission continues with the current configured/default model.
 
@@ -333,7 +335,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/login`, `/logout`, `/model`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/login` opens a provider modal; select OpenAI Codex with `Enter` or cancel with `Esc`. `/logout` opens a local-auth removal modal; select OpenAI Codex with `Enter` or cancel with `Esc`. During login the TUI shows wrapped OAuth URL/instructions in a modal, `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, typed/pasted text is treated as transient redacted manual fallback input, and `Esc` cancels the worker without writing credentials. `/quit` exits when submitted from the prompt.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/login`, `/logout`, `/model`, `/system-prompt`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/system-prompt` opens a read-only modal with the current fully computed system prompt; use `Up`/`Down`, `PageUp`/`PageDown`, `Home`, and `End` to scroll, and `Esc` or `q` to close. `/login` opens a provider modal; select OpenAI Codex with `Enter` or cancel with `Esc`. `/logout` opens a local-auth removal modal; select OpenAI Codex with `Enter` or cancel with `Esc`. During login the TUI shows wrapped OAuth URL/instructions in a modal, `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, typed/pasted text is treated as transient redacted manual fallback input, and `Esc` cancels the worker without writing credentials. `/quit` exits when submitted from the prompt.
 
 Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, prompt, or help pane.
 

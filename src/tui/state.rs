@@ -117,6 +117,12 @@ impl ModelPickerState {
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SystemPromptModalState {
+    pub(crate) content: String,
+    pub(crate) scroll: u16,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextUsageState {
     pub(crate) current_tokens: usize,
@@ -159,9 +165,72 @@ pub(crate) struct MissionControlState {
     pub(crate) login_picker: Option<LoginPickerState>,
     pub(crate) active_login: Option<ActiveLoginState>,
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
+    pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
 }
 
 impl MissionControlState {
+    pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
+        self.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_system_prompt_modal(&mut self) -> bool {
+        self.system_prompt_modal.take().is_some()
+    }
+
+    pub(crate) fn system_prompt_modal_visible(&self) -> bool {
+        self.system_prompt_modal.is_some()
+    }
+
+    pub(crate) fn scroll_system_prompt_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
+        let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.system_prompt_modal {
+            modal.scroll = modal.scroll.saturating_sub(rows).min(overflow);
+        }
+        self.system_prompt_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_system_prompt_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
+        let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.system_prompt_modal {
+            modal.scroll = modal.scroll.saturating_add(rows).min(overflow);
+        }
+        self.system_prompt_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn system_prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        self.system_prompt_modal
+            .as_ref()
+            .map(|modal| {
+                modal
+                    .scroll
+                    .min(self.system_prompt_scroll_overflow(visible_rows, wrap_width))
+            })
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn system_prompt_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        let Some(modal) = &self.system_prompt_modal else {
+            return 0;
+        };
+        transcript::usize_to_u16_saturating(
+            transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))
+                .saturating_sub(visible_rows.max(1) as usize),
+        )
+    }
+
     pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {
         self.logout_confirmation = Some(LogoutConfirmationState { provider_id, label });
         self.hide_autocomplete();
@@ -906,6 +975,7 @@ impl MissionControlState {
         self.activity_scroll = 0;
         self.detail_scroll = 0;
         self.help_scroll = 0;
+        self.system_prompt_modal = None;
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();
@@ -2769,5 +2839,45 @@ mod tests {
         assert!(state.autocomplete_visible());
         assert_eq!(state.take_prompt_for_submit(), "/n");
         assert!(state.autocomplete.is_none());
+    }
+
+    #[test]
+    fn system_prompt_modal_open_scroll_and_close_preserves_unrelated_state() {
+        let mut state = MissionControlState {
+            input: "draft".to_string(),
+            prompt_cursor: 5,
+            prompt_scroll: 2,
+            transcript: vec!["transcript".to_string()],
+            transcript_scroll: 3,
+            activity_scroll: 4,
+            detail_scroll: 5,
+            provider: "provider".to_string(),
+            model: "model".to_string(),
+            provider_ready: true,
+            footer_session: "sess".to_string(),
+            footer_cwd: "/tmp".to_string(),
+            ..Default::default()
+        };
+
+        state.open_system_prompt_modal("one two three four five six".to_string());
+        assert_eq!(state.system_prompt_modal.as_ref().unwrap().scroll, 0);
+        state.scroll_system_prompt_down_by(10, 1, 5);
+        assert!(state.system_prompt_modal.as_ref().unwrap().scroll > 0);
+        state.scroll_system_prompt_up_by(u16::MAX, 1, 5);
+        assert_eq!(state.system_prompt_modal.as_ref().unwrap().scroll, 0);
+        assert!(state.close_system_prompt_modal());
+
+        assert_eq!(state.input, "draft");
+        assert_eq!(state.prompt_cursor, 5);
+        assert_eq!(state.prompt_scroll, 2);
+        assert_eq!(state.transcript, vec!["transcript"]);
+        assert_eq!(state.transcript_scroll, 3);
+        assert_eq!(state.activity_scroll, 4);
+        assert_eq!(state.detail_scroll, 5);
+        assert_eq!(state.provider, "provider");
+        assert_eq!(state.model, "model");
+        assert!(state.provider_ready);
+        assert_eq!(state.footer_session, "sess");
+        assert_eq!(state.footer_cwd, "/tmp");
     }
 }

@@ -6,15 +6,17 @@ pub enum BuiltInCommand {
     Logout,
     New,
     Model,
+    SystemPrompt,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Login,
         Self::Logout,
         Self::New,
         Self::Model,
+        Self::SystemPrompt,
         Self::Quit,
     ];
 
@@ -24,6 +26,7 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::New => "new",
             Self::Model => "model",
+            Self::SystemPrompt => "system-prompt",
             Self::Quit => "quit",
         }
     }
@@ -34,6 +37,7 @@ impl BuiltInCommand {
             Self::Logout => "remove an auth provider",
             Self::New => "start a new session",
             Self::Model => "select an openai-codex model",
+            Self::SystemPrompt => "show the current computed system prompt",
             Self::Quit => "exit magi-code",
         }
     }
@@ -96,7 +100,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn slash_command_registry_contains_login_logout_model_new_and_quit() {
+    fn slash_command_registry_contains_login_logout_model_new_system_prompt_and_quit() {
         let temp = TempDir::new().unwrap();
         let mc_skills = temp.path().join("mc/skills");
         fs::create_dir_all(mc_skills.join("review")).unwrap();
@@ -114,7 +118,10 @@ mod tests {
             .into_iter()
             .map(|command| command.name.as_str())
             .collect();
-        assert_eq!(names, vec!["login", "logout", "model", "new", "quit"]);
+        assert_eq!(
+            names,
+            vec!["login", "logout", "model", "new", "quit", "system-prompt"]
+        );
         assert_eq!(
             registry.get("/login").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::Login))
@@ -130,6 +137,10 @@ mod tests {
         assert_eq!(
             registry.get("/model").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::Model))
+        );
+        assert_eq!(
+            registry.get("/system-prompt").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::SystemPrompt))
         );
         assert_eq!(
             registry.get("/quit").map(|command| &command.kind),

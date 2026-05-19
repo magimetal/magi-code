@@ -127,6 +127,10 @@ impl AgentSession {
         })
     }
 
+    pub(crate) fn system_prompt(&self) -> &str {
+        &self.system_prompt
+    }
+
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
         self.provider_id = normalize_agent_identifier(provider_id.into(), "provider");
         self

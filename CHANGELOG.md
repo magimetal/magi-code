@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added Mission Control TUI `/system-prompt` read-only modal for inspecting the current fully computed system prompt, including command discovery, scrolling controls, docs, and focused tests (PRD-0019).
 - Added runtime markdown prompt templates with bundled `prompts/system.md`, `prompts/tools.md`, and `prompts/skills.md`, plus per-fragment user overrides from `~/.mc/prompts/` or `$MC_HOME/prompts/` with deterministic template-variable rendering (PRD-0018; ADR-0013).
 - Added `/logout` for local OpenAI Codex auth removal in classic shell and Mission Control TUI, including provider selection, confirmation/cancel handling, provider-keyed credential deletion, stale readiness cleanup, secret-free statuses, and user-facing docs (PRD-0017).
 - Added `/login` for OpenAI Codex ChatGPT OAuth in classic shell and Mission Control TUI, including loopback/manual fallback flow, provider-keyed credential persistence, refresh-before-use lifecycle, and user-facing docs (PRD-0016; ADR-0012).
@@ -35,6 +36,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Standardized Mission Control TUI scroll guidance and `/system-prompt` modal scrolling with `Alt-Up`/`Alt-Down` and mouse-wheel routing while preserving prompt cursor navigation.
 - Refined Mission Control TUI chrome with session/cwd/branch footer context, focused header controls, activity counts in the activity pane, prompt guidance, and transcript-local status text.
 - Reduced classic shell and Mission Control TUI slash commands to the shared `/new` and `/quit` parity set, removing legacy model/auth/session/resume/skill slash-command paths and docs (PRD-0013).
 - Removed the compiled `mc` binary target so the crate ships only `magi-code`; users who prefer `mc` can define an external shell alias.
