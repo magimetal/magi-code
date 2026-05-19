@@ -1,6 +1,7 @@
 pub(crate) use super::layout::{layout_for, TuiPane};
 use super::{
-    render_activity, render_header, render_prompt, render_transcript, state::MissionControlState,
+    render_activity, render_header, render_prompt, render_transcript,
+    state::{CustomProviderSetupStep, MissionControlState},
     theme::MATRIX_GREEN,
 };
 use ratatui::{
@@ -30,7 +31,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     draw_model_picker(frame, frame.area(), state);
     draw_login_picker(frame, frame.area(), state);
     draw_logout_confirmation(frame, frame.area(), state);
+    draw_custom_provider_setup(frame, frame.area(), state);
     draw_active_login(frame, frame.area(), state);
+    draw_custom_provider_replacement_confirmation(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
 }
 
@@ -325,6 +328,144 @@ fn draw_logout_confirmation(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
     );
     frame.render_widget(
         Paragraph::new(text)
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false }),
+        text_area,
+    );
+}
+
+fn draw_custom_provider_replacement_confirmation(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &MissionControlState,
+) {
+    let Some(confirmation) = &state.custom_provider_replacement_confirmation else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = 8.min(area.height).max(5);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Replace Custom Provider");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    let text = format!(
+        "Replace {} ({}) with new metadata?\n\nNew label: {}\nNew base URL: {}\nAPI key: {}\n\nEnter: replace   Esc: cancel",
+        confirmation.existing_label,
+        confirmation.provider_id,
+        confirmation.label,
+        confirmation.base_url,
+        confirmation
+            .api_key_env_var
+            .as_deref()
+            .unwrap_or("not required")
+    );
+    frame.render_widget(
+        Paragraph::new(text)
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false }),
+        text_area,
+    );
+}
+
+fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(setup) = &state.custom_provider_setup else {
+        return;
+    };
+    if area.width < 12 || area.height < 7 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = 14.min(area.height).max(7);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Set up custom provider");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    let (step_count, step_label, prompt, help, input) = match setup.step {
+        CustomProviderSetupStep::Label => (
+            "1/3",
+            "Provider label",
+            "Label",
+            "Enter a readable name. Provider ID is derived automatically.",
+            setup.label.as_str(),
+        ),
+        CustomProviderSetupStep::BaseUrl => (
+            "2/3",
+            "Base URL",
+            "Base URL",
+            "Use an API root ending in /v1. https:// is required except localhost http://.",
+            setup.base_url.as_str(),
+        ),
+        CustomProviderSetupStep::ApiKeyEnvVar => (
+            "3/3",
+            "API key environment variable",
+            "Env var",
+            "Optional. Leave blank if this provider does not require an API key.",
+            setup.api_key_env_var.as_str(),
+        ),
+    };
+    let preview = setup
+        .provider_id
+        .as_deref()
+        .map(|id| format!("Provider ID: {id}"))
+        .unwrap_or_else(|| "Provider ID: derived after valid label".to_string());
+    let api_mode = if setup.step == CustomProviderSetupStep::ApiKeyEnvVar
+        && setup.api_key_env_var.trim().is_empty()
+    {
+        "Auth mode: API key not required; no Authorization header will be sent."
+    } else {
+        "Auth mode: env-var backed when a variable name is provided."
+    };
+    let mut lines = vec![
+        Line::from(Span::raw(format!("Step {step_count} {step_label}"))),
+        Line::from(Span::raw("")),
+        Line::from(Span::raw(format!("{prompt}: {input}"))),
+        Line::from(Span::raw(help)),
+        Line::from(Span::raw(preview)),
+    ];
+    if matches!(setup.step, CustomProviderSetupStep::ApiKeyEnvVar) {
+        lines.push(Line::from(Span::raw(api_mode)));
+    }
+    if let Some(error) = &setup.error {
+        lines.push(Line::from(Span::raw("")));
+        lines.push(Line::from(Span::raw(format!("Error: {error}"))));
+    }
+    lines.extend([
+        Line::from(Span::raw("")),
+        Line::from(Span::raw("Enter: continue/save   Esc: cancel")),
+        Line::from(Span::raw(
+            "Saved config stores metadata only; never enter an API-key value.",
+        )),
+    ]);
+    frame.render_widget(
+        Paragraph::new(lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false }),
         text_area,
@@ -632,6 +773,38 @@ mod tests {
         assert!(rendered.contains("Enter: submit fallback"));
         assert!(rendered.contains("originator=pi"));
         assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);
+    }
+
+    #[test]
+    fn custom_provider_setup_modal_shows_steps_preview_and_optional_no_auth_copy() {
+        let mut state = MissionControlState::default();
+        state.start_custom_provider_setup();
+        {
+            let setup = state.custom_provider_setup.as_mut().unwrap();
+            setup.label = "Local Llama".to_string();
+            setup.provider_id = Some("local-llama".to_string());
+            setup.step = CustomProviderSetupStep::ApiKeyEnvVar;
+            setup.error = Some("API key environment variable name must match".to_string());
+        }
+        let backend = TestBackend::new(90, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Set up custom provider"));
+        assert!(rendered.contains("Step 3/3 API key environment variable"));
+        assert!(rendered.contains("Provider ID: local-llama"));
+        assert!(rendered.contains("Optional. Leave blank"));
+        assert!(rendered.contains("API key not required"));
+        assert!(rendered.contains("Error: API key environment variable name must match"));
+        assert!(!rendered.contains("| API_KEY"));
     }
 
     #[test]

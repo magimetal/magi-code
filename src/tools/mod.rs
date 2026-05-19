@@ -25,18 +25,10 @@ pub struct ToolResult {
     pub metadata: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSettings {
     #[serde(default)]
     pub read: ReadToolSettings,
-}
-
-impl Default for ToolSettings {
-    fn default() -> Self {
-        Self {
-            read: ReadToolSettings::default(),
-        }
-    }
 }
 
 impl ToolSettings {

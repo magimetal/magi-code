@@ -29,7 +29,10 @@ pub trait Provider: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct OpenAiResponsesProvider<T> {
     model: String,
-    api_key: String,
+    api_key: Option<String>,
+    responses_url: String,
+    models_url: String,
+    provider_id: String,
     transport: T,
 }
 
@@ -37,7 +40,28 @@ impl<T> OpenAiResponsesProvider<T> {
     pub fn new(model: impl Into<String>, api_key: impl Into<String>, transport: T) -> Self {
         Self {
             model: model.into(),
-            api_key: api_key.into(),
+            api_key: Some(api_key.into()),
+            responses_url: OPENAI_RESPONSES_URL.to_string(),
+            models_url: "https://api.openai.com/v1/models".to_string(),
+            provider_id: crate::providers::OPENAI_PROVIDER.to_string(),
+            transport,
+        }
+    }
+
+    pub fn custom(
+        provider_id: impl Into<String>,
+        model: impl Into<String>,
+        api_key: Option<String>,
+        base_url: impl Into<String>,
+        transport: T,
+    ) -> Self {
+        let base_url = base_url.into();
+        Self {
+            model: model.into(),
+            api_key,
+            responses_url: format!("{base_url}/responses"),
+            models_url: format!("{base_url}/models"),
+            provider_id: provider_id.into(),
             transport,
         }
     }
@@ -45,10 +69,40 @@ impl<T> OpenAiResponsesProvider<T> {
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         HttpRequest {
             method: "POST".to_string(),
-            url: OPENAI_RESPONSES_URL.to_string(),
-            headers: sse_json_headers(&self.api_key),
+            url: self.responses_url.clone(),
+            headers: sse_json_headers(self.api_key.as_deref()),
             body: openai_responses_body(&self.model, request),
         }
+    }
+
+    pub fn build_model_catalog_request(&self) -> HttpRequest {
+        HttpRequest {
+            method: "GET".to_string(),
+            url: self.models_url.clone(),
+            headers: model_catalog_headers(self.api_key.as_deref()),
+            body: Value::Null,
+        }
+    }
+
+    pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let request = self.build_model_catalog_request();
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
+        let mut builder = client.get(&request.url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name, value);
+        }
+        let response = builder.send()?;
+        if !response.status().is_success() {
+            anyhow::bail!(
+                "{} model discovery failed with status {}",
+                self.provider_id,
+                response.status()
+            );
+        }
+        parse_openai_compatible_model_catalog_response(&self.provider_id, &response.text()?)
     }
 }
 
@@ -176,17 +230,34 @@ fn stream_with_transport<T: HttpTransport>(
     Ok(())
 }
 
-fn sse_json_headers(token: &str) -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("authorization".to_string(), format!("Bearer {token}")),
+fn sse_json_headers(token: Option<&str>) -> BTreeMap<String, String> {
+    let mut headers = BTreeMap::from([
         ("accept".to_string(), "text/event-stream".to_string()),
         ("content-type".to_string(), "application/json".to_string()),
         ("user-agent".to_string(), "magi-code/0.1".to_string()),
-    ])
+    ]);
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        headers.insert("authorization".to_string(), format!("Bearer {token}"));
+    }
+    headers
+}
+
+fn model_catalog_headers(token: Option<&str>) -> BTreeMap<String, String> {
+    let mut headers = BTreeMap::from([
+        ("accept".to_string(), "application/json".to_string()),
+        (
+            "user-agent".to_string(),
+            format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
+        ),
+    ]);
+    if let Some(token) = token.filter(|token| !token.is_empty()) {
+        headers.insert("authorization".to_string(), format!("Bearer {token}"));
+    }
+    headers
 }
 
 fn codex_sse_headers(token: &str, account_id: &str) -> BTreeMap<String, String> {
-    let mut headers = sse_json_headers(token);
+    let mut headers = sse_json_headers(Some(token));
     headers.insert("chatgpt-account-id".to_string(), account_id.to_string());
     headers.insert("originator".to_string(), "pi".to_string());
     headers.insert(
@@ -207,6 +278,46 @@ fn codex_model_catalog_headers(token: &str, account_id: &str) -> BTreeMap<String
         ),
         ("accept".to_string(), "application/json".to_string()),
     ])
+}
+
+pub(crate) fn parse_openai_compatible_model_catalog_response(
+    provider_id: &str,
+    text: &str,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value: Value = serde_json::from_str(text)?;
+    let data = value.get("data").and_then(Value::as_array).ok_or_else(|| {
+        anyhow::anyhow!("{provider_id} model discovery response missing data array")
+    })?;
+    let mut entries = Vec::new();
+    for item in data {
+        let Some(model) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if model.contains('/') {
+            continue;
+        }
+        entries.push(ModelCatalogEntry {
+            provider: provider_id.to_string(),
+            model: model.to_string(),
+            id: format!("{provider_id}/{model}"),
+            display_name: None,
+            description: None,
+            context_window: None,
+            max_context_window: None,
+            input_cost: None,
+            output_cost: None,
+            modalities: None,
+        });
+    }
+    if entries.is_empty() {
+        anyhow::bail!("{provider_id} model discovery returned no usable models");
+    }
+    Ok(entries)
 }
 
 pub(crate) fn parse_codex_model_catalog_response(
@@ -386,4 +497,62 @@ fn insert_default_reasoning(body: &mut Value, model: &str) {
 
 fn supports_reasoning_effort(model: &str) -> bool {
     model.starts_with("gpt-5") || model.starts_with('o')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{ChatMessage, ProviderRequest};
+
+    #[derive(Debug, Clone)]
+    struct NoopTransport;
+
+    #[test]
+    fn custom_no_auth_requests_omit_authorization_headers() {
+        let provider = OpenAiResponsesProvider::custom(
+            "local-ai",
+            "model-a",
+            None,
+            "http://localhost:8080/v1",
+            NoopTransport,
+        );
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
+        let http = provider.build_http_request(&request);
+        assert_eq!(http.url, "http://localhost:8080/v1/responses");
+        assert!(!http.headers.contains_key("authorization"));
+        assert_eq!(
+            provider.build_model_catalog_request().url,
+            "http://localhost:8080/v1/models"
+        );
+        assert!(!provider
+            .build_model_catalog_request()
+            .headers
+            .contains_key("authorization"));
+    }
+
+    #[test]
+    fn custom_env_backed_requests_include_bearer_header() {
+        let provider = OpenAiResponsesProvider::custom(
+            "local-ai",
+            "model-a",
+            Some("runtime-key".to_string()),
+            "http://localhost:8080/v1",
+            NoopTransport,
+        );
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
+        assert_eq!(
+            provider
+                .build_http_request(&request)
+                .headers
+                .get("authorization"),
+            Some(&"Bearer runtime-key".to_string())
+        );
+        assert_eq!(
+            provider
+                .build_model_catalog_request()
+                .headers
+                .get("authorization"),
+            Some(&"Bearer runtime-key".to_string())
+        );
+    }
 }

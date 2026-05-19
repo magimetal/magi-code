@@ -860,6 +860,9 @@ impl MissionControlApp {
                         input::InputAction::SubmitLoginFallback(input) => {
                             self.submit_login_fallback(input, &mut state);
                         }
+                        input::InputAction::SubmitCustomProviderSetupStep => {
+                            self.submit_custom_provider_setup_step(&mut state);
+                        }
                         input::InputAction::CopyLoginUrl => {
                             if let Some(url) =
                                 state.active_login.as_ref().map(|login| login.url.clone())
@@ -887,20 +890,33 @@ impl MissionControlApp {
                                 };
                         }
                         input::InputAction::CancelLogin => {
-                            if let Some(status) = self.cancel_active_worker() {
+                            if state.custom_provider_setup.is_some() {
+                                state.clear_custom_provider_setup();
+                                state.status =
+                                    "custom provider setup cancelled; settings unchanged"
+                                        .to_string();
+                            } else if let Some(status) = self.cancel_active_worker() {
                                 state.status = status;
+                                state.clear_active_login();
                             } else {
                                 state.status =
                                     "OpenAI Codex login cancelled; credentials unchanged"
                                         .to_string();
+                                state.clear_active_login();
                             }
-                            state.clear_active_login();
                         }
                         input::InputAction::ConfirmLogout(provider_id) => {
                             self.remove_logout_provider(&provider_id, &mut state);
                         }
                         input::InputAction::CancelLogout => {
                             state.status = "logout cancelled; credentials unchanged".to_string();
+                        }
+                        input::InputAction::ConfirmCustomProviderReplacement => {
+                            self.confirm_custom_provider_replacement(&mut state);
+                        }
+                        input::InputAction::CancelCustomProviderReplacement => {
+                            state.clear_custom_provider_setup();
+                            state.status = "custom provider replacement cancelled; existing provider unchanged".to_string();
                         }
                         input::InputAction::Exit => {
                             if let Some(status) = self.cancel_active_worker() {
@@ -1273,7 +1289,17 @@ impl MissionControlApp {
             })
             .collect();
         match entries_result {
-            Ok(entries) => {
+            Ok(mut entries) => {
+                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
+                    entries.extend(settings.custom_providers.into_iter().map(|(id, provider)| {
+                        state::LoginProviderEntry {
+                            id,
+                            label: provider.label,
+                            description: "custom provider metadata".to_string(),
+                            status: "configured".to_string(),
+                        }
+                    }));
+                }
                 ui_state.open_logout_picker(entries, None, 10);
                 ui_state.status = "select logout provider".to_string();
             }
@@ -1290,6 +1316,13 @@ impl MissionControlApp {
                 TuiEvent::Error("cannot logout while a prompt is running".to_string()),
             );
             return;
+        }
+        if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
+            if let Some(provider) = settings.custom_providers.get(provider_id) {
+                ui_state.open_logout_confirmation(provider_id.to_string(), provider.label.clone());
+                ui_state.status = format!("confirm removal for custom provider {provider_id}");
+                return;
+            }
         }
         let provider = match crate::login::validate_logout_provider(provider_id) {
             Ok(provider) => provider,
@@ -1322,6 +1355,36 @@ impl MissionControlApp {
         provider_id: &str,
         ui_state: &mut state::MissionControlState,
     ) {
+        if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
+            if settings.custom_providers.contains_key(provider_id) {
+                match crate::config::remove_custom_provider(&self.config.paths, provider_id) {
+                    Ok(true) => {
+                        if self.state.auth_state.provider() == provider_id {
+                            self.state.auth_state = crate::config::AuthState::Missing {
+                                provider: provider_id.to_string(),
+                            };
+                            ui_state.provider_ready = false;
+                        }
+                        if let Some(config) = &mut self.state.config {
+                            config.custom_providers.remove(provider_id);
+                            if config.provider_id() == provider_id {
+                                config.auth = None;
+                            }
+                        }
+                        self.config.custom_providers.remove(provider_id);
+                        ui_state.status = format!("removed custom provider {provider_id}");
+                    }
+                    Ok(false) => {
+                        ui_state.status =
+                            format!("custom provider {provider_id} is not configured");
+                    }
+                    Err(error) => {
+                        let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                    }
+                }
+                return;
+            }
+        }
         let provider = match crate::login::validate_logout_provider(provider_id) {
             Ok(provider) => provider,
             Err(error) => {
@@ -1363,9 +1426,21 @@ impl MissionControlApp {
     }
 
     fn start_login(&mut self, provider_id: &str, ui_state: &mut state::MissionControlState) {
+        if provider_id == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider_id == "custom" {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot start login while a prompt is running".to_string()),
+                );
+                return;
+            }
+            ui_state.start_custom_provider_setup();
+            ui_state.status = "custom provider setup: enter provider label".to_string();
+            return;
+        }
         if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
             let message = format!(
-                "unsupported login provider '{provider_id}'; supported provider: openai-codex"
+                "unsupported login provider '{provider_id}'; supported providers: openai-codex, custom-provider"
             );
             let _ = send_critical(&self.events, TuiEvent::Error(message));
             return;
@@ -1414,6 +1489,94 @@ impl MissionControlApp {
         });
     }
 
+    fn submit_custom_provider_setup_step(&mut self, ui_state: &mut state::MissionControlState) {
+        let Some(setup) = ui_state.custom_provider_setup.clone() else {
+            ui_state.status = "no custom provider setup is active".to_string();
+            return;
+        };
+        match setup.step {
+            state::CustomProviderSetupStep::Label => {
+                match crate::config::derive_custom_provider_id(&setup.label) {
+                    Ok(provider_id) => {
+                        if let Some(active) = &mut ui_state.custom_provider_setup {
+                            active.provider_id = Some(provider_id.clone());
+                            active.step = state::CustomProviderSetupStep::BaseUrl;
+                            active.error = None;
+                        }
+                        ui_state.status =
+                            format!("custom provider id will be '{provider_id}'; enter base URL");
+                    }
+                    Err(error) => {
+                        ui_state.set_custom_provider_setup_error(error.to_string());
+                        ui_state.status = error.to_string();
+                    }
+                }
+            }
+            state::CustomProviderSetupStep::BaseUrl => {
+                match crate::config::normalize_custom_provider_base_url(&setup.base_url) {
+                    Ok(base_url) => {
+                        if let Some(active) = &mut ui_state.custom_provider_setup {
+                            active.base_url = base_url;
+                            active.step = state::CustomProviderSetupStep::ApiKeyEnvVar;
+                            active.error = None;
+                        }
+                        ui_state.status =
+                            "enter API key env var, or leave blank for no auth".to_string();
+                    }
+                    Err(error) => {
+                        ui_state.set_custom_provider_setup_error(error.to_string());
+                        ui_state.status = error.to_string();
+                    }
+                }
+            }
+            state::CustomProviderSetupStep::ApiKeyEnvVar => {
+                let provider_id = match setup
+                    .provider_id
+                    .or_else(|| crate::config::derive_custom_provider_id(&setup.label).ok())
+                {
+                    Some(provider_id) => provider_id,
+                    None => {
+                        ui_state.set_custom_provider_setup_error(
+                            "provider label does not derive a valid id".to_string(),
+                        );
+                        return;
+                    }
+                };
+                let api_key_env_var =
+                    match crate::config::validate_optional_env_var_name(&setup.api_key_env_var) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            ui_state.set_custom_provider_setup_error(error.to_string());
+                            ui_state.status = error.to_string();
+                            return;
+                        }
+                    };
+                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
+                    if let Some(existing) = settings.custom_providers.get(&provider_id) {
+                        ui_state.open_custom_provider_replacement_confirmation(
+                            provider_id.clone(),
+                            existing.label.clone(),
+                            setup.label.trim().to_string(),
+                            setup.base_url,
+                            api_key_env_var,
+                        );
+                        ui_state.status = format!(
+                            "custom provider '{provider_id}' already exists; press Enter to replace or Esc to cancel"
+                        );
+                        return;
+                    }
+                }
+                self.configure_custom_provider_from_parts(
+                    &provider_id,
+                    &setup.label,
+                    &setup.base_url,
+                    setup.api_key_env_var.as_str(),
+                    ui_state,
+                );
+            }
+        }
+    }
+
     fn submit_login_fallback(&mut self, input: String, ui_state: &mut state::MissionControlState) {
         let Some(worker) = &self.worker else {
             ui_state.clear_active_login();
@@ -1431,6 +1594,53 @@ impl MissionControlApp {
         }
     }
 
+    fn confirm_custom_provider_replacement(&mut self, ui_state: &mut state::MissionControlState) {
+        let Some(confirmation) = ui_state.custom_provider_replacement_confirmation.clone() else {
+            ui_state.status = "no custom provider replacement pending".to_string();
+            return;
+        };
+        self.configure_custom_provider_from_parts(
+            &confirmation.provider_id,
+            &confirmation.label,
+            &confirmation.base_url,
+            confirmation.api_key_env_var.as_deref().unwrap_or(""),
+            ui_state,
+        );
+    }
+
+    fn configure_custom_provider_from_parts(
+        &mut self,
+        provider_id: &str,
+        label: &str,
+        base_url: &str,
+        api_key_env_var: &str,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        match crate::login::configure_custom_provider(
+            &self.config.paths,
+            provider_id,
+            label,
+            base_url,
+            api_key_env_var,
+        ) {
+            Ok(result) => {
+                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
+                    self.config.custom_providers = settings.custom_providers.clone();
+                    if let Some(config) = &mut self.state.config {
+                        config.custom_providers = settings.custom_providers;
+                    }
+                }
+                ui_state.clear_active_login();
+                ui_state.clear_custom_provider_setup();
+                ui_state.close_custom_provider_replacement_confirmation();
+                ui_state.status = result.message;
+            }
+            Err(error) => {
+                ui_state.status = error.to_string();
+            }
+        }
+    }
+
     fn select_model(&mut self, model_id: &str, ui_state: &mut state::MissionControlState) {
         match crate::model_catalog::switch_model(
             &self.config.paths,
@@ -1438,11 +1648,29 @@ impl MissionControlApp {
             model_id,
         ) {
             Ok((model, notice)) => {
+                let provider = crate::model_catalog::ModelId::parse(model_id)
+                    .map(|id| id.provider().to_string())
+                    .unwrap_or_else(|_| self.state.auth_state.provider().to_string());
                 self.state.model = model.clone();
+                if let Ok(refreshed) = crate::config::load_effective_provider_selection(
+                    self.config.paths.clone(),
+                    &provider,
+                    &model,
+                ) {
+                    self.state.auth_state = refreshed.auth_state();
+                    self.state.config = Some(refreshed.clone());
+                    self.config.provider = refreshed.provider.clone();
+                    self.config.model = refreshed.model.clone();
+                    self.config.auth = refreshed.auth.clone();
+                    self.config.api_key = refreshed.api_key.clone();
+                    self.config.custom_providers = refreshed.custom_providers.clone();
+                }
+                ui_state.provider = provider.clone();
+                ui_state.provider_ready = self.state.auth_state.is_ready();
                 ui_state.model = model.clone();
                 let context_window = crate::model_catalog::cached_model_context_window(
                     &self.config.paths,
-                    crate::providers::OPENAI_CODEX_PROVIDER,
+                    &provider,
                     &model,
                 )
                 .unwrap_or_else(|| {
@@ -1451,7 +1679,7 @@ impl MissionControlApp {
                         .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens)
                 });
                 ui_state.update_context_window(context_window);
-                ui_state.status = format!("model switched to openai-codex/{model}");
+                ui_state.status = format!("model switched to {provider}/{model}");
                 if let Some(notice) = notice {
                     ui_state.status.push_str(&format!(" ({notice})"));
                 }
@@ -1469,60 +1697,26 @@ impl MissionControlApp {
     }
 
     fn open_model_picker(&mut self, ui_state: &mut state::MissionControlState) {
-        match crate::login::refreshed_auth_state(&self.config.paths, &self.state.auth_state) {
-            Ok(auth_state) => {
-                ui_state.provider_ready = auth_state.is_ready();
-                self.state.auth_state = auth_state;
-            }
-            Err(error) => {
-                ui_state.provider_ready = false;
-                let message = codex_refresh_error_message(error);
-                let _ = record_session_event(
-                    self.state.current_session.as_ref(),
-                    &self.state.cwd,
-                    "diagnostic",
-                    serde_json::json!({"level":"error", "message": message}),
-                );
-                ui_state.record_error_transcript(&message);
-                ui_state.status = message;
-                return;
-            }
-        }
-        if let Err(error) =
-            crate::model_catalog::validate_openai_codex_active(&self.state.auth_state)
-        {
-            let _ = record_session_event(
-                self.state.current_session.as_ref(),
-                &self.state.cwd,
-                "diagnostic",
-                serde_json::json!({"level":"error", "message": error}),
+        ui_state.status = "loading model catalogs…".to_string();
+        let paths = self.config.paths.clone();
+        let sender = self.events.clone();
+        thread::spawn(move || {
+            let agg = crate::model_catalog::load_aggregated_catalog(
+                &paths,
+                crate::model_catalog::CachePreference::AllowStale,
             );
-            ui_state.record_error_transcript(&error);
-            ui_state.status = error;
-            return;
-        }
-        match crate::model_catalog::load_fresh_openai_codex_cache(&self.config.paths) {
-            Some(catalog) => {
-                let catalog = catalog.for_ui();
-                ui_state.open_model_picker(catalog.entries, catalog.notice, 10);
-                ui_state.status = "model catalog loaded".to_string();
-            }
-            None => {
-                ui_state.status = "loading openai-codex model catalog…".to_string();
-                let paths = self.config.paths.clone();
-                let auth_state = self.state.auth_state.clone();
-                let sender = self.events.clone();
-                thread::spawn(move || {
-                    let result = crate::model_catalog::load_openai_codex_catalog(
-                        &paths,
-                        &auth_state,
-                        crate::model_catalog::CachePreference::AllowStale,
-                    )
-                    .map(|catalog| catalog.for_ui());
-                    let _ = send_critical(&sender, TuiEvent::ModelCatalog(result));
-                });
-            }
-        }
+            let notice = if agg.notices.is_empty() {
+                None
+            } else {
+                Some(agg.notices.join("; "))
+            };
+            let result = Ok(crate::model_catalog::CatalogForUi {
+                entries: agg.entries,
+                stale: false,
+                notice,
+            });
+            let _ = send_critical(&sender, TuiEvent::ModelCatalog(result));
+        });
     }
 }
 
@@ -1559,6 +1753,7 @@ mod tests {
                     provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
                     model: Some("test-model".to_string()),
                     no_color: false,
+                    custom_providers: std::collections::BTreeMap::new(),
                     api_key: None,
                     auth: None,
                     paths: test_paths(temp.path()),
@@ -2023,14 +2218,178 @@ mod tests {
 
         app.submit("/model".to_string(), &mut ui_state, &receiver);
 
-        assert!(ui_state
-            .status
-            .contains("/model requires active provider 'openai-codex'"));
+        assert!(ui_state.status.contains("loading model catalogs"));
         assert!(ui_state.model_picker.is_none());
         assert_eq!(ui_state.model, "test-model");
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
         assert!(!app.active_run);
+    }
+
+    #[test]
+    fn tui_custom_provider_login_setup_persists_metadata_without_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+
+        assert!(ui_state.custom_provider_setup.is_some());
+        assert!(ui_state.status.contains("custom provider setup"));
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local AI".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
+            "http://localhost:8080/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .api_key_env_var = "LOCAL_AI_KEY".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+
+        assert!(ui_state.custom_provider_setup.is_none());
+        assert!(ui_state
+            .status
+            .contains("Custom provider 'Local AI' (local-ai) configured"));
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        let provider = settings.custom_providers.get("local-ai").unwrap();
+        assert_eq!(provider.label, "Local AI");
+        assert_eq!(provider.base_url, "http://localhost:8080/v1");
+        assert_eq!(provider.api_key_env_var.as_deref(), Some("LOCAL_AI_KEY"));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn tui_custom_provider_login_blank_env_var_persists_no_auth_without_export_instruction() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local Llama".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
+            "http://localhost:11434/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        app.submit_custom_provider_setup_step(&mut ui_state);
+
+        assert!(ui_state.custom_provider_setup.is_none());
+        assert!(ui_state.status.contains("API key not required"));
+        assert!(!ui_state.status.contains("Set/export"));
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        let provider = settings.custom_providers.get("local-llama").unwrap();
+        assert_eq!(provider.api_key_env_var, None);
+    }
+
+    #[test]
+    fn tui_duplicate_custom_provider_setup_requires_confirmation_and_cancel_preserves_record() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        crate::login::configure_custom_provider(
+            &app.config.paths,
+            "local-ai",
+            "Old Local AI",
+            "http://localhost:8080/v1",
+            "OLD_LOCAL_AI_KEY",
+        )
+        .unwrap();
+
+        app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local AI".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().label = "New Local AI".to_string();
+        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
+            "http://localhost:9090/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .api_key_env_var = "NEW_LOCAL_AI_KEY".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+
+        let confirmation = ui_state
+            .custom_provider_replacement_confirmation
+            .as_ref()
+            .expect("duplicate custom provider should require replacement confirmation");
+        assert_eq!(confirmation.provider_id, "local-ai");
+        assert_eq!(confirmation.existing_label, "Old Local AI");
+        assert_eq!(confirmation.label, "New Local AI");
+        assert!(ui_state.custom_provider_setup.is_some());
+        assert!(ui_state.status.contains("already exists"));
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        let provider = settings.custom_providers.get("local-ai").unwrap();
+        assert_eq!(provider.label, "Old Local AI");
+        assert_eq!(provider.base_url, "http://localhost:8080/v1");
+        assert_eq!(
+            provider.api_key_env_var.as_deref(),
+            Some("OLD_LOCAL_AI_KEY")
+        );
+
+        ui_state.close_custom_provider_replacement_confirmation();
+        ui_state.clear_custom_provider_setup();
+        ui_state.status =
+            "custom provider replacement cancelled; existing provider unchanged".to_string();
+
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        let provider = settings.custom_providers.get("local-ai").unwrap();
+        assert_eq!(provider.label, "Old Local AI");
+        assert_eq!(provider.base_url, "http://localhost:8080/v1");
+        assert_eq!(
+            provider.api_key_env_var.as_deref(),
+            Some("OLD_LOCAL_AI_KEY")
+        );
+        assert!(ui_state.custom_provider_replacement_confirmation.is_none());
+        assert!(ui_state.custom_provider_setup.is_none());
+    }
+
+    #[test]
+    fn tui_duplicate_custom_provider_setup_confirm_replaces_record() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        crate::login::configure_custom_provider(
+            &app.config.paths,
+            "local-ai",
+            "Old Local AI",
+            "http://localhost:8080/v1",
+            "OLD_LOCAL_AI_KEY",
+        )
+        .unwrap();
+
+        app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local AI".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state.custom_provider_setup.as_mut().unwrap().label = "New Local AI".to_string();
+        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
+            "http://localhost:9090/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .api_key_env_var = "NEW_LOCAL_AI_KEY".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        app.confirm_custom_provider_replacement(&mut ui_state);
+
+        assert!(ui_state.custom_provider_replacement_confirmation.is_none());
+        assert!(ui_state.custom_provider_setup.is_none());
+        let settings = crate::config::read_settings(&app.config.paths).unwrap();
+        let provider = settings.custom_providers.get("local-ai").unwrap();
+        assert_eq!(provider.label, "New Local AI");
+        assert_eq!(provider.base_url, "http://localhost:9090/v1");
+        assert_eq!(
+            provider.api_key_env_var.as_deref(),
+            Some("NEW_LOCAL_AI_KEY")
+        );
     }
 
     #[test]
@@ -2767,6 +3126,7 @@ mod tests {
                     provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
                     model: Some("test-model".to_string()),
                     no_color: false,
+                    custom_providers: std::collections::BTreeMap::new(),
                     api_key: None,
                     auth: None,
                     paths,
@@ -2820,6 +3180,39 @@ mod tests {
         assert!(names.contains(&"model"));
         assert!(names.contains(&"login"));
         assert!(names.contains(&"system-prompt"));
+    }
+
+    #[test]
+    fn logout_custom_provider_opens_confirmation_and_removes_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        crate::login::configure_custom_provider(
+            &app.config.paths,
+            "local-ai",
+            "Local AI",
+            "http://localhost:8080/v1",
+            "LOCAL_AI_KEY",
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState::default();
+
+        app.logout_provider("local-ai", &mut ui_state);
+
+        assert!(matches!(
+            ui_state.logout_confirmation.as_ref(),
+            Some(confirmation) if confirmation.provider_id == "local-ai"
+        ));
+        ui_state.close_logout_confirmation();
+        app.remove_logout_provider("local-ai", &mut ui_state);
+
+        assert!(ui_state.status.contains("removed custom provider local-ai"));
+        assert!(!crate::config::read_settings(&app.config.paths)
+            .unwrap()
+            .custom_providers
+            .contains_key("local-ai"));
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
     }
 
     #[test]
@@ -3012,9 +3405,8 @@ mod tests {
         app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
         app.open_model_picker(&mut ui_state);
 
-        assert!(!ui_state.provider_ready);
         assert!(ui_state.model_picker.is_none());
-        assert!(ui_state.status.contains("run /login openai-codex"));
+        assert!(ui_state.status.contains("loading model catalogs"));
     }
 
     #[test]

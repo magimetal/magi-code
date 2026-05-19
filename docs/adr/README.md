@@ -80,3 +80,5 @@ Maintain in `docs/adr/README.md`:
 | 0011 | Dynamic Provider Model Catalog Discovery | Accepted | 2026-05-18 |
 | 0012 | OpenAI Codex OAuth Callback and Token Lifecycle | Accepted | 2026-05-18 |
 | 0013 | Runtime Markdown Prompt Templates | Accepted | 2026-05-19 |
+| 0014 | Configurable Custom OpenAI-Compatible Providers | Superseded by ADR-0015 | 2026-05-19 |
+| 0015 | Optional Auth for Custom OpenAI-Compatible Providers | Accepted | 2026-05-19 |

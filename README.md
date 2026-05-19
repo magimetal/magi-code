@@ -10,6 +10,7 @@ The MVP implementation is complete per [PRD-0001](docs/prd/0001-magi-code-cli-co
 
 - `openai-codex` — Codex backend responses transport with provider-keyed OAuth/access-token auth.
 - `openai` — standard OpenAI Responses API with API-key auth.
+- Custom OpenAI-compatible providers configured with a provider id, label, API-root base URL, and API-key environment variable name.
 
 See [Known limitations](#known-limitations) before relying on this in sensitive or automated environments. This CLI is useful, but it is not an OS sandbox. Comforting lie removed.
 
@@ -37,7 +38,7 @@ Install these before building from a fresh clone:
 For live provider calls after the CLI is built or launched, also prepare:
 
 - Network access.
-- Provider credentials for either `openai` or `openai-codex`.
+- Provider credentials for `openai`, `openai-codex`, or a configured custom OpenAI-compatible provider.
 
 Check your local toolchain:
 
@@ -205,6 +206,7 @@ Settings parity and exclusions:
 | `MC_HOME` | None | None | Bootstrap path selector; it locates `settings.json` and `auth.json`, so it remains env-only. |
 | `MC_API_KEY` | None | Provider-keyed credential records in `~/.mc/auth.json`; for `openai`, use `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }`. | Secret process credential. CLI `--api-key` overrides env; env overrides `auth.json`. Never store in settings. Not supported for `openai-codex` OAuth. |
 | `OPENAI_API_KEY` | None | `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }` in `~/.mc/auth.json`. | Secret credential for provider `openai`. CLI `--api-key` and `MC_API_KEY` override it; env overrides `auth.json`. Never store in settings. |
+| Custom provider key env var | Optional `custom_providers.<id>.api_key_env_var` stores the variable name only. Omitted means no-auth. | None. | Secret value is read only from the named environment variable at runtime. Blank/omitted means no Authorization header. Magi-code stores the env var name, never the API-key value. |
 
 For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example `{ "openai-codex": { "type": "oauth", "access": "<CODEX_ACCESS_TOKEN>", "accountId": "<CHATGPT_ACCOUNT_ID>" } }`. OAuth tokens and account ids are excluded from `settings.json` and model-catalog caches. Codex model discovery uses this OAuth auth path; it does not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or the standard OpenAI `/v1/models` API.
 
@@ -224,6 +226,17 @@ Example `~/.mc/settings.json`:
   "tools": {
     "read": {
       "absolute_paths": true
+    }
+  },
+  "custom_providers": {
+    "local-provider": {
+      "label": "Local Provider",
+      "base_url": "http://localhost:11434/v1"
+    },
+    "hosted-provider": {
+      "label": "Hosted Provider",
+      "base_url": "https://provider.example/v1",
+      "api_key_env_var": "HOSTED_PROVIDER_API_KEY"
     }
   }
 }
@@ -263,6 +276,27 @@ magi-code --provider openai --api-key <OPENAI_API_KEY>
 ```
 
 Provider selection follows the normal CLI/env/settings precedence. For persistent credentials, use provider-keyed `~/.mc/auth.json`.
+
+### Custom OpenAI-compatible providers
+
+Use `/login custom-provider` to add a custom provider. In Mission Control TUI this opens a readable three-step modal: provider label, base URL, then optional API-key environment variable name. The provider id is derived from the label, so `Local Provider` becomes `local-provider`. In the classic shell, setup uses prompts and still stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, and an optional API-key environment variable name. It never prompts for or stores an API-key value.
+
+Base URLs must be API roots ending in `/v1`, for example `https://provider.example/v1` or loopback development URLs such as `http://localhost:11434/v1`. Trailing slashes are trimmed. Endpoint URLs such as `/responses`, `/models`, and `/chat/completions` are rejected; Magi-code derives `{base}/responses` for execution and `{base}/models` for discovery. Non-loopback `http://` URLs are rejected.
+
+Provider ids use lowercase slug syntax such as `local-provider`; `openai` and `openai-codex` are reserved. API-key environment variable names must look like variable names, for example `HOSTED_PROVIDER_API_KEY`, not pasted secrets. Leave the API-key env var blank when the provider does not require auth; Magi-code then sends no `Authorization` header and does not fall back to `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key`. If an env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
+
+After setup, select models with provider-qualified ids:
+
+```sh
+# No-auth local provider:
+magi-code --provider local-provider --model model-name --print "Reply with only: ok"
+
+# Env-var-backed provider:
+export HOSTED_PROVIDER_API_KEY="<CUSTOM_PROVIDER_API_KEY>"
+magi-code --provider hosted-provider --model model-name --print "Reply with only: ok"
+```
+
+Use `/logout <custom-provider-id>` to remove local custom provider metadata. This does not touch `auth.json`, sessions, unrelated settings, or other providers.
 
 ### Codex backend provider: `openai-codex`
 
@@ -323,16 +357,18 @@ Interactive slash commands include a parity set shared by the classic shell and 
 
 - `/login` — list login providers in the classic shell; in Mission Control TUI, open a login provider modal.
 - `/login openai-codex` — start OpenAI Codex ChatGPT account OAuth in the classic shell. It displays a browser URL, waits for the local callback, and also accepts a one-time sensitive manual paste of the final redirect URL or authorization code when loopback is unavailable. Manual fallback input is not added to shell history. Tokens, auth codes, account ids, and bearer headers are not printed or recorded in sessions.
+- `/login custom-provider` — in Mission Control TUI, collect label → base URL → optional API-key environment variable in a multi-step modal and derive the provider id from the label; in the classic shell, prompt for provider metadata. Blank env var means no-auth. Stores metadata only; never stores key values.
 - `/logout` — list logout-capable providers in the classic shell; in Mission Control TUI, open a logout provider modal.
 - `/logout openai-codex` — remove local OpenAI Codex auth from `~/.mc/auth.json` or `$MC_HOME/auth.json` after confirmation/cancel handling; this does not revoke remote provider sessions or remove unrelated auth/settings/sessions/caches.
+- `/logout <custom-provider-id>` — remove local custom provider metadata from settings after confirmation.
 - `/new` — create and switch to a new session.
-- `/model openai-codex/<model-name>` — validate the model against the discovered or cached OpenAI Codex catalog, switch the active session model, and persist `settings.model` while preserving unrelated settings.
-- `/model` — in the classic shell, print usage for the required `provider/model-name` format; in Mission Control TUI, open a keyboard model picker.
+- `/model <provider>/<model-name>` — validate the model against the discovered or cached provider catalog, switch active provider/model, and persist `settings.provider` plus `settings.model` while preserving unrelated settings.
+- `/model` — in the classic shell, print provider-qualified usage; in Mission Control TUI, open a keyboard model picker aggregated across configured providers where discovery/cache is available.
 - `/quit` — exit the shell or TUI.
 
 Mission Control TUI also supports `/system-prompt`, which opens a read-only modal showing the current fully computed system prompt for the active runtime context. It does not edit, reload, save, export, or mutate prompt templates, provider state, auth, sessions, or model selection.
 
-`/model` currently supports dynamic discovery for `openai-codex` only. If live discovery fails but a usable cache exists, selection can use stale cached entries with a diagnostic. If discovery fails and no cache exists, `/model` reports an actionable `openai-codex` error and does not switch or persist a new model; normal prompt submission continues with the current configured/default model.
+`/model` uses provider-qualified ids and isolates provider catalog failures: one provider's auth/network failure does not block entries from another configured provider. If live discovery fails but a usable provider-scoped cache exists, selection can use stale cached entries with a diagnostic. Model caches contain sanitized model metadata only, never API keys, OAuth tokens, bearer headers, or account ids.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 
@@ -342,7 +378,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 Mission Control is the recommended interface for human transcript review and live tool/activity context. Assistant text streams into the transcript as provider deltas arrive. Tool calls appear in the activity tree when they start, transition to success/failure when they finish, and expose safe metadata plus a bounded, sanitized final output preview in the selected activity details pane.
 
-Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/login`, `/logout`, `/model`, `/system-prompt`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/system-prompt` opens a read-only modal with the current fully computed system prompt; use `Up`/`Down`, `PageUp`/`PageDown`, `Home`, and `End` to scroll, and `Esc` or `q` to close. `/login` opens a provider modal; select OpenAI Codex with `Enter` or cancel with `Esc`. `/logout` opens a local-auth removal modal; select OpenAI Codex with `Enter` or cancel with `Esc`. During login the TUI shows wrapped OAuth URL/instructions in a modal, `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, typed/pasted text is treated as transient redacted manual fallback input, and `Esc` cancels the worker without writing credentials. `/quit` exits when submitted from the prompt.
+Prompt controls: type normally, `Enter` submits, `Shift-Enter` inserts a newline, arrow keys move the prompt cursor, `Alt-Up`/`Alt-Down` scroll a long prompt, `Ctrl-C` clears input or exits when empty, and `Ctrl-D` exits. Typing `/` as the first prompt character shows slash-command suggestions for `/login`, `/logout`, `/model`, `/system-prompt`, `/new`, and `/quit`; leading whitespace hides suggestions. While suggestions are visible, `Up`/`Down` navigate, `Tab` accepts the selected suggestion, and `Esc` dismisses it. `/new` starts a fresh session and clears transcript/activity/detail/help scroll UI. `/model` opens a modal in the TUI when no model argument is supplied; use `Up`/`Down` to move, `Enter` to select, and `Esc` to cancel. `/system-prompt` opens a read-only modal with the current fully computed system prompt; use `Up`/`Down`, `PageUp`/`PageDown`, `Home`, and `End` to scroll, and `Esc` or `q` to close. `/login` opens a provider modal; select OpenAI Codex or Custom Provider with `Enter` or cancel with `Esc`. Custom Provider opens a three-step setup modal; `Enter` advances/saves, blank API-key env var means no-auth, and `Esc` cancels without writing settings. `/logout` opens a local-auth removal modal; select OpenAI Codex or a custom provider with `Enter` or cancel with `Esc`. During OpenAI Codex login the TUI shows wrapped OAuth URL/instructions in a modal, `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, typed/pasted text is treated as transient redacted manual fallback input, and `Esc` cancels the worker without writing credentials. `/quit` exits when submitted from the prompt.
 
 Activity controls: `Ctrl-T` focuses the activity tree, `Esc` focuses the prompt, `Tab`/`Shift-Tab` toggles focus, `Up`/`Down` or `Alt-K`/`Alt-J` move selection, `Left`/`Right` or `Alt-H`/`Alt-L` collapse/expand, `Alt-E` expands all, `Alt-C` collapses all, `Alt-F` selects the first failed activity, and `Alt-R` selects the first running activity. `F1` toggles help. `PageUp`/`PageDown` and `Alt-Up`/`Alt-Down` scroll the selected activity detail pane when activity focus is active. Mouse wheel scrolling follows the hovered transcript, activity tree, detail, prompt, or help pane.
 

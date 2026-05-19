@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added configurable custom OpenAI-compatible providers with durable metadata, provider-aware model catalog selection, runtime provider refresh, and README/docs governance coverage (PRD-0021; ADR-0014).
+- Added multi-step Mission Control TUI custom provider setup with optional no-auth providers, duplicate replacement confirmation, logout/removal support, and focused state/render/input coverage (PRD-0022; ADR-0015).
 - Added configurable absolute-path support for the `read` tool via `tools.read.absolute_paths`, defaulting to enabled while keeping mutation tools and `ffgrep` cwd-scoped.
 - Added platform-aware `bash`/`shell` execution that keeps Unix on `/bin/bash -lc` and uses PowerShell on native Windows, with provider guidance, docs, guarded tests, and an implementation plan.
 - Added Mission Control TUI `/system-prompt` read-only modal for inspecting the current fully computed system prompt, including command discovery, scrolling controls, docs, and focused tests (PRD-0019).

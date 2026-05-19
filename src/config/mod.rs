@@ -65,6 +65,26 @@ pub struct Settings {
         skip_serializing_if = "crate::tools::ToolSettings::is_default"
     )]
     pub tools: crate::tools::ToolSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomProviderConfig {
+    pub label: String,
+    pub base_url: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_env_var",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub api_key_env_var: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomProviderRegistration {
+    pub id: String,
+    pub config: CustomProviderConfig,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -130,6 +150,7 @@ pub enum ProviderCredential {
         access: String,
         account_id: Option<String>,
     },
+    NoAuth,
 }
 
 impl fmt::Debug for ProviderCredential {
@@ -144,6 +165,7 @@ impl fmt::Debug for ProviderCredential {
                 .field("access", &"<redacted>")
                 .field("account_id", &account_id.as_ref().map(|_| "<redacted>"))
                 .finish(),
+            Self::NoAuth => f.debug_struct("NoAuth").finish(),
         }
     }
 }
@@ -153,6 +175,7 @@ impl ProviderCredential {
         match self {
             Self::ApiKey { key } => !key.is_empty(),
             Self::OAuth { access, .. } => !access.is_empty(),
+            Self::NoAuth => true,
         }
     }
 
@@ -201,12 +224,30 @@ impl fmt::Debug for AuthState {
 
 impl AuthState {
     pub fn for_provider(provider: impl Into<String>, auth: Option<&ProviderCredential>) -> Self {
+        Self::for_provider_with_custom(provider, auth, &BTreeMap::new())
+    }
+
+    pub fn for_provider_with_custom(
+        provider: impl Into<String>,
+        auth: Option<&ProviderCredential>,
+        custom_providers: &BTreeMap<String, CustomProviderConfig>,
+    ) -> Self {
         let provider = provider.into();
         match auth {
-            Some(credential) if is_auth_ready_for_provider(&provider, credential) => Self::Ready {
-                provider,
-                credential: credential.clone(),
-            },
+            Some(credential)
+                if (is_auth_ready_for_provider(&provider, credential)
+                    || (custom_providers.contains_key(&provider)
+                        && matches!(
+                            credential,
+                            ProviderCredential::ApiKey { .. } | ProviderCredential::NoAuth
+                        )
+                        && credential.is_configured())) =>
+            {
+                Self::Ready {
+                    provider,
+                    credential: credential.clone(),
+                }
+            }
             _ => Self::Missing { provider },
         }
     }
@@ -241,6 +282,7 @@ pub struct EffectiveConfig {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub no_color: bool,
+    pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     /// Deprecated compatibility surface. Present only when resolved auth is an API key.
     pub api_key: Option<String>,
     pub auth: Option<ProviderCredential>,
@@ -253,6 +295,7 @@ impl fmt::Debug for EffectiveConfig {
             .field("provider", &self.provider)
             .field("model", &self.model)
             .field("no_color", &self.no_color)
+            .field("custom_providers", &self.custom_providers)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("auth", &self.auth)
             .field("paths", &self.paths)
@@ -277,7 +320,12 @@ impl EffectiveConfig {
         let provider_id = provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER);
-        let auth = resolve_provider_credential(provider_id, &auth_file, cli.api_key)?;
+        let auth = resolve_provider_credential(
+            provider_id,
+            &auth_file,
+            cli.api_key,
+            &settings.custom_providers,
+        )?;
         let api_key = match &auth {
             Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
             _ => None,
@@ -287,6 +335,7 @@ impl EffectiveConfig {
             provider,
             model,
             no_color,
+            custom_providers: settings.custom_providers,
             api_key,
             auth,
             paths,
@@ -305,7 +354,11 @@ impl EffectiveConfig {
     }
 
     pub fn auth_state(&self) -> AuthState {
-        AuthState::for_provider(self.provider_id(), self.auth.as_ref())
+        AuthState::for_provider_with_custom(
+            self.provider_id(),
+            self.auth.as_ref(),
+            &self.custom_providers,
+        )
     }
 
     pub fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
@@ -322,6 +375,29 @@ impl EffectiveConfig {
     }
 }
 
+pub fn load_effective_provider_selection(
+    paths: McPaths,
+    provider: &str,
+    model: &str,
+) -> anyhow::Result<EffectiveConfig> {
+    let settings = read_settings(&paths)?;
+    let auth_file = read_auth(&paths)?;
+    let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
+    let api_key = match &auth {
+        Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
+        _ => None,
+    };
+    Ok(EffectiveConfig {
+        provider: Some(provider.to_string()),
+        model: Some(model.to_string()),
+        no_color: resolve_no_color(&settings),
+        custom_providers: settings.custom_providers,
+        api_key,
+        auth,
+        paths,
+    })
+}
+
 impl ConfigError {
     pub(crate) fn missing_auth(provider: &str) -> Self {
         missing_auth_error(provider)
@@ -329,7 +405,16 @@ impl ConfigError {
 }
 
 fn missing_auth_error(provider: &str) -> ConfigError {
-    let message = if provider == crate::providers::OPENAI_PROVIDER {
+    let custom = McPaths::resolve()
+        .ok()
+        .and_then(|paths| read_settings(&paths).ok())
+        .and_then(|settings| settings.custom_providers.get(provider).cloned());
+    let message = if let Some(custom) = custom {
+        match custom.api_key_env_var {
+            Some(env_var) => format!("missing auth: custom provider '{provider}' is configured but environment variable {env_var} is missing or empty"),
+            None => format!("missing auth: custom provider '{provider}' is configured for no-auth but could not be prepared"),
+        }
+    } else if provider == crate::providers::OPENAI_PROVIDER {
         "missing auth: missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json".to_string()
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         "missing auth: missing OAuth auth for provider 'openai-codex'; run /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
@@ -350,7 +435,17 @@ pub fn resolve_provider_credential(
     provider: &str,
     auth: &Auth,
     cli_api_key: Option<String>,
+    custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<Option<ProviderCredential>> {
+    if let Some(custom) = custom_providers.get(provider) {
+        return Ok(match &custom.api_key_env_var {
+            Some(env_var) => env::var(env_var)
+                .ok()
+                .filter(|key| !key.is_empty())
+                .map(|key| ProviderCredential::ApiKey { key }),
+            None => Some(ProviderCredential::NoAuth),
+        });
+    }
     if provider != crate::providers::OPENAI_CODEX_PROVIDER {
         if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
             return Ok(Some(ProviderCredential::ApiKey { key }));
@@ -399,6 +494,206 @@ pub enum ConfigError {
     MissingApiKey,
     #[error("{message}")]
     MissingAuth { provider: String, message: String },
+}
+
+pub fn is_custom_provider_id(provider: &str, settings: &Settings) -> bool {
+    settings.custom_providers.contains_key(provider)
+}
+
+pub fn custom_provider(
+    paths: &McPaths,
+    provider: &str,
+) -> anyhow::Result<Option<CustomProviderConfig>> {
+    Ok(read_settings(paths)?
+        .custom_providers
+        .get(provider)
+        .cloned())
+}
+
+pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
+    let id = id.trim();
+    if matches!(
+        id,
+        crate::providers::OPENAI_PROVIDER | crate::providers::OPENAI_CODEX_PROVIDER
+    ) {
+        anyhow::bail!("custom provider id '{id}' is reserved");
+    }
+    if id.len() > 63
+        || id.is_empty()
+        || !id.as_bytes()[0].is_ascii_lowercase()
+        || id.ends_with('-')
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    {
+        anyhow::bail!(
+            "custom provider id must match ^[a-z][a-z0-9-]{{0,62}}$ with no trailing hyphen"
+        );
+    }
+    Ok(id.to_string())
+}
+
+pub fn looks_like_secret_value(value: &str) -> bool {
+    let value = value.trim();
+    value.starts_with("sk-")
+        || value.starts_with("Bearer ")
+        || value.contains('=')
+        || value.chars().any(char::is_whitespace)
+        || (value.len() >= 48
+            && value
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric())
+                .count()
+                >= 40)
+}
+
+fn deserialize_optional_env_var<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }))
+}
+
+pub fn validate_env_var_name(name: &str) -> anyhow::Result<String> {
+    let name = name.trim();
+    if looks_like_secret_value(name) {
+        anyhow::bail!("API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY");
+    }
+    if name.is_empty()
+        || !(name.as_bytes()[0].is_ascii_uppercase() || name.as_bytes()[0] == b'_')
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+    {
+        anyhow::bail!("API key environment variable name must match ^[A-Z_][A-Z0-9_]*$");
+    }
+    Ok(name.to_string())
+}
+
+pub fn validate_optional_env_var_name(name: &str) -> anyhow::Result<Option<String>> {
+    if name.trim().is_empty() {
+        return Ok(None);
+    }
+    validate_env_var_name(name).map(Some)
+}
+
+pub fn derive_custom_provider_id(label: &str) -> anyhow::Result<String> {
+    let mut id = String::new();
+    let mut last_was_separator = false;
+    for ch in label.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            id.push(ch.to_ascii_lowercase());
+            last_was_separator = false;
+        } else if !last_was_separator && !id.is_empty() {
+            id.push('-');
+            last_was_separator = true;
+        }
+    }
+    while id.ends_with('-') {
+        id.pop();
+    }
+    validate_custom_provider_id(&id)
+        .map_err(|_| anyhow::anyhow!("custom provider label must derive a provider id matching ^[a-z][a-z0-9-]{{0,62}}$ and must not be reserved"))
+}
+
+pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String> {
+    let value = input.trim().trim_end_matches('/').to_string();
+    if value.ends_with("/responses")
+        || value.ends_with("/models")
+        || value.ends_with("/chat/completions")
+    {
+        anyhow::bail!(
+            "custom provider base URL must be an API root ending in /v1, not an endpoint URL"
+        );
+    }
+    if !value.ends_with("/v1") {
+        anyhow::bail!("custom provider base URL must be an API root ending in /v1");
+    }
+    if value.starts_with("https://") {
+        return Ok(value);
+    }
+    if let Some(rest) = value.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or_default();
+        if matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+            || host.starts_with("localhost:")
+            || host.starts_with("127.0.0.1:")
+            || host.starts_with("[::1]:")
+        {
+            return Ok(value);
+        }
+        anyhow::bail!("custom provider http:// base URLs are allowed only for localhost/loopback");
+    }
+    anyhow::bail!("custom provider base URL must use https://, or http:// for localhost/loopback");
+}
+
+pub fn make_custom_provider_config(
+    label: &str,
+    base_url: &str,
+    api_key_env_var: &str,
+) -> anyhow::Result<CustomProviderConfig> {
+    let label = label.trim();
+    if label.is_empty() || label.len() > 100 {
+        anyhow::bail!("custom provider label must be non-empty and at most 100 characters");
+    }
+    Ok(CustomProviderConfig {
+        label: label.to_string(),
+        base_url: normalize_custom_provider_base_url(base_url)?,
+        api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
+    })
+}
+
+pub fn upsert_custom_provider(
+    paths: &McPaths,
+    id: &str,
+    config: CustomProviderConfig,
+) -> anyhow::Result<()> {
+    let id = validate_custom_provider_id(id)?;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.custom_providers.insert(id, config);
+    })
+}
+
+pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool> {
+    let id = validate_custom_provider_id(id)?;
+    let mut removed = false;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        removed = settings.custom_providers.remove(&id).is_some();
+    })?;
+    Ok(removed)
+}
+
+pub fn update_settings_preserving_unknown_top_level_fields(
+    paths: &McPaths,
+    mutate: impl FnOnce(&mut Settings),
+) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    let original = fs::read_to_string(&paths.settings_file).unwrap_or_else(|_| "{}".to_string());
+    let mut raw: serde_json::Value = serde_json::from_str(&original)?;
+    if !raw.is_object() {
+        raw = serde_json::json!({});
+    }
+    let mut settings: Settings = serde_json::from_value(raw.clone())?;
+    mutate(&mut settings);
+    let custom = serde_json::to_value(&settings.custom_providers)?;
+    let object = raw.as_object_mut().expect("settings raw object");
+    if settings.custom_providers.is_empty() {
+        object.remove("custom_providers");
+    } else {
+        object.insert("custom_providers".to_string(), custom);
+    }
+    atomic_write(
+        &paths.settings_file,
+        serde_json::to_string_pretty(&raw)?.as_bytes(),
+    )?;
+    Ok(())
 }
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
@@ -532,6 +827,8 @@ mod tests {
             "OPENAI_API_KEY",
             "MC_HOME",
             "NO_COLOR",
+            "CUSTOM_PROVIDER_API_KEY",
+            "OTHER_PROVIDER_API_KEY",
         ];
         let snapshot = EnvSnapshot(keys.map(|key| (key, env::var_os(key))).into());
         for key in keys {
@@ -552,6 +849,185 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn custom_provider_base_url_normalizes_api_root_and_rejects_endpoint_urls() {
+        assert_eq!(
+            normalize_custom_provider_base_url("https://example.test/v1/").unwrap(),
+            "https://example.test/v1"
+        );
+        assert_eq!(
+            normalize_custom_provider_base_url("http://localhost:11434/v1").unwrap(),
+            "http://localhost:11434/v1"
+        );
+        assert!(normalize_custom_provider_base_url("https://example.test/v1/responses").is_err());
+        assert!(normalize_custom_provider_base_url("http://example.test/v1").is_err());
+    }
+
+    #[test]
+    fn custom_provider_id_derives_from_label_and_rejects_reserved() {
+        assert_eq!(
+            derive_custom_provider_id("Local Llama").unwrap(),
+            "local-llama"
+        );
+        assert_eq!(
+            derive_custom_provider_id("  My__Provider!! 1 ").unwrap(),
+            "my-provider-1"
+        );
+        assert!(derive_custom_provider_id("!!!").is_err());
+        assert!(derive_custom_provider_id("openai").is_err());
+        assert!(derive_custom_provider_id("openai codex").is_err());
+    }
+
+    #[test]
+    fn optional_env_var_validation_allows_blank_and_rejects_secret_like_values() {
+        assert_eq!(validate_optional_env_var_name("   ").unwrap(), None);
+        assert_eq!(
+            validate_optional_env_var_name(" LOCAL_PROVIDER_API_KEY ")
+                .unwrap()
+                .as_deref(),
+            Some("LOCAL_PROVIDER_API_KEY")
+        );
+        assert!(validate_optional_env_var_name("sk-secret-looking").is_err());
+        assert!(validate_optional_env_var_name("lowercase").is_err());
+    }
+
+    #[test]
+    fn custom_provider_optional_auth_serde_compatibility() {
+        let env_backed: Settings = serde_json::from_str(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"LOCAL_API_KEY"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            env_backed.custom_providers["local"]
+                .api_key_env_var
+                .as_deref(),
+            Some("LOCAL_API_KEY")
+        );
+        let no_auth: Settings = serde_json::from_str(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(no_auth.custom_providers["local"].api_key_env_var, None);
+        let whitespace: Settings = serde_json::from_str(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"   "}}}"#,
+        )
+        .unwrap();
+        assert_eq!(whitespace.custom_providers["local"].api_key_env_var, None);
+        let serialized = serde_json::to_string(&no_auth).unwrap();
+        assert!(!serialized.contains("api_key_env_var"));
+    }
+
+    #[test]
+    fn no_auth_custom_provider_resolves_ready_without_global_fallback() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        upsert_custom_provider(
+            &paths,
+            "local-provider",
+            make_custom_provider_config("Local", "http://localhost:8080/v1", "").unwrap(),
+        )
+        .unwrap();
+        env::set_var("OPENAI_API_KEY", "ignored-openai");
+        env::set_var("MC_API_KEY", "ignored-mc");
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some("local-provider".into()),
+                model: Some("model-a".into()),
+                api_key: Some("ignored-cli".into()),
+            },
+        )
+        .unwrap();
+        assert!(matches!(config.auth, Some(ProviderCredential::NoAuth)));
+        assert!(config.auth_state().is_ready());
+        assert_eq!(config.api_key, None);
+    }
+
+    #[test]
+    fn custom_provider_serialized_schema_has_no_dead_catalog_path() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let cfg = make_custom_provider_config(
+            "Local",
+            "https://provider.test/v1/",
+            "CUSTOM_PROVIDER_API_KEY",
+        )
+        .unwrap();
+        upsert_custom_provider(&paths, "local-provider", cfg).unwrap();
+        let text = fs::read_to_string(&paths.settings_file).unwrap();
+        assert!(text.contains("custom_providers"));
+        assert!(text.contains("base_url"));
+        assert!(text.contains("api_key_env_var"));
+        assert!(!text.contains("catalog_path"));
+    }
+
+    #[test]
+    fn custom_provider_update_preserves_unknown_top_level_settings_fields() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"provider":"openai-codex","future_setting":{"keep":true}}"#,
+        )
+        .unwrap();
+        let cfg = make_custom_provider_config(
+            "Local",
+            "https://provider.test/v1",
+            "CUSTOM_PROVIDER_API_KEY",
+        )
+        .unwrap();
+        upsert_custom_provider(&paths, "local-provider", cfg).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["future_setting"]["keep"], true);
+        assert_eq!(value["provider"], "openai-codex");
+        assert_eq!(
+            value["custom_providers"]["local-provider"]["label"],
+            "Local"
+        );
+    }
+
+    #[test]
+    fn custom_provider_auth_reads_named_env_only() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let cfg = make_custom_provider_config(
+            "Local",
+            "https://provider.test/v1",
+            "CUSTOM_PROVIDER_API_KEY",
+        )
+        .unwrap();
+        upsert_custom_provider(&paths, "local-provider", cfg).unwrap();
+        env::set_var("OPENAI_API_KEY", "ignored-openai");
+        env::set_var("MC_API_KEY", "ignored-mc");
+        let config = EffectiveConfig::load(
+            paths.clone(),
+            CliConfigOverrides {
+                provider: Some("local-provider".into()),
+                model: Some("model-a".into()),
+                api_key: Some("ignored-cli".into()),
+            },
+        )
+        .unwrap();
+        assert!(config.auth.is_none());
+        env::set_var("CUSTOM_PROVIDER_API_KEY", "custom-key");
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some("local-provider".into()),
+                model: Some("model-a".into()),
+                api_key: Some("ignored-cli".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(config.api_key.as_deref(), Some("custom-key"));
     }
 
     #[test]
@@ -1070,6 +1546,7 @@ mod tests {
             provider: Some("openai-codex".to_string()),
             model: Some("model".to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: Some("sk-effective-secret".to_string()),
             auth: Some(ProviderCredential::OAuth {
                 access: "effective-access-secret".to_string(),

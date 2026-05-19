@@ -33,10 +33,10 @@ impl BuiltInCommand {
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Login => "connect an auth provider",
-            Self::Logout => "remove an auth provider",
+            Self::Login => "connect OpenAI Codex or configure a custom provider",
+            Self::Logout => "remove provider auth or custom provider metadata",
             Self::New => "start a new session",
-            Self::Model => "select an openai-codex model",
+            Self::Model => "select a provider-qualified model",
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Quit => "exit magi-code",
         }

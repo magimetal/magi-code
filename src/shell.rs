@@ -295,8 +295,11 @@ fn handle_login_builtin_interactive(
     let Some(provider) = arg else {
         return Ok(crate::login::provider_list_text(&config.paths));
     };
+    if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
+        return prompt_custom_provider_login(&config.paths, line_reader, writer);
+    }
     if provider != crate::providers::OPENAI_CODEX_PROVIDER {
-        anyhow::bail!("unsupported login provider '{provider}'; supported provider: openai-codex");
+        anyhow::bail!("unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider");
     }
 
     let paths = config.paths.clone();
@@ -352,6 +355,56 @@ fn handle_login_builtin_interactive(
     Ok(message)
 }
 
+fn prompt_required_line(
+    line_reader: &mut dyn LineReader,
+    writer: &mut dyn Write,
+    prompt: &str,
+) -> anyhow::Result<String> {
+    match line_reader.read_line(prompt, writer)? {
+        LineRead::Line(value) if !value.trim().is_empty() => Ok(value.trim().to_string()),
+        LineRead::Line(_) => {
+            anyhow::bail!("custom provider setup cancelled: required field was empty")
+        }
+        LineRead::Eof | LineRead::Interrupted => anyhow::bail!("custom provider setup cancelled"),
+    }
+}
+
+fn prompt_custom_provider_login(
+    paths: &crate::config::McPaths,
+    line_reader: &mut dyn LineReader,
+    writer: &mut dyn Write,
+) -> anyhow::Result<String> {
+    writeln!(writer, "Configure a custom OpenAI-compatible provider. API key values are never stored; only the env var name is saved.")?;
+    let id = prompt_required_line(line_reader, writer, "provider id> ")?;
+    let label = prompt_required_line(line_reader, writer, "display label> ")?;
+    let base_url = prompt_required_line(line_reader, writer, "base URL (https://host/v1)> ")?;
+    let env_var = match line_reader.read_line(
+        "API key env var name (optional; blank for no auth)> ",
+        writer,
+    )? {
+        LineRead::Line(value) => value.trim().to_string(),
+        LineRead::Eof | LineRead::Interrupted => anyhow::bail!("custom provider setup cancelled"),
+    };
+    let settings = crate::config::read_settings(paths)?;
+    if settings.custom_providers.contains_key(id.trim()) {
+        writeln!(
+            writer,
+            "Custom provider '{}' already exists. Type yes to replace: ",
+            id.trim()
+        )?;
+        match line_reader.read_sensitive_line("replace> ", writer)? {
+            LineRead::Line(input) if matches!(input.trim(), "yes" | "y") => {}
+            _ => {
+                return Ok(format!(
+                    "custom provider setup cancelled; '{}' unchanged",
+                    id.trim()
+                ))
+            }
+        }
+    }
+    crate::login::configure_custom_provider(paths, &id, &label, &base_url, &env_var)
+        .map(|result| result.message)
+}
 fn refresh_codex_auth_state(state: &mut ShellState) {
     let Some(config) = &mut state.config else {
         return;
@@ -363,6 +416,23 @@ fn refresh_codex_auth_state(state: &mut ShellState) {
         };
         config.auth = Some(credential);
     }
+}
+
+fn refresh_runtime_provider_selection(
+    state: &mut ShellState,
+    provider: &str,
+    model: &str,
+) -> anyhow::Result<()> {
+    let Some(config) = state.config.as_ref() else {
+        state.model = model.to_string();
+        return Ok(());
+    };
+    let refreshed =
+        crate::config::load_effective_provider_selection(config.paths.clone(), provider, model)?;
+    state.model = model.to_string();
+    state.auth_state = refreshed.auth_state();
+    state.config = Some(refreshed);
+    Ok(())
 }
 
 fn clear_runtime_auth_for_provider(state: &mut ShellState, provider_id: &str) {
@@ -394,6 +464,28 @@ fn handle_logout_builtin_interactive(
     let Some(provider_id) = arg else {
         return crate::login::logout_provider_list_text(&config.paths);
     };
+    if crate::config::read_settings(&config.paths)?
+        .custom_providers
+        .contains_key(provider_id)
+    {
+        writeln!(
+            writer,
+            "Remove custom provider metadata for {provider_id}? Type yes to confirm: "
+        )?;
+        match line_reader.read_sensitive_line("logout> ", writer)? {
+            LineRead::Line(input) if matches!(input.trim(), "yes" | "y") => {}
+            _ => {
+                return Ok(format!(
+                    "logout cancelled; custom provider {provider_id} unchanged"
+                ))
+            }
+        }
+        if crate::config::remove_custom_provider(&config.paths, provider_id)? {
+            clear_runtime_auth_for_provider(state, provider_id);
+            return Ok(format!("removed custom provider {provider_id}"));
+        }
+        return Ok(format!("custom provider {provider_id} is not configured"));
+    }
     let provider = crate::login::validate_logout_provider(provider_id)?;
     let status = crate::login::logout_provider_status(&config.paths, provider.id)?;
     if status == crate::login::LogoutProviderStatus::Missing {
@@ -453,9 +545,12 @@ pub fn handle_builtin(
             let Some(provider) = arg else {
                 return Ok(crate::login::provider_list_text(&config.paths));
             };
+            if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
+                anyhow::bail!("/login custom-provider requires interactive shell prompts")
+            }
             if provider != crate::providers::OPENAI_CODEX_PROVIDER {
                 anyhow::bail!(
-                    "unsupported login provider '{provider}'; supported provider: openai-codex"
+                    "unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider"
                 );
             }
             let result = crate::login::login_openai_codex(&config.paths)?;
@@ -470,6 +565,16 @@ pub fn handle_builtin(
             let Some(provider_id) = arg else {
                 return crate::login::logout_provider_list_text(&config.paths);
             };
+            if crate::config::read_settings(&config.paths)?
+                .custom_providers
+                .contains_key(provider_id)
+            {
+                if crate::config::remove_custom_provider(&config.paths, provider_id)? {
+                    clear_runtime_auth_for_provider(state, provider_id);
+                    return Ok(format!("removed custom provider {provider_id}"));
+                }
+                return Ok(format!("custom provider {provider_id} is not configured"));
+            }
             let provider = crate::login::validate_logout_provider(provider_id)?;
             let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
             if removal.removed {
@@ -496,11 +601,15 @@ pub fn handle_builtin(
             let (model, notice) =
                 crate::model_catalog::switch_model(&config.paths, &state.auth_state, model_id)
                     .map_err(|error| anyhow::anyhow!(error))?;
-            state.model = model.clone();
+            let provider = crate::model_catalog::ModelId::parse(model_id)
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?
+                .provider()
+                .to_string();
+            refresh_runtime_provider_selection(state, &provider, &model)?;
             let suffix = notice
                 .map(|notice| format!(" ({notice})"))
                 .unwrap_or_default();
-            Ok(format!("model switched to openai-codex/{model}{suffix}"))
+            Ok(format!("model switched to {model_id}{suffix}"))
         }
         BuiltInCommand::SystemPrompt => {
             anyhow::bail!("/system-prompt is only available in Mission Control TUI")
@@ -546,6 +655,7 @@ mod tests {
             provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
             model: Some("gpt-test".to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: Some(crate::config::ProviderCredential::OAuth {
                 access: "access".into(),
@@ -607,7 +717,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
         let output = handle_builtin(BuiltInCommand::Model, None, &mut state).unwrap();
-        assert!(output.contains("usage: /model openai-codex/<model-name>"));
+        assert!(output.contains("usage: /model <provider>/<model-name>"));
     }
 
     #[test]
@@ -626,6 +736,7 @@ mod tests {
             provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
             model: Some("gpt-test".to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: None,
             paths: paths.clone(),
@@ -651,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn model_builtin_rejects_fresh_codex_cache_when_active_provider_is_openai() {
+    fn model_builtin_switches_to_codex_from_openai_and_refreshes_runtime_state() {
         let temp = TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
         crate::config::write_settings(
@@ -675,28 +786,32 @@ mod tests {
             provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
             model: Some("gpt-4o".to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: None,
             paths: paths.clone(),
         };
         let mut state = test_state(&temp).with_config(config);
 
-        let error = handle_builtin(
+        let output = handle_builtin(
             BuiltInCommand::Model,
             Some("openai-codex/gpt-next"),
             &mut state,
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap();
 
-        assert!(error.contains("/model requires active provider 'openai-codex'"));
-        assert_eq!(state.model, "gpt-test");
+        assert!(output.contains("model switched to openai-codex/gpt-next"));
+        assert_eq!(state.model, "gpt-next");
+        assert_eq!(
+            state.auth_state.provider(),
+            crate::providers::OPENAI_CODEX_PROVIDER
+        );
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(
             saved.provider.as_deref(),
-            Some(crate::providers::OPENAI_PROVIDER)
+            Some(crate::providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-4o"));
+        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
     }
 
     #[test]
@@ -776,6 +891,7 @@ mod tests {
             provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
             model: Some("gpt-test".to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: None,
             paths,
@@ -970,6 +1086,7 @@ mod tests {
             provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
             model: Some("gpt-test".to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: None,
             paths,

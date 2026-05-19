@@ -71,11 +71,14 @@ pub(crate) enum InputAction {
     SelectLoginProvider(String),
     SelectLogoutProvider(String),
     SubmitLoginFallback(String),
+    SubmitCustomProviderSetupStep,
     CopyLoginUrl,
     OpenLoginUrl,
     CancelLogin,
     ConfirmLogout(String),
     CancelLogout,
+    ConfirmCustomProviderReplacement,
+    CancelCustomProviderReplacement,
     Exit,
 }
 
@@ -221,6 +224,39 @@ fn handle_key_inner(
             (KeyCode::Esc, KeyModifiers::NONE) => {
                 state.close_logout_confirmation();
                 return InputAction::CancelLogout;
+            }
+            _ => return InputAction::None,
+        }
+    }
+
+    if state.custom_provider_replacement_confirmation.is_some() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                return InputAction::ConfirmCustomProviderReplacement;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.close_custom_provider_replacement_confirmation();
+                return InputAction::CancelCustomProviderReplacement;
+            }
+            _ => return InputAction::None,
+        }
+    }
+
+    if state.custom_provider_setup.is_some() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc, KeyModifiers::NONE) => return InputAction::CancelLogin,
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                return InputAction::SubmitCustomProviderSetupStep
+            }
+            (KeyCode::Backspace, KeyModifiers::NONE) => {
+                state.backspace_custom_provider_setup();
+                return InputAction::None;
+            }
+            (KeyCode::Char(ch), modifiers)
+                if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+            {
+                state.insert_custom_provider_setup_char(ch);
+                return InputAction::None;
             }
             _ => return InputAction::None,
         }

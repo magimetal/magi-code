@@ -34,12 +34,14 @@ pub(crate) fn run_provider_once_streaming(
         config
     };
     let selection = ProviderSelection::from_config(config)?;
+    let selected_custom_provider = config.custom_providers.get(&selection.provider).cloned();
     if !matches!(
         selection.provider.as_str(),
         OPENAI_PROVIDER | OPENAI_CODEX_PROVIDER
-    ) {
+    ) && selected_custom_provider.is_none()
+    {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}'",
+            "unsupported provider '{}'; supported providers: '{}', '{}', and configured custom providers",
             selection.provider,
             OPENAI_PROVIDER,
             OPENAI_CODEX_PROVIDER
@@ -47,7 +49,7 @@ pub(crate) fn run_provider_once_streaming(
     }
     let auth = config.require_auth()?;
     let mut context_budget = load_context_budget(config)?;
-    if selection.provider == OPENAI_CODEX_PROVIDER {
+    if selection.provider == OPENAI_CODEX_PROVIDER || selected_custom_provider.is_some() {
         if let Some(context_window) = crate::model_catalog::cached_model_context_window(
             &config.paths,
             &selection.provider,
@@ -87,10 +89,38 @@ pub(crate) fn run_provider_once_streaming(
         (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
         ),
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
+        ),
         (OPENAI_PROVIDER, ProviderCredential::OAuth { .. }) => anyhow::bail!(
             "provider 'openai' requires an API key; refusing to send Codex OAuth token to api.openai.com"
         ),
-        _ => unreachable!("provider support checked above"),
+        (OPENAI_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'openai' requires an API key; refusing no-auth configuration"
+        ),
+        (provider_id, ProviderCredential::ApiKey { key }) => {
+            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
+            Arc::new(OpenAiResponsesProvider::custom(
+                provider_id.to_string(),
+                selection.model,
+                Some(key),
+                custom.base_url,
+                ReqwestHttpTransport,
+            ))
+        }
+        (provider_id, ProviderCredential::NoAuth) => {
+            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
+            Arc::new(OpenAiResponsesProvider::custom(
+                provider_id.to_string(),
+                selection.model,
+                None,
+                custom.base_url,
+                ReqwestHttpTransport,
+            ))
+        }
+        (provider_id, ProviderCredential::OAuth { .. }) => anyhow::bail!(
+            "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
+        ),
     };
     let tool_settings = crate::config::read_settings(&config.paths)?.tools;
     let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings)?;

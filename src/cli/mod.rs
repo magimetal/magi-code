@@ -732,6 +732,7 @@ mod tests {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: None,
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),

@@ -61,6 +61,32 @@ pub(crate) struct LogoutConfirmationState {
     pub(crate) label: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CustomProviderSetupStep {
+    Label,
+    BaseUrl,
+    ApiKeyEnvVar,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CustomProviderSetupState {
+    pub(crate) step: CustomProviderSetupStep,
+    pub(crate) label: String,
+    pub(crate) provider_id: Option<String>,
+    pub(crate) base_url: String,
+    pub(crate) api_key_env_var: String,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CustomProviderReplacementConfirmationState {
+    pub(crate) provider_id: String,
+    pub(crate) existing_label: String,
+    pub(crate) label: String,
+    pub(crate) base_url: String,
+    pub(crate) api_key_env_var: Option<String>,
+}
+
 impl LoginPickerState {
     fn clamp(&mut self, visible_rows: usize) {
         if self.entries.is_empty() {
@@ -164,7 +190,10 @@ pub(crate) struct MissionControlState {
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) login_picker: Option<LoginPickerState>,
     pub(crate) active_login: Option<ActiveLoginState>,
+    pub(crate) custom_provider_setup: Option<CustomProviderSetupState>,
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
+    pub(crate) custom_provider_replacement_confirmation:
+        Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
 }
 
@@ -238,6 +267,86 @@ impl MissionControlState {
 
     pub(crate) fn close_logout_confirmation(&mut self) -> bool {
         self.logout_confirmation.take().is_some()
+    }
+
+    pub(crate) fn open_custom_provider_replacement_confirmation(
+        &mut self,
+        provider_id: String,
+        existing_label: String,
+        label: String,
+        base_url: String,
+        api_key_env_var: Option<String>,
+    ) {
+        self.custom_provider_replacement_confirmation =
+            Some(CustomProviderReplacementConfirmationState {
+                provider_id,
+                existing_label,
+                label,
+                base_url,
+                api_key_env_var,
+            });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_custom_provider_replacement_confirmation(&mut self) -> bool {
+        self.custom_provider_replacement_confirmation
+            .take()
+            .is_some()
+    }
+
+    pub(crate) fn start_custom_provider_setup(&mut self) {
+        self.custom_provider_setup = Some(CustomProviderSetupState {
+            step: CustomProviderSetupStep::Label,
+            label: String::new(),
+            provider_id: None,
+            base_url: String::new(),
+            api_key_env_var: String::new(),
+            error: None,
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn clear_custom_provider_setup(&mut self) {
+        self.custom_provider_setup = None;
+    }
+
+    pub(crate) fn custom_provider_setup_input_mut(&mut self) -> Option<&mut String> {
+        let setup = self.custom_provider_setup.as_mut()?;
+        Some(match setup.step {
+            CustomProviderSetupStep::Label => &mut setup.label,
+            CustomProviderSetupStep::BaseUrl => &mut setup.base_url,
+            CustomProviderSetupStep::ApiKeyEnvVar => &mut setup.api_key_env_var,
+        })
+    }
+
+    pub(crate) fn insert_custom_provider_setup_char(&mut self, ch: char) {
+        if let Some(input) = self.custom_provider_setup_input_mut() {
+            input.push(ch);
+        }
+        if let Some(setup) = &mut self.custom_provider_setup {
+            setup.error = None;
+            if setup.step == CustomProviderSetupStep::Label {
+                setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
+            }
+        }
+    }
+
+    pub(crate) fn backspace_custom_provider_setup(&mut self) {
+        if let Some(input) = self.custom_provider_setup_input_mut() {
+            input.pop();
+        }
+        if let Some(setup) = &mut self.custom_provider_setup {
+            setup.error = None;
+            if setup.step == CustomProviderSetupStep::Label {
+                setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
+            }
+        }
+    }
+
+    pub(crate) fn set_custom_provider_setup_error(&mut self, error: impl Into<String>) {
+        if let Some(setup) = &mut self.custom_provider_setup {
+            setup.error = Some(error.into());
+        }
     }
 
     pub(crate) fn start_active_login(&mut self, provider_id: String) {

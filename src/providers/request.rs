@@ -114,12 +114,44 @@ mod tests {
     use crate::config::{McPaths, ProviderCredential};
 
     #[test]
+    fn provider_selection_accepts_configured_no_auth_custom_provider() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut custom_providers = std::collections::BTreeMap::new();
+        custom_providers.insert(
+            "local-ai".to_string(),
+            crate::config::CustomProviderConfig {
+                label: "Local AI".to_string(),
+                base_url: "http://localhost:8080/v1".to_string(),
+                api_key_env_var: None,
+            },
+        );
+        let config = EffectiveConfig {
+            provider: Some("local-ai".to_string()),
+            model: Some("model-a".to_string()),
+            no_color: false,
+            custom_providers,
+            api_key: None,
+            auth: Some(ProviderCredential::NoAuth),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+
+        assert_eq!(
+            ProviderSelection::from_config(&config).unwrap(),
+            ProviderSelection {
+                provider: "local-ai".to_string(),
+                model: "model-a".to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn provider_selection_rejects_codex_api_key() {
         let temp = tempfile::TempDir::new().unwrap();
         let config = EffectiveConfig {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: Some(DEFAULT_CODEX_MODEL.to_string()),
             no_color: false,
+            custom_providers: std::collections::BTreeMap::new(),
             api_key: Some("not-for-codex".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "not-for-codex".to_string(),

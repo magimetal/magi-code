@@ -48,12 +48,22 @@ impl LoginProviderStatus {
     }
 }
 
+pub(crate) const CUSTOM_PROVIDER_LOGIN_ID: &str = "custom-provider";
+
 pub(crate) fn providers() -> Vec<LoginProvider> {
-    vec![LoginProvider {
-        id: OPENAI_CODEX_PROVIDER,
-        label: "OpenAI Codex",
-        description: "ChatGPT account OAuth for Codex-backed assistant models",
-    }]
+    vec![
+        LoginProvider {
+            id: OPENAI_CODEX_PROVIDER,
+            label: "OpenAI Codex",
+            description: "ChatGPT account OAuth for Codex-backed assistant models",
+        },
+        LoginProvider {
+            id: CUSTOM_PROVIDER_LOGIN_ID,
+            label: "Custom Provider",
+            description:
+                "OpenAI-compatible API root plus optional API-key environment variable name",
+        },
+    ]
 }
 
 pub(crate) fn provider_status(paths: &McPaths, provider_id: &str) -> LoginProviderStatus {
@@ -86,13 +96,32 @@ pub(crate) fn provider_status(paths: &McPaths, provider_id: &str) -> LoginProvid
 pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     let mut out = String::from("login providers:\n");
     for provider in providers() {
-        let status = provider_status(paths, provider.id).label();
+        let status = if provider.id == CUSTOM_PROVIDER_LOGIN_ID {
+            "configure with prompts"
+        } else {
+            provider_status(paths, provider.id).label()
+        };
         out.push_str(&format!(
             "- {} ({}) [{status}]: {}\n",
             provider.label, provider.id, provider.description
         ));
     }
-    out.push_str("usage: /login openai-codex");
+    if let Ok(settings) = config::read_settings(paths) {
+        for (id, provider) in settings.custom_providers {
+            let (status, auth_description) = match &provider.api_key_env_var {
+                Some(env_var) if std::env::var(env_var).ok().is_some_and(|v| !v.is_empty()) => {
+                    ("ready", format!("using {env_var}"))
+                }
+                Some(env_var) => ("configured; missing env", format!("using {env_var}")),
+                None => ("ready", "API key not required".to_string()),
+            };
+            out.push_str(&format!(
+                "- {} ({}) [{status}]: custom OpenAI-compatible provider; {auth_description}\n",
+                provider.label, id
+            ));
+        }
+    }
+    out.push_str("usage: /login openai-codex or /login custom-provider");
     out
 }
 
@@ -143,7 +172,15 @@ pub(crate) fn logout_provider_list_text(paths: &McPaths) -> anyhow::Result<Strin
             provider.label, provider.id, provider.description
         ));
     }
-    out.push_str("usage: /logout openai-codex");
+    if let Ok(settings) = config::read_settings(paths) {
+        for (id, provider) in settings.custom_providers {
+            out.push_str(&format!(
+                "- {} ({}) [configured]: custom provider metadata\n",
+                provider.label, id
+            ));
+        }
+    }
+    out.push_str("usage: /logout openai-codex or /logout <custom-provider-id>");
     Ok(out)
 }
 
@@ -153,7 +190,7 @@ pub(crate) fn validate_logout_provider(provider_id: &str) -> anyhow::Result<Logi
         .find(|provider| provider.id == provider_id)
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "unsupported logout provider '{provider_id}'; supported provider: openai-codex"
+                "unsupported logout provider '{provider_id}'; supported providers: openai-codex and configured custom provider ids"
             )
         })
 }
@@ -220,6 +257,32 @@ pub(crate) struct LoginInstructions {
     pub(crate) message: String,
 }
 
+pub(crate) fn configure_custom_provider(
+    paths: &McPaths,
+    id: &str,
+    label: &str,
+    base_url: &str,
+    api_key_env_var: &str,
+) -> anyhow::Result<LoginResult> {
+    let id = config::validate_custom_provider_id(id)?;
+    let config = config::make_custom_provider_config(label, base_url, api_key_env_var)?;
+    let label = config.label.clone();
+    let auth_message = config
+        .api_key_env_var
+        .as_ref()
+        .map(|env_name| {
+            format!("API key env var: {env_name}. Set/export it with your API key before use.")
+        })
+        .unwrap_or_else(|| {
+            "API key not required; no Authorization header will be sent.".to_string()
+        });
+    config::upsert_custom_provider(paths, &id, config)?;
+    Ok(LoginResult {
+        message: format!(
+            "Custom provider '{label}' ({id}) configured. {auth_message} Next: run /model {id}/<model-name>."
+        ),
+    })
+}
 pub(crate) fn login_openai_codex(paths: &McPaths) -> anyhow::Result<LoginResult> {
     let cancel = Arc::new(AtomicBool::new(false));
     login_openai_codex_with_controls(paths, Arc::clone(&cancel), None, |instructions| {
@@ -625,11 +688,13 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn provider_list_contains_openai_codex_only() {
+    fn provider_list_includes_custom_provider() {
         let list = providers();
-        assert_eq!(list.len(), 1);
+        assert_eq!(list.len(), 2);
         assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
         assert_eq!(list[0].label, "OpenAI Codex");
+        assert_eq!(list[1].id, CUSTOM_PROVIDER_LOGIN_ID);
+        assert_eq!(list[1].label, "Custom Provider");
     }
 
     #[test]
@@ -815,7 +880,10 @@ mod tests {
             .map(|provider| provider.id)
             .collect();
         assert_eq!(logout_ids, login_ids);
-        assert_eq!(logout_ids, vec![OPENAI_CODEX_PROVIDER]);
+        assert_eq!(
+            logout_ids,
+            vec![OPENAI_CODEX_PROVIDER, CUSTOM_PROVIDER_LOGIN_ID]
+        );
     }
 
     #[test]
