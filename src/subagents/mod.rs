@@ -1072,6 +1072,58 @@ mod tests {
     }
 
     #[test]
+    fn selected_primary_agent_is_excluded_from_subagent_identity_child_prompt() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider.clone(), temp.path());
+        let primary = crate::primary_agents::PrimaryAgentProfile {
+            id: "tars".to_string(),
+            name: "TARS".to_string(),
+            description: "Tactical".to_string(),
+            path: PathBuf::new(),
+            prompt: "PRIMARY AGENT SECRET BODY MUST NOT LEAK".to_string(),
+        };
+        let main_agent = crate::agent_runner::append_primary_agent_to_main_prompt(
+            cfg.parent_agent.clone(),
+            Some(&primary),
+        );
+        assert!(main_agent
+            .system_prompt()
+            .contains("PRIMARY AGENT SECRET BODY"));
+        assert!(!cfg
+            .parent_agent
+            .system_prompt()
+            .contains("PRIMARY AGENT SECRET BODY"));
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "SUBAGENT IDENTITY BODY"),
+        );
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "inspect ui".into(),
+                    agent: None,
+                    identity: Some("frontend-dev".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0].messages[0].content;
+        assert!(system.contains("SUBAGENT IDENTITY BODY"), "{system}");
+        assert!(!system.contains("PRIMARY AGENT SECRET BODY"), "{system}");
+        assert!(!requests[0].messages[1]
+            .content
+            .contains("PRIMARY AGENT SECRET BODY"));
+    }
+
+    #[test]
     fn no_identity_preserves_base_child_prompt_without_profiles_or_discovery_metadata() {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));

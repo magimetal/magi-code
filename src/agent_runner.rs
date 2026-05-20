@@ -2,6 +2,7 @@ use crate::{
     agent::AgentSession,
     config::{load_context_budget, EffectiveConfig, ProviderCredential},
     output::OutputEvent,
+    primary_agents::{render_primary_agent_prompt_append, PrimaryAgentProfile},
     providers::{
         OpenAiCodexProvider, OpenAiResponsesProvider, ProviderSelection, ReqwestHttpTransport,
         OPENAI_CODEX_PROVIDER, OPENAI_PROVIDER,
@@ -16,6 +17,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) session: Option<&'a Session>,
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
+    pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
 }
 
 pub(crate) fn new_parent_agent_with_subagent_profiles(
@@ -34,6 +36,18 @@ pub(crate) fn new_parent_agent_with_subagent_profiles(
         skills,
         subagents_section.as_deref(),
     )
+}
+
+pub(crate) fn append_primary_agent_to_main_prompt(
+    agent: AgentSession,
+    selected: Option<&PrimaryAgentProfile>,
+) -> AgentSession {
+    match selected {
+        Some(profile) => {
+            agent.with_appended_system_prompt(&render_primary_agent_prompt_append(profile))
+        }
+        None => agent,
+    }
 }
 
 pub(crate) fn run_provider_once_streaming(
@@ -98,6 +112,10 @@ pub(crate) fn run_provider_once_streaming(
     .with_provider_id(selection.provider.clone())
     .with_context_budget(context_budget)
     .with_context_cache_dir(config.paths.cache.clone());
+    let parent_agent_for_provider = append_primary_agent_to_main_prompt(
+        parent_agent_for_provider,
+        options.selected_primary_agent.as_ref(),
+    );
     if let Some(sink) = options.output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::SessionHeader {
             session_id: options.session.map(|session| session.id().to_string()),
@@ -182,4 +200,70 @@ pub(crate) fn run_provider_once_streaming(
         options.cwd,
         options.output_sink,
     )
+}
+
+#[cfg(test)]
+mod primary_agent_tests {
+    use super::*;
+    use crate::{instructions::InstructionFile, skills::SkillDiscovery};
+    use std::path::PathBuf;
+
+    fn profile() -> PrimaryAgentProfile {
+        PrimaryAgentProfile {
+            id: "tars".to_string(),
+            name: "TARS".to_string(),
+            description: "Tactical".to_string(),
+            path: PathBuf::new(),
+            prompt: "PRIMARY BODY".to_string(),
+        }
+    }
+
+    fn base_agent() -> AgentSession {
+        AgentSession::new(
+            "gpt-test",
+            &[] as &[InstructionFile],
+            &SkillDiscovery::default(),
+        )
+    }
+
+    #[test]
+    fn primary_agent_none_preserves_main_prompt() {
+        let agent = base_agent();
+        let before = agent.system_prompt().to_string();
+        let after = append_primary_agent_to_main_prompt(agent, None);
+        assert_eq!(after.system_prompt(), before);
+    }
+
+    #[test]
+    fn selected_primary_agent_appends_to_provider_parent_prompt() {
+        let agent = base_agent();
+        let after = append_primary_agent_to_main_prompt(agent, Some(&profile()));
+        assert!(after
+            .system_prompt()
+            .contains("Primary agent profile (TARS):"));
+        assert!(after.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn selected_primary_agent_is_excluded_from_subagent_base_prompt() {
+        let agent = base_agent();
+        let plain = agent.clone();
+        let provider = append_primary_agent_to_main_prompt(agent, Some(&profile()));
+        assert!(provider.system_prompt().contains("PRIMARY BODY"));
+        assert!(!plain.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn system_prompt_modal_includes_selected_primary_agent_for_main_prompt() {
+        let agent = append_primary_agent_to_main_prompt(base_agent(), Some(&profile()));
+        assert!(agent.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn system_prompt_modal_none_preserves_existing_prompt() {
+        let agent = base_agent();
+        let before = agent.system_prompt().to_string();
+        let agent = append_primary_agent_to_main_prompt(agent, None);
+        assert_eq!(agent.system_prompt(), before);
+    }
 }

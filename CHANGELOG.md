@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-05-20
+
+### Added
+
+- Added discoverable primary-agent profiles under `$MC_HOME/primary-agents/*.md` / `~/.mc/primary-agents/*.md` for Mission Control main-assistant persona selection, including `Shift-Tab` cycling, prompt-pane `Agent` status, sanitized startup diagnostics, README guidance, PRD-0027, and ADR-0017.
+
+### Changed
+
+- Scoped selected primary-agent prompt bodies to provider-facing main assistant prompts while preserving subagent prompt isolation and existing subagent identity behavior.
+- Polished Mission Control TUI prompt, transcript, activity, rendering, and input surfaces for the primary-agent workflow.
+
 ## [0.4.0] - 2026-05-20
 
 ### Added

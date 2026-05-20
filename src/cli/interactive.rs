@@ -102,6 +102,7 @@ impl InteractivePromptContext<'_> {
                 session: state.current_session.as_ref(),
                 cwd: &state.cwd,
                 output_sink: Some(&mut sink),
+                selected_primary_agent: None,
             },
         );
         sink.finish_line()?;

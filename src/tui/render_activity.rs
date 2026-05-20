@@ -10,7 +10,7 @@ use crate::{
 use ratatui::{
     layout::Rect,
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
     Frame,
 };
 
@@ -65,14 +65,10 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             MATRIX_GREEN.dim(activity_focused),
         )));
     }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(MATRIX_GREEN.border(activity_focused))
-        .title(Line::styled(
-            format!("Activity Tree ({})", state.nodes.len()),
-            MATRIX_GREEN.title(activity_focused),
-        ))
-        .style(MATRIX_GREEN.app());
+    let block = themed_block(
+        format!("Activity Tree ({})", state.nodes.len()),
+        activity_focused,
+    );
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);

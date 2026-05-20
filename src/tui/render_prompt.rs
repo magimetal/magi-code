@@ -1,4 +1,7 @@
-use super::render::{overlay_block, pane_text_area, render_overlay_fill_horizontal, themed_block};
+use super::render::{
+    bordered_block, overlay_block, padded_title_text, pane_text_area,
+    render_overlay_fill_horizontal,
+};
 use crate::tui::{
     layout::TuiPane,
     state::{MissionControlState, MAX_AUTOCOMPLETE_VISIBLE_ROWS, PROMPT_CURSOR_GLYPH},
@@ -8,21 +11,22 @@ use ratatui::{
     layout::{Alignment, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
     Frame,
 };
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = themed_block("Prompt", state.focus_input)
+    let block = prompt_block(state.focus_input)
+        .title(prompt_agent_title(state))
         .title(
-            Line::styled(
+            padded_title_text(
                 "Enter submit - Shift-Enter newline",
                 MATRIX_GREEN.title(state.focus_input),
             )
             .alignment(Alignment::Right),
         )
         .title_bottom(
-            Line::styled(
+            padded_title_text(
                 prompt_metadata_title(state),
                 MATRIX_GREEN.muted(state.focus_input),
             )
@@ -142,6 +146,27 @@ fn line_with_selection_and_cursor(
         ));
     }
     Line::from(spans)
+}
+
+fn prompt_block(active: bool) -> Block<'static> {
+    bordered_block()
+        .border_style(MATRIX_GREEN.border(active))
+        .style(MATRIX_GREEN.app())
+}
+
+fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(" ", MATRIX_GREEN.title(state.focus_input)),
+        Span::styled("Prompt", MATRIX_GREEN.title(state.focus_input)),
+        Span::styled(
+            format!(
+                " - (shift-tab) Agent: {}",
+                state.selected_primary_agent_name()
+            ),
+            MATRIX_GREEN.muted(state.focus_input),
+        ),
+        Span::styled(" ", MATRIX_GREEN.muted(state.focus_input)),
+    ])
 }
 
 fn prompt_metadata_title(state: &MissionControlState) -> String {

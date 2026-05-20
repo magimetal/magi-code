@@ -226,6 +226,37 @@ pub(crate) struct ContextUsageState {
     pub(crate) max_tokens: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PrimaryAgentEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) prompt: String,
+}
+
+impl From<crate::primary_agents::PrimaryAgentProfile> for PrimaryAgentEntry {
+    fn from(profile: crate::primary_agents::PrimaryAgentProfile) -> Self {
+        Self {
+            id: profile.id,
+            name: profile.name,
+            description: profile.description,
+            prompt: profile.prompt,
+        }
+    }
+}
+
+impl From<PrimaryAgentEntry> for crate::primary_agents::PrimaryAgentProfile {
+    fn from(entry: PrimaryAgentEntry) -> Self {
+        Self {
+            id: entry.id,
+            name: entry.name,
+            description: entry.description,
+            path: std::path::PathBuf::new(),
+            prompt: entry.prompt,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
@@ -269,9 +300,41 @@ pub(crate) struct MissionControlState {
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
     pub(crate) session_picker: Option<SessionPickerState>,
+    pub(crate) primary_agents: Vec<PrimaryAgentEntry>,
+    pub(crate) selected_primary_agent: Option<usize>,
 }
 
 impl MissionControlState {
+    pub(crate) fn set_primary_agents(&mut self, entries: Vec<PrimaryAgentEntry>) {
+        self.primary_agents = entries;
+        self.selected_primary_agent = None;
+    }
+
+    pub(crate) fn selected_primary_agent_name(&self) -> &str {
+        self.selected_primary_agent
+            .and_then(|index| self.primary_agents.get(index))
+            .map(|entry| entry.name.as_str())
+            .unwrap_or("None")
+    }
+
+    pub(crate) fn selected_primary_agent_profile(
+        &self,
+    ) -> Option<crate::primary_agents::PrimaryAgentProfile> {
+        self.selected_primary_agent
+            .and_then(|index| self.primary_agents.get(index).cloned())
+            .map(Into::into)
+    }
+
+    pub(crate) fn cycle_primary_agent(&mut self) {
+        self.selected_primary_agent =
+            match (self.selected_primary_agent, self.primary_agents.is_empty()) {
+                (_, true) => None,
+                (None, false) => Some(0),
+                (Some(index), false) if index + 1 < self.primary_agents.len() => Some(index + 1),
+                (Some(_), false) => None,
+            };
+    }
+
     pub(crate) fn open_session_picker(&mut self, rows: Vec<SessionPickerRow>, visible_rows: usize) {
         let mut picker = SessionPickerState {
             rows,
@@ -3423,5 +3486,54 @@ mod tests {
         assert!(state.provider_ready);
         assert_eq!(state.footer_session, "sess");
         assert_eq!(state.footer_cwd, "/tmp");
+    }
+}
+
+#[cfg(test)]
+mod primary_agent_state_tests {
+    use super::*;
+
+    fn entry(id: &str, name: &str) -> PrimaryAgentEntry {
+        PrimaryAgentEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            prompt: format!("{name} prompt"),
+        }
+    }
+
+    #[test]
+    fn tui_primary_agent_initial_selection_is_none() {
+        let mut state = MissionControlState::default();
+        state.set_primary_agents(vec![entry("alpha", "Alpha")]);
+        assert_eq!(state.selected_primary_agent_name(), "None");
+        assert!(state.selected_primary_agent_profile().is_none());
+    }
+
+    #[test]
+    fn tui_primary_agent_cycle_order_includes_none_and_profiles() {
+        let mut state = MissionControlState::default();
+        state.set_primary_agents(vec![entry("alpha", "Alpha"), entry("zeta", "Zeta")]);
+        assert_eq!(state.selected_primary_agent_name(), "None");
+        state.cycle_primary_agent();
+        assert_eq!(state.selected_primary_agent_name(), "Alpha");
+        state.cycle_primary_agent();
+        assert_eq!(state.selected_primary_agent_name(), "Zeta");
+    }
+
+    #[test]
+    fn tui_primary_agent_cycle_wraps_to_none() {
+        let mut state = MissionControlState::default();
+        state.set_primary_agents(vec![entry("alpha", "Alpha")]);
+        state.cycle_primary_agent();
+        state.cycle_primary_agent();
+        assert_eq!(state.selected_primary_agent_name(), "None");
+    }
+
+    #[test]
+    fn tui_primary_agent_none_is_not_fake_profile() {
+        let state = MissionControlState::default();
+        assert_eq!(state.selected_primary_agent_name(), "None");
+        assert!(state.selected_primary_agent_profile().is_none());
     }
 }

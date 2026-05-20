@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-blue">
+  <img alt="Version 0.5.0" src="https://img.shields.io/badge/version-0.5.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20OpenAI%20%7C%20custom-412991?logo=openai&logoColor=white"></a>
@@ -200,6 +200,7 @@ Important paths:
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
 | `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
 | `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
+| `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
 | `~/.mc/sessions` | JSONL session artifacts. |
 | `~/.mc/state` | Runtime state. |
@@ -412,7 +413,8 @@ Useful controls:
 | `Shift-Enter` | Insert newline. |
 | `Ctrl-C` | Clear input, or exit when input is empty. |
 | `Ctrl-D` | Exit. |
-| `Tab` / `Shift-Tab` | Toggle prompt/activity focus. |
+| `Tab` | Toggle prompt/activity focus. |
+| `Shift-Tab` | Cycle primary-agent selection (`None`, then discovered profiles). |
 | `Ctrl-T` | Focus the activity tree. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `F1` | Toggle help. |
@@ -455,6 +457,18 @@ product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md <
 ```
 
 Runtime prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`. Supported variables are `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, and `{{LIST_SUBAGENTS}}` in `subagents.md`.
+
+Primary-agent profiles live under `~/.mc/primary-agents/*.md` or `$MC_HOME/primary-agents/*.md`. The filename stem is the stable id and must use only ASCII letters, digits, `_`, or `-`. Each UTF-8 Markdown profile uses frontmatter with non-empty `name` and `description`, followed by a non-empty prompt body:
+
+```md
+---
+name: TARS
+description: Deadpan tactical engineering assistant.
+---
+You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
+```
+
+Mission Control starts with `Agent: None` in the prompt border. `Shift-Tab` cycles through `None` plus valid discovered profiles, and the selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
 
 Skills are discovered from these roots:
 

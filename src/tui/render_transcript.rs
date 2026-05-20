@@ -1,5 +1,5 @@
 use super::{
-    render::{pane_text_area, themed_block},
+    render::{padded_title_text, pane_text_area, themed_block},
     transcript::TRANSCRIPT_TURN_SEPARATOR,
 };
 use crate::{
@@ -26,7 +26,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let wrap_width = text_area.width.max(1);
     if let Some(context_usage) = state.context_usage {
         block = block.title(
-            Line::styled(
+            padded_title_text(
                 context_usage_title(context_usage.current_tokens, context_usage.max_tokens),
                 MATRIX_GREEN.title(state.focus_input),
             )
@@ -34,14 +34,14 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         );
     }
     if !state.status.is_empty() {
-        block = block.title_bottom(Line::styled(
+        block = block.title_bottom(padded_title_text(
             state.status.clone(),
             MATRIX_GREEN.title(state.focus_input),
         ));
     }
     if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
         block = block.title_bottom(
-            Line::styled(scroll_label, MATRIX_GREEN.title(state.focus_input))
+            padded_title_text(scroll_label, MATRIX_GREEN.title(state.focus_input))
                 .alignment(Alignment::Right),
         );
     }

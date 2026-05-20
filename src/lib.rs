@@ -9,6 +9,7 @@ mod login;
 mod model_catalog;
 mod output;
 mod persistence;
+mod primary_agents;
 mod providers;
 mod rendering;
 pub mod sessions;

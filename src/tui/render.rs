@@ -6,8 +6,9 @@ use super::{
 };
 use ratatui::{
     layout::{Alignment, Margin, Rect},
+    style::Style,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
@@ -813,10 +814,7 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
         super::toast::ToastSeverity::Error => MATRIX_GREEN.transcript_error_body(),
     };
     frame.render_widget(Clear, toast_area);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(style)
-        .style(style);
+    let block = bordered_block().border_style(style).style(style);
     let inner = block.inner(toast_area);
     frame.render_widget(block, toast_area);
     frame.render_widget(
@@ -829,26 +827,39 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
 
 const PANE_TEXT_HORIZONTAL_PADDING: u16 = 1;
 
-pub(super) fn themed_block(title: &'static str, active: bool) -> Block<'static> {
+pub(super) fn bordered_block() -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+}
+
+pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'static> {
+    let text = text.into();
+    let padded = if text.is_empty() {
+        text
+    } else {
+        format!(" {text} ")
+    };
+    Line::styled(padded, style)
+}
+
+pub(super) fn themed_block(title: impl Into<String>, active: bool) -> Block<'static> {
+    bordered_block()
         .border_style(MATRIX_GREEN.border(active))
-        .title(Line::styled(title, MATRIX_GREEN.title(active)))
+        .title(padded_title_text(title, MATRIX_GREEN.title(active)))
         .style(MATRIX_GREEN.app())
 }
 
 pub(super) fn header_block(active: bool) -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
+    bordered_block()
         .border_style(MATRIX_GREEN.border(active))
         .style(MATRIX_GREEN.app())
 }
 
 pub(super) fn overlay_block(title: &'static str) -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
+    bordered_block()
         .border_style(MATRIX_GREEN.border_alt().fg(MATRIX_GREEN.green))
-        .title(Line::styled(title, MATRIX_GREEN.title_alt()))
+        .title(padded_title_text(title, MATRIX_GREEN.title_alt()))
         .style(MATRIX_GREEN.overlay_panel())
 }
 
@@ -1195,9 +1206,9 @@ mod tests {
 
         assert_eq!(layout.header.y, 0);
         assert_eq!(layout.header.height, 3);
-        assert_eq!(buffer[(layout.header.x, layout.header.y)].symbol(), "┌");
+        assert_eq!(buffer[(layout.header.x, layout.header.y)].symbol(), "╭");
         assert_eq!(header.1, layout.header.y + 1);
-        assert_eq!(buffer[(layout.header.x, layout.header.y + 2)].symbol(), "└");
+        assert_eq!(buffer[(layout.header.x, layout.header.y + 2)].symbol(), "╰");
     }
 
     #[test]
@@ -1930,6 +1941,16 @@ mod tests {
         rendered
     }
 
+    fn assert_rounded_corners(buffer: &Buffer, area: Rect) {
+        assert_eq!(buffer[(area.x, area.y)].symbol(), "╭");
+        assert_eq!(buffer[(area.x + area.width - 1, area.y)].symbol(), "╮");
+        assert_eq!(buffer[(area.x, area.y + area.height - 1)].symbol(), "╰");
+        assert_eq!(
+            buffer[(area.x + area.width - 1, area.y + area.height - 1)].symbol(),
+            "╯"
+        );
+    }
+
     fn state_with_autocomplete() -> MissionControlState {
         let mut state = MissionControlState {
             input: "/n".to_string(),
@@ -2119,6 +2140,43 @@ mod tests {
             buffer[(layout.detail.x, layout.detail.y)].fg,
             MATRIX_GREEN.green_bright
         );
+    }
+
+    #[test]
+    fn render_pane_borders_use_rounded_corners_and_padded_titles() {
+        let state = MissionControlState {
+            status: "Recent action/status".to_string(),
+            focus_input: true,
+            provider_ready: true,
+            provider: "provider".to_string(),
+            model: "model".to_string(),
+            ..Default::default()
+        };
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
+
+        for area in [
+            layout.header,
+            layout.transcript,
+            layout.activity_tree,
+            layout.detail,
+            layout.prompt,
+        ] {
+            assert_rounded_corners(buffer, area);
+        }
+
+        let transcript = rendered_text_in_area(buffer, layout.transcript);
+        assert!(transcript.contains(" Transcript "));
+        assert!(transcript.contains(" Recent action/status "));
+        assert!(rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree (0) "));
+        assert!(rendered_text_in_area(buffer, layout.detail).contains(" Selected Activity Detail "));
+        let prompt = rendered_text_in_area(buffer, layout.prompt);
+        assert!(prompt.contains(" Prompt - (shift-tab) Agent: None "));
+        assert!(prompt.contains(" Enter submit - Shift-Enter newline "));
+        assert!(prompt.contains(" provider · model "));
     }
 
     #[test]
@@ -2421,5 +2479,91 @@ mod tests {
         let backend = TestBackend::new(12, 5);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod primary_agent_render_tests {
+    use super::*;
+    use crate::tui::{
+        state::{MissionControlState, PrimaryAgentEntry},
+        theme::MATRIX_GREEN,
+    };
+    use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
+
+    fn rendered(state: &MissionControlState) -> String {
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    }
+
+    fn find_text(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
+        let needle = needle
+            .chars()
+            .map(|character| character.to_string())
+            .collect::<Vec<_>>();
+        for y in buffer.area.y..buffer.area.y + buffer.area.height {
+            for x in buffer.area.x..buffer.area.x + buffer.area.width {
+                if needle.iter().enumerate().all(|(offset, symbol)| {
+                    let x = x + offset as u16;
+                    x < buffer.area.x + buffer.area.width && buffer[(x, y)].symbol() == symbol
+                }) {
+                    return Some((x, y));
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn render_prompt_shows_agent_none_by_default() {
+        let state = MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        assert!(rendered(&state).contains("Prompt - (shift-tab) Agent: None"));
+    }
+
+    #[test]
+    fn render_prompt_shows_selected_primary_agent_name() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        state.set_primary_agents(vec![PrimaryAgentEntry {
+            id: "tars".to_string(),
+            name: "TARS".to_string(),
+            description: String::new(),
+            prompt: String::new(),
+        }]);
+        state.cycle_primary_agent();
+        assert!(rendered(&state).contains("Prompt - (shift-tab) Agent: TARS"));
+    }
+
+    #[test]
+    fn render_prompt_agent_label_uses_muted_non_bold_style() {
+        let state = MissionControlState {
+            focus_input: true,
+            ..Default::default()
+        };
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let prompt = find_text(buffer, "Prompt").unwrap();
+        let agent = find_text(buffer, "(shift-tab) Agent: None").unwrap();
+
+        assert_eq!(buffer[prompt].fg, MATRIX_GREEN.green_bright);
+        assert!(buffer[prompt].modifier.contains(Modifier::BOLD));
+        assert_eq!(buffer[agent].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[agent].bg, MATRIX_GREEN.background);
+        assert!(!buffer[agent].modifier.contains(Modifier::BOLD));
     }
 }

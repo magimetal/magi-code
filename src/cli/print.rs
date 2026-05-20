@@ -34,6 +34,7 @@ pub(super) fn run_print_mode(
                 session,
                 cwd,
                 output_sink: Some(sink),
+                selected_primary_agent: None,
             },
         )
     })

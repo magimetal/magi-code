@@ -20,7 +20,8 @@ mod transcript;
 
 use crate::{
     agent_runner::{
-        new_parent_agent_with_subagent_profiles, run_provider_once_streaming, ProviderRunOptions,
+        append_primary_agent_to_main_prompt, new_parent_agent_with_subagent_profiles,
+        run_provider_once_streaming, ProviderRunOptions,
     },
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::EffectiveConfig,
@@ -950,6 +951,66 @@ fn text_cell(
     Some((row - text_area.y, column - text_area.x, text_area))
 }
 
+fn record_primary_agent_startup_diagnostics(
+    state: &mut state::MissionControlState,
+    diagnostics: &[crate::primary_agents::PrimaryAgentProfileDiagnostic],
+) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    let summary = format!(
+        "{} primary agent profile diagnostic(s); invalid profiles skipped",
+        diagnostics.len()
+    );
+    state.status = summary.clone();
+    state.record_error_transcript(&summary);
+    for diagnostic in diagnostics.iter().take(5) {
+        state.record_error_transcript(&format!(
+            "primary agent profile skipped: profile={} reason={}",
+            sanitized_primary_agent_diagnostic_label(diagnostic),
+            sanitized_primary_agent_diagnostic_text(&diagnostic.message)
+        ));
+    }
+    if diagnostics.len() > 5 {
+        state.record_error_transcript(&format!(
+            "{} additional primary agent profile diagnostic(s) omitted",
+            diagnostics.len() - 5
+        ));
+    }
+}
+
+fn sanitized_primary_agent_diagnostic_label(
+    diagnostic: &crate::primary_agents::PrimaryAgentProfileDiagnostic,
+) -> String {
+    let label = diagnostic
+        .path
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .or(diagnostic.id.as_deref())
+        .unwrap_or("<unknown>");
+    sanitized_primary_agent_diagnostic_text(label)
+}
+
+fn sanitized_primary_agent_diagnostic_text(text: &str) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = one_line.to_ascii_lowercase();
+    let looks_secret = lower.contains("secret")
+        || lower.contains("token")
+        || lower.contains("password")
+        || lower.contains("apikey")
+        || lower.contains("api_key")
+        || lower.contains("openai")
+        || one_line.starts_with("sk-");
+    if looks_secret {
+        "<redacted>".to_string()
+    } else if one_line.chars().count() > 160 {
+        format!("{}…", one_line.chars().take(160).collect::<String>())
+    } else {
+        one_line
+    }
+}
+
 struct MissionControlApp {
     config: EffectiveConfig,
     instructions: Vec<InstructionFile>,
@@ -1008,6 +1069,17 @@ impl MissionControlApp {
             prompt_cursor_visible: true,
             ..Default::default()
         };
+        let primary_agent_discovery = crate::primary_agents::discover_primary_agent_profiles(
+            &self.config.paths.primary_agents,
+        );
+        state.set_primary_agents(
+            primary_agent_discovery
+                .profiles
+                .into_values()
+                .map(Into::into)
+                .collect(),
+        );
+        record_primary_agent_startup_diagnostics(&mut state, &primary_agent_discovery.diagnostics);
         apply_footer_context(&mut state, self.state.active_session_id(), &self.state.cwd);
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
@@ -1448,6 +1520,10 @@ impl MissionControlApp {
             );
             match agent {
                 Ok(agent) => {
+                    let agent = append_primary_agent_to_main_prompt(
+                        agent,
+                        ui_state.selected_primary_agent_profile().as_ref(),
+                    );
                     ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
                     ui_state.status = "showing current computed system prompt".to_string();
                 }
@@ -1561,6 +1637,7 @@ impl MissionControlApp {
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
         let skills = self.skills.clone();
+        let selected_primary_agent = ui_state.selected_primary_agent_profile();
         if !auth_state.is_ready() {
             let message = format!("provider not configured for '{}'", auth_state.provider());
             let _ = record_session_event(
@@ -1592,6 +1669,7 @@ impl MissionControlApp {
                     session: session.as_ref(),
                     cwd: &cwd,
                     output_sink: Some(&mut sink),
+                    selected_primary_agent,
                 },
             );
             if worker_cancel.load(Ordering::SeqCst) {
@@ -2086,6 +2164,49 @@ impl MissionControlApp {
 mod tests {
     use super::*;
 
+    #[test]
+    fn primary_agent_startup_diagnostics_include_sanitized_actionable_details() {
+        let mut state = state::MissionControlState::default();
+        let diagnostics = vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
+            id: Some("bad".to_string()),
+            path: Some(PathBuf::from("bad.md")),
+            message:
+                "skipping primary agent profile: frontmatter field 'name' must be a YAML string"
+                    .to_string(),
+        }];
+
+        record_primary_agent_startup_diagnostics(&mut state, &diagnostics);
+
+        let transcript = state.transcript_visual_text();
+        assert_eq!(
+            state.status,
+            "1 primary agent profile diagnostic(s); invalid profiles skipped"
+        );
+        assert!(transcript.contains("profile=bad.md"), "{transcript}");
+        assert!(
+            transcript.contains("frontmatter field 'name' must be a YAML string"),
+            "{transcript}"
+        );
+    }
+
+    #[test]
+    fn primary_agent_startup_diagnostics_redact_secret_like_details() {
+        let mut state = state::MissionControlState::default();
+        let diagnostics = vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
+            id: Some("OPENAI_TOKEN".to_string()),
+            path: Some(PathBuf::from("sk-secret.md")),
+            message: "sk-secret body text must not leak".to_string(),
+        }];
+
+        record_primary_agent_startup_diagnostics(&mut state, &diagnostics);
+
+        let transcript = state.transcript_visual_text();
+        assert!(transcript.contains("profile=<redacted>"), "{transcript}");
+        assert!(transcript.contains("reason=<redacted>"), "{transcript}");
+        assert!(!transcript.contains("sk-secret"), "{transcript}");
+        assert!(!transcript.contains("body text"), "{transcript}");
+    }
+
     fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
         crate::config::McPaths {
             root: root.join("mc"),
@@ -2095,6 +2216,7 @@ mod tests {
             skills: root.join("mc/skills"),
             prompts: root.join("mc/prompts"),
             subagents: root.join("mc/subagents"),
+            primary_agents: root.join("mc/primary-agents"),
             user_agents: root.join("mc/agents"),
             settings_file: root.join("mc/settings.json"),
             auth_file: root.join("mc/auth.json"),
@@ -3500,6 +3622,7 @@ mod tests {
             skills: temp.path().join("mc/skills"),
             prompts: temp.path().join("mc/prompts"),
             subagents: temp.path().join("mc/subagents"),
+            primary_agents: temp.path().join("mc/primary-agents"),
             user_agents: temp.path().join("mc/agents"),
             settings_file: temp.path().join("mc/settings.json"),
             auth_file: temp.path().join("mc/auth.json"),
