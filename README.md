@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="magi-code logo" width="420">
+</p>
+
 <h1 align="center">magi-code</h1>
 
 <p align="center">
@@ -5,10 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/magimetal/magi-code/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/magimetal/magi-code/ci.yml?branch=main&label=CI&logo=github"></a>
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
   <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-blue">
-  <img alt="License: UNLICENSED" src="https://img.shields.io/badge/license-UNLICENSED-lightgrey">
+  <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20OpenAI%20%7C%20custom-412991?logo=openai&logoColor=white"></a>
   <a href="#mission-control-tui"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
@@ -35,6 +38,7 @@
 - [Troubleshooting](#troubleshooting)
 - [Security notes](#security-notes)
 - [Repository layout](#repository-layout)
+- [License](#license)
 - [Project docs](#project-docs)
 
 ## What it does
@@ -581,6 +585,10 @@ Profiles are prompt-only: they do not alter tools, provider/model, auth, permiss
 ├── tests/                     # Integration regressions
 └── docs/                      # Project governance and maintainer documentation
 ```
+
+## License
+
+This project uses a custom owner-retained recipient-use license. Copyright and ownership remain with the owner, while authorized recipients are allowed broad use, modification, copying, deployment, hosted/SaaS operation for third-party access, and commercial use. Providing copies, redistribution, and sublicensing require express written permission. See [LICENSE](LICENSE).
 
 ## Project docs
 
