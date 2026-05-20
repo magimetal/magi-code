@@ -2237,7 +2237,7 @@ mod tests {
         MissionControlApp::new(
             TuiSessionConfig {
                 config: EffectiveConfig {
-                    provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+                    provider: Some("openai".to_string()),
                     model: Some("test-model".to_string()),
                     no_color: false,
                     custom_providers: std::collections::BTreeMap::new(),
@@ -2374,7 +2374,7 @@ mod tests {
             .unwrap();
 
         let mut state = state::MissionControlState {
-            provider: crate::providers::OPENAI_PROVIDER.to_string(),
+            provider: "openai".to_string(),
             provider_ready: false,
             ..Default::default()
         };
@@ -2542,7 +2542,7 @@ mod tests {
             temp.path().to_path_buf(),
             "test-model".to_string(),
             crate::config::AuthState::Missing {
-                provider: crate::providers::OPENAI_PROVIDER.to_string(),
+                provider: "openai".to_string(),
             },
         );
         let mut ui_state = state::MissionControlState {
@@ -2719,7 +2719,7 @@ mod tests {
         )
         .unwrap();
         let mut ui_state = state::MissionControlState {
-            provider: crate::providers::OPENAI_PROVIDER.to_string(),
+            provider: "openai".to_string(),
             model: "test-model".to_string(),
             ..Default::default()
         };
@@ -3633,7 +3633,7 @@ mod tests {
         let mut app = MissionControlApp::new(
             TuiSessionConfig {
                 config: EffectiveConfig {
-                    provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+                    provider: Some("openai".to_string()),
                     model: Some("test-model".to_string()),
                     no_color: false,
                     custom_providers: std::collections::BTreeMap::new(),

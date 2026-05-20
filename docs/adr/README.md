@@ -72,7 +72,7 @@ Maintain in `docs/adr/README.md`:
 | 0003 | Separate Providers, Tools, and Subagents   | Superseded by ADR-0005 | 2026-05-13 |
 | 0004 | Use Token-Aware Context and Local Caching  | Accepted | 2026-05-13 |
 | 0005 | Subagent Parity and Tool Safety Boundaries | Accepted | 2026-05-13 |
-| 0006 | Separate OpenAI API-Key and Codex OAuth Transports | Accepted | 2026-05-13 |
+| 0006 | Separate OpenAI API-Key and Codex OAuth Transports | Superseded by ADR-0018 | 2026-05-13 |
 | 0007 | Opt-in Ratatui Mission Control TUI | Accepted | 2026-05-15 |
 | 0008 | Settings JSON Covers Non-Secret Environment Configuration | Accepted | 2026-05-16 |
 | 0009 | Reusable Terminal Markdown and Syntax Highlighting | Accepted | 2026-05-17 |
@@ -81,6 +81,7 @@ Maintain in `docs/adr/README.md`:
 | 0012 | OpenAI Codex OAuth Callback and Token Lifecycle | Accepted | 2026-05-18 |
 | 0013 | Runtime Markdown Prompt Templates | Accepted | 2026-05-19 |
 | 0014 | Configurable Custom OpenAI-Compatible Providers | Superseded by ADR-0015 | 2026-05-19 |
-| 0015 | Optional Auth for Custom OpenAI-Compatible Providers | Accepted | 2026-05-19 |
+| 0015 | Optional Auth for Custom OpenAI-Compatible Providers | Superseded by ADR-0018 | 2026-05-19 |
 | 0016 | Subagent Identity Profiles | Accepted | 2026-05-19 |
 | 0017 | Primary Agent Profiles and Main Prompt Boundary | Accepted | 2026-05-20 |
+| 0018 | Codex OAuth and Custom Chat Completions Provider Boundary | Accepted | 2026-05-20 |

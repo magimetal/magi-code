@@ -31,6 +31,7 @@ pub enum ProviderEvent {
 pub(crate) struct StreamParser {
     event_buffer: String,
     tool_calls: BTreeMap<String, PendingToolCall>,
+    chat_tool_call_indices: BTreeMap<String, String>,
     emitted_response_item_keys: BTreeSet<String>,
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
@@ -123,11 +124,18 @@ impl StreamParser {
                 .into_iter()
                 .map(ProviderEvent::ResponseItem),
         );
-        events.extend(
-            self.parse_tool_calls(&value)?
-                .into_iter()
-                .map(ProviderEvent::ToolCall),
-        );
+        let tool_calls = self.parse_tool_calls(&value)?;
+        if value
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str)
+            == Some("tool_calls")
+            && !tool_calls.is_empty()
+        {
+            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
+                &tool_calls,
+            )));
+        }
+        events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
         if let Some(usage) = parse_usage(&value) {
             events.push(ProviderEvent::Usage(usage));
         }
@@ -152,6 +160,8 @@ impl StreamParser {
             .pointer("/delta")
             .or_else(|| value.pointer("/response/output_text/delta"))
             .or_else(|| value.pointer("/delta/text"))
+            .or_else(|| value.pointer("/choices/0/delta/content"))
+            .or_else(|| value.pointer("/choices/0/message/content"))
             .and_then(Value::as_str)
             .or_else(|| {
                 if self.emitted_text_delta || is_final_text_event(item_type) {
@@ -236,6 +246,48 @@ impl StreamParser {
                 self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
+        if let Some(tool_calls) = value
+            .pointer("/choices/0/delta/tool_calls")
+            .and_then(Value::as_array)
+        {
+            for item in tool_calls {
+                self.collect_tool_call(item, &mut calls, false, false)?;
+            }
+        }
+        if let Some(tool_calls) = value
+            .pointer("/choices/0/message/tool_calls")
+            .and_then(Value::as_array)
+        {
+            for item in tool_calls {
+                self.collect_tool_call(item, &mut calls, true, true)?;
+            }
+        }
+        if value
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str)
+            == Some("tool_calls")
+        {
+            calls.extend(self.complete_pending_chat_tool_calls()?);
+        }
+        Ok(calls)
+    }
+
+    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<Vec<ToolCall>> {
+        let mut calls = Vec::new();
+        for pending in self.tool_calls.values_mut() {
+            if pending.emitted {
+                continue;
+            }
+            if let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone()) {
+                let arguments = parse_arguments_text(&pending.arguments_text)?;
+                pending.emitted = true;
+                calls.push(ToolCall {
+                    id: call_id,
+                    name,
+                    arguments,
+                });
+            }
+        }
         Ok(calls)
     }
 
@@ -259,7 +311,25 @@ impl StreamParser {
             .get("call_id")
             .or_else(|| function.and_then(|function| function.get("call_id")))
             .and_then(Value::as_str);
-        let key = item_id.or(call_id);
+        let index_key = value
+            .get("index")
+            .and_then(Value::as_u64)
+            .map(|index| format!("chat_index:{index}"));
+        let key = item_id
+            .map(ToString::to_string)
+            .or_else(|| call_id.map(ToString::to_string))
+            .or_else(|| {
+                index_key
+                    .as_ref()
+                    .and_then(|index| self.chat_tool_call_indices.get(index).cloned())
+            })
+            .or_else(|| index_key.clone());
+        if let (Some(index_key), Some(key)) = (&index_key, &key) {
+            if item_id.is_some() || call_id.is_some() {
+                self.chat_tool_call_indices
+                    .insert(index_key.clone(), key.clone());
+            }
+        }
         let name = value
             .get("name")
             .or_else(|| function.and_then(|function| function.get("name")))
@@ -305,7 +375,13 @@ impl StreamParser {
                 pending.name = Some(name.to_string());
             }
             if let Some(arguments) = raw_arguments {
-                pending.arguments_text = arguments_as_text(arguments);
+                if raw_arguments_can_complete {
+                    pending.arguments_text = arguments_as_text(arguments);
+                } else {
+                    pending
+                        .arguments_text
+                        .push_str(&arguments_as_text(arguments));
+                }
             }
             let is_complete =
                 event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
@@ -375,6 +451,27 @@ fn response_item_key(item: &Value) -> Option<String> {
                 .and_then(Value::as_str)
                 .map(|call_id| format!("call:{call_id}"))
         })
+}
+
+fn chat_tool_call_response_item(tool_calls: &[ToolCall]) -> Value {
+    let tool_calls = tool_calls
+        .iter()
+        .map(|call| {
+            serde_json::json!({
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": call.arguments.to_string(),
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "role": "assistant",
+        "content": null,
+        "tool_calls": tool_calls,
+    })
 }
 
 fn arguments_as_text(arguments: &Value) -> String {

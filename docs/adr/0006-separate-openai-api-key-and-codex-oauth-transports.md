@@ -1,6 +1,6 @@
 # ADR-0006: Separate OpenAI API-Key and Codex OAuth Transports
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0018
 - **Date:** 2026-05-13
 - **Decision Maker:** Magi Metal
 - **Related:** [PRD-0001: magi-code CLI Coding Agent MVP](../prd/0001-magi-code-cli-coding-agent-mvp.md); [OpenAI API-Key and Codex-Compatible Auth/Transport Plan](../plans/openai-codex-compatible-auth-transport-plan.md); [ADR-0002](0002-use-mc-for-configuration-and-caches.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md)

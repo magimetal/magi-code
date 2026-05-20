@@ -4,8 +4,8 @@ use crate::{
     output::OutputEvent,
     primary_agents::{render_primary_agent_prompt_append, PrimaryAgentProfile},
     providers::{
-        OpenAiCodexProvider, OpenAiResponsesProvider, ProviderSelection, ReqwestHttpTransport,
-        OPENAI_CODEX_PROVIDER, OPENAI_PROVIDER,
+        OpenAiCodexProvider, OpenAiCompatibleProvider, ProviderSelection, ReqwestHttpTransport,
+        OPENAI_CODEX_PROVIDER,
     },
     sessions::Session,
 };
@@ -67,15 +67,10 @@ pub(crate) fn run_provider_once_streaming(
     };
     let selection = ProviderSelection::from_config(config)?;
     let selected_custom_provider = config.custom_providers.get(&selection.provider).cloned();
-    if !matches!(
-        selection.provider.as_str(),
-        OPENAI_PROVIDER | OPENAI_CODEX_PROVIDER
-    ) && selected_custom_provider.is_none()
-    {
+    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}', and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
             selection.provider,
-            OPENAI_PROVIDER,
             OPENAI_CODEX_PROVIDER
         );
     }
@@ -124,13 +119,6 @@ pub(crate) fn run_provider_once_streaming(
         })?;
     }
     let provider: Arc<dyn crate::providers::Provider> = match (selection.provider.as_str(), auth) {
-        (OPENAI_PROVIDER, ProviderCredential::ApiKey { key }) => {
-            Arc::new(OpenAiResponsesProvider::new(
-                selection.model,
-                key,
-                ReqwestHttpTransport,
-            ))
-        }
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Arc::new(
             OpenAiCodexProvider::new(selection.model, access, account_id, ReqwestHttpTransport),
         ),
@@ -140,15 +128,9 @@ pub(crate) fn run_provider_once_streaming(
         (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
         ),
-        (OPENAI_PROVIDER, ProviderCredential::OAuth { .. }) => anyhow::bail!(
-            "provider 'openai' requires an API key; refusing to send Codex OAuth token to api.openai.com"
-        ),
-        (OPENAI_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
-            "provider 'openai' requires an API key; refusing no-auth configuration"
-        ),
         (provider_id, ProviderCredential::ApiKey { key }) => {
             let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
-            Arc::new(OpenAiResponsesProvider::custom(
+            Arc::new(OpenAiCompatibleProvider::custom(
                 provider_id.to_string(),
                 selection.model,
                 Some(key),
@@ -158,7 +140,7 @@ pub(crate) fn run_provider_once_streaming(
         }
         (provider_id, ProviderCredential::NoAuth) => {
             let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
-            Arc::new(OpenAiResponsesProvider::custom(
+            Arc::new(OpenAiCompatibleProvider::custom(
                 provider_id.to_string(),
                 selection.model,
                 None,

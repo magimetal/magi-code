@@ -157,53 +157,23 @@ pub fn load_aggregated_catalog(
     let auth = crate::config::read_auth(paths).unwrap_or_default();
     let mut entries = Vec::new();
     let mut notices = Vec::new();
-    for provider in [providers::OPENAI_CODEX_PROVIDER, providers::OPENAI_PROVIDER] {
-        let credential = crate::config::resolve_provider_credential(
-            provider,
-            &auth,
-            None,
-            &settings.custom_providers,
-        )
-        .ok()
-        .flatten();
-        let state = AuthState::for_provider(provider, credential.as_ref());
-        if provider == providers::OPENAI_CODEX_PROVIDER {
-            match load_openai_codex_catalog(paths, &state, preference) {
-                Ok(result) => {
-                    entries.extend(result.entries);
-                    if let CatalogSource::StaleCache { diagnostic } = result.source {
-                        notices.push(diagnostic);
-                    }
-                }
-                Err(error) => notices.push(error),
+    let credential = crate::config::resolve_provider_credential(
+        providers::OPENAI_CODEX_PROVIDER,
+        &auth,
+        None,
+        &settings.custom_providers,
+    )
+    .ok()
+    .flatten();
+    let state = AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
+    match load_openai_codex_catalog(paths, &state, preference) {
+        Ok(result) => {
+            entries.extend(result.entries);
+            if let CatalogSource::StaleCache { diagnostic } = result.source {
+                notices.push(diagnostic);
             }
-        } else if let Some(crate::config::ProviderCredential::ApiKey { key }) = credential {
-            let live = crate::providers::OpenAiResponsesProvider::new(
-                providers::DEFAULT_CODEX_MODEL,
-                key,
-                crate::providers::ReqwestHttpTransport,
-            )
-            .discover_model_catalog()
-            .and_then(|items| {
-                write_catalog_cache(paths, provider, &items)?;
-                Ok(items)
-            });
-            match live {
-                Ok(items) => entries.extend(items),
-                Err(error) => {
-                    if preference == CachePreference::AllowStale {
-                        if let Some(cached) = read_catalog_cache(paths, provider) {
-                            entries.extend(cached.entries);
-                            notices.push(format!("using stale {provider} model catalog; live refresh failed: {error}"));
-                            continue;
-                        }
-                    }
-                    notices.push(format!("{provider} model discovery unavailable: {error}"));
-                }
-            }
-        } else if let Some(cached) = read_catalog_cache(paths, provider) {
-            entries.extend(cached.entries);
         }
+        Err(error) => notices.push(error),
     }
     for (provider, custom) in settings.custom_providers {
         let credential = match &custom.api_key_env_var {
@@ -221,7 +191,7 @@ pub fn load_aggregated_catalog(
         let Some(api_key) = credential else {
             continue;
         };
-        let live = crate::providers::OpenAiResponsesProvider::custom(
+        let live = crate::providers::OpenAiCompatibleProvider::custom(
             provider.clone(),
             providers::DEFAULT_CODEX_MODEL,
             api_key,
@@ -676,7 +646,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         let settings = crate::config::Settings {
-            provider: Some(providers::OPENAI_PROVIDER.to_string()),
+            provider: Some("openai".to_string()),
             model: Some("gpt-4o".to_string()),
             ..Default::default()
         };
@@ -688,7 +658,7 @@ mod tests {
         )
         .unwrap();
         let auth = AuthState::Missing {
-            provider: providers::OPENAI_PROVIDER.to_string(),
+            provider: "openai".to_string(),
         };
 
         let (model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();

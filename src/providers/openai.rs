@@ -3,7 +3,6 @@ use crate::{
     providers::{
         stream::StreamParser, ChatMessage, HttpRequest, HttpTransport, MessageRole, ProviderEvent,
         ProviderRequest, ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
-        OPENAI_RESPONSES_URL,
     },
     tools::mvp_tool_definitions_json,
 };
@@ -27,27 +26,16 @@ pub trait Provider: Send + Sync {
 }
 
 #[derive(Debug, Clone)]
-pub struct OpenAiResponsesProvider<T> {
+pub struct OpenAiCompatibleProvider<T> {
     model: String,
     api_key: Option<String>,
-    responses_url: String,
+    chat_completions_url: String,
     models_url: String,
     provider_id: String,
     transport: T,
 }
 
-impl<T> OpenAiResponsesProvider<T> {
-    pub fn new(model: impl Into<String>, api_key: impl Into<String>, transport: T) -> Self {
-        Self {
-            model: model.into(),
-            api_key: Some(api_key.into()),
-            responses_url: OPENAI_RESPONSES_URL.to_string(),
-            models_url: "https://api.openai.com/v1/models".to_string(),
-            provider_id: crate::providers::OPENAI_PROVIDER.to_string(),
-            transport,
-        }
-    }
-
+impl<T> OpenAiCompatibleProvider<T> {
     pub fn custom(
         provider_id: impl Into<String>,
         model: impl Into<String>,
@@ -59,7 +47,7 @@ impl<T> OpenAiResponsesProvider<T> {
         Self {
             model: model.into(),
             api_key,
-            responses_url: format!("{base_url}/responses"),
+            chat_completions_url: format!("{base_url}/chat/completions"),
             models_url: format!("{base_url}/models"),
             provider_id: provider_id.into(),
             transport,
@@ -69,9 +57,9 @@ impl<T> OpenAiResponsesProvider<T> {
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
         HttpRequest {
             method: "POST".to_string(),
-            url: self.responses_url.clone(),
+            url: self.chat_completions_url.clone(),
             headers: sse_json_headers(self.api_key.as_deref()),
-            body: openai_responses_body(&self.model, request),
+            body: openai_compatible_chat_completions_body(&self.model, request),
         }
     }
 
@@ -106,7 +94,7 @@ impl<T> OpenAiResponsesProvider<T> {
     }
 }
 
-impl<T: HttpTransport + Send + Sync> Provider for OpenAiResponsesProvider<T> {
+impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
     fn stream(
         &self,
         request: ProviderRequest,
@@ -399,27 +387,74 @@ pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> 
         .ok_or_else(|| anyhow::anyhow!("Codex access token is missing ChatGPT account id claim"))
 }
 
-pub(crate) fn openai_responses_body(model: &str, request: &ProviderRequest) -> Value {
-    let mut input = request
+pub(crate) fn openai_compatible_chat_completions_body(
+    model: &str,
+    request: &ProviderRequest,
+) -> Value {
+    let mut messages = request
         .messages
         .iter()
-        .map(message_json)
+        .map(chat_completion_message_json)
         .collect::<Vec<_>>();
-
-    // Responses API tool continuations require prior response items (reasoning
-    // and function_call) followed by matching function_call_output items.
-    // Keep this isolated so transport tests catch API-shape adjustments without
-    // changing AgentSession orchestration.
-    append_response_items_and_tool_results(&mut input, request);
-
-    let mut body = json!({
+    append_chat_response_items_and_tool_results(&mut messages, request);
+    json!({
         "model": model,
         "stream": request.stream,
-        "input": input,
-        "tools": mvp_tool_definitions_json()
-    });
-    insert_default_reasoning(&mut body, model);
-    body
+        "messages": messages,
+        "tools": chat_completion_tools_json(),
+        "tool_choice": "auto",
+    })
+}
+
+fn chat_completion_message_json(message: &ChatMessage) -> Value {
+    json!({
+        "role": message.role.as_api_str(),
+        "content": message.content,
+    })
+}
+
+fn chat_completion_tools_json() -> Value {
+    let tools = mvp_tool_definitions_json()
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|tool| {
+            json!({
+                "type": "function",
+                "function": {
+                    "name": tool.get("name").cloned().unwrap_or(Value::Null),
+                    "description": tool.get("description").cloned().unwrap_or(Value::Null),
+                    "parameters": tool.get("parameters").cloned().unwrap_or(Value::Null),
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    Value::Array(tools)
+}
+
+fn append_chat_response_items_and_tool_results(
+    messages: &mut Vec<Value>,
+    request: &ProviderRequest,
+) {
+    messages.extend(request.response_items.iter().cloned());
+    for result in &request.tool_results {
+        if has_chat_tool_result(messages, &result.call_id) {
+            continue;
+        }
+        messages.push(json!({
+            "role": "tool",
+            "tool_call_id": result.call_id,
+            "content": result.output,
+        }));
+    }
+}
+
+fn has_chat_tool_result(messages: &[Value], call_id: &str) -> bool {
+    messages.iter().any(|item| {
+        item.get("role").and_then(Value::as_str) == Some("tool")
+            && item.get("tool_call_id").and_then(Value::as_str) == Some(call_id)
+    })
 }
 
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
@@ -506,7 +541,7 @@ mod tests {
 
     #[test]
     fn custom_no_auth_requests_omit_authorization_headers() {
-        let provider = OpenAiResponsesProvider::custom(
+        let provider = OpenAiCompatibleProvider::custom(
             "local-ai",
             "model-a",
             None,
@@ -515,7 +550,7 @@ mod tests {
         );
         let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
         let http = provider.build_http_request(&request);
-        assert_eq!(http.url, "http://localhost:8080/v1/responses");
+        assert_eq!(http.url, "http://localhost:8080/v1/chat/completions");
         assert!(!http.headers.contains_key("authorization"));
         assert_eq!(
             provider.build_model_catalog_request().url,
@@ -529,7 +564,7 @@ mod tests {
 
     #[test]
     fn custom_env_backed_requests_include_bearer_header() {
-        let provider = OpenAiResponsesProvider::custom(
+        let provider = OpenAiCompatibleProvider::custom(
             "local-ai",
             "model-a",
             Some("runtime-key".to_string()),

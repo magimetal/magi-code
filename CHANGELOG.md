@@ -6,6 +6,23 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-05-20
+
+### Changed
+
+- Removed the built-in `openai` provider and its `OPENAI_API_KEY`/legacy API-key fallback path; OpenAI API-compatible usage now goes through configured custom providers, while `openai-codex` remains OAuth-only (ADR-0018).
+- Switched custom OpenAI-compatible provider requests from the Responses API shape to `/v1/chat/completions`, including Chat Completions tool schemas and continuation messages (ADR-0018).
+- Allowed `openai` as a custom provider id while keeping `openai-codex` reserved.
+
+### Fixed
+
+- Added Chat Completions SSE parsing for text deltas, streamed tool-call argument fragments, terminal tool-call continuations, and `[DONE]` completion events.
+- Updated custom provider model discovery to use the OpenAI-compatible custom provider transport and tightened endpoint URL validation to reject `/completions`.
+
+### Documentation
+
+- Updated README provider/auth guidance, examples, badges, and troubleshooting for the Codex-plus-custom-provider model.
+
 ## [0.5.2] - 2026-05-20
 
 ### Fixed

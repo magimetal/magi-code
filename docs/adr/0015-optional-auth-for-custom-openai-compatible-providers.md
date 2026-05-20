@@ -1,6 +1,6 @@
 # ADR-0015: Optional Auth for Custom OpenAI-Compatible Providers
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0018
 - **Date:** 2026-05-19
 - **Decision Maker:** Magi Metal
 - **Related:** [ADR-0002](0002-use-mc-for-configuration-and-caches.md); [ADR-0006](0006-separate-openai-api-key-and-codex-oauth-transports.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0011](0011-dynamic-provider-model-catalog-discovery.md); [ADR-0014](0014-configurable-custom-openai-compatible-providers.md); [PRD-0021](../prd/0021-custom-provider-login-and-multi-provider-model-selection.md); [PRD-0022](../prd/0022-custom-provider-tui-setup-ux-refinement.md); [`src/providers/`](../../src/providers/); [`src/config/mod.rs`](../../src/config/mod.rs); [`src/login.rs`](../../src/login.rs); [`src/model_catalog.rs`](../../src/model_catalog.rs)

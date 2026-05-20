@@ -85,7 +85,7 @@ impl InteractivePromptContext<'_> {
         config.model = Some(state.model.clone());
         if !state.auth_state.is_ready() {
             let message = format!(
-                "provider not configured for '{}'; set --api-key/MC_API_KEY runtime override, provider-keyed ~/.mc/auth.json, or OPENAI_API_KEY for provider 'openai'",
+                "provider not configured for '{}'; run /login openai-codex or configure a custom provider with /login custom-provider",
                 state.auth_state.provider()
             );
             super::diagnostics::record_error(state.current_session.as_ref(), &state.cwd, &message)?;
@@ -168,7 +168,7 @@ mod tests {
         let message = context.run(&mut state, "hello", &mut output).unwrap();
 
         assert!(message.contains("provider not configured for 'openai-codex'"));
-        assert!(message.contains("set --api-key/MC_API_KEY"));
+        assert!(message.contains("run /login openai-codex"));
         assert!(output.is_empty());
         let events = session.read_events().unwrap();
         assert_eq!(events.len(), 1);

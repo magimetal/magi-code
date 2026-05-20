@@ -444,9 +444,6 @@ fn clear_runtime_auth_for_provider(state: &mut ShellState, provider_id: &str) {
     if let Some(config) = &mut state.config {
         if config.provider_id() == provider_id {
             config.auth = None;
-            if provider_id == crate::providers::OPENAI_PROVIDER {
-                config.api_key = None;
-            }
         }
     }
 }
@@ -784,7 +781,7 @@ mod tests {
         crate::config::write_settings(
             &paths,
             &crate::config::Settings {
-                provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+                provider: Some("openai".to_string()),
                 model: Some("gpt-4o".to_string()),
                 ..Default::default()
             },
@@ -799,7 +796,7 @@ mod tests {
         )
         .unwrap();
         let config = crate::config::EffectiveConfig {
-            provider: Some(crate::providers::OPENAI_PROVIDER.to_string()),
+            provider: Some("openai".to_string()),
             model: Some("gpt-4o".to_string()),
             no_color: false,
             custom_providers: std::collections::BTreeMap::new(),

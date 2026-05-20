@@ -3,7 +3,7 @@ mod request;
 mod stream;
 mod transport;
 
-pub use openai::{OpenAiCodexProvider, OpenAiResponsesProvider, Provider};
+pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub use request::{
     ChatMessage, MessageRole, ProviderRequest, ProviderSelection, ProviderToolResult,
 };
@@ -13,10 +13,8 @@ pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
 #[cfg(test)]
 pub(crate) use transport::dispatch_utf8_bytes;
 
-pub const OPENAI_PROVIDER: &str = "openai";
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
-pub const OPENAI_RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
@@ -70,22 +68,28 @@ mod tests {
     }
 
     #[test]
-    fn request_construction_targets_openai_responses_streaming() {
-        let provider =
-            OpenAiResponsesProvider::new("codex-test", "secret", CapturingTransport::default());
+    fn request_construction_targets_custom_chat_completions_streaming() {
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            CapturingTransport::default(),
+        );
         let request = ProviderRequest::new(
             "ignored",
             vec![ChatMessage::system("system"), ChatMessage::user("hello")],
         );
         let http = provider.build_http_request(&request);
         assert_eq!(http.method, "POST");
-        assert_eq!(http.url, OPENAI_RESPONSES_URL);
+        assert_eq!(http.url, "https://provider.test/v1/chat/completions");
         assert_eq!(http.headers["authorization"], "Bearer secret");
         assert_eq!(http.body["model"], "codex-test");
         assert_eq!(http.body["stream"], true);
-        assert_eq!(http.body["input"][0]["role"], "system");
-        assert_eq!(http.body["input"][1]["content"], "hello");
-        assert_tool_schema_contract(&http.body["tools"]);
+        assert_eq!(http.body["messages"][0]["role"], "system");
+        assert_eq!(http.body["messages"][1]["content"], "hello");
+        assert_eq!(http.body["tools"][0]["type"], "function");
+        assert_eq!(http.body["tools"][0]["function"]["name"], "read");
     }
 
     fn assert_tool_schema_contract(tools: &Value) {
@@ -298,7 +302,7 @@ mod tests {
                 vec![ChatMessage::user("hello")],
             ))
             .unwrap();
-        assert_ne!(http.url, OPENAI_RESPONSES_URL);
+        assert_ne!(http.url, "https://provider.test/v1/chat/completions");
         assert_eq!(http.url, CODEX_RESPONSES_URL);
     }
 
@@ -331,8 +335,13 @@ mod tests {
 
     #[test]
     fn request_construction_includes_tool_result_continuation_items() {
-        let provider =
-            OpenAiResponsesProvider::new("codex-test", "secret", CapturingTransport::default());
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            CapturingTransport::default(),
+        );
         let request = ProviderRequest::new(
             "ignored",
             vec![ChatMessage::system("system"), ChatMessage::user("hello")],
@@ -346,15 +355,20 @@ mod tests {
 
         let http = provider.build_http_request(&request);
 
-        assert_eq!(http.body["input"][2]["type"], "function_call_output");
-        assert_eq!(http.body["input"][2]["call_id"], "call_1");
-        assert_eq!(http.body["input"][2]["output"], "file text");
+        assert_eq!(http.body["messages"][2]["role"], "tool");
+        assert_eq!(http.body["messages"][2]["tool_call_id"], "call_1");
+        assert_eq!(http.body["messages"][2]["content"], "file text");
     }
 
     #[test]
     fn request_construction_preserves_function_call_before_tool_output() {
-        let provider =
-            OpenAiResponsesProvider::new("codex-test", "secret", CapturingTransport::default());
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            CapturingTransport::default(),
+        );
         let request = ProviderRequest::new(
             "ignored",
             vec![ChatMessage::system("system"), ChatMessage::user("hello")],
@@ -375,23 +389,28 @@ mod tests {
 
         let http = provider.build_http_request(&request);
 
-        assert_eq!(http.body["input"][2]["type"], "function_call");
-        assert_eq!(http.body["input"][2]["call_id"], "call_1");
-        assert_eq!(http.body["input"][3]["type"], "function_call_output");
-        assert_eq!(http.body["input"].as_array().unwrap().len(), 4);
+        assert_eq!(http.body["messages"][2]["type"], "function_call");
+        assert_eq!(http.body["messages"][2]["call_id"], "call_1");
+        assert_eq!(http.body["messages"][3]["role"], "tool");
+        assert_eq!(http.body["messages"].as_array().unwrap().len(), 4);
     }
 
     #[test]
-    fn gpt5_requests_default_to_medium_reasoning_effort() {
-        let provider =
-            OpenAiResponsesProvider::new("gpt-5.5", "secret", CapturingTransport::default());
+    fn custom_chat_completion_requests_do_not_add_openai_reasoning_effort() {
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "gpt-5.5",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            CapturingTransport::default(),
+        );
         let http = provider.build_http_request(&ProviderRequest::new(
             "ignored",
             vec![ChatMessage::user("hello")],
         ));
 
         assert_eq!(http.body["model"], "gpt-5.5");
-        assert_eq!(http.body["reasoning"]["effort"], "medium");
+        assert!(http.body.get("reasoning").is_none());
     }
 
     #[test]
@@ -404,7 +423,13 @@ mod tests {
             )
             .to_string()],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
@@ -429,6 +454,82 @@ mod tests {
     }
 
     #[test]
+    fn stream_parser_emits_chat_completion_text_delta() {
+        let transport = CapturingTransport {
+            chunks: vec![concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                "data: [DONE]\n\n"
+            )
+            .to_string()],
+        };
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
+        let mut events = Vec::new();
+        provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap();
+
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::TextDelta("hi".to_string()),
+                ProviderEvent::Done
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_parser_emits_chat_completion_tool_calls_and_continuation_item() {
+        let chunk = format!(
+            "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"src/lib.rs\"}"}}]}}]}),
+            json!({"choices":[{"finish_reason":"tool_calls"}]})
+        );
+        let transport = CapturingTransport {
+            chunks: vec![chunk],
+        };
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
+        let mut events = Vec::new();
+        provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap();
+
+        assert!(events.contains(&ProviderEvent::ResponseItem(json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                    "name": "read",
+                    "arguments": "{\"path\":\"src/lib.rs\"}",
+                }
+            }]
+        }))));
+        assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
+            id: "call_1".to_string(),
+            name: "read".to_string(),
+            arguments: json!({"path":"src/lib.rs"}),
+        })));
+    }
+
+    #[test]
     fn stream_parser_does_not_duplicate_final_full_text_after_delta() {
         let transport = CapturingTransport {
             chunks: vec![concat!(
@@ -438,7 +539,13 @@ mod tests {
             )
             .to_string()],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut text = String::new();
         let mut events = Vec::new();
         provider
@@ -473,7 +580,13 @@ mod tests {
             )
             .to_string()],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
@@ -496,7 +609,13 @@ mod tests {
                 "NE]\n\n".to_string(),
             ],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
@@ -527,7 +646,13 @@ mod tests {
             )
             .to_string()],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
@@ -569,7 +694,13 @@ mod tests {
                 .to_string(),
             ],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
@@ -594,7 +725,13 @@ mod tests {
         let transport = CapturingTransport {
             chunks: vec!["data: {\"delta\":\"partial\"}\n\n".to_string()],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
@@ -622,7 +759,13 @@ mod tests {
             )
             .to_string()],
         };
-        let provider = OpenAiResponsesProvider::new("codex-test", "secret", transport);
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        );
         let mut events = Vec::new();
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {

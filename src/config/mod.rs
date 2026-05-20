@@ -188,8 +188,7 @@ impl ProviderCredential {
     pub fn is_supported_for_provider(&self, provider: &str) -> bool {
         matches!(
             (provider, self),
-            (crate::providers::OPENAI_PROVIDER, Self::ApiKey { .. })
-                | (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
+            (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
         )
     }
 }
@@ -420,8 +419,6 @@ fn missing_auth_error(provider: &str) -> ConfigError {
             Some(env_var) => format!("missing auth: custom provider '{provider}' is configured but environment variable {env_var} is missing or empty"),
             None => format!("missing auth: custom provider '{provider}' is configured for no-auth but could not be prepared"),
         }
-    } else if provider == crate::providers::OPENAI_PROVIDER {
-        "missing auth: missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json".to_string()
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         "missing auth: missing OAuth auth for provider 'openai-codex'; run /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
     } else {
@@ -462,12 +459,8 @@ pub fn resolve_provider_credential(
             }
         }
     }
-    if provider == crate::providers::OPENAI_PROVIDER {
-        if let Ok(key) = env::var("OPENAI_API_KEY") {
-            if !key.is_empty() {
-                return Ok(Some(ProviderCredential::ApiKey { key }));
-            }
-        }
+    if provider == "openai" {
+        return Ok(None);
     }
     if let Some(record) = auth.providers.get(provider) {
         return Ok(Some(match record {
@@ -480,11 +473,6 @@ pub fn resolve_provider_credential(
             },
         }));
     }
-    if provider == crate::providers::OPENAI_PROVIDER {
-        if let Some(key) = auth.api_key.clone().filter(|key| !key.is_empty()) {
-            return Ok(Some(ProviderCredential::ApiKey { key }));
-        }
-    }
     Ok(None)
 }
 
@@ -494,10 +482,6 @@ pub enum ConfigError {
     MissingProvider,
     #[error("missing model; set --model, MC_MODEL, or model in ~/.mc/settings.json")]
     MissingModel,
-    #[error(
-        "missing API key for provider 'openai'; set --api-key, MC_API_KEY, OPENAI_API_KEY, or provider-keyed api_key auth in ~/.mc/auth.json"
-    )]
-    MissingApiKey,
     #[error("{message}")]
     MissingAuth { provider: String, message: String },
 }
@@ -518,10 +502,7 @@ pub fn custom_provider(
 
 pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
     let id = id.trim();
-    if matches!(
-        id,
-        crate::providers::OPENAI_PROVIDER | crate::providers::OPENAI_CODEX_PROVIDER
-    ) {
+    if matches!(id, crate::providers::OPENAI_CODEX_PROVIDER) {
         anyhow::bail!("custom provider id '{id}' is reserved");
     }
     if id.len() > 63
@@ -614,6 +595,7 @@ pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String>
     let value = input.trim().trim_end_matches('/').to_string();
     if value.ends_with("/responses")
         || value.ends_with("/models")
+        || value.ends_with("/completions")
         || value.ends_with("/chat/completions")
     {
         anyhow::bail!(
@@ -822,12 +804,8 @@ pub fn remove_provider_auth(
 
 pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
     let provider = config.provider_id();
-    if provider == crate::providers::OPENAI_PROVIDER {
-        let mut auth = read_auth(&config.paths)?;
-        auth.providers.remove(provider);
-        auth.api_key = None;
-        write_auth(&config.paths, &auth)?;
-        return Ok(auth);
+    if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+        return Ok(remove_provider_auth(&config.paths, provider)?.auth);
     }
     Ok(remove_provider_auth(&config.paths, provider)?.auth)
 }
@@ -924,7 +902,7 @@ mod tests {
             "my-provider-1"
         );
         assert!(derive_custom_provider_id("!!!").is_err());
-        assert!(derive_custom_provider_id("openai").is_err());
+        assert_eq!(derive_custom_provider_id("openai").unwrap(), "openai");
         assert!(derive_custom_provider_id("openai codex").is_err());
     }
 
@@ -1397,7 +1375,7 @@ mod tests {
     }
 
     #[test]
-    fn openai_api_key_env_precedes_provider_keyed_and_legacy_auth() {
+    fn openai_env_and_legacy_api_keys_do_not_create_builtin_auth() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _env = isolate_env();
         let temp = TempDir::new().unwrap();
@@ -1418,13 +1396,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(config.api_key.as_deref(), Some("env-openai-key"));
-        assert_eq!(
-            config.auth,
-            Some(ProviderCredential::ApiKey {
-                key: "env-openai-key".to_string()
-            })
-        );
+        assert!(config.auth_state().credential().is_none());
+        assert!(config.api_key.is_none());
         env::remove_var("OPENAI_API_KEY");
     }
 
@@ -1454,7 +1427,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(openai.api_key.as_deref(), Some("legacy-key"));
+        assert!(openai.auth_state().credential().is_none());
+        assert!(openai.api_key.is_none());
         assert!(codex.auth.is_none());
     }
 
@@ -1509,7 +1483,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_oauth_and_openai_api_key_are_auth_ready() {
+    fn codex_oauth_is_auth_ready() {
         assert!(AuthState::for_provider(
             crate::providers::OPENAI_CODEX_PROVIDER,
             Some(&ProviderCredential::OAuth {
@@ -1518,21 +1492,13 @@ mod tests {
             }),
         )
         .is_ready());
-
-        assert!(AuthState::for_provider(
-            crate::providers::OPENAI_PROVIDER,
-            Some(&ProviderCredential::ApiKey {
-                key: "openai-key".to_string(),
-            }),
-        )
-        .is_ready());
     }
 
     #[test]
-    fn openai_missing_api_key_message_is_actionable() {
-        let error = ConfigError::missing_auth(crate::providers::OPENAI_PROVIDER).to_string();
-        assert!(error.contains("missing API key"));
-        assert!(error.contains("OPENAI_API_KEY"));
+    fn unknown_provider_missing_auth_message_is_actionable() {
+        let error = ConfigError::missing_auth("openai").to_string();
+        assert!(error.contains("missing auth for provider 'openai'"));
+        assert!(error.contains("configure"));
     }
 
     #[test]
@@ -1641,7 +1607,7 @@ mod tests {
     #[test]
     fn openai_oauth_is_not_auth_ready() {
         let state = AuthState::for_provider(
-            crate::providers::OPENAI_PROVIDER,
+            "openai",
             Some(&ProviderCredential::OAuth {
                 access: "codex-access".to_string(),
                 account_id: Some("acct".to_string()),
@@ -1651,7 +1617,7 @@ mod tests {
         assert_eq!(
             state,
             AuthState::Missing {
-                provider: crate::providers::OPENAI_PROVIDER.to_string()
+                provider: "openai".to_string()
             }
         );
     }

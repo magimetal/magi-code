@@ -10,14 +10,14 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.5.2" src="https://img.shields.io/badge/version-0.5.2-blue">
+  <img alt="Version 0.6.0" src="https://img.shields.io/badge/version-0.6.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
-  <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20OpenAI%20%7C%20custom-412991?logo=openai&logoColor=white"></a>
+  <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
   <a href="#mission-control-tui"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
 </p>
 
-> **TL;DR:** build or install `magi-code`, run `/login openai-codex` or configure an OpenAI/custom provider, then launch it from the repository you want the agent to work in.
+> **TL;DR:** build or install `magi-code`, run `/login openai-codex` or configure a custom provider, then launch it from the repository you want the agent to work in.
 
 ---
 
@@ -47,7 +47,7 @@
 | --- | --- |
 | Repository-aware assistant | Runs from the active working directory, discovers user/repo `AGENTS.md` instructions, assembles prompt context, and streams provider responses. |
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode for scripts, and opt-in Mission Control TUI. |
-| Provider support | `openai-codex`, standard OpenAI Responses API, and configured custom OpenAI-compatible providers. |
+| Provider support | `openai-codex` and configured OpenAI-compatible custom providers. |
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. |
 | Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, and session-recorded tool effects. |
 | Sessions and context | JSONL sessions under `~/.mc/sessions`, token-aware context assembly, and local cache entries keyed by provider/model/prompt inputs. |
@@ -61,8 +61,7 @@ The crate builds one command-line binary: `magi-code`. If you prefer a shorter c
 - Network access for live provider calls.
 - Credentials for at least one provider:
   - ChatGPT/Codex OAuth for `openai-codex`;
-  - an OpenAI API key for `openai`;
-  - or a configured custom OpenAI-compatible provider.
+  - or a configured OpenAI-compatible custom provider.
 - Optional: `rg`/ripgrep on `PATH` for fastest `ffgrep` searches. The runtime falls back to a Rust regex walker when `rg` is unavailable.
 
 Check your local tools:
@@ -164,7 +163,6 @@ cargo install --git https://github.com/magimetal/magi-code.git --branch main --l
 ```sh
 alias mc='magi-code'
 alias mcp='magi-code --print'
-alias mco='magi-code --provider openai'
 alias mcc='magi-code --continue'
 ```
 
@@ -179,7 +177,6 @@ Use it from any repository:
 ```sh
 magi-code-dev
 magi-code-dev --print "Summarize this repo."
-magi-code-dev --provider openai --model gpt-5.5
 ```
 
 ## Configuration
@@ -208,9 +205,9 @@ Important paths:
 Configuration precedence:
 
 1. CLI flags: `--provider`, `--model`, `--api-key`.
-2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`; `OPENAI_API_KEY` applies when provider is `openai`.
+2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
 3. `~/.mc/settings.json` for non-secret settings and provider-keyed `~/.mc/auth.json` for credentials.
-4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and medium reasoning effort for reasoning-capable OpenAI requests.
+4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, and `no_color: false`.
 
 ### Example `~/.mc/settings.json`
 
@@ -261,7 +258,6 @@ Notes:
 | `NO_COLOR` | `no_color` | None | Non-secret styling option; env presence overrides settings. |
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
-| `OPENAI_API_KEY` | None | `{ "openai": { "type": "api_key", "key": "<OPENAI_API_KEY>" } }` | Secret credential for provider `openai`. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
 
 For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:
@@ -278,46 +274,19 @@ For `openai-codex`, durable credentials belong only in provider-keyed OAuth reco
 }
 ```
 
-Codex model discovery uses this OAuth auth path. It does not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or the standard OpenAI `/v1/models` API.
+Codex model discovery uses this OAuth auth path. It does not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or custom-provider credentials.
 
 ## Provider authentication
 
 Never commit real credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets.
 
-### OpenAI API-key provider: `openai`
-
-`openai` uses the standard OpenAI Responses API at `https://api.openai.com/v1/responses`.
-
-Environment variable for a short-lived run:
-
-```sh
-OPENAI_API_KEY="<OPENAI_API_KEY>" magi-code --provider openai --print "Reply with only: ok"
-```
-
-Provider-keyed `~/.mc/auth.json`:
-
-```json
-{
-  "openai": {
-    "type": "api_key",
-    "key": "<OPENAI_API_KEY>"
-  }
-}
-```
-
-Process-local override:
-
-```sh
-magi-code --provider openai --api-key <OPENAI_API_KEY>
-```
-
 ### Custom OpenAI-compatible providers
 
 Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, and optional API-key environment variable name.
 
-Base URLs must be API roots ending in `/v1`, for example `https://provider.example/v1` or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
+Base URLs must be API roots ending in `/v1`, for example `https://provider.example/v1` or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
 
-Provider ids use lowercase slug syntax such as `local-provider`; `openai` and `openai-codex` are reserved. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
+Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
 
 ```sh
 # No-auth local provider:
@@ -367,7 +336,7 @@ magi-code                         # start a new interactive session
 magi-code --no-session            # interactive shell without session persistence
 magi-code --continue              # continue the most recent session, or create one if none exists
 magi-code --resume <SESSION_ID>   # resume a specific session
-magi-code --provider openai       # override provider
+magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
@@ -555,7 +524,7 @@ Profiles are prompt-only: they do not alter tools, provider/model, auth, permiss
 - `missing auth for provider 'openai-codex'`: run `/login openai-codex` or add provider-keyed OAuth credentials under `~/.mc/auth.json`.
 - `missing ChatGPT account id`: add `accountId` to the `openai-codex` auth record or use an access token that carries the account id claim.
 - `provider 'openai-codex' requires provider-keyed OAuth auth`: do not use `--api-key` or `MC_API_KEY` for Codex OAuth.
-- `provider 'openai' requires an API key`: use `OPENAI_API_KEY`, `MC_API_KEY`, `--api-key`, or provider-keyed `openai` auth.
+- `missing auth for provider 'openai'`: configure `openai` as a custom provider first, or select `openai-codex` after `/login openai-codex`.
 - `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-run `/login openai-codex`; do not paste tokens into logs.
 - Wrong provider selected: check `--provider`, `MC_PROVIDER`, and `~/.mc/settings.json` in precedence order.
 
