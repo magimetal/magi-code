@@ -296,7 +296,7 @@ pub(super) fn help_text() -> String {
         "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; Up/Down navigate; Tab/Enter accept; Esc dismiss.".to_string(),
         "System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll.".to_string(),
-        "TUI slash commands: /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects models; /system-prompt opens read-only prompt inspection; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
+        "TUI slash commands: /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
         "Mouse: wheel follows the hovered scrollable pane; click activity items to select, click selected parents to expand/collapse.".to_string(),
         "".to_string(),
     ];

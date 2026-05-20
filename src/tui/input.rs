@@ -50,6 +50,19 @@ impl SystemPromptViewport {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub(crate) struct SessionsModalViewport {
+    pub(crate) visible_rows: u16,
+}
+
+impl SessionsModalViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct SkillsModalViewport {
     pub(crate) visible_rows: u16,
 }
@@ -77,6 +90,8 @@ const DEFAULT_SYSTEM_PROMPT_VIEWPORT: SystemPromptViewport = SystemPromptViewpor
     wrap_width: 80,
 };
 
+const DEFAULT_SESSIONS_MODAL_VIEWPORT: SessionsModalViewport =
+    SessionsModalViewport { visible_rows: 10 };
 const DEFAULT_SKILLS_MODAL_VIEWPORT: SkillsModalViewport = SkillsModalViewport { visible_rows: 10 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,6 +99,7 @@ pub(crate) enum InputAction {
     None,
     Submit(String),
     SelectModel(String),
+    SelectSession(String),
     SetSkillEnabled { name: String, enabled: bool },
     SelectLoginProvider(String),
     SelectLogoutProvider(String),
@@ -121,24 +137,22 @@ pub(crate) fn handle_key_with_viewport(
     handle_key_with_viewports(key, state, prompt_viewport, None, autocomplete_candidates)
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct KeyViewports {
+    pub(crate) prompt: Option<PromptViewport>,
+    pub(crate) transcript: Option<TranscriptViewport>,
+    pub(crate) system_prompt: Option<SystemPromptViewport>,
+    pub(crate) sessions_modal: Option<SessionsModalViewport>,
+    pub(crate) skills_modal: Option<SkillsModalViewport>,
+}
+
 pub(crate) fn handle_key_with_all_viewports(
     key: KeyEvent,
     state: &mut MissionControlState,
-    prompt_viewport: Option<PromptViewport>,
-    transcript_viewport: Option<TranscriptViewport>,
-    system_prompt_viewport: Option<SystemPromptViewport>,
-    skills_modal_viewport: Option<SkillsModalViewport>,
+    viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
-    handle_key_inner(
-        key,
-        state,
-        prompt_viewport,
-        transcript_viewport,
-        system_prompt_viewport,
-        skills_modal_viewport,
-        autocomplete_candidates,
-    )
+    handle_key_inner(key, state, viewports, autocomplete_candidates)
 }
 
 #[cfg(test)]
@@ -152,10 +166,11 @@ pub(crate) fn handle_key_with_viewports(
     handle_key_inner(
         key,
         state,
-        prompt_viewport,
-        transcript_viewport,
-        None,
-        None,
+        KeyViewports {
+            prompt: prompt_viewport,
+            transcript: transcript_viewport,
+            ..KeyViewports::default()
+        },
         autocomplete_candidates,
     )
 }
@@ -163,26 +178,55 @@ pub(crate) fn handle_key_with_viewports(
 fn handle_key_inner(
     key: KeyEvent,
     state: &mut MissionControlState,
-    prompt_viewport: Option<PromptViewport>,
-    transcript_viewport: Option<TranscriptViewport>,
-    system_prompt_viewport: Option<SystemPromptViewport>,
-    skills_modal_viewport: Option<SkillsModalViewport>,
+    viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
     if key.kind == KeyEventKind::Release {
         return InputAction::None;
     }
 
-    let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
-    let transcript_viewport = transcript_viewport
+    let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+    let transcript_viewport = viewports
+        .transcript
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
-    let system_prompt_viewport = system_prompt_viewport
+    let system_prompt_viewport = viewports
+        .system_prompt
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
-    let skills_modal_viewport = skills_modal_viewport
+    let sessions_modal_viewport = viewports
+        .sessions_modal
+        .unwrap_or(DEFAULT_SESSIONS_MODAL_VIEWPORT)
+        .safe();
+    let skills_modal_viewport = viewports
+        .skills_modal
         .unwrap_or(DEFAULT_SKILLS_MODAL_VIEWPORT)
         .safe();
+
+    if state.session_picker_visible() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                state.session_picker_up(sessions_modal_viewport.visible_rows as usize);
+                return InputAction::None;
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                state.session_picker_down(sessions_modal_viewport.visible_rows as usize);
+                return InputAction::None;
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some(session_id) = state.selected_session_id() {
+                    state.close_session_picker();
+                    return InputAction::SelectSession(session_id);
+                }
+                return InputAction::None;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.close_session_picker();
+                return InputAction::None;
+            }
+            _ => return InputAction::None,
+        }
+    }
 
     if state.skills_modal_visible() {
         match (key.code, key.modifiers) {
@@ -1158,10 +1202,10 @@ mod tests {
             handle_key_with_all_viewports(
                 modified_key(KeyCode::Down, KeyModifiers::ALT),
                 &mut state,
-                None,
-                None,
-                viewport,
-                None,
+                KeyViewports {
+                    system_prompt: viewport,
+                    ..KeyViewports::default()
+                },
                 &[]
             ),
             InputAction::None
@@ -1177,10 +1221,10 @@ mod tests {
             handle_key_with_all_viewports(
                 modified_key(KeyCode::Up, KeyModifiers::ALT),
                 &mut state,
-                None,
-                None,
-                viewport,
-                None,
+                KeyViewports {
+                    system_prompt: viewport,
+                    ..KeyViewports::default()
+                },
                 &[]
             ),
             InputAction::None
@@ -1750,6 +1794,75 @@ mod tests {
     }
 
     #[test]
+    fn session_picker_keys_take_priority_over_prompt_and_autocomplete() {
+        let mut state = MissionControlState::default();
+        state.input = "keep".to_string();
+        state.open_session_picker(
+            vec![
+                crate::tui::state::SessionPickerRow {
+                    id: "session-a".into(),
+                    label: "session-a".into(),
+                    is_current: false,
+                },
+                crate::tui::state::SessionPickerRow {
+                    id: "session-b".into(),
+                    label: "session-b".into(),
+                    is_current: false,
+                },
+            ],
+            1,
+        );
+        assert!(matches!(
+            handle_key(key(KeyCode::Down), &mut state),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "keep");
+        assert_eq!(state.selected_session_id().as_deref(), Some("session-b"));
+    }
+
+    #[test]
+    fn session_picker_enter_selects_focused_row_and_empty_enter_noops() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "session-a".into(),
+                label: "session-a".into(),
+                is_current: false,
+            }],
+            1,
+        );
+        assert!(
+            matches!(handle_key(key(KeyCode::Enter), &mut state), InputAction::SelectSession(id) if id == "session-a")
+        );
+        assert!(!state.session_picker_visible());
+
+        state.open_session_picker(Vec::new(), 1);
+        assert!(matches!(
+            handle_key(key(KeyCode::Enter), &mut state),
+            InputAction::None
+        ));
+        assert!(state.session_picker_visible());
+    }
+
+    #[test]
+    fn session_picker_escape_closes_without_selection() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "session-a".into(),
+                label: "session-a".into(),
+                is_current: false,
+            }],
+            1,
+        );
+        assert!(matches!(
+            handle_key(key(KeyCode::Esc), &mut state),
+            InputAction::None
+        ));
+        assert!(!state.session_picker_visible());
+    }
+
+    #[test]
     fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
         let mut state = MissionControlState::default();
         state.input = "keep".to_string();
@@ -1806,10 +1919,10 @@ mod tests {
                 handle_key_with_all_viewports(
                     key(KeyCode::Down),
                     &mut state,
-                    None,
-                    None,
-                    None,
-                    Some(SkillsModalViewport { visible_rows: 2 }),
+                    KeyViewports {
+                        skills_modal: Some(SkillsModalViewport { visible_rows: 2 }),
+                        ..KeyViewports::default()
+                    },
                     &[]
                 ),
                 InputAction::None

@@ -6,9 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-05-20
+
 ### Added
 
 - Added Mission Control TUI `/skills` management for enabling and disabling discovered skills, with persisted `disabled_skills` settings, filtered prompt/tool/subagent skill availability, classic-shell diagnostics, README guidance, and PRD documentation.
+- Added Mission Control TUI `/sessions` switching for listing persisted sessions newest-first, marking the active session, keyboard/mouse modal navigation, safe stale-selection handling, classic-shell diagnostics, README guidance, and PRD documentation.
+
+### Fixed
+
+- Fixed Mission Control TUI session switching display hydration so selecting a saved session refreshes the visible transcript/activity state for the selected session instead of leaving the previous conversation on screen.
 
 ## [0.2.1] - 2026-05-19
 

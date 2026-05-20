@@ -8,17 +8,19 @@ pub enum BuiltInCommand {
     Model,
     SystemPrompt,
     Skills,
+    Sessions,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Login,
         Self::Logout,
         Self::New,
         Self::Model,
         Self::SystemPrompt,
         Self::Skills,
+        Self::Sessions,
         Self::Quit,
     ];
 
@@ -30,6 +32,7 @@ impl BuiltInCommand {
             Self::Model => "model",
             Self::SystemPrompt => "system-prompt",
             Self::Skills => "skills",
+            Self::Sessions => "sessions",
             Self::Quit => "quit",
         }
     }
@@ -42,6 +45,7 @@ impl BuiltInCommand {
             Self::Model => "select a provider-qualified model",
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Skills => "manage assistant skill availability",
+            Self::Sessions => "switch active Mission Control session",
             Self::Quit => "exit magi-code",
         }
     }
@@ -104,7 +108,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn slash_command_registry_contains_login_logout_model_new_system_prompt_and_quit() {
+    fn command_registry_registers_mvp_builtins() {
         let temp = TempDir::new().unwrap();
         let mc_skills = temp.path().join("mc/skills");
         fs::create_dir_all(mc_skills.join("review")).unwrap();
@@ -130,6 +134,7 @@ mod tests {
                 "model",
                 "new",
                 "quit",
+                "sessions",
                 "skills",
                 "system-prompt"
             ]
@@ -157,6 +162,10 @@ mod tests {
         assert_eq!(
             registry.get("/skills").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::Skills))
+        );
+        assert_eq!(
+            registry.get("/sessions").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::Sessions))
         );
         assert_eq!(
             registry.get("/quit").map(|command| &command.kind),

@@ -24,10 +24,15 @@ use crate::{
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,
-    output::{ActivityEvent, ActivitySender, OutputEvent},
-    sessions::{record_session_event, Session, SessionManager},
+    output::{
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
+        OutputEvent,
+    },
+    providers::ToolCall,
+    sessions::{record_session_event, Session, SessionEvent, SessionManager},
     shell::{handle_builtin, ShellState},
     skills::{filter_enabled_skills, SkillDiscovery},
+    tools::ToolResult,
 };
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -205,6 +210,7 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
                         | BuiltInCommand::Model
                         | BuiltInCommand::SystemPrompt
                         | BuiltInCommand::Skills
+                        | BuiltInCommand::Sessions
                         | BuiltInCommand::Quit
                 )
             )
@@ -261,7 +267,14 @@ fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     let command = slash_command_token(prompt)?;
     if matches!(
         command,
-        "/login" | "/logout" | "/new" | "/model" | "/skills" | "/system-prompt" | "/quit"
+        "/login"
+            | "/logout"
+            | "/new"
+            | "/model"
+            | "/skills"
+            | "/sessions"
+            | "/system-prompt"
+            | "/quit"
     ) {
         None
     } else {
@@ -282,6 +295,209 @@ fn submit_decision(active_run: bool, prompt: &str) -> SubmitDecision {
 fn next_activity_namespace() -> String {
     let run_id = NEXT_TUI_RUN_ID.fetch_add(1, Ordering::Relaxed);
     format!("run-{run_id}/")
+}
+
+fn session_picker_rows(
+    manager: &SessionManager,
+    active_session_id: Option<&str>,
+) -> anyhow::Result<Vec<state::SessionPickerRow>> {
+    let mut sessions = manager.list()?;
+    sessions.reverse();
+    Ok(sessions
+        .into_iter()
+        .map(|session| {
+            let id = session.id().to_string();
+            state::SessionPickerRow {
+                label: short_session_id(&id),
+                is_current: active_session_id == Some(id.as_str()),
+                id,
+            }
+        })
+        .collect())
+}
+
+fn execute_switch_session_command(
+    shell_state: &mut ShellState,
+    ui_state: &mut state::MissionControlState,
+    session_id: &str,
+    receiver: &Receiver<TuiEvent>,
+) -> anyhow::Result<String> {
+    let sessions = shell_state.session_manager.list()?;
+    if !sessions
+        .iter()
+        .any(|session| session.id() == session_id && session.path().exists())
+    {
+        anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
+    }
+    if shell_state.active_session_id() == Some(session_id) {
+        ui_state.close_session_picker();
+        return Ok(format!(
+            "session unchanged: {}",
+            short_session_id(session_id)
+        ));
+    }
+    let session = shell_state.session_manager.open(session_id)?;
+    let events = session.read_events()?;
+    let _ = drain_stale_tui_events(receiver);
+    shell_state.current_session = Some(session);
+    ui_state.reset_for_new_session();
+    hydrate_session_history(ui_state, &events);
+    apply_footer_context(ui_state, shell_state.active_session_id(), &shell_state.cwd);
+    Ok(format!(
+        "switched session: {}",
+        short_session_id(session_id)
+    ))
+}
+
+fn hydrate_session_history(ui_state: &mut state::MissionControlState, events: &[SessionEvent]) {
+    let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
+    let mut pending_assistant_text = String::new();
+    let mut flushed_assistant_text = String::new();
+
+    for event in events {
+        match event.event_type.as_str() {
+            "user_input" => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                flushed_assistant_text.clear();
+                if let Some(text) = event
+                    .payload
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    ui_state.apply_output_event(&OutputEvent::UserPrompt {
+                        text: text.to_string(),
+                    });
+                }
+            }
+            "assistant_chunk" => {
+                if let Some(text) = event
+                    .payload
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    pending_assistant_text.push_str(text);
+                }
+            }
+            "assistant_output" => {
+                let text = event
+                    .payload
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|full_text| {
+                        full_text
+                            .strip_prefix(&flushed_assistant_text)
+                            .unwrap_or(full_text)
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| pending_assistant_text.clone());
+                pending_assistant_text.clear();
+                if !text.is_empty() {
+                    flushed_assistant_text.push_str(&text);
+                    ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
+                }
+            }
+            "tool_call" => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                let Some(call) = session_event_tool_call(event) else {
+                    continue;
+                };
+                if !call.id.trim().is_empty() {
+                    tool_calls.insert(call.id.clone(), call.clone());
+                }
+                ui_state.apply_activity_event(ActivityEvent::Started {
+                    id: ActivityId::new(history_tool_activity_id(&call)),
+                    parent_id: None,
+                    kind: ActivityKind::Tool,
+                    status: ActivityStatus::Running,
+                    metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
+                });
+            }
+            "tool_result" => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                let Some((call, result)) = session_event_tool_result(event, &tool_calls) else {
+                    continue;
+                };
+                let summary = crate::output::tool_display_summary(&call, &result);
+                ui_state.apply_output_event(&OutputEvent::ToolResult {
+                    call: Box::new(call),
+                    result: Box::new(result),
+                    summary: Box::new(summary),
+                });
+            }
+            _ => {}
+        }
+    }
+    flush_pending_assistant_history(
+        ui_state,
+        &mut pending_assistant_text,
+        &mut flushed_assistant_text,
+    );
+    ui_state.finish_assistant_streaming();
+}
+
+fn flush_pending_assistant_history(
+    ui_state: &mut state::MissionControlState,
+    pending_assistant_text: &mut String,
+    flushed_assistant_text: &mut String,
+) {
+    if !pending_assistant_text.is_empty() {
+        let text = std::mem::take(pending_assistant_text);
+        flushed_assistant_text.push_str(&text);
+        ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
+    }
+}
+
+fn session_event_tool_call(event: &SessionEvent) -> Option<ToolCall> {
+    Some(ToolCall {
+        id: event.payload.get("id")?.as_str()?.to_string(),
+        name: event.payload.get("name")?.as_str()?.to_string(),
+        arguments: event
+            .payload
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({})),
+    })
+}
+
+fn session_event_tool_result(
+    event: &SessionEvent,
+    tool_calls: &std::collections::HashMap<String, ToolCall>,
+) -> Option<(ToolCall, ToolResult)> {
+    let result: ToolResult = serde_json::from_value(event.payload.get("result")?.clone()).ok()?;
+    let call_id = event
+        .payload
+        .get("call_id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let call = tool_calls
+        .get(call_id)
+        .cloned()
+        .unwrap_or_else(|| ToolCall {
+            id: call_id.to_string(),
+            name: result.tool_name.clone(),
+            arguments: serde_json::json!({}),
+        });
+    Some((call, result))
+}
+
+fn history_tool_activity_id(call: &ToolCall) -> String {
+    if call.id.trim().is_empty() {
+        format!("history/tool-{}", call.name)
+    } else {
+        call.id.clone()
+    }
 }
 
 fn execute_new_session_command(
@@ -390,6 +606,21 @@ fn handle_mouse_event(
     state: &mut state::MissionControlState,
 ) -> MouseHandlingResult {
     use crossterm::event::{MouseButton, MouseEventKind};
+
+    if state.session_picker_visible() {
+        let changed = matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) && render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
+            point_in_rect(mouse.column, mouse.row, area)
+                && match mouse.kind {
+                    MouseEventKind::ScrollUp => state.session_picker_up(area.height as usize),
+                    MouseEventKind::ScrollDown => state.session_picker_down(area.height as usize),
+                    _ => false,
+                }
+        });
+        return MouseHandlingResult::changed(changed);
+    }
 
     if state.skills_modal_visible() {
         return MouseHandlingResult::changed(false);
@@ -845,6 +1076,12 @@ impl MissionControlApp {
                                 wrap_width: area.width.max(1),
                             }
                         });
+                    let sessions_modal_viewport =
+                        render::sessions_modal_list_area(last_area).map(|area| {
+                            input::SessionsModalViewport {
+                                visible_rows: area.height.max(1),
+                            }
+                        });
                     let skills_modal_viewport =
                         render::skills_modal_list_area(last_area).map(|area| {
                             input::SkillsModalViewport {
@@ -854,10 +1091,13 @@ impl MissionControlApp {
                     match input::handle_key_with_all_viewports(
                         key,
                         &mut state,
-                        prompt_viewport,
-                        transcript_viewport,
-                        system_prompt_viewport,
-                        skills_modal_viewport,
+                        input::KeyViewports {
+                            prompt: prompt_viewport,
+                            transcript: transcript_viewport,
+                            system_prompt: system_prompt_viewport,
+                            sessions_modal: sessions_modal_viewport,
+                            skills_modal: skills_modal_viewport,
+                        },
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
@@ -865,6 +1105,17 @@ impl MissionControlApp {
                         }
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
+                        }
+                        input::InputAction::SelectSession(session_id) => {
+                            match execute_switch_session_command(
+                                &mut self.state,
+                                &mut state,
+                                &session_id,
+                                &receiver,
+                            ) {
+                                Ok(status) => state.status = status,
+                                Err(error) => state.status = error.to_string(),
+                            }
                         }
                         input::InputAction::SetSkillEnabled { name, enabled } => {
                             self.set_skill_enabled(&name, enabled, &mut state);
@@ -982,6 +1233,18 @@ impl MissionControlApp {
             .collect();
         ui_state.open_skills_modal(rows, 10);
         ui_state.status = "showing skills".to_string();
+    }
+
+    fn open_sessions_modal(&mut self, ui_state: &mut state::MissionControlState) {
+        match session_picker_rows(&self.state.session_manager, self.state.active_session_id()) {
+            Ok(rows) => {
+                ui_state.open_session_picker(rows, 10);
+                ui_state.status = "select session".to_string();
+            }
+            Err(error) => {
+                ui_state.status = format!("failed to list sessions: {error}");
+            }
+        }
     }
 
     fn set_skill_enabled(
@@ -1139,6 +1402,27 @@ impl MissionControlApp {
                 return;
             }
             self.open_skills_modal(ui_state);
+            return;
+        }
+
+        if slash_command_token(&prompt) == Some("/sessions") {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot switch sessions while a prompt is running".to_string()),
+                );
+                return;
+            }
+            let arg = prompt
+                .trim()
+                .split_once(char::is_whitespace)
+                .map(|(_, arg)| arg.trim())
+                .filter(|arg| !arg.is_empty());
+            if arg.is_some() {
+                ui_state.status = "usage: /sessions".to_string();
+                return;
+            }
+            self.open_sessions_modal(ui_state);
             return;
         }
 
@@ -3257,12 +3541,14 @@ mod tests {
                 "model",
                 "new",
                 "quit",
+                "sessions",
                 "skills",
                 "system-prompt"
             ]
         );
         assert!(names.contains(&"model"));
         assert!(names.contains(&"login"));
+        assert!(names.contains(&"sessions"));
         assert!(names.contains(&"system-prompt"));
     }
 
@@ -3640,6 +3926,470 @@ mod tests {
         let mut fresh_state = state::MissionControlState::default();
         app.open_skills_modal(&mut fresh_state);
         assert!(!fresh_state.skills_modal.as_ref().unwrap().rows[0].enabled);
+    }
+
+    #[test]
+    fn session_picker_rows_are_newest_first_and_mark_active() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let old = manager.open("old-session").unwrap();
+        let new = manager.open("new-session").unwrap();
+        let mut old_event = crate::sessions::SessionEvent::new(
+            "diagnostic",
+            old.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        );
+        old_event.timestamp =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 1, 0, 0, 0).unwrap();
+        old.append(&old_event).unwrap();
+        let mut new_event = crate::sessions::SessionEvent::new(
+            "diagnostic",
+            new.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        );
+        new_event.timestamp =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 0, 0, 0).unwrap();
+        new.append(&new_event).unwrap();
+
+        let rows = session_picker_rows(&manager, Some(old.id())).unwrap();
+
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["new-session", "old-session"]
+        );
+        assert!(!rows[0].is_current);
+        assert!(rows[1].is_current);
+    }
+
+    #[test]
+    fn session_picker_rows_empty_when_no_sessions() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        assert!(session_picker_rows(&manager, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sessions_command_opens_modal_without_provider_submission() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("saved-session").unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/sessions".to_string(), &mut ui_state, &receiver);
+
+        assert!(ui_state.session_picker_visible());
+        assert_eq!(ui_state.session_picker.as_ref().unwrap().rows.len(), 1);
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn sessions_command_rejects_arguments_without_provider_submission() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+        app.submit("/sessions extra".to_string(), &mut ui_state, &receiver);
+        assert_eq!(ui_state.status, "usage: /sessions");
+        assert!(!ui_state.session_picker_visible());
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn sessions_command_rejects_while_run_active() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let mut ui_state = state::MissionControlState::default();
+        app.submit("/sessions".to_string(), &mut ui_state, &receiver);
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message == "cannot switch sessions while a prompt is running"
+        ));
+    }
+
+    #[test]
+    fn hydrate_session_history_preserves_assistant_turn_with_repeated_prefix() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "prefix-session";
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "user_input",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"first prompt"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "assistant_output",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"shared prefix"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "user_input",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"second prompt"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "assistant_output",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"shared prefix and new content"}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events);
+
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "you: first prompt".to_string(),
+                "assistant: shared prefix".to_string(),
+                "you: second prompt".to_string(),
+                "assistant: shared prefix and new content".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn selecting_session_switches_current_session_and_hydrates_display() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"target prompt"}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "assistant_output",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"target answer"}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "tool_call",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_1","name":"read","arguments":{"path":"file.txt"}}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "tool_result",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file body","metadata":{"bytes":9}}}),
+            ))
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = test_app_with_active_session(&temp, sender.clone(), Some(active.clone()));
+        let mut ui_state = state::MissionControlState {
+            transcript: vec!["old".into()],
+            ..Default::default()
+        };
+        sender
+            .send(TuiEvent::Output(OutputEvent::UserPrompt {
+                text: "queued".into(),
+            }))
+            .unwrap();
+
+        let status =
+            execute_switch_session_command(&mut app.state, &mut ui_state, target.id(), &receiver)
+                .unwrap();
+
+        assert_eq!(app.state.active_session_id(), Some(target.id()));
+        assert!(status.contains("switched session"));
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "you: target prompt".to_string(),
+                "assistant: target answer".to_string(),
+                "tool: ✓ read file.txt · 1 line".to_string(),
+            ]
+        );
+        assert_eq!(ui_state.visible_nodes().len(), 1);
+        assert_eq!(ui_state.visible_nodes()[0].1.as_str(), "call_1");
+        assert!(ui_state.selected_activity_text().contains("file body"));
+        assert_eq!(
+            drain_tui_events(&receiver, &mut ui_state),
+            DrainResult::default()
+        );
+    }
+
+    #[test]
+    fn selecting_deleted_session_reports_error_and_preserves_active_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app_with_active_session(&temp, sender, Some(active.clone()));
+        let mut ui_state = state::MissionControlState {
+            transcript: vec!["keep".into()],
+            ..Default::default()
+        };
+        let error = execute_switch_session_command(
+            &mut app.state,
+            &mut ui_state,
+            "deleted-session",
+            &receiver,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("session no longer exists"));
+        assert_eq!(app.state.active_session_id(), Some(active.id()));
+        assert_eq!(ui_state.transcript, vec!["keep".to_string()]);
+    }
+
+    #[test]
+    fn selecting_active_session_closes_modal_without_mutating_history() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app_with_active_session(&temp, sender, Some(active.clone()));
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_session_picker(
+            vec![state::SessionPickerRow {
+                id: active.id().into(),
+                label: active.id().into(),
+                is_current: true,
+            }],
+            1,
+        );
+        let before = active.read_events().unwrap().len();
+        let status =
+            execute_switch_session_command(&mut app.state, &mut ui_state, active.id(), &receiver)
+                .unwrap();
+        assert!(status.contains("session unchanged"));
+        assert!(!ui_state.session_picker_visible());
+        assert_eq!(active.read_events().unwrap().len(), before);
+    }
+
+    #[test]
+    fn session_picker_mouse_wheel_scrolls_list_and_blocks_fallthrough() {
+        let mut state = state::MissionControlState::default();
+        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        state.open_session_picker(
+            (0..4)
+                .map(|index| state::SessionPickerRow {
+                    id: format!("session-{index}"),
+                    label: format!("session-{index}"),
+                    is_current: false,
+                })
+                .collect(),
+            2,
+        );
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let list = render::sessions_modal_list_area(area).unwrap();
+        let result = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: list.x,
+                row: list.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert!(result.changed);
+        assert_eq!(state.session_picker.as_ref().unwrap().selected, 1);
+        assert_eq!(state.transcript_scroll, 0);
+    }
+
+    #[test]
+    fn session_picker_mouse_wheel_at_bounds_is_bounded() {
+        let mut state = state::MissionControlState::default();
+        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        state.activity_scroll = 4;
+        state.detail_scroll = 5;
+        state.help_scroll = 6;
+        state.open_session_picker(
+            (0..3)
+                .map(|index| state::SessionPickerRow {
+                    id: format!("session-{index}"),
+                    label: format!("session-{index}"),
+                    is_current: false,
+                })
+                .collect(),
+            2,
+        );
+        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
+        let list = render::sessions_modal_list_area(area).unwrap();
+
+        let at_top = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollUp,
+                column: list.x,
+                row: list.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert!(!at_top.changed);
+        assert_eq!(state.session_picker.as_ref().unwrap().selected, 0);
+        assert_eq!(state.session_picker.as_ref().unwrap().scroll, 0);
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.activity_scroll, 4);
+        assert_eq!(state.detail_scroll, 5);
+        assert_eq!(state.help_scroll, 6);
+
+        for _ in 0..4 {
+            let _ = handle_mouse_event(
+                crossterm::event::MouseEvent {
+                    kind: crossterm::event::MouseEventKind::ScrollDown,
+                    column: list.x,
+                    row: list.y,
+                    modifiers: crossterm::event::KeyModifiers::NONE,
+                },
+                area,
+                &mut state,
+            );
+        }
+        let picker = state.session_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 2);
+        assert_eq!(picker.scroll, 0);
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.activity_scroll, 4);
+        assert_eq!(state.detail_scroll, 5);
+        assert_eq!(state.help_scroll, 6);
+    }
+
+    #[test]
+    fn cancelling_session_picker_preserves_active_session() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let app = test_app_with_active_session(&temp, sender, Some(active.clone()));
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.open_session_picker(
+            vec![state::SessionPickerRow {
+                id: target.id().to_string(),
+                label: target.id().to_string(),
+                is_current: false,
+            }],
+            1,
+        );
+
+        let action = input::handle_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Esc,
+                crossterm::event::KeyModifiers::NONE,
+            ),
+            &mut ui_state,
+        );
+
+        assert_eq!(action, input::InputAction::None);
+        assert!(!ui_state.session_picker_visible());
+        assert_eq!(app.state.active_session_id(), Some(active.id()));
+    }
+
+    #[test]
+    fn selected_session_is_used_for_next_provider_run() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"seed":"active"}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"seed":"target"}),
+            ))
+            .unwrap();
+        let active_before = active.read_events().unwrap().len();
+        let target_before = target.read_events().unwrap().len();
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = test_app_with_active_session(&temp, sender, Some(active.clone()));
+        let mut ui_state = state::MissionControlState::default();
+
+        execute_switch_session_command(&mut app.state, &mut ui_state, target.id(), &receiver)
+            .unwrap();
+        app.submit("next prompt".to_string(), &mut ui_state, &receiver);
+
+        assert_eq!(app.state.active_session_id(), Some(target.id()));
+        assert_eq!(active.read_events().unwrap().len(), active_before);
+        let target_events = target.read_events().unwrap();
+        assert_eq!(target_events.len(), target_before + 1);
+        assert_eq!(target_events.last().unwrap().session_id, target.id());
+        assert_eq!(target_events.last().unwrap().event_type, "diagnostic");
     }
 
     #[test]

@@ -141,6 +141,42 @@ impl ModelPickerState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionPickerRow {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) is_current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionPickerState {
+    pub(crate) rows: Vec<SessionPickerRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+}
+
+impl SessionPickerState {
+    fn clamp(&mut self, visible_rows: usize) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+            self.scroll = 0;
+            return;
+        }
+        self.selected = self.selected.min(self.rows.len() - 1);
+        let visible_rows = visible_rows.max(1);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        }
+        let bottom = self.scroll.saturating_add(visible_rows);
+        if self.selected >= bottom {
+            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
+        }
+        self.scroll = self
+            .scroll
+            .min(self.rows.len().saturating_sub(visible_rows));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillToggleRow {
     pub(crate) name: String,
     pub(crate) enabled: bool,
@@ -232,9 +268,58 @@ pub(crate) struct MissionControlState {
         Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
+    pub(crate) session_picker: Option<SessionPickerState>,
 }
 
 impl MissionControlState {
+    pub(crate) fn open_session_picker(&mut self, rows: Vec<SessionPickerRow>, visible_rows: usize) {
+        let mut picker = SessionPickerState {
+            rows,
+            selected: 0,
+            scroll: 0,
+        };
+        picker.clamp(visible_rows);
+        self.session_picker = Some(picker);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_session_picker(&mut self) -> bool {
+        self.session_picker.take().is_some()
+    }
+
+    pub(crate) fn session_picker_visible(&self) -> bool {
+        self.session_picker.is_some()
+    }
+
+    pub(crate) fn session_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.session_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        picker.selected = picker.selected.saturating_sub(1);
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn session_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.session_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        if !picker.rows.is_empty() {
+            picker.selected = picker.selected.saturating_add(1).min(picker.rows.len() - 1);
+        }
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn selected_session_id(&self) -> Option<String> {
+        self.session_picker
+            .as_ref()
+            .and_then(|picker| picker.rows.get(picker.selected))
+            .map(|row| row.id.clone())
+    }
+
     pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible_rows: usize) {
         let mut modal = SkillsModalState {
             rows,
@@ -1180,6 +1265,7 @@ impl MissionControlState {
         self.help_scroll = 0;
         self.system_prompt_modal = None;
         self.skills_modal = None;
+        self.session_picker = None;
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();
@@ -1688,6 +1774,84 @@ mod tests {
         state.apply_activity_event(start);
         assert_eq!(state.roots, vec![id.clone()]);
         assert!(!state.expanded.contains(&id));
+    }
+
+    #[test]
+    fn session_picker_open_hides_autocomplete_and_clamps_empty_state() {
+        let mut state = MissionControlState::default();
+        state.autocomplete = Some(AutocompleteState {
+            candidates: vec![AutocompleteCandidate {
+                name: "sessions".into(),
+                description: "switch".into(),
+            }],
+            selected: 0,
+            token_start: 0,
+            token_end: 2,
+            token: "/s".into(),
+        });
+        state.open_session_picker(Vec::new(), 3);
+        let picker = state.session_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 0);
+        assert_eq!(picker.scroll, 0);
+        assert_eq!(state.selected_session_id(), None);
+        assert!(!state.autocomplete_visible());
+    }
+
+    #[test]
+    fn session_picker_keyboard_navigation_keeps_selection_visible() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            (0..5)
+                .map(|index| SessionPickerRow {
+                    id: format!("session-{index}"),
+                    label: format!("session-{index}"),
+                    is_current: false,
+                })
+                .collect(),
+            2,
+        );
+        for _ in 0..3 {
+            state.session_picker_down(2);
+        }
+        let picker = state.session_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 3);
+        assert!(picker.selected >= picker.scroll);
+        assert!(picker.selected < picker.scroll + 2);
+    }
+
+    #[test]
+    fn session_picker_scroll_clamps_at_bounds() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            (0..2)
+                .map(|index| SessionPickerRow {
+                    id: format!("session-{index}"),
+                    label: format!("session-{index}"),
+                    is_current: false,
+                })
+                .collect(),
+            1,
+        );
+        assert!(!state.session_picker_up(1));
+        state.session_picker_down(1);
+        assert!(!state.session_picker_down(1));
+        let picker = state.session_picker.as_ref().unwrap();
+        assert_eq!((picker.selected, picker.scroll), (1, 1));
+    }
+
+    #[test]
+    fn reset_for_new_session_closes_session_picker() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![SessionPickerRow {
+                id: "abc".into(),
+                label: "abc".into(),
+                is_current: false,
+            }],
+            1,
+        );
+        state.reset_for_new_session();
+        assert!(!state.session_picker_visible());
     }
 
     #[test]

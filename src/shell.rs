@@ -617,6 +617,12 @@ pub fn handle_builtin(
         BuiltInCommand::Skills => {
             anyhow::bail!("/skills is only available in Mission Control TUI")
         }
+        BuiltInCommand::Sessions => {
+            if arg.is_some() {
+                anyhow::bail!("usage: /sessions (Mission Control TUI only)")
+            }
+            anyhow::bail!("/sessions is only available in Mission Control TUI")
+        }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
 }
@@ -692,6 +698,13 @@ mod tests {
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Logout,
                 arg: Some("openai-codex".to_string())
+            }
+        );
+        assert_eq!(
+            handle_line("/sessions", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Sessions,
+                arg: None
             }
         );
         assert_eq!(
@@ -908,6 +921,26 @@ mod tests {
         assert!(error.contains("unsupported logout provider 'bad-provider'"));
         assert!(!error.contains("access"));
         assert!(!error.contains("refresh"));
+    }
+
+    #[test]
+    fn shell_sessions_command_reports_unsupported_or_lists_plain_text() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Sessions, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("/sessions is only available in Mission Control TUI"));
+    }
+
+    #[test]
+    fn shell_sessions_command_rejects_extra_arguments() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Sessions, Some("extra"), &mut state)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("usage: /sessions"));
     }
 
     #[test]

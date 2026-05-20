@@ -28,6 +28,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
         render_header::draw_help(frame, help, state);
     }
     draw_system_prompt_modal(frame, frame.area(), state);
+    draw_sessions_modal(frame, frame.area(), state);
     draw_skills_modal(frame, frame.area(), state);
     draw_model_picker(frame, frame.area(), state);
     draw_login_picker(frame, frame.area(), state);
@@ -124,6 +125,123 @@ fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
             .wrap(Wrap { trim: false })
             .scroll((scroll, 0)),
         content_area,
+    );
+}
+
+pub(crate) fn sessions_modal_list_area(area: Rect) -> Option<Rect> {
+    modal_list_area(area, "Sessions")
+}
+
+fn modal_list_area(area: Rect, title: &'static str) -> Option<Rect> {
+    if area.width < 12 || area.height < 5 {
+        return None;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    let block = overlay_block(title);
+    let text_area = overlay_text_area(block.inner(modal));
+    if text_area.height == 0 {
+        return None;
+    }
+    let list_y = text_area.y.saturating_add(1);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    (list_height > 0).then_some(Rect::new(text_area.x, list_y, text_area.width, list_height))
+}
+
+fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(picker) = &state.session_picker else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Sessions");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new("Up/Down move • Mouse wheel scroll • Enter switch • Esc close")
+            .style(MATRIX_GREEN.muted(false)),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    let list_y = text_area.y.saturating_add(1);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    if list_height == 0 {
+        return;
+    }
+    if picker.rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No saved sessions found").style(MATRIX_GREEN.pane()),
+            Rect::new(text_area.x, list_y, text_area.width, list_height),
+        );
+        return;
+    }
+    let visible = picker
+        .rows
+        .iter()
+        .skip(picker.scroll)
+        .take(list_height as usize)
+        .map(|row| {
+            let marker = if row.is_current {
+                "● current "
+            } else {
+                "          "
+            };
+            ListItem::new(Line::from(vec![Span::raw(format!(
+                "{marker}{}",
+                row.label
+            ))]))
+        })
+        .collect::<Vec<_>>();
+    let mut list_state =
+        ListState::default().with_selected(Some(picker.selected.saturating_sub(picker.scroll)));
+    frame.render_stateful_widget(
+        List::new(visible)
+            .style(MATRIX_GREEN.pane())
+            .highlight_style(MATRIX_GREEN.selection())
+            .highlight_symbol("> "),
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut list_state,
     );
 }
 
@@ -850,6 +968,88 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn sessions_modal_renders_title_help_current_marker_and_selection() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![
+                crate::tui::state::SessionPickerRow {
+                    id: "abcd1234efgh".into(),
+                    label: "abcd...efgh".into(),
+                    is_current: true,
+                },
+                crate::tui::state::SessionPickerRow {
+                    id: "wxyz9876lmno".into(),
+                    label: "wxyz...lmno".into(),
+                    is_current: false,
+                },
+            ],
+            10,
+        );
+        state.session_picker.as_mut().unwrap().selected = 1;
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Sessions"), "{rendered}");
+        assert!(rendered.contains("Mouse wheel scroll"), "{rendered}");
+        assert!(rendered.contains("● current abcd...efgh"), "{rendered}");
+        assert!(rendered.contains(">           wxyz...lmno"), "{rendered}");
+    }
+
+    #[test]
+    fn sessions_modal_empty_state_and_small_terminal_do_not_panic() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(Vec::new(), 10);
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("No saved sessions found"), "{rendered}");
+        for (width, height) in [(10, 4), (12, 5)] {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+        }
+    }
+
+    #[test]
+    fn sessions_modal_does_not_render_secret_payload_fixture_strings() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "safe-session".into(),
+                label: "safe-session".into(),
+                is_current: false,
+            }],
+            10,
+        );
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(!rendered.contains("sk-testSecret123456"), "{rendered}");
     }
 
     #[test]
