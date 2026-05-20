@@ -237,9 +237,12 @@ impl TemplateValues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::Skill;
+    use crate::skills::{filter_enabled_skills, Skill};
     use serde_json::Value;
-    use std::{collections::BTreeMap, path::PathBuf};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
+    };
     use tempfile::TempDir;
 
     fn skill(name: &str) -> Skill {
@@ -345,6 +348,26 @@ mod tests {
 
         assert_eq!(render_skills_list(&SkillDiscovery::default()), "- none");
         assert_eq!(render_skills_list(&skills), "- alpha\n- zeta");
+    }
+
+    #[test]
+    fn skills_list_omits_disabled_skills_after_filtering() {
+        let mut discovered = SkillDiscovery::default();
+        discovered
+            .skills
+            .insert("enabled".to_string(), skill("enabled"));
+        discovered
+            .skills
+            .insert("disabled".to_string(), skill("disabled"));
+        let enabled = filter_enabled_skills(
+            &discovered,
+            &BTreeSet::from(["disabled".to_string(), "unknown".to_string()]),
+        );
+
+        let prompt = build_system_prompt_from_templates(None, &defaults(), &[], &enabled).unwrap();
+
+        assert!(prompt.contains("- enabled"), "{prompt}");
+        assert!(!prompt.contains("- disabled"), "{prompt}");
     }
 
     #[test]

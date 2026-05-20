@@ -1,7 +1,7 @@
 use crate::persistence::{atomic_write, atomic_write_with_permissions};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fmt, fs,
     path::{Path, PathBuf},
 };
@@ -67,6 +67,8 @@ pub struct Settings {
     pub tools: crate::tools::ToolSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -670,6 +672,42 @@ pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool>
     Ok(removed)
 }
 
+fn normalized_disabled_skill_names(settings: &Settings) -> BTreeSet<String> {
+    settings
+        .disabled_skills
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+pub fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
+    Ok(normalized_disabled_skill_names(&read_settings(paths)?))
+}
+
+pub fn set_skill_disabled(
+    paths: &McPaths,
+    skill_name: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        anyhow::bail!("skill name must be non-empty");
+    }
+    let mut effective = BTreeSet::new();
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        effective = normalized_disabled_skill_names(settings);
+        if disabled {
+            effective.insert(skill_name.to_string());
+        } else {
+            effective.remove(skill_name);
+        }
+        settings.disabled_skills = effective.iter().cloned().collect();
+    })?;
+    Ok(effective)
+}
+
 pub fn update_settings_preserving_unknown_top_level_fields(
     paths: &McPaths,
     mutate: impl FnOnce(&mut Settings),
@@ -683,11 +721,17 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
     let custom = serde_json::to_value(&settings.custom_providers)?;
+    let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
     let object = raw.as_object_mut().expect("settings raw object");
     if settings.custom_providers.is_empty() {
         object.remove("custom_providers");
     } else {
         object.insert("custom_providers".to_string(), custom);
+    }
+    if settings.disabled_skills.is_empty() {
+        object.remove("disabled_skills");
+    } else {
+        object.insert("disabled_skills".to_string(), disabled_skills);
     }
     atomic_write(
         &paths.settings_file,
@@ -1605,5 +1649,49 @@ mod tests {
                 provider: crate::providers::OPENAI_PROVIDER.to_string()
             }
         );
+    }
+
+    #[test]
+    fn disabled_skill_settings_default_and_preserve_unknown_fields() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":true,"disabled_skills":[" review ","","plan","review"],"provider":"openai"}"#,
+        )
+        .unwrap();
+
+        let disabled = disabled_skill_names(&paths).unwrap();
+        assert_eq!(
+            disabled,
+            BTreeSet::from(["plan".to_string(), "review".to_string()])
+        );
+
+        let disabled = set_skill_disabled(&paths, "lint", true).unwrap();
+        assert!(disabled.contains("lint"));
+        let disabled = set_skill_disabled(&paths, "plan", false).unwrap();
+        assert!(!disabled.contains("plan"));
+        assert!(disabled.contains("review"));
+
+        let raw = fs::read_to_string(&paths.settings_file).unwrap();
+        assert!(raw.contains("future_setting"));
+        assert!(raw.contains("review"));
+        assert!(raw.contains("lint"));
+        assert!(!raw.contains("api_key"));
+        assert!(!raw.contains("accountId"));
+        assert_eq!(paths.auth_file, paths.root.join("auth.json"));
+        assert!(!paths.auth_file.exists());
+    }
+
+    #[test]
+    fn disabled_skill_settings_empty_list_omitted() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        assert!(disabled_skill_names(&paths).unwrap().is_empty());
+        set_skill_disabled(&paths, "review", true).unwrap();
+        set_skill_disabled(&paths, "review", false).unwrap();
+        let raw = fs::read_to_string(&paths.settings_file).unwrap();
+        assert!(!raw.contains("disabled_skills"));
     }
 }

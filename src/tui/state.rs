@@ -140,6 +140,41 @@ impl ModelPickerState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkillToggleRow {
+    pub(crate) name: String,
+    pub(crate) enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkillsModalState {
+    pub(crate) rows: Vec<SkillToggleRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+}
+
+impl SkillsModalState {
+    fn clamp(&mut self, visible_rows: usize) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+            self.scroll = 0;
+            return;
+        }
+        self.selected = self.selected.min(self.rows.len() - 1);
+        let visible_rows = visible_rows.max(1);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        }
+        let bottom = self.scroll.saturating_add(visible_rows);
+        if self.selected >= bottom {
+            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
+        }
+        self.scroll = self
+            .scroll
+            .min(self.rows.len().saturating_sub(visible_rows));
+    }
+}
+
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
 
@@ -196,9 +231,66 @@ pub(crate) struct MissionControlState {
     pub(crate) custom_provider_replacement_confirmation:
         Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
+    pub(crate) skills_modal: Option<SkillsModalState>,
 }
 
 impl MissionControlState {
+    pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible_rows: usize) {
+        let mut modal = SkillsModalState {
+            rows,
+            selected: 0,
+            scroll: 0,
+        };
+        modal.clamp(visible_rows);
+        self.skills_modal = Some(modal);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_skills_modal(&mut self) -> bool {
+        self.skills_modal.take().is_some()
+    }
+
+    pub(crate) fn skills_modal_visible(&self) -> bool {
+        self.skills_modal.is_some()
+    }
+
+    pub(crate) fn skills_modal_up(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.skills_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        modal.selected = modal.selected.saturating_sub(1);
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn skills_modal_down(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.skills_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        if !modal.rows.is_empty() {
+            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        }
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn toggle_selected_skill(&mut self) -> Option<(String, bool)> {
+        let modal = self.skills_modal.as_mut()?;
+        let row = modal.rows.get_mut(modal.selected)?;
+        row.enabled = !row.enabled;
+        Some((row.name.clone(), row.enabled))
+    }
+
+    pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
+        if let Some(modal) = &mut self.skills_modal {
+            if let Some(row) = modal.rows.iter_mut().find(|row| row.name == name) {
+                row.enabled = enabled;
+            }
+        }
+    }
+
     pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
         self.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
         self.hide_autocomplete();
@@ -1087,6 +1179,7 @@ impl MissionControlState {
         self.detail_scroll = 0;
         self.help_scroll = 0;
         self.system_prompt_modal = None;
+        self.skills_modal = None;
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();

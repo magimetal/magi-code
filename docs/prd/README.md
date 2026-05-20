@@ -106,3 +106,4 @@ Maintain in `docs/prd/README.md`:
 | 0021 | Custom Provider Login and Multi-Provider Model Selection | Completed | 2026-05-19 | Implementation/review PASS; custom provider login, env-var auth, multi-provider `/model`, stale-cache guard, duplicate confirmation, docs/tests delivered |
 | 0022 | Custom Provider TUI Setup UX Refinement | Completed | 2026-05-19 | Implementation/review PASS; multi-step TUI setup, label-derived provider ID, readable modal formatting, optional blank/no-auth API-key env var, no Authorization fallback, docs/tests delivered |
 | 0023 | Built-in Skill Tool | Completed | 2026-05-19 | Implementation/review PASS; built-in on-demand skill/reference loader delivered with safety tests |
+| 0024 | /skills Command Enable/Disable | Completed | 2026-05-20 | Implementation/review PASS; `/skills` TUI modal, disabled-skill settings persistence, assistant/tool/subagent filtering, classic-shell diagnostic, and docs delivered |

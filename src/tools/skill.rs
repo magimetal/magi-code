@@ -141,7 +141,7 @@ mod tests {
         tools::ToolRuntime,
     };
     use serde_json::json;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use tempfile::TempDir;
 
     fn runtime_with_skill(temp: &TempDir, name: &str, content: &str) -> ToolRuntime {
@@ -205,6 +205,60 @@ mod tests {
         assert!(!result.success);
         assert!(result.content.contains("unknown skill 'unknown'"));
         assert!(!result.content.contains("secret"));
+    }
+
+    #[test]
+    fn skill_runtime_receives_only_filtered_enabled_skills() {
+        let temp = TempDir::new().unwrap();
+        let mut discovered = SkillDiscovery::default();
+        for name in ["enabled", "disabled"] {
+            let skill_dir = temp.path().join("skills").join(name);
+            fs::create_dir_all(&skill_dir).unwrap();
+            fs::write(skill_dir.join("SKILL.md"), format!("# {name}\n")).unwrap();
+            discovered.skills.insert(
+                name.to_string(),
+                load_skill(&skill_dir.join("SKILL.md")).unwrap(),
+            );
+        }
+        let enabled = crate::skills::filter_enabled_skills(
+            &discovered,
+            &BTreeSet::from(["disabled".to_string()]),
+        );
+        let runtime = ToolRuntime::new(temp.path()).unwrap().with_skills(&enabled);
+
+        let enabled_result = runtime.dispatch("skill", json!({"name":"enabled"}));
+        assert!(enabled_result.success, "{}", enabled_result.content);
+        let disabled_result = runtime.dispatch("skill", json!({"name":"disabled"}));
+        assert!(!disabled_result.success);
+        assert!(disabled_result.content.contains("unknown skill 'disabled'"));
+    }
+
+    #[test]
+    fn cloned_subagent_tool_runtime_keeps_only_filtered_enabled_skills() {
+        let temp = TempDir::new().unwrap();
+        let mut discovered = SkillDiscovery::default();
+        for name in ["enabled", "disabled"] {
+            let skill_dir = temp.path().join("skills").join(name);
+            fs::create_dir_all(&skill_dir).unwrap();
+            fs::write(skill_dir.join("SKILL.md"), format!("# {name}\n")).unwrap();
+            discovered.skills.insert(
+                name.to_string(),
+                load_skill(&skill_dir.join("SKILL.md")).unwrap(),
+            );
+        }
+        let enabled = crate::skills::filter_enabled_skills(
+            &discovered,
+            &BTreeSet::from(["disabled".to_string()]),
+        );
+        let parent = ToolRuntime::new(temp.path()).unwrap().with_skills(&enabled);
+        let child = parent
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        assert!(child.dispatch("skill", json!({"name":"enabled"})).success);
+        let disabled_result = child.dispatch("skill", json!({"name":"disabled"}));
+        assert!(!disabled_result.success);
+        assert!(disabled_result.content.contains("unknown skill 'disabled'"));
     }
 
     #[test]
@@ -437,5 +491,14 @@ mod tests {
         assert!(debug.contains("skills_count"));
         assert!(!debug.contains("Secret Skill Path Test"));
         assert!(!debug.contains("SKILL.md"));
+    }
+
+    #[test]
+    fn skill_unknown_name_rejects_filtered_disabled_skill() {
+        let temp = TempDir::new().unwrap();
+        let runtime = runtime_with_skill(&temp, "enabled", "# Enabled\n");
+        let result = runtime.dispatch("skill", json!({"name":"disabled"}));
+        assert!(!result.success);
+        assert!(result.content.contains("unknown skill 'disabled'"));
     }
 }

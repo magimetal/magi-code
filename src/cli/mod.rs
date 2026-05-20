@@ -5,7 +5,7 @@ use crate::{
     output::{CliRenderer, OutputEvent, OutputMode, OutputRenderer},
     providers::OPENAI_CODEX_PROVIDER,
     sessions::SessionManager,
-    skills::{discover_skills, SkillRoots},
+    skills::{discover_skills, filter_enabled_skills, SkillRoots},
     tui::TuiSessionConfig,
 };
 use anyhow::Result;
@@ -115,7 +115,9 @@ pub fn run(args: CliArgs) -> Result<()> {
     )?;
     let instructions = discover_agents(&paths.user_agents, &cwd)?;
     let skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
-    let skills = discover_skills(&skill_roots);
+    let discovered_skills = discover_skills(&skill_roots);
+    let disabled_skills = crate::config::disabled_skill_names(&paths)?;
+    let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
     let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
@@ -152,6 +154,7 @@ pub fn run(args: CliArgs) -> Result<()> {
         return crate::tui::run_tui(TuiSessionConfig {
             config,
             instructions,
+            discovered_skills,
             skills,
             commands,
             manager,

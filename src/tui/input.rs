@@ -49,6 +49,19 @@ impl SystemPromptViewport {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SkillsModalViewport {
+    pub(crate) visible_rows: u16,
+}
+
+impl SkillsModalViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+        }
+    }
+}
+
 const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
     visible_rows: 1,
     wrap_width: 80,
@@ -64,10 +77,14 @@ const DEFAULT_SYSTEM_PROMPT_VIEWPORT: SystemPromptViewport = SystemPromptViewpor
     wrap_width: 80,
 };
 
+const DEFAULT_SKILLS_MODAL_VIEWPORT: SkillsModalViewport = SkillsModalViewport { visible_rows: 10 };
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InputAction {
     None,
     Submit(String),
     SelectModel(String),
+    SetSkillEnabled { name: String, enabled: bool },
     SelectLoginProvider(String),
     SelectLogoutProvider(String),
     SubmitLoginFallback(String),
@@ -110,6 +127,7 @@ pub(crate) fn handle_key_with_all_viewports(
     prompt_viewport: Option<PromptViewport>,
     transcript_viewport: Option<TranscriptViewport>,
     system_prompt_viewport: Option<SystemPromptViewport>,
+    skills_modal_viewport: Option<SkillsModalViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
     handle_key_inner(
@@ -118,6 +136,7 @@ pub(crate) fn handle_key_with_all_viewports(
         prompt_viewport,
         transcript_viewport,
         system_prompt_viewport,
+        skills_modal_viewport,
         autocomplete_candidates,
     )
 }
@@ -136,6 +155,7 @@ pub(crate) fn handle_key_with_viewports(
         prompt_viewport,
         transcript_viewport,
         None,
+        None,
         autocomplete_candidates,
     )
 }
@@ -146,6 +166,7 @@ fn handle_key_inner(
     prompt_viewport: Option<PromptViewport>,
     transcript_viewport: Option<TranscriptViewport>,
     system_prompt_viewport: Option<SystemPromptViewport>,
+    skills_modal_viewport: Option<SkillsModalViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
     if key.kind == KeyEventKind::Release {
@@ -159,6 +180,33 @@ fn handle_key_inner(
     let system_prompt_viewport = system_prompt_viewport
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
+    let skills_modal_viewport = skills_modal_viewport
+        .unwrap_or(DEFAULT_SKILLS_MODAL_VIEWPORT)
+        .safe();
+
+    if state.skills_modal_visible() {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => {
+                state.skills_modal_up(skills_modal_viewport.visible_rows as usize);
+                return InputAction::None;
+            }
+            (KeyCode::Down, KeyModifiers::NONE) => {
+                state.skills_modal_down(skills_modal_viewport.visible_rows as usize);
+                return InputAction::None;
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some((name, enabled)) = state.toggle_selected_skill() {
+                    return InputAction::SetSkillEnabled { name, enabled };
+                }
+                return InputAction::None;
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => {
+                state.close_skills_modal();
+                return InputAction::None;
+            }
+            _ => return InputAction::None,
+        }
+    }
 
     if state.system_prompt_modal_visible() {
         match (key.code, key.modifiers) {
@@ -1113,6 +1161,7 @@ mod tests {
                 None,
                 None,
                 viewport,
+                None,
                 &[]
             ),
             InputAction::None
@@ -1131,6 +1180,7 @@ mod tests {
                 None,
                 None,
                 viewport,
+                None,
                 &[]
             ),
             InputAction::None
@@ -1697,5 +1747,78 @@ mod tests {
         ));
         assert!(state.model_picker.is_none());
         assert_eq!(state.input, "/m");
+    }
+
+    #[test]
+    fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
+        let mut state = MissionControlState::default();
+        state.input = "keep".to_string();
+        state.transcript_scroll = 3;
+        state.open_skills_modal(
+            vec![
+                crate::tui::state::SkillToggleRow {
+                    name: "a".to_string(),
+                    enabled: true,
+                },
+                crate::tui::state::SkillToggleRow {
+                    name: "b".to_string(),
+                    enabled: true,
+                },
+            ],
+            10,
+        );
+        assert!(matches!(
+            handle_key(key(KeyCode::Down), &mut state),
+            InputAction::None
+        ));
+        match handle_key(key(KeyCode::Enter), &mut state) {
+            InputAction::SetSkillEnabled { name, enabled } => {
+                assert_eq!(name, "b");
+                assert!(!enabled);
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+        assert_eq!(state.input, "keep");
+        assert_eq!(state.transcript_scroll, 3);
+        assert!(state.skills_modal_visible());
+        assert!(matches!(
+            handle_key(key(KeyCode::Esc), &mut state),
+            InputAction::None
+        ));
+        assert!(!state.skills_modal_visible());
+    }
+
+    #[test]
+    fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
+        let mut state = MissionControlState::default();
+        state.open_skills_modal(
+            (0..6)
+                .map(|index| crate::tui::state::SkillToggleRow {
+                    name: format!("skill-{index}"),
+                    enabled: true,
+                })
+                .collect(),
+            2,
+        );
+
+        for _ in 0..3 {
+            assert!(matches!(
+                handle_key_with_all_viewports(
+                    key(KeyCode::Down),
+                    &mut state,
+                    None,
+                    None,
+                    None,
+                    Some(SkillsModalViewport { visible_rows: 2 }),
+                    &[]
+                ),
+                InputAction::None
+            ));
+        }
+
+        let modal = state.skills_modal.as_ref().unwrap();
+        assert_eq!(modal.selected, 3);
+        assert!(modal.selected >= modal.scroll);
+        assert!(modal.selected < modal.scroll + 2);
     }
 }

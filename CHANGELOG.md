@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control TUI `/skills` management for enabling and disabling discovered skills, with persisted `disabled_skills` settings, filtered prompt/tool/subagent skill availability, classic-shell diagnostics, README guidance, and PRD documentation.
+
 ## [0.2.1] - 2026-05-19
 
 ### Changed

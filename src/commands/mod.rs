@@ -7,16 +7,18 @@ pub enum BuiltInCommand {
     New,
     Model,
     SystemPrompt,
+    Skills,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Login,
         Self::Logout,
         Self::New,
         Self::Model,
         Self::SystemPrompt,
+        Self::Skills,
         Self::Quit,
     ];
 
@@ -27,6 +29,7 @@ impl BuiltInCommand {
             Self::New => "new",
             Self::Model => "model",
             Self::SystemPrompt => "system-prompt",
+            Self::Skills => "skills",
             Self::Quit => "quit",
         }
     }
@@ -38,6 +41,7 @@ impl BuiltInCommand {
             Self::New => "start a new session",
             Self::Model => "select a provider-qualified model",
             Self::SystemPrompt => "show the current computed system prompt",
+            Self::Skills => "manage assistant skill availability",
             Self::Quit => "exit magi-code",
         }
     }
@@ -120,7 +124,15 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["login", "logout", "model", "new", "quit", "system-prompt"]
+            vec![
+                "login",
+                "logout",
+                "model",
+                "new",
+                "quit",
+                "skills",
+                "system-prompt"
+            ]
         );
         assert_eq!(
             registry.get("/login").map(|command| &command.kind),
@@ -141,6 +153,10 @@ mod tests {
         assert_eq!(
             registry.get("/system-prompt").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::SystemPrompt))
+        );
+        assert_eq!(
+            registry.get("/skills").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::Skills))
         );
         assert_eq!(
             registry.get("/quit").map(|command| &command.kind),

@@ -614,6 +614,9 @@ pub fn handle_builtin(
         BuiltInCommand::SystemPrompt => {
             anyhow::bail!("/system-prompt is only available in Mission Control TUI")
         }
+        BuiltInCommand::Skills => {
+            anyhow::bail!("/skills is only available in Mission Control TUI")
+        }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
 }

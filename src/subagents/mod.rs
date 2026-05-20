@@ -614,11 +614,11 @@ mod tests {
     use crate::{
         instructions::{InstructionFile, InstructionSourceKind},
         providers::{ProviderEvent, ProviderRequest, ToolCall},
-        skills::{Skill, SkillDiscovery},
+        skills::{filter_enabled_skills, Skill, SkillDiscovery},
     };
     use serde_json::json;
     use std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
@@ -891,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn child_prompt_reuses_parent_agents_skills_and_tools() {
+    fn child_prompt_reuses_parent_agents_filtered_skills_and_tools() {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));
         let instructions = vec![InstructionFile {
@@ -899,15 +899,21 @@ mod tests {
             path: PathBuf::from("AGENTS.md"),
             content: "AGENTS.md rules".to_string(),
         }];
-        let mut skills = SkillDiscovery::default();
-        skills.skills.insert(
-            "test-skill".to_string(),
-            Skill {
-                name: "test-skill".to_string(),
-                path: PathBuf::from(".agents/skills/test-skill/SKILL.md"),
-                frontmatter: BTreeMap::new(),
-                body: String::new(),
-            },
+        let mut discovered_skills = SkillDiscovery::default();
+        for name in ["test-skill", "disabled-skill"] {
+            discovered_skills.skills.insert(
+                name.to_string(),
+                Skill {
+                    name: name.to_string(),
+                    path: PathBuf::from(format!(".agents/skills/{name}/SKILL.md")),
+                    frontmatter: BTreeMap::new(),
+                    body: String::new(),
+                },
+            );
+        }
+        let skills = filter_enabled_skills(
+            &discovered_skills,
+            &BTreeSet::from(["disabled-skill".to_string()]),
         );
         let agent = AgentSession::new("model", &instructions, &skills).with_context_budget(
             crate::context::ContextBudget {
@@ -941,6 +947,7 @@ mod tests {
         let requests = provider.requests.lock().unwrap();
         assert!(requests[0].messages[0].content.contains("AGENTS.md rules"));
         assert!(requests[0].messages[0].content.contains("test-skill"));
+        assert!(!requests[0].messages[0].content.contains("disabled-skill"));
         assert!(requests[0].messages[0]
             .content
             .contains("parallel_subagents"));

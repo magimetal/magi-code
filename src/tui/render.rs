@@ -28,6 +28,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
         render_header::draw_help(frame, help, state);
     }
     draw_system_prompt_modal(frame, frame.area(), state);
+    draw_skills_modal(frame, frame.area(), state);
     draw_model_picker(frame, frame.area(), state);
     draw_login_picker(frame, frame.area(), state);
     draw_logout_confirmation(frame, frame.area(), state);
@@ -123,6 +124,113 @@ fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
             .wrap(Wrap { trim: false })
             .scroll((scroll, 0)),
         content_area,
+    );
+}
+
+pub(crate) fn skills_modal_list_area(area: Rect) -> Option<Rect> {
+    if area.width < 12 || area.height < 5 {
+        return None;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    let block = overlay_block("Skills");
+    let inner = block.inner(modal);
+    let text_area = overlay_text_area(inner);
+    if text_area.height == 0 {
+        return None;
+    }
+    let list_y = text_area.y.saturating_add(1);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    (list_height > 0).then_some(Rect::new(text_area.x, list_y, text_area.width, list_height))
+}
+
+fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(modal_state) = &state.skills_modal else {
+        return;
+    };
+    if area.width < 12 || area.height < 5 {
+        return;
+    }
+    let width = area
+        .width
+        .saturating_mul(4)
+        .saturating_div(5)
+        .clamp(12, area.width);
+    let height = area
+        .height
+        .saturating_mul(3)
+        .saturating_div(5)
+        .clamp(5, area.height);
+    let modal = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, modal);
+    let block = overlay_block("Skills");
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+    let text_area = render_overlay_fill(frame, inner);
+    if text_area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new("Up/Down move • Enter toggle • Esc close").style(MATRIX_GREEN.muted(false)),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    let list_y = text_area.y.saturating_add(1);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    if list_height == 0 {
+        return;
+    }
+    if modal_state.rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No skills discovered").style(MATRIX_GREEN.pane()),
+            Rect::new(text_area.x, list_y, text_area.width, list_height),
+        );
+        return;
+    }
+    let visible = modal_state
+        .rows
+        .iter()
+        .skip(modal_state.scroll)
+        .take(list_height as usize)
+        .map(|row| {
+            let mark = if row.enabled { "[x]" } else { "[ ]" };
+            ListItem::new(Line::from(vec![Span::raw(format!("{mark} {}", row.name))]))
+        })
+        .collect::<Vec<_>>();
+    let mut list_state = ListState::default().with_selected(Some(
+        modal_state.selected.saturating_sub(modal_state.scroll),
+    ));
+    frame.render_stateful_widget(
+        List::new(visible)
+            .style(MATRIX_GREEN.pane())
+            .highlight_style(MATRIX_GREEN.selection())
+            .highlight_symbol("> "),
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut list_state,
     );
 }
 
@@ -742,6 +850,71 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn skills_modal_renders_title_toggles_help_selection_and_empty_state() {
+        let mut state = MissionControlState::default();
+        state.open_skills_modal(
+            vec![
+                crate::tui::state::SkillToggleRow {
+                    name: "enabled-skill".to_string(),
+                    enabled: true,
+                },
+                crate::tui::state::SkillToggleRow {
+                    name: "disabled-skill".to_string(),
+                    enabled: false,
+                },
+            ],
+            10,
+        );
+        state.skills_modal.as_mut().unwrap().selected = 1;
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Skills"), "{rendered}");
+        assert!(rendered.contains("[x] enabled-skill"), "{rendered}");
+        assert!(rendered.contains("[ ] disabled-skill"), "{rendered}");
+        assert!(rendered.contains("Up/Down move"), "{rendered}");
+        assert!(rendered.contains("> [ ] disabled-skill"), "{rendered}");
+
+        state.open_skills_modal(Vec::new(), 10);
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("No skills discovered"), "{rendered}");
+    }
+
+    #[test]
+    fn skills_modal_small_viewports_do_not_panic_or_overflow() {
+        for (width, height) in [(10, 4), (12, 5)] {
+            let mut state = MissionControlState::default();
+            state.open_skills_modal(
+                vec![crate::tui::state::SkillToggleRow {
+                    name: "tiny-skill".to_string(),
+                    enabled: true,
+                }],
+                10,
+            );
+            let backend = TestBackend::new(width, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+        }
     }
 
     #[test]

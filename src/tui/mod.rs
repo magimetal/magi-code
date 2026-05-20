@@ -27,7 +27,7 @@ use crate::{
     output::{ActivityEvent, ActivitySender, OutputEvent},
     sessions::{record_session_event, Session, SessionManager},
     shell::{handle_builtin, ShellState},
-    skills::SkillDiscovery,
+    skills::{filter_enabled_skills, SkillDiscovery},
 };
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -47,6 +47,7 @@ use std::{
 pub(crate) struct TuiSessionConfig {
     pub(crate) config: EffectiveConfig,
     pub(crate) instructions: Vec<InstructionFile>,
+    pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) skills: SkillDiscovery,
     pub(crate) commands: CommandRegistry,
     pub(crate) manager: SessionManager,
@@ -203,6 +204,7 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
                         | BuiltInCommand::New
                         | BuiltInCommand::Model
                         | BuiltInCommand::SystemPrompt
+                        | BuiltInCommand::Skills
                         | BuiltInCommand::Quit
                 )
             )
@@ -259,7 +261,7 @@ fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     let command = slash_command_token(prompt)?;
     if matches!(
         command,
-        "/login" | "/logout" | "/new" | "/model" | "/system-prompt" | "/quit"
+        "/login" | "/logout" | "/new" | "/model" | "/skills" | "/system-prompt" | "/quit"
     ) {
         None
     } else {
@@ -388,6 +390,10 @@ fn handle_mouse_event(
     state: &mut state::MissionControlState,
 ) -> MouseHandlingResult {
     use crossterm::event::{MouseButton, MouseEventKind};
+
+    if state.skills_modal_visible() {
+        return MouseHandlingResult::changed(false);
+    }
 
     if state.system_prompt_modal_visible()
         && matches!(
@@ -715,6 +721,7 @@ fn text_cell(
 struct MissionControlApp {
     config: EffectiveConfig,
     instructions: Vec<InstructionFile>,
+    discovered_skills: SkillDiscovery,
     skills: SkillDiscovery,
     commands: CommandRegistry,
     state: ShellState,
@@ -747,6 +754,7 @@ impl MissionControlApp {
         Self {
             config: config.config,
             instructions: config.instructions,
+            discovered_skills: config.discovered_skills,
             skills: config.skills,
             commands: config.commands,
             state,
@@ -837,12 +845,19 @@ impl MissionControlApp {
                                 wrap_width: area.width.max(1),
                             }
                         });
+                    let skills_modal_viewport =
+                        render::skills_modal_list_area(last_area).map(|area| {
+                            input::SkillsModalViewport {
+                                visible_rows: area.height.max(1),
+                            }
+                        });
                     match input::handle_key_with_all_viewports(
                         key,
                         &mut state,
                         prompt_viewport,
                         transcript_viewport,
                         system_prompt_viewport,
+                        skills_modal_viewport,
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
@@ -850,6 +865,9 @@ impl MissionControlApp {
                         }
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
+                        }
+                        input::InputAction::SetSkillEnabled { name, enabled } => {
+                            self.set_skill_enabled(&name, enabled, &mut state);
                         }
                         input::InputAction::SelectLoginProvider(provider_id) => {
                             self.start_login(&provider_id, &mut state);
@@ -943,6 +961,49 @@ impl MissionControlApp {
         }
         self.cancel_active_worker();
         Ok(())
+    }
+
+    fn open_skills_modal(&mut self, ui_state: &mut state::MissionControlState) {
+        let disabled = match crate::config::disabled_skill_names(&self.config.paths) {
+            Ok(disabled) => disabled,
+            Err(error) => {
+                ui_state.status = format!("failed to read skill settings: {error}");
+                return;
+            }
+        };
+        let rows = self
+            .discovered_skills
+            .skills
+            .keys()
+            .map(|name| state::SkillToggleRow {
+                name: name.clone(),
+                enabled: !disabled.contains(name),
+            })
+            .collect();
+        ui_state.open_skills_modal(rows, 10);
+        ui_state.status = "showing skills".to_string();
+    }
+
+    fn set_skill_enabled(
+        &mut self,
+        name: &str,
+        enabled: bool,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        match crate::config::set_skill_disabled(&self.config.paths, name, !enabled) {
+            Ok(disabled) => {
+                self.skills = filter_enabled_skills(&self.discovered_skills, &disabled);
+                ui_state.status = if enabled {
+                    format!("skill enabled: {name}")
+                } else {
+                    format!("skill disabled: {name}")
+                };
+            }
+            Err(error) => {
+                ui_state.set_skill_row_enabled(name, !enabled);
+                ui_state.status = format!("failed to save skill setting: {error}");
+            }
+        }
     }
 
     fn finish_worker_if_ready(&mut self) -> bool {
@@ -1066,6 +1127,18 @@ impl MissionControlApp {
             } else {
                 self.open_model_picker(ui_state);
             }
+            return;
+        }
+
+        if slash_command_token(&prompt) == Some("/skills") {
+            if self.active_run || self.worker.is_some() {
+                let _ = send_critical(
+                    &self.events,
+                    TuiEvent::Error("cannot manage skills while a prompt is running".to_string()),
+                );
+                return;
+            }
+            self.open_skills_modal(ui_state);
             return;
         }
 
@@ -1733,7 +1806,7 @@ mod tests {
             skills: root.join("mc/skills"),
             prompts: root.join("mc/prompts"),
             user_agents: root.join("mc/agents"),
-            settings_file: root.join("mc/settings.toml"),
+            settings_file: root.join("mc/settings.json"),
             auth_file: root.join("mc/auth.json"),
         }
     }
@@ -1759,6 +1832,7 @@ mod tests {
                     paths: test_paths(temp.path()),
                 },
                 instructions: Vec::new(),
+                discovered_skills: SkillDiscovery::default(),
                 skills: SkillDiscovery::default(),
                 commands: CommandRegistry::default(),
                 manager: SessionManager::new(temp.path().join("sessions")),
@@ -1946,8 +2020,9 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_slash_command_recognizer_keeps_new_model_system_prompt_and_quit_tokens() {
+    fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and_quit_tokens() {
         assert_eq!(unsupported_slash_command("/model gpt-next"), None);
+        assert_eq!(unsupported_slash_command("/skills"), None);
         assert_eq!(unsupported_slash_command("/system-prompt"), None);
         assert_eq!(unsupported_slash_command("/system-prompt ignored"), None);
         assert_eq!(
@@ -3116,7 +3191,7 @@ mod tests {
             skills: temp.path().join("mc/skills"),
             prompts: temp.path().join("mc/prompts"),
             user_agents: temp.path().join("mc/agents"),
-            settings_file: temp.path().join("mc/settings.toml"),
+            settings_file: temp.path().join("mc/settings.json"),
             auth_file: temp.path().join("mc/auth.json"),
         };
         let (sender, _receiver) = bounded::<TuiEvent>(2);
@@ -3132,6 +3207,7 @@ mod tests {
                     paths,
                 },
                 instructions: Vec::new(),
+                discovered_skills: SkillDiscovery::default(),
                 skills: SkillDiscovery::default(),
                 commands: CommandRegistry::default(),
                 manager: SessionManager::new(temp.path().join("sessions")),
@@ -3175,7 +3251,15 @@ mod tests {
 
         assert_eq!(
             names,
-            vec!["login", "logout", "model", "new", "quit", "system-prompt"]
+            vec![
+                "login",
+                "logout",
+                "model",
+                "new",
+                "quit",
+                "skills",
+                "system-prompt"
+            ]
         );
         assert!(names.contains(&"model"));
         assert!(names.contains(&"login"));
@@ -3525,5 +3609,61 @@ mod tests {
 
         assert!(matches!(receiver.recv().unwrap(), TuiEvent::Error(message) if message == "fill"));
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn submit_skills_opens_modal_and_toggle_persists_for_fresh_load() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(8);
+        let mut app = test_app(&temp, sender);
+        let skill_path = temp.path().join("skills/review/SKILL.md");
+        std::fs::create_dir_all(skill_path.parent().unwrap()).unwrap();
+        std::fs::write(&skill_path, "# Review\n").unwrap();
+        let skill = crate::skills::load_skill(&skill_path).unwrap();
+        app.discovered_skills
+            .skills
+            .insert("review".to_string(), skill.clone());
+        app.skills.skills.insert("review".to_string(), skill);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/skills".to_string(), &mut ui_state, &receiver);
+        assert!(ui_state.skills_modal_visible());
+        assert!(ui_state.skills_modal.as_ref().unwrap().rows[0].enabled);
+
+        app.set_skill_enabled("review", false, &mut ui_state);
+        assert!(!app.skills.skills.contains_key("review"));
+        assert_eq!(
+            crate::config::disabled_skill_names(&app.config.paths).unwrap(),
+            std::collections::BTreeSet::from(["review".to_string()])
+        );
+
+        let mut fresh_state = state::MissionControlState::default();
+        app.open_skills_modal(&mut fresh_state);
+        assert!(!fresh_state.skills_modal.as_ref().unwrap().rows[0].enabled);
+    }
+
+    #[test]
+    fn skills_modal_mouse_blocks_fallthrough() {
+        let mut state = state::MissionControlState::default();
+        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        state.open_skills_modal(
+            vec![state::SkillToggleRow {
+                name: "review".to_string(),
+                enabled: true,
+            }],
+            10,
+        );
+        let result = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: 1,
+                row: 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            ratatui::layout::Rect::new(0, 0, 80, 24),
+            &mut state,
+        );
+        assert!(!result.changed);
+        assert_eq!(state.transcript_scroll, 0);
     }
 }
