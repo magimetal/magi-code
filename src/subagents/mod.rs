@@ -4,9 +4,11 @@ use crate::{
     agent::{AgentOutputSink, AgentSession},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
+        OutputEvent, ToolStatus,
     },
     providers::Provider,
     sessions::SessionManager,
+    tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
 };
 use serde::{Deserialize, Serialize};
@@ -575,6 +577,38 @@ impl AgentOutputSink for SubagentActivitySink {
         })
     }
 
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        match event {
+            OutputEvent::ToolStarted { .. } => Ok(()),
+            OutputEvent::ToolResult {
+                call,
+                result,
+                summary,
+            } => {
+                let preview = format_tool_block(&call, &result);
+                let status = match summary.status {
+                    ToolStatus::Success => ActivityStatus::Success,
+                    ToolStatus::Failure => ActivityStatus::Failed,
+                };
+                self.activity_event(ActivityEvent::FinalPreview {
+                    id: ActivityId::new(call.id.clone()),
+                    preview,
+                    metadata: Some(ActivityMetadata {
+                        label: summary.label.clone(),
+                        detail: Some(final_preview_detail(&summary.tool_name)),
+                        fields: summary.metadata.clone(),
+                    }),
+                    status: Some(status),
+                })
+            }
+            OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
+            OutputEvent::SessionHeader { .. }
+            | OutputEvent::UserPrompt { .. }
+            | OutputEvent::ContextUsage { .. }
+            | OutputEvent::AssistantComplete { .. } => Ok(()),
+        }
+    }
+
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
         if let Some(sender) = &self.activity_sender {
             sender(event);
@@ -592,6 +626,13 @@ impl AgentOutputSink for SubagentActivitySink {
 
     fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
         Ok(())
+    }
+}
+
+fn final_preview_detail(tool_name: &str) -> String {
+    match tool_name {
+        "bash" | "shell" => "bash preview: final output only".to_string(),
+        _ => "final tool output preview".to_string(),
     }
 }
 
@@ -681,6 +722,56 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
+
+    #[test]
+    fn subagent_activity_sink_tool_result_final_preview() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let sender: ActivitySender = Arc::new(move |event| {
+            captured.lock().unwrap().push(event);
+        });
+        let mut sink = SubagentActivitySink {
+            parent_id: ActivityId::new("task-g1"),
+            activity_sender: Some(sender),
+            assistant_id: ActivityId::new("task-g1/assistant"),
+            assistant_started: false,
+        };
+        let call = ToolCall {
+            id: "child_tool".to_string(),
+            name: "bash".to_string(),
+            arguments: json!({"command":"false","timeout":5}),
+        };
+        let result = ToolResult {
+            tool_name: "bash".to_string(),
+            success: false,
+            content: "stderr: boom".to_string(),
+            metadata: json!({"exit_code":1}),
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+
+        sink.output_event(OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        })
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            ActivityEvent::FinalPreview {
+                id,
+                preview,
+                status: Some(ActivityStatus::Failed),
+                ..
+            } if id.as_str() == "child_tool"
+                && preview.contains("--- TOOL START: bash ---")
+                && preview.contains("STATUS: failure")
+                && preview.contains("OUTPUT:\nstderr: boom")
+        ));
+        assert!(!matches!(events[0], ActivityEvent::Delta { .. }));
+    }
 
     struct CountingProvider {
         active: AtomicUsize,

@@ -47,6 +47,17 @@ pub(super) fn namespace_activity_event(
             id: namespace_activity_id(id, activity_namespace),
             preview,
         },
+        ActivityEvent::FinalPreview {
+            id,
+            preview,
+            metadata,
+            status,
+        } => ActivityEvent::FinalPreview {
+            id: namespace_activity_id(id, activity_namespace),
+            preview,
+            metadata,
+            status,
+        },
         ActivityEvent::Finished {
             id,
             status,
@@ -69,6 +80,16 @@ fn namespace_activity_id(id: ActivityId, activity_namespace: &str) -> ActivityId
 
 fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> OutputEvent {
     match event {
+        OutputEvent::ToolStarted { call, label } => {
+            let mut call = *call;
+            if !call.id.trim().is_empty() {
+                call.id = namespace_activity_id(ActivityId::new(call.id), activity_namespace).0;
+            }
+            OutputEvent::ToolStarted {
+                call: Box::new(call),
+                label,
+            }
+        }
         OutputEvent::ToolResult {
             call,
             result,
@@ -109,6 +130,7 @@ impl AgentOutputSink for TuiOutputSink {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ToolStarted { .. }
             | OutputEvent::ToolResult { .. } => {
                 send_critical(&self.sender, TuiEvent::Output(event))
             }
@@ -122,7 +144,9 @@ impl AgentOutputSink for TuiOutputSink {
                 send_best_effort(&self.sender, TuiEvent::Activity(event));
                 Ok(())
             }
-            ActivityEvent::Started { .. } | ActivityEvent::Finished { .. } => {
+            ActivityEvent::Started { .. }
+            | ActivityEvent::FinalPreview { .. }
+            | ActivityEvent::Finished { .. } => {
                 send_critical(&self.sender, TuiEvent::Activity(event))
             }
         }
@@ -213,5 +237,41 @@ mod tests {
         assert!(
             matches!(event, OutputEvent::ToolResult { ref call, .. } if call.id == "run-7/call_1")
         );
+    }
+
+    #[test]
+    fn activity_final_preview_is_namespaced_and_sent_as_critical_event() {
+        let namespaced = namespace_activity_event(
+            ActivityEvent::FinalPreview {
+                id: ActivityId::new("tool-1"),
+                preview: "final".to_string(),
+                metadata: Some(ActivityMetadata::new("tool")),
+                status: Some(ActivityStatus::Failed),
+            },
+            "run-9/",
+        );
+        assert!(matches!(
+            namespaced,
+            ActivityEvent::FinalPreview { ref id, ref preview, status: Some(ActivityStatus::Failed), .. }
+                if id.as_str() == "run-9/tool-1" && preview == "final"
+        ));
+
+        let (sender, receiver) = crossbeam_channel::bounded(1);
+        let activity_sender: ActivitySender = std::sync::Arc::new(|_| {});
+        let mut sink = TuiOutputSink::new(sender, activity_sender, "run-9/".to_string());
+        sink.activity_event(ActivityEvent::FinalPreview {
+            id: ActivityId::new("tool-2"),
+            preview: "final".to_string(),
+            metadata: None,
+            status: Some(ActivityStatus::Success),
+        })
+        .unwrap();
+
+        let received = receiver.try_recv().unwrap();
+        assert!(matches!(
+            received,
+            TuiEvent::Activity(ActivityEvent::FinalPreview { ref id, .. })
+                if id.as_str() == "run-9/tool-2"
+        ));
     }
 }

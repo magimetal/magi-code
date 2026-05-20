@@ -62,7 +62,8 @@ pub trait AgentOutputSink {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
-            | OutputEvent::AssistantComplete { .. } => Ok(()),
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ToolStarted { .. } => Ok(()),
         }
     }
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
@@ -372,6 +373,10 @@ impl AgentSession {
                     .and_then(AgentOutputSink::activity_sender);
                 let metadata = tool_activity_metadata(&call, None);
                 if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::ToolStarted {
+                        call: Box::new(display_call.clone()),
+                        label: crate::output::tool_display_label(&call),
+                    })?;
                     sink.activity_event(ActivityEvent::Started {
                         id: activity_id.clone(),
                         parent_id: parent_activity_id.clone(),
@@ -549,7 +554,9 @@ mod tests {
         fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
             match &event {
                 OutputEvent::AssistantDelta { text } => self.text.push_str(text),
-                OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => {}
+                OutputEvent::AssistantComplete { .. }
+                | OutputEvent::ContextUsage { .. }
+                | OutputEvent::ToolStarted { .. } => {}
                 OutputEvent::ToolResult { call, result, .. } => {
                     self.blocks.push(format_tool_block(call, result));
                 }
@@ -1362,6 +1369,7 @@ mod tests {
                 OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: first },
                 OutputEvent::AssistantComplete { text: first_complete },
+                OutputEvent::ToolStarted { .. },
                 OutputEvent::ToolResult { .. },
                 OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: second },
@@ -1411,6 +1419,7 @@ mod tests {
                 OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: first_delta },
                 OutputEvent::AssistantComplete { text: first_complete },
+                OutputEvent::ToolStarted { .. },
                 OutputEvent::ToolResult { .. },
                 OutputEvent::ContextUsage { .. },
                 OutputEvent::AssistantDelta { text: second_delta },

@@ -1602,7 +1602,9 @@ impl MissionControlApp {
                     ActivityEvent::Delta { .. } => {
                         send_best_effort(&sender, TuiEvent::Activity(event))
                     }
-                    ActivityEvent::Started { .. } | ActivityEvent::Finished { .. } => {
+                    ActivityEvent::Started { .. }
+                    | ActivityEvent::FinalPreview { .. }
+                    | ActivityEvent::Finished { .. } => {
                         if let Err(error) = send_critical(&sender, TuiEvent::Activity(event)) {
                             let _ = sender.try_send(TuiEvent::Error(error.to_string()));
                         }
@@ -4216,6 +4218,36 @@ mod tests {
                 "assistant: shared prefix and new content".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn hydrate_session_history_tool_result_detail_uses_formatted_failure_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "tool-session";
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "tool_call",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_bash","name":"bash","arguments":{"command":"false","timeout":5}}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "tool_result",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"call_id":"call_bash","result":{"tool_name":"bash","success":false,"content":"stderr: boom","metadata":{"exit_code":1}}}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events);
+
+        let detail = ui_state.selected_activity_text();
+        assert!(detail.contains("--- TOOL START: bash ---"));
+        assert!(detail.contains("STATUS: failure"));
+        assert!(detail.contains("COMMAND: false"));
+        assert!(detail.contains("OUTPUT:\nstderr: boom"));
+        assert!(detail.contains("--- TOOL END: bash ---"));
     }
 
     #[test]

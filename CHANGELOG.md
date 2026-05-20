@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-05-20
+
+### Fixed
+
+- Fixed Mission Control TUI activity detail and transcript tool-output reconciliation so final tool results, errors, and subagent summaries render consistently without dropped preview events losing the readable output.
+
 ## [0.5.1] - 2026-05-20
 
 ### Fixed

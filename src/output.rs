@@ -91,6 +91,10 @@ pub(crate) enum OutputEvent {
     AssistantComplete {
         text: String,
     },
+    ToolStarted {
+        call: Box<ToolCall>,
+        label: String,
+    },
     ToolResult {
         call: Box<ToolCall>,
         result: Box<ToolResult>,
@@ -176,6 +180,12 @@ pub(crate) enum ActivityEvent {
     Delta {
         id: ActivityId,
         preview: String,
+    },
+    FinalPreview {
+        id: ActivityId,
+        preview: String,
+        metadata: Option<ActivityMetadata>,
+        status: Option<ActivityStatus>,
     },
     Finished {
         id: ActivityId,
@@ -282,7 +292,8 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
-            | OutputEvent::AssistantComplete { .. } => Ok(()),
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ToolStarted { .. } => Ok(()),
             OutputEvent::AssistantDelta { text } => {
                 self.writer.write_all(text.as_bytes())?;
                 self.writer.flush()?;
@@ -463,7 +474,9 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 self.render_indented_block(text)
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
-            OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
+            OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ToolStarted { .. } => Ok(()),
             OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
         }
     }

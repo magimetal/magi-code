@@ -8,6 +8,7 @@ use super::{
 use crate::output::{
     ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
 };
+use crate::tool_display::format_tool_block;
 use crate::tui::layout::TuiPane;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -257,6 +258,12 @@ impl From<PrimaryAgentEntry> for crate::primary_agents::PrimaryAgentProfile {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActiveToolTranscript {
+    index: usize,
+    label: String,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
@@ -264,6 +271,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: Vec<String>,
+    pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) pending_tool_result_context_usage: bool,
@@ -1318,6 +1326,7 @@ impl MissionControlState {
         self.children.clear();
         self.expanded.clear();
         self.transcript.clear();
+        self.active_tool_transcripts.clear();
         self.assistant_streaming = false;
         self.context_usage = None;
         self.pending_tool_result_context_usage = false;
@@ -1487,6 +1496,16 @@ impl MissionControlState {
     }
 }
 
+fn activity_status_text(status: ActivityStatus) -> &'static str {
+    match status {
+        ActivityStatus::Queued => "queued",
+        ActivityStatus::Running => "running",
+        ActivityStatus::Success => "completed",
+        ActivityStatus::Failed => "failed",
+        ActivityStatus::Canceled => "canceled",
+    }
+}
+
 fn transcript_tool_row(
     call: &crate::providers::ToolCall,
     summary: &crate::output::ToolDisplaySummary,
@@ -1584,17 +1603,26 @@ impl MissionControlState {
                 self.assistant_streaming = false;
                 self.reconcile_assistant_text(text);
             }
+            OutputEvent::ToolStarted { call, label } => {
+                if !call.id.trim().is_empty() {
+                    self.start_tool_transcript(ActivityId::new(call.id.clone()), label);
+                }
+            }
             OutputEvent::ToolResult {
                 call,
                 result,
                 summary,
             } => {
                 self.pending_tool_result_context_usage = true;
-                self.push_transcript(format!("tool: {}", transcript_tool_row(call, summary)));
+                self.finish_tool_transcript(
+                    ActivityId::new(call.id.clone()),
+                    transcript_tool_row(call, summary),
+                );
                 if !call.id.trim().is_empty() {
+                    let preview = format_tool_block(call, result);
                     self.upsert_tool_result_preview(
                         ActivityId::new(call.id.clone()),
-                        result.content.as_str(),
+                        &preview,
                         ActivityMetadata {
                             label: summary.label.clone(),
                             detail: Some(activity::final_preview_detail(&summary.tool_name)),
@@ -1640,6 +1668,8 @@ impl MissionControlState {
                     .get(&id)
                     .map(|n| (n.preview.clone(), n.preview_truncated))
                     .unwrap_or_default();
+                let parent_for_transcript = parent_id.clone();
+                let metadata_label = metadata.label.clone();
                 self.nodes.insert(
                     id.clone(),
                     ActivityNode {
@@ -1652,6 +1682,11 @@ impl MissionControlState {
                         preview_truncated,
                     },
                 );
+                if let Some(parent_id) = parent_for_transcript.as_ref() {
+                    self.update_tool_transcript(parent_id, &format!("current: {metadata_label}"));
+                } else {
+                    self.update_tool_transcript(&id, "running");
+                }
             }
             ActivityEvent::Delta { id, preview } => {
                 if !self.nodes.contains_key(&id) {
@@ -1672,6 +1707,27 @@ impl MissionControlState {
                 if let Some(node) = self.nodes.get_mut(&id) {
                     activity::append_preview(node, &preview);
                 }
+            }
+            ActivityEvent::FinalPreview {
+                id,
+                preview,
+                metadata,
+                status,
+            } => {
+                let metadata = metadata.unwrap_or_else(|| {
+                    self.nodes
+                        .get(&id)
+                        .map(|node| node.metadata.clone())
+                        .unwrap_or_else(|| ActivityMetadata::new(id.as_str()))
+                });
+                let status = status.unwrap_or_else(|| {
+                    self.nodes
+                        .get(&id)
+                        .map(|node| node.status)
+                        .unwrap_or(ActivityStatus::Success)
+                });
+                self.upsert_activity_final_preview(id.clone(), &preview, metadata, status);
+                self.aggregate_parent_status(&id);
             }
             ActivityEvent::Finished {
                 id,
@@ -1700,6 +1756,13 @@ impl MissionControlState {
                     }
                 }
                 self.aggregate_parent_status(&id);
+                if let Some(parent_id) = self.nodes.get(&id).and_then(|node| node.parent_id.clone())
+                {
+                    let progress = self.activity_child_progress(&parent_id);
+                    self.update_tool_transcript(&parent_id, &progress);
+                } else {
+                    self.update_tool_transcript(&id, activity_status_text(status));
+                }
             }
         }
     }
@@ -1739,6 +1802,38 @@ impl MissionControlState {
         }
     }
 
+    fn activity_child_progress(&self, parent_id: &ActivityId) -> String {
+        let children = self.children.get(parent_id).cloned().unwrap_or_default();
+        if children.is_empty() {
+            return "running".to_string();
+        }
+        let total = children.len();
+        let completed = children
+            .iter()
+            .filter(|id| {
+                self.nodes.get(id).is_some_and(|node| {
+                    matches!(
+                        node.status,
+                        ActivityStatus::Success | ActivityStatus::Failed | ActivityStatus::Canceled
+                    )
+                })
+            })
+            .count();
+        let failed = children
+            .iter()
+            .filter(|id| self.nodes.get(id).map(|node| node.status) == Some(ActivityStatus::Failed))
+            .count();
+        let running = children.iter().find_map(|id| {
+            let node = self.nodes.get(id)?;
+            (node.status == ActivityStatus::Running).then(|| node.metadata.label.clone())
+        });
+        match running {
+            Some(label) => format!("{completed}/{total} complete · current: {label}"),
+            None if failed > 0 => format!("{completed}/{total} complete · {failed} failed"),
+            None => format!("{completed}/{total} complete"),
+        }
+    }
+
     fn update_context_usage_from_event(&mut self, current_tokens: usize, max_tokens: usize) {
         let current_tokens = if current_tokens == 0 && self.pending_tool_result_context_usage {
             self.context_usage
@@ -1757,6 +1852,49 @@ impl MissionControlState {
 
     fn push_transcript(&mut self, line: String) {
         transcript::push_transcript(&mut self.transcript, line);
+        self.retain_valid_active_tool_transcripts();
+    }
+
+    fn start_tool_transcript(&mut self, id: ActivityId, label: &str) {
+        let line = format!("tool: ⟳ {} · starting", transcript::sanitize_preview(label));
+        transcript::push_transcript(&mut self.transcript, line);
+        if let Some(index) = self.transcript.len().checked_sub(1) {
+            self.active_tool_transcripts.insert(
+                id,
+                ActiveToolTranscript {
+                    index,
+                    label: transcript::sanitize_preview(label),
+                },
+            );
+        }
+    }
+
+    fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
+        self.retain_valid_active_tool_transcripts();
+        let Some(active) = self.active_tool_transcripts.get(id).cloned() else {
+            return;
+        };
+        if let Some(line) = self.transcript.get_mut(active.index) {
+            *line =
+                transcript::sanitize_preview(&format!("tool: ⟳ {} · {}", active.label, activity));
+        }
+    }
+
+    fn finish_tool_transcript(&mut self, id: ActivityId, final_row: String) {
+        self.retain_valid_active_tool_transcripts();
+        if let Some(active) = self.active_tool_transcripts.remove(&id) {
+            if let Some(line) = self.transcript.get_mut(active.index) {
+                *line = transcript::sanitize_preview(&format!("tool: {final_row}"));
+                return;
+            }
+        }
+        self.push_transcript(format!("tool: {final_row}"));
+    }
+
+    fn retain_valid_active_tool_transcripts(&mut self) {
+        let len = self.transcript.len();
+        self.active_tool_transcripts
+            .retain(|_, active| active.index < len);
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
@@ -1765,6 +1903,37 @@ impl MissionControlState {
 
     fn reconcile_assistant_text(&mut self, text: &str) {
         transcript::reconcile_assistant_text(&mut self.transcript, text);
+    }
+
+    fn upsert_activity_final_preview(
+        &mut self,
+        id: ActivityId,
+        preview: &str,
+        metadata: ActivityMetadata,
+        status: ActivityStatus,
+    ) {
+        if !self.nodes.contains_key(&id) {
+            self.attach(&id, None);
+            self.nodes.insert(
+                id.clone(),
+                ActivityNode {
+                    id: id.clone(),
+                    parent_id: None,
+                    kind: ActivityKind::Diagnostic,
+                    status,
+                    metadata: metadata.clone(),
+                    preview: String::new(),
+                    preview_truncated: false,
+                },
+            );
+        }
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.status = status;
+            node.metadata = metadata;
+            node.preview.clear();
+            node.preview_truncated = false;
+            activity::append_preview(node, preview);
+        }
     }
 
     fn upsert_tool_result_preview(
@@ -1838,6 +2007,182 @@ mod tests {
         state.apply_activity_event(start);
         assert_eq!(state.roots, vec![id.clone()]);
         assert!(!state.expanded.contains(&id));
+    }
+
+    fn test_tool_call(
+        id: &str,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> crate::providers::ToolCall {
+        crate::providers::ToolCall {
+            id: id.to_string(),
+            name: name.to_string(),
+            arguments,
+        }
+    }
+
+    fn test_tool_result(
+        name: &str,
+        success: bool,
+        content: &str,
+        metadata: serde_json::Value,
+    ) -> crate::tools::ToolResult {
+        crate::tools::ToolResult {
+            tool_name: name.to_string(),
+            success,
+            content: content.to_string(),
+            metadata,
+        }
+    }
+
+    fn apply_tool_result(
+        state: &mut MissionControlState,
+        call: crate::providers::ToolCall,
+        result: crate::tools::ToolResult,
+    ) {
+        let summary = crate::output::tool_display_summary(&call, &result);
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        });
+    }
+
+    #[test]
+    fn tool_result_detail_uses_formatted_success_output() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_read",
+            "read",
+            serde_json::json!({"path":"file.txt","offset":2,"limit":3}),
+        );
+        let id = ActivityId::new(call.id.clone());
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read file.txt"),
+        });
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result("read", true, "hello", serde_json::json!({})),
+        );
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("--- TOOL START: read ---"));
+        assert!(detail.contains("STATUS: success"));
+        assert!(detail.contains("PATH: file.txt"));
+        assert!(detail.contains("OUTPUT:\nhello"));
+        assert!(detail.contains("--- TOOL END: read ---"));
+        assert_eq!(
+            state.nodes.get(&id).unwrap().status,
+            ActivityStatus::Success
+        );
+    }
+
+    #[test]
+    fn tool_result_detail_uses_formatted_failure_output_and_redacts_secrets() {
+        let mut state = MissionControlState::default();
+        let secret = "sk-testSecret123456";
+        let call = test_tool_call(
+            "call_bash",
+            "bash",
+            serde_json::json!({"command":format!("echo {secret}"),"timeout":9}),
+        );
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "bash",
+                false,
+                &format!("token={secret}\nboom"),
+                serde_json::json!({"exit_code":1}),
+            ),
+        );
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("--- TOOL START: bash ---"));
+        assert!(detail.contains("STATUS: failure"));
+        assert!(detail.contains("OUTPUT:\ntoken=<redacted>\nboom"));
+        assert!(!detail.contains(secret));
+    }
+
+    #[test]
+    fn activity_final_preview_updates_selected_child_detail() {
+        let mut state = MissionControlState::default();
+        let parent = ActivityId::new("parent");
+        let child = ActivityId::new("child_tool");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child.clone(),
+            parent_id: Some(parent.clone()),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash old"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: child.clone(),
+            preview: "stale preview".to_string(),
+        });
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: child.clone(),
+            status: ActivityStatus::Failed,
+            metadata: None,
+        });
+        state.selected = 1;
+
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: child.clone(),
+            preview: "--- TOOL START: bash ---\nSTATUS: failure\nOUTPUT:\nerror detail\n--- TOOL END: bash ---".to_string(),
+            metadata: Some(ActivityMetadata {
+                label: "bash failing-command".to_string(),
+                detail: Some("bash preview: final output only".to_string()),
+                fields: vec![("exit_code".to_string(), "2".to_string())],
+            }),
+            status: Some(ActivityStatus::Failed),
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("label: bash failing-command"));
+        assert!(detail.contains("STATUS: failure"));
+        assert!(detail.contains("OUTPUT:\nerror detail"));
+        assert!(!detail.contains("stale preview"));
+        assert_eq!(
+            state.nodes.get(&parent).unwrap().status,
+            ActivityStatus::Failed
+        );
+        assert_eq!(state.nodes.get(&child).unwrap().kind, ActivityKind::Tool);
+    }
+
+    #[test]
+    fn final_preview_replaces_previous_preview() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool_replace");
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "first".to_string(),
+            metadata: Some(ActivityMetadata::new("tool")),
+            status: Some(ActivityStatus::Success),
+        });
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id,
+            preview: "second".to_string(),
+            metadata: None,
+            status: None,
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("second"));
+        assert!(!detail.contains("first"));
     }
 
     #[test]
