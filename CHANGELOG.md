@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added Mission Control persistence for the selected primary-agent profile in `settings.json`, including startup restore, `Shift-Tab` updates for profile ids and `None`, safe fallback diagnostics for unavailable saved ids, README/example settings guidance, PRD-0028, and ADR-0019.
 
+### Fixed
+
+- Fixed Mission Control terminal setup to request enhanced keyboard escape-code disambiguation and restore those flags during startup failure or shutdown.
+
 ## [0.6.2] - 2026-05-20
 
 ### Fixed

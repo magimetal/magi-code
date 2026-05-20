@@ -1,6 +1,9 @@
 use anyhow::Result;
 use crossterm::{
-    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -10,6 +13,8 @@ use std::io;
 enum TerminalOp {
     EnableRawMode,
     EnterAlternateScreenEnableInput,
+    EnableEnhancedKeyboard,
+    DisableEnhancedKeyboard,
     DisableInputAndLeaveAlternateScreen,
     DisableRawMode,
 }
@@ -32,6 +37,14 @@ impl TerminalOps for CrosstermTerminalOps {
                 EnableBracketedPaste
             )
             .map_err(Into::into),
+            TerminalOp::EnableEnhancedKeyboard => execute!(
+                io::stdout(),
+                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+            )
+            .map_err(Into::into),
+            TerminalOp::DisableEnhancedKeyboard => {
+                execute!(io::stdout(), PopKeyboardEnhancementFlags).map_err(Into::into)
+            }
             TerminalOp::DisableInputAndLeaveAlternateScreen => execute!(
                 io::stdout(),
                 DisableBracketedPaste,
@@ -60,12 +73,19 @@ impl TerminalGuard {
             let _ = ops.run(TerminalOp::DisableRawMode);
             return Err(error);
         }
+        if let Err(error) = ops.run(TerminalOp::EnableEnhancedKeyboard) {
+            let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
+            let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
+            let _ = ops.run(TerminalOp::DisableRawMode);
+            return Err(error);
+        }
         Ok(Self { ops })
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        let _ = self.ops.run(TerminalOp::DisableEnhancedKeyboard);
         let _ = self
             .ops
             .run(TerminalOp::DisableInputAndLeaveAlternateScreen);
@@ -114,6 +134,32 @@ mod tests {
             vec![
                 TerminalOp::EnableRawMode,
                 TerminalOp::EnterAlternateScreenEnableInput,
+                TerminalOp::EnableEnhancedKeyboard,
+                TerminalOp::DisableEnhancedKeyboard,
+                TerminalOp::DisableInputAndLeaveAlternateScreen,
+                TerminalOp::DisableRawMode,
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_enhanced_keyboard_setup_restores_terminal_state() {
+        let ops = std::rc::Rc::new(FakeTerminalOps::with_failure(
+            TerminalOp::EnableEnhancedKeyboard,
+        ));
+
+        let error = TerminalGuard::enter_with_ops(Box::new(ops.clone()))
+            .err()
+            .unwrap();
+
+        assert!(error.to_string().contains("injected terminal failure"));
+        assert_eq!(
+            *ops.calls.borrow(),
+            vec![
+                TerminalOp::EnableRawMode,
+                TerminalOp::EnterAlternateScreenEnableInput,
+                TerminalOp::EnableEnhancedKeyboard,
+                TerminalOp::DisableEnhancedKeyboard,
                 TerminalOp::DisableInputAndLeaveAlternateScreen,
                 TerminalOp::DisableRawMode,
             ]
