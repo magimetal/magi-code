@@ -82,3 +82,4 @@ Maintain in `docs/adr/README.md`:
 | 0013 | Runtime Markdown Prompt Templates | Accepted | 2026-05-19 |
 | 0014 | Configurable Custom OpenAI-Compatible Providers | Superseded by ADR-0015 | 2026-05-19 |
 | 0015 | Optional Auth for Custom OpenAI-Compatible Providers | Accepted | 2026-05-19 |
+| 0016 | Subagent Identity Profiles | Accepted | 2026-05-19 |

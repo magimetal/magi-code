@@ -118,6 +118,9 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 if !ids.is_empty() {
                     lines.push(format!("TASK_IDS: {ids}"));
                 }
+                if let Some(identities) = subagent_identity_list(tasks) {
+                    lines.push(format!("IDENTITIES: {identities}"));
+                }
             }
             push_arg_or_meta_usize(
                 lines,
@@ -129,6 +132,19 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
         }
         _ => append_safe_scalar_arguments(lines, &call.arguments),
     }
+}
+
+fn subagent_identity_list(tasks: &[Value]) -> Option<String> {
+    let identities = tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, task)| {
+            task.get("identity")
+                .and_then(Value::as_str)
+                .map(|identity| format!("g{}={}", index + 1, redact_sensitive_text(identity)))
+        })
+        .collect::<Vec<_>>();
+    (!identities.is_empty()).then(|| identities.join(", "))
 }
 
 fn push_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
@@ -321,13 +337,28 @@ mod tests {
         let sub = format_tool_block(
             &call(
                 "parallel_subagents",
-                json!({"tasks":[{"intent":"a"},{"intent":"b"}],"concurrency":2}),
+                json!({"tasks":[{"intent":"a","identity":"frontend-dev"},{"intent":"b"}],"concurrency":2}),
             ),
             &result("parallel_subagents", true, "done", json!({})),
         );
         assert!(sub.contains("TASK_COUNT: 2"));
         assert!(sub.contains("TASK_IDS: g1, g2"));
+        assert!(sub.contains("IDENTITIES: g1=frontend-dev"));
         assert!(sub.contains("CONCURRENCY: 2"));
+    }
+
+    #[test]
+    fn parallel_subagents_tool_block_omits_identity_line_when_no_identity_selected() {
+        let block = format_tool_block(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"a"},{"intent":"b"}],"concurrency":2}),
+            ),
+            &result("parallel_subagents", true, "done", json!({})),
+        );
+
+        assert!(block.contains("TASK_COUNT: 2"));
+        assert!(!block.contains("IDENTITIES:"));
     }
 
     #[test]

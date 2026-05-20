@@ -663,6 +663,9 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
         "parallel_subagents" => {
             if let Some(tasks) = call.arguments.get("tasks").and_then(Value::as_array) {
                 metadata.push(("tasks".to_string(), tasks.len().to_string()));
+                if let Some(identities) = subagent_identity_metadata(tasks) {
+                    metadata.push(("identities".to_string(), identities));
+                }
             }
             if let Some(summary) = result.metadata.get("summary") {
                 for key in ["total", "completed", "failed"] {
@@ -684,8 +687,22 @@ fn display_metadata_key(key: &str) -> String {
         "edit_count" => "edits".to_string(),
         "timed_out" => "timed_out".to_string(),
         "matches_returned" => "matches".to_string(),
+        "identities" => "identities".to_string(),
         other => other.replace('_', " "),
     }
+}
+
+fn subagent_identity_metadata(tasks: &[Value]) -> Option<String> {
+    let identities = tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, task)| {
+            task.get("identity")
+                .and_then(Value::as_str)
+                .map(|identity| format!("g{}={identity}", index + 1))
+        })
+        .collect::<Vec<_>>();
+    (!identities.is_empty()).then(|| identities.join(", "))
 }
 
 fn string_arg(args: &Value, key: &str) -> Option<String> {
@@ -1035,6 +1052,52 @@ mod tests {
                 ("failed".to_string(), "0".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn parallel_subagents_summary_includes_selected_task_identities() {
+        let summary = tool_display_summary(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect","identity":"frontend-dev"},{"intent":"test"}],"concurrency":2}),
+            ),
+            &result(
+                "parallel_subagents",
+                true,
+                "{}",
+                json!({"summary":{"total":2,"completed":2,"failed":0}}),
+            ),
+        );
+
+        assert_eq!(summary.label, "parallel_subagents · 2 tasks");
+        assert_eq!(
+            summary.metadata,
+            vec![
+                ("tasks".to_string(), "2".to_string()),
+                ("identities".to_string(), "g1=frontend-dev".to_string()),
+                ("total".to_string(), "2".to_string()),
+                ("completed".to_string(), "2".to_string()),
+                ("failed".to_string(), "0".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_summary_omits_identity_metadata_when_no_identity_selected() {
+        let summary = tool_display_summary(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect"},{"intent":"test"}],"concurrency":2}),
+            ),
+            &result(
+                "parallel_subagents",
+                true,
+                "{}",
+                json!({"summary":{"total":2,"completed":2,"failed":0}}),
+            ),
+        );
+
+        assert!(!summary.metadata.iter().any(|(key, _)| key == "identities"));
     }
 
     #[test]

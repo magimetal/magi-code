@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-05-20
+
+### Added
+
+- Added discoverable subagent identity profiles under `$MC_HOME/subagents/*.md` / `~/.mc/subagents/*.md`, including optional `parallel_subagents` `identity` selection, parent-visible identity metadata, child-only prompt composition, sanitized diagnostics, activity/transcript/result identity visibility, README guidance, PRD-0026, ADR-0016, and implementation plan documentation.
+- Added the bundled `prompts/subagents.md` runtime prompt fragment and `{{LIST_SUBAGENTS}}` template variable for exposing available identity metadata without leaking profile prompt bodies.
+
+### Changed
+
+- Expanded built-in tool capability descriptions for clearer `parallel_subagents` identity behavior while preserving generic no-identity delegation and existing `agent` label compatibility.
+
 ## [0.3.0] - 2026-05-20
 
 ### Added

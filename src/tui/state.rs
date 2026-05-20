@@ -1490,6 +1490,7 @@ fn transcript_tool_metadata_part(key: &str, value: &str) -> Option<String> {
         "tasks" => Some(transcript_count_label(value, "task", "tasks")),
         "completed" => Some(format!("{value} completed")),
         "failed" => Some(format!("{value} failed")),
+        "identities" => Some(format!("identities {value}")),
         "timed_out" if value == "true" => Some("timed out".to_string()),
         _ => None,
     }
@@ -2138,6 +2139,29 @@ mod tests {
     }
 
     #[test]
+    fn selected_subagent_activity_detail_includes_identity_and_agent_metadata() {
+        let mut state = MissionControlState::default();
+        let mut metadata = ActivityMetadata::new("g1 · inspect UI");
+        metadata.fields = vec![
+            ("identity".to_string(), "frontend-dev".to_string()),
+            ("agent".to_string(), "reviewer".to_string()),
+        ];
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("subagents/g1"),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata,
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("type: subagent task"));
+        assert!(detail.contains("label: g1 · inspect UI"));
+        assert!(detail.contains("  identity: frontend-dev"));
+        assert!(detail.contains("  agent: reviewer"));
+    }
+
+    #[test]
     fn compact_activity_metadata_uses_readable_labels_and_limits_fields() {
         let metadata = vec![
             ("exit_code".to_string(), "1".to_string()),
@@ -2146,6 +2170,15 @@ mod tests {
         ];
 
         assert_eq!(compact_activity_metadata(&metadata, 2), "exit 1 · lines 8");
+
+        let subagent_metadata = vec![
+            ("identity".to_string(), "frontend-dev".to_string()),
+            ("agent".to_string(), "reviewer".to_string()),
+        ];
+        assert_eq!(
+            compact_activity_metadata(&subagent_metadata, 2),
+            "identity: frontend-dev · agent reviewer"
+        );
     }
 
     #[test]
@@ -3003,6 +3036,44 @@ mod tests {
         assert_eq!(
             state.transcript,
             vec!["tool: ✓ parallel_subagents · 2 tasks · 2 completed".to_string()]
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_includes_selected_task_identities() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ToolResult {
+            call: Box::new(crate::providers::ToolCall {
+                id: "call_subagents_identity".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: serde_json::json!({}),
+            }),
+            result: Box::new(crate::tools::ToolResult {
+                tool_name: "parallel_subagents".to_string(),
+                success: true,
+                content: "done".to_string(),
+                metadata: serde_json::json!({}),
+            }),
+            summary: Box::new(crate::output::ToolDisplaySummary {
+                tool_name: "parallel_subagents".to_string(),
+                status: crate::output::ToolStatus::Success,
+                unicode_mark: "✓",
+                ascii_mark: "OK",
+                label: "parallel_subagents · 2 tasks".to_string(),
+                metadata: vec![
+                    ("tasks".to_string(), "2".to_string()),
+                    ("identities".to_string(), "g1=frontend-dev".to_string()),
+                    ("completed".to_string(), "2".to_string()),
+                ],
+            }),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec![
+                "tool: ✓ parallel_subagents · 2 tasks · identities g1=frontend-dev · 2 completed"
+                    .to_string()
+            ]
         );
     }
 

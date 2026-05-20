@@ -52,7 +52,7 @@ impl ToolCapability {
             .find(|tool| tool.canonical_name() == name || tool.aliases().contains(&name))
     }
 
-    fn description(self) -> &'static str {
+    pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => "Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
             Self::Bash => "Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox.",
@@ -60,7 +60,7 @@ impl ToolCapability {
             Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file under the current working directory.",
             Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
             Self::Skill => "Load the full SKILL.md for a skill listed in the system prompt, or one UTF-8 reference file relative to that selected skill directory, with traversal, symlink, non-regular-file, and size checks.",
-            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Results are returned in input order with stable ids g1..gN.",
+            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Results are returned in input order with stable ids g1..gN.",
         }
     }
 
@@ -156,7 +156,8 @@ impl ToolCapability {
                             "type": "object",
                             "properties": {
                                 "intent": {"type": "string"},
-                                "agent": {"type": "string"},
+                                "agent": {"type": "string", "description": "Optional display/persona label included in the delegated task prompt; does not select a discovered identity."},
+                                "identity": {"type": "string", "description": "Optional discovered subagent identity id from the system prompt metadata, e.g. frontend-dev. Omit for generic subagent behavior."},
                                 "context": {"type": "string"},
                                 "cwd": {"type": "string"}
                             },
@@ -189,4 +190,23 @@ pub fn mvp_tool_definitions_json() -> Value {
             .map(|tool| tool.provider_definition_json())
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_definitions_use_canonical_names_and_shared_descriptions() {
+        let definitions = mvp_tool_definitions_json();
+        let definitions = definitions.as_array().unwrap();
+
+        for tool in MVP_TOOL_CAPABILITIES {
+            let definition = definitions
+                .iter()
+                .find(|definition| definition["name"] == tool.canonical_name())
+                .unwrap_or_else(|| panic!("missing definition for {}", tool.canonical_name()));
+            assert_eq!(definition["description"], tool.description());
+        }
+    }
 }

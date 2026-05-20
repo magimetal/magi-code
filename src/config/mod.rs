@@ -16,6 +16,7 @@ pub struct McPaths {
     pub sessions: PathBuf,
     pub skills: PathBuf,
     pub prompts: PathBuf,
+    pub subagents: PathBuf,
     pub user_agents: PathBuf,
     pub settings_file: PathBuf,
     pub auth_file: PathBuf,
@@ -39,6 +40,7 @@ impl McPaths {
             sessions: root.join("sessions"),
             skills: root.join("skills"),
             prompts: root.join("prompts"),
+            subagents: root.join("subagents"),
             user_agents: root.join("AGENTS.md"),
             settings_file: root.join("settings.json"),
             auth_file: root.join("auth.json"),
@@ -1389,6 +1391,7 @@ mod tests {
         let paths = McPaths::from_root(root.clone());
 
         assert_eq!(paths.prompts, root.join("prompts"));
+        assert_eq!(paths.subagents, root.join("subagents"));
     }
 
     #[test]

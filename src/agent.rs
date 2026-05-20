@@ -3,7 +3,7 @@ mod tool_continuation;
 mod util;
 
 use self::{
-    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir},
+    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
     tool_continuation::{
         activity_id_for_call, function_call_item, function_call_output_item,
         has_function_call_item, tool_activity_metadata, ToolCallFingerprint,
@@ -110,15 +110,38 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
     ) -> anyhow::Result<Self> {
+        Self::new_with_prompt_dir_and_subagents(model, prompt_dir, instructions, skills, None)
+    }
+
+    pub(crate) fn new_with_prompt_dir_and_subagents(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+    ) -> anyhow::Result<Self> {
         let model = normalize_agent_identifier(model.into(), "model");
         Ok(Self {
             provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             model,
-            system_prompt: match prompt_dir {
-                Some(prompt_dir) => {
-                    build_system_prompt_with_prompt_dir(Some(prompt_dir), instructions, skills)?
+            system_prompt: match (prompt_dir, subagents_section) {
+                (Some(prompt_dir), subagents_section) => {
+                    build_system_prompt_with_prompt_dir_and_subagents(
+                        Some(prompt_dir),
+                        instructions,
+                        skills,
+                        subagents_section,
+                    )?
                 }
-                None => build_system_prompt(instructions, skills)?,
+                (None, None) => build_system_prompt(instructions, skills)?,
+                (None, Some(subagents_section)) => {
+                    build_system_prompt_with_prompt_dir_and_subagents(
+                        None,
+                        instructions,
+                        skills,
+                        Some(subagents_section),
+                    )?
+                }
             },
             context_budget: ContextBudget::default(),
             context_cache_dir: None,
@@ -127,6 +150,16 @@ impl AgentSession {
 
     pub(crate) fn system_prompt(&self) -> &str {
         &self.system_prompt
+    }
+
+    pub(crate) fn with_appended_system_prompt(&self, section: &str) -> Self {
+        let mut cloned = self.clone();
+        let section = section.trim();
+        if !section.is_empty() {
+            cloned.system_prompt.push_str("\n\n");
+            cloned.system_prompt.push_str(section);
+        }
+        cloned
     }
 
     pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {

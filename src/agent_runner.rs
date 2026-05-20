@@ -18,6 +18,24 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
 }
 
+pub(crate) fn new_parent_agent_with_subagent_profiles(
+    model: impl Into<String>,
+    prompt_dir: Option<&Path>,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    discovery: &crate::subagents::profiles::SubagentProfileDiscovery,
+) -> Result<AgentSession> {
+    let subagents_section =
+        crate::subagents::profiles::render_subagent_profiles_prompt(prompt_dir, discovery)?;
+    AgentSession::new_with_prompt_dir_and_subagents(
+        model,
+        prompt_dir,
+        instructions,
+        skills,
+        subagents_section.as_deref(),
+    )
+}
+
 pub(crate) fn run_provider_once_streaming(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
@@ -59,11 +77,23 @@ pub(crate) fn run_provider_once_streaming(
         }
     }
     let model = selection.model.clone();
+    let subagent_profile_discovery =
+        crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
     let agent = AgentSession::new_with_prompt_dir(
         model.clone(),
         Some(&config.paths.prompts),
         instructions,
         skills,
+    )?
+    .with_provider_id(selection.provider.clone())
+    .with_context_budget(context_budget.clone())
+    .with_context_cache_dir(config.paths.cache.clone());
+    let parent_agent_for_provider = new_parent_agent_with_subagent_profiles(
+        model.clone(),
+        Some(&config.paths.prompts),
+        instructions,
+        skills,
+        &subagent_profile_discovery,
     )?
     .with_provider_id(selection.provider.clone())
     .with_context_budget(context_budget)
@@ -130,6 +160,7 @@ pub(crate) fn run_provider_once_streaming(
         provider: Arc::clone(&provider),
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
+        profiles: subagent_profile_discovery.profiles,
         sessions_root: options
             .session
             .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
@@ -143,7 +174,7 @@ pub(crate) fn run_provider_once_streaming(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_parallel_subagents(arguments, config)
     });
-    agent.run_print_with_tools_streaming_output(
+    parent_agent_for_provider.run_print_with_tools_streaming_output(
         provider.as_ref(),
         options.prompt,
         Some(&tools),

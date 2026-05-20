@@ -207,6 +207,7 @@ Important paths:
 - `~/.mc/AGENTS.md` — user-level instructions.
 - `~/.mc/prompts/*.md` — optional user overrides for runtime prompt fragments (`$MC_HOME/prompts/*.md` when `MC_HOME` is set).
 - `~/.mc/skills/<skill-name>/SKILL.md` — user-level skills.
+- `~/.mc/subagents/<identity-id>.md` — optional discoverable subagent identity profiles (`$MC_HOME/subagents/*.md` when `MC_HOME` is set).
 - `~/.mc/cache` — local context/cache data, including sanitized model catalogs under `~/.mc/cache/model-catalog/`.
 - `~/.mc/sessions` — JSONL session artifacts.
 - `~/.mc/state` — runtime state.
@@ -442,7 +443,7 @@ product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md <
 
 Missing `AGENTS.md` files are not fatal.
 
-Runtime prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled defaults live at `prompts/system.md`, `prompts/tools.md`, and `prompts/skills.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md` when `MC_HOME` is set. Each fragment falls back independently, so overriding only `system.md` still uses bundled `tools.md` and `skills.md`. Final order is rendered `system.md`, rendered `tools.md`, rendered `skills.md`, then dynamically discovered `AGENTS.md` instructions. Supported variables are only `{{TOOLS_LIST}}` and `{{SKILLS_LIST}}`; unknown or malformed variables fail prompt construction with an actionable error. Prompt templates are sent to providers and included in prompt/cache context, so do not put secrets in them.
+Runtime prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md` when `MC_HOME` is set. Each fragment falls back independently, so overriding only `system.md` still uses bundled defaults for the other fragments. The base system prompt order is rendered `system.md`, rendered `tools.md`, rendered `skills.md`, then dynamically discovered `AGENTS.md` instructions. When discoverable subagent profiles or diagnostics exist, rendered `subagents.md` is appended to the parent system prompt. Supported variables are `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, and `{{LIST_SUBAGENTS}}` in `subagents.md`; unknown or malformed variables fail prompt construction with an actionable error. Prompt templates are sent to providers and included in prompt/cache context, so do not put secrets in them.
 
 Skills are discovered from these roots:
 
@@ -476,7 +477,7 @@ The model can request these built-in tools:
 - `write` — create/overwrite a file and create parent directories as needed, with content limited to 1 MiB.
 - `ffgrep` — search with ripgrep when available, otherwise a Rust regex walker.
 - `skill` — load a discovered skill's full `SKILL.md` or one relative reference file from the selected skill directory, up to 1 MiB.
-- `parallel_subagents` — run independent delegated tasks in bounded parallel child sessions.
+- `parallel_subagents` — run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`.
 
 Visible tool-call blocks remain plain in `--print` and trailing-prompt modes so existing scripts can parse or archive them safely:
 
@@ -511,8 +512,23 @@ Behavior and limits:
 - Requested concurrency must be between 1 and 4; omitted concurrency defaults to 4 and effective workers are capped by task count.
 - Nesting depth limit: 1; subagents cannot recursively launch more subagents.
 - Each child receives bounded inherited context and explicit task instructions.
+- Each task may include optional `identity`, selecting a discovered profile by filename stem id such as `frontend-dev`; the existing `agent` field remains only a label/persona hint.
+- If `identity` is omitted, the child keeps generic subagent behavior and receives no profile prompt.
 - Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and cwd safety rules as the parent unless narrowed by task context.
-- Results include status, output/error, session id/path, and changed-file summaries. Changed-file summaries include successful child `write`/`edit` tool paths only; shell-side mutations are not inferred.
+- Profiles are prompt-only: they do not alter tools, provider/model, auth, permissions, skills, cwd, concurrency, or nesting limits.
+- Results include status, selected identity, output/error, session id/path, and changed-file summaries. Changed-file summaries include successful child `write`/`edit` tool paths only; shell-side mutations are not inferred.
+
+Discoverable identity profiles live under `~/.mc/subagents/*.md` (or `$MC_HOME/subagents/*.md`). The filename stem is the stable identity id and must use only ASCII letters, digits, `_`, or `-`; path-like ids and dots are rejected. Each profile is a UTF-8 Markdown file up to 64 KiB with YAML-style frontmatter containing non-empty `name` and `description`, followed by a non-empty prompt body:
+
+```md
+---
+name: frontend-dev
+description: Use for focused browser-facing UI implementation, DOM behavior, and accessibility.
+---
+You are a frontend development specialist. Prioritize user-visible behavior, accessibility, small components, and browser validation when UI behavior changes.
+```
+
+The parent assistant can see only identity ids, descriptions, and sanitized diagnostics rendered through the `prompts/subagents.md` template's `{{LIST_SUBAGENTS}}` placeholder; profile `name` frontmatter remains required for format compatibility but is normalized to the filename-stem identity id for storage and display. Profile prompt bodies are appended only to selected child subagent system prompts. Unknown, malformed, empty-body, invalid-id, unreadable, or oversized profiles produce clear diagnostics and are not silently treated as generic subagents.
 
 ## Troubleshooting
 

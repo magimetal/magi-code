@@ -19,8 +19,9 @@ mod toast;
 mod transcript;
 
 use crate::{
-    agent::AgentSession,
-    agent_runner::{run_provider_once_streaming, ProviderRunOptions},
+    agent_runner::{
+        new_parent_agent_with_subagent_profiles, run_provider_once_streaming, ProviderRunOptions,
+    },
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,
@@ -1433,7 +1434,9 @@ impl MissionControlApp {
                 .clone()
                 .unwrap_or_else(|| self.config.clone());
             run_config.model = Some(self.state.model.clone());
-            match AgentSession::new_with_prompt_dir(
+            let discovery =
+                crate::subagents::profiles::discover_subagent_profiles(&run_config.paths.subagents);
+            let agent = new_parent_agent_with_subagent_profiles(
                 run_config
                     .model
                     .clone()
@@ -1441,7 +1444,9 @@ impl MissionControlApp {
                 Some(&run_config.paths.prompts),
                 &self.instructions,
                 &self.skills,
-            ) {
+                &discovery,
+            );
+            match agent {
                 Ok(agent) => {
                     ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
                     ui_state.status = "showing current computed system prompt".to_string();
@@ -2089,6 +2094,7 @@ mod tests {
             sessions: root.join("mc/sessions"),
             skills: root.join("mc/skills"),
             prompts: root.join("mc/prompts"),
+            subagents: root.join("mc/subagents"),
             user_agents: root.join("mc/agents"),
             settings_file: root.join("mc/settings.json"),
             auth_file: root.join("mc/auth.json"),
@@ -2332,6 +2338,12 @@ mod tests {
             .create()
             .unwrap();
         let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+        fs::create_dir_all(&app.config.paths.subagents).unwrap();
+        fs::write(
+            app.config.paths.subagents.join("reviewer.md"),
+            "---\nname: Reviewer\ndescription: Code review\n---\nSECRET REVIEW PROMPT\n",
+        )
+        .unwrap();
         let mut ui_state = state::MissionControlState {
             input: "preserved draft".to_string(),
             prompt_cursor: "preserved draft".len(),
@@ -2347,6 +2359,19 @@ mod tests {
         let modal = ui_state.system_prompt_modal.as_ref().unwrap();
         assert!(!modal.content.trim().is_empty());
         assert!(modal.content.contains("Available built-in tools:"));
+        assert!(modal.content.contains("## Subagent identities"));
+        assert!(modal.content.contains("- `reviewer` — Code review"));
+        let tools_index = modal.content.find("Available built-in tools:").unwrap();
+        let subagents_index = modal.content.find("## Subagent identities").unwrap();
+        let skills_index = modal.content.find("Available discovered skills").unwrap();
+        let instructions_index = modal
+            .content
+            .find("No AGENTS.md instruction files")
+            .unwrap();
+        assert!(tools_index < subagents_index);
+        assert!(subagents_index < skills_index);
+        assert!(skills_index < instructions_index);
+        assert!(!modal.content.contains("SECRET REVIEW PROMPT"));
         assert_eq!(modal.scroll, 0);
         assert_eq!(ui_state.input, "preserved draft");
         assert_eq!(ui_state.transcript, vec!["existing transcript"]);
@@ -3474,6 +3499,7 @@ mod tests {
             sessions: temp.path().join("mc/sessions"),
             skills: temp.path().join("mc/skills"),
             prompts: temp.path().join("mc/prompts"),
+            subagents: temp.path().join("mc/subagents"),
             user_agents: temp.path().join("mc/agents"),
             settings_file: temp.path().join("mc/settings.json"),
             auth_file: temp.path().join("mc/auth.json"),

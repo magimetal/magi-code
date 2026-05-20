@@ -2243,6 +2243,29 @@ mod tests {
     }
 
     #[test]
+    fn render_subagent_activity_tree_includes_identity_metadata() {
+        let mut state = MissionControlState::default();
+        let mut metadata = ActivityMetadata::new("g1 · inspect UI");
+        metadata.fields = vec![("identity".to_string(), "frontend-dev".to_string())];
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("subagents/g1"),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata,
+        });
+
+        let backend = TestBackend::new(200, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
+        let rendered = rendered_text_in_area(buffer, layout.activity_tree);
+
+        assert!(rendered.contains("g1 · inspect UI · identity: frontend-dev"));
+    }
+
+    #[test]
     fn render_activity_status_kind_and_selection_styles() {
         let mut state = MissionControlState {
             focus_input: false,

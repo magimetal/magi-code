@@ -89,15 +89,17 @@ pub(crate) fn compact_activity_metadata(fields: &[(String, String)], max_fields:
     fields
         .iter()
         .take(max_fields)
-        .map(|(key, value)| {
-            format!(
-                "{} {}",
-                display_metadata_key(key),
-                redact_activity_metadata_value(key, value)
-            )
-        })
+        .map(|(key, value)| compact_activity_metadata_part(key, value))
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+fn compact_activity_metadata_part(key: &str, value: &str) -> String {
+    let value = redact_activity_metadata_value(key, value);
+    match key {
+        "identity" => format!("identity: {value}"),
+        _ => format!("{} {value}", display_metadata_key(key)),
+    }
 }
 
 fn display_metadata_key(key: &str) -> String {

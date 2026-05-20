@@ -1,3 +1,5 @@
+pub(crate) mod profiles;
+
 use crate::{
     agent::{AgentOutputSink, AgentSession},
     output::{
@@ -10,7 +12,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -26,6 +28,7 @@ pub const MAX_SUBAGENT_DEPTH: usize = 1;
 pub struct SubagentTask {
     pub intent: String,
     pub agent: Option<String>,
+    pub identity: Option<String>,
     pub context: Option<String>,
     pub cwd: Option<PathBuf>,
 }
@@ -60,6 +63,11 @@ impl ParallelSubagentsArgs {
             if task.intent.trim().is_empty() {
                 anyhow::bail!("task {index} intent must not be empty");
             }
+            if let Some(identity) = &task.identity {
+                profiles::validate_subagent_identity_id(identity).map_err(|error| {
+                    anyhow::anyhow!("task {index} identity is invalid: {error}")
+                })?;
+            }
         }
         let concurrency = self.concurrency.unwrap_or(DEFAULT_SUBAGENT_CONCURRENCY);
         if !(1..=MAX_SUBAGENT_CONCURRENCY).contains(&concurrency) {
@@ -75,6 +83,7 @@ pub struct SubagentTaskResult {
     pub status: SubagentStatus,
     pub intent: String,
     pub agent: Option<String>,
+    pub identity: Option<String>,
     pub cwd: PathBuf,
     pub session_id: Option<String>,
     pub session_path: Option<PathBuf>,
@@ -109,6 +118,7 @@ pub struct SubagentRunConfig {
     pub provider: Arc<dyn Provider>,
     pub parent_tools: ToolRuntime,
     pub parent_cwd: PathBuf,
+    pub profiles: BTreeMap<String, profiles::SubagentProfile>,
     pub sessions_root: Option<PathBuf>,
     pub depth: usize,
     pub parent_activity_id: Option<ActivityId>,
@@ -360,9 +370,24 @@ fn run_one_subagent(
             parent_id: Some(batch_id.clone()),
             kind: ActivityKind::SubagentTask,
             status: ActivityStatus::Running,
-            metadata: ActivityMetadata::new(format!("{} · {}", id, task.intent)),
+            metadata: subagent_task_activity_metadata(&id, &task),
         },
     );
+    let child_agent = match child_agent_for_task(&task, config) {
+        Ok(agent) => agent,
+        Err(error) => {
+            let result = failed_result(id, task, cwd, error.to_string());
+            emit_activity(
+                config,
+                ActivityEvent::Finished {
+                    id: task_activity_id,
+                    status: ActivityStatus::Failed,
+                    metadata: None,
+                },
+            );
+            return result;
+        }
+    };
     let session = match config.sessions_root.as_ref() {
         Some(root) => match SessionManager::new(root.join("subagents")).create() {
             Ok(session) => Some(session),
@@ -410,6 +435,7 @@ fn run_one_subagent(
         provider: Arc::clone(&config.provider),
         parent_tools: tools.clone(),
         parent_cwd: cwd.clone(),
+        profiles: config.profiles.clone(),
         sessions_root: config.sessions_root.clone(),
         depth: config.depth + 1,
         parent_activity_id: Some(task_activity_id.clone()),
@@ -427,7 +453,7 @@ fn run_one_subagent(
         assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
         assistant_started: false,
     };
-    let run_result = config.parent_agent.run_print_with_tools_streaming_output(
+    let run_result = child_agent.run_print_with_tools_streaming_output(
         config.provider.as_ref(),
         &prompt,
         Some(&tools),
@@ -451,6 +477,7 @@ fn run_one_subagent(
                 status: SubagentStatus::Completed,
                 intent: task.intent,
                 agent: task.agent,
+                identity: task.identity,
                 cwd,
                 session_id: session.as_ref().map(|session| session.id().to_string()),
                 session_path: session.as_ref().map(|session| session.path().to_path_buf()),
@@ -472,6 +499,37 @@ fn run_one_subagent(
             failed_result(id, task, cwd, error.to_string())
         }
     }
+}
+
+fn subagent_task_activity_metadata(id: &str, task: &SubagentTask) -> ActivityMetadata {
+    let mut metadata = ActivityMetadata::new(format!("{} · {}", id, task.intent));
+    if let Some(identity) = &task.identity {
+        metadata
+            .fields
+            .push(("identity".to_string(), identity.clone()));
+    }
+    if let Some(agent) = &task.agent {
+        metadata.fields.push(("agent".to_string(), agent.clone()));
+    }
+    metadata
+}
+
+fn child_agent_for_task(
+    task: &SubagentTask,
+    config: &SubagentRunConfig,
+) -> anyhow::Result<AgentSession> {
+    let Some(identity) = task.identity.as_deref() else {
+        return Ok(config.parent_agent.clone());
+    };
+    let identity = profiles::validate_subagent_identity_id(identity)?;
+    let profile = config.profiles.get(&identity).ok_or_else(|| {
+        anyhow::anyhow!(
+            "subagent identity '{identity}' is unavailable: no matching profile found under $MC_HOME/subagents"
+        )
+    })?;
+    Ok(config
+        .parent_agent
+        .with_appended_system_prompt(&profile.prompt))
 }
 
 fn emit_activity(config: &SubagentRunConfig, event: ActivityEvent) {
@@ -561,6 +619,7 @@ fn failed_result(
         status: SubagentStatus::Failed,
         intent: task.intent,
         agent: task.agent,
+        identity: task.identity,
         cwd,
         session_id: None,
         session_path: None,
@@ -678,6 +737,7 @@ mod tests {
             provider,
             parent_tools: ToolRuntime::new(cwd).unwrap(),
             parent_cwd: cwd.to_path_buf(),
+            profiles: BTreeMap::new(),
             sessions_root: None,
             depth: 0,
             parent_activity_id: None,
@@ -716,6 +776,16 @@ mod tests {
             }
             on_event(ProviderEvent::Done);
             Ok(())
+        }
+    }
+
+    fn profile(id: &str, prompt: &str) -> profiles::SubagentProfile {
+        profiles::SubagentProfile {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: format!("{id} description"),
+            path: PathBuf::from(format!("{id}.md")),
+            prompt: prompt.to_string(),
         }
     }
 
@@ -764,18 +834,21 @@ mod tests {
                     SubagentTask {
                         intent: "first".into(),
                         agent: Some("a".into()),
+                        identity: None,
                         context: None,
                         cwd: None,
                     },
                     SubagentTask {
                         intent: "fail this".into(),
                         agent: None,
+                        identity: None,
                         context: None,
                         cwd: None,
                     },
                     SubagentTask {
                         intent: "third".into(),
                         agent: None,
+                        identity: None,
                         context: None,
                         cwd: None,
                     },
@@ -803,6 +876,7 @@ mod tests {
             task: SubagentTask {
                 intent: "one".to_string(),
                 agent: None,
+                identity: None,
                 context: None,
                 cwd: None,
             },
@@ -835,6 +909,7 @@ mod tests {
                 SubagentTask {
                     intent: "one".to_string(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 },
@@ -878,6 +953,7 @@ mod tests {
                     .map(|i| SubagentTask {
                         intent: format!("t{i}"),
                         agent: None,
+                        identity: None,
                         context: None,
                         cwd: None,
                     })
@@ -926,6 +1002,7 @@ mod tests {
             provider: provider.clone(),
             parent_tools: ToolRuntime::new(temp.path()).unwrap(),
             parent_cwd: temp.path().to_path_buf(),
+            profiles: BTreeMap::new(),
             sessions_root: None,
             depth: 0,
             parent_activity_id: None,
@@ -937,6 +1014,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "inspect".into(),
                     agent: Some("label".into()),
+                    identity: None,
                     context: Some("ctx".into()),
                     cwd: None,
                 }],
@@ -957,15 +1035,148 @@ mod tests {
     }
 
     #[test]
+    fn selected_identity_appends_profile_prompt_to_child_system_only() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND"),
+        );
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "inspect ui".into(),
+                    agent: Some("legacy label".into()),
+                    identity: Some("frontend-dev".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        assert_eq!(output.results[0].identity.as_deref(), Some("frontend-dev"));
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0].messages[0].content;
+        assert!(system.contains("PROFILE BODY ONLY FOR FRONTEND"));
+        assert!(!requests[0].messages[1]
+            .content
+            .contains("PROFILE BODY ONLY FOR FRONTEND"));
+        assert!(requests[0].messages[1]
+            .content
+            .contains("Agent label/persona: legacy label"));
+    }
+
+    #[test]
+    fn no_identity_preserves_base_child_prompt_without_profiles_or_discovery_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider.clone(), temp.path());
+        let base_system_prompt = cfg.parent_agent.system_prompt().to_string();
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "PROFILE BODY MUST NOT LEAK"),
+        );
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "generic".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0].messages[0].content;
+        assert_eq!(system, &base_system_prompt);
+        assert!(!system.contains("PROFILE BODY MUST NOT LEAK"));
+        assert!(!system.contains("Discoverable subagent identities"));
+    }
+
+    #[test]
+    fn unknown_identity_fails_without_provider_call() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "generic".into(),
+                    agent: None,
+                    identity: Some("missing".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            config(provider.clone(), temp.path()),
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.failed, 1);
+        assert_eq!(output.results[0].identity.as_deref(), Some("missing"));
+        assert!(output.results[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("identity 'missing' is unavailable"));
+        assert!(provider.requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn parent_identity_metadata_can_be_appended_without_exposing_bodies_or_mutating_base() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            temp.path().join("frontend.md"),
+            "---\nname: Frontend\ndescription: UI work\n---\nSECRET PROFILE BODY\n",
+        )
+        .unwrap();
+        let discovery = profiles::discover_subagent_profiles(temp.path());
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let base_prompt = agent.system_prompt().to_string();
+        let parent = agent.with_appended_system_prompt(
+            &profiles::render_subagent_profiles_prompt(None, &discovery)
+                .unwrap()
+                .unwrap(),
+        );
+
+        assert_eq!(agent.system_prompt(), base_prompt);
+        assert!(parent.system_prompt().contains("frontend"));
+        assert!(parent.system_prompt().contains("UI work"));
+        assert!(!parent.system_prompt().contains("SECRET PROFILE BODY"));
+        assert!(!agent
+            .system_prompt()
+            .contains("Discoverable subagent identities"));
+    }
+
+    #[test]
     fn dispatch_returns_structured_json() {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));
         let result = dispatch_parallel_subagents(
-            json!({"tasks":[{"intent":"one"}],"concurrency":1}),
-            config(provider, temp.path()),
+            json!({"tasks":[{"intent":"one","identity":"frontend-dev"}],"concurrency":1}),
+            {
+                let mut cfg = config(provider, temp.path());
+                cfg.profiles.insert(
+                    "frontend-dev".to_string(),
+                    profile("frontend-dev", "Frontend prompt"),
+                );
+                cfg
+            },
         );
         assert!(result.success, "{}", result.content);
         assert!(result.content.contains("\"id\": \"g1\""));
+        assert!(result.content.contains("\"identity\": \"frontend-dev\""));
     }
 
     #[test]
@@ -997,6 +1208,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "artifact".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],
@@ -1025,6 +1237,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "write child file".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],
@@ -1039,6 +1252,56 @@ mod tests {
             "made by child"
         );
         assert_eq!(output.results[0].changed_files, vec![changed_file]);
+    }
+
+    #[test]
+    fn subagent_task_activity_metadata_includes_identity_and_agent_when_present() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let mut cfg = config(provider, temp.path());
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "frontend prompt"),
+        );
+        cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "one".into(),
+                    agent: Some("reviewer".into()),
+                    identity: Some("frontend-dev".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        let task_metadata = events
+            .iter()
+            .find_map(|event| match event {
+                ActivityEvent::Started {
+                    kind: ActivityKind::SubagentTask,
+                    metadata,
+                    ..
+                } => Some(metadata),
+                _ => None,
+            })
+            .expect("subagent task start event");
+        assert_eq!(task_metadata.label, "g1 · one");
+        assert_eq!(
+            task_metadata.fields,
+            vec![
+                ("identity".to_string(), "frontend-dev".to_string()),
+                ("agent".to_string(), "reviewer".to_string()),
+            ]
+        );
     }
 
     #[test]
@@ -1057,6 +1320,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "one".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],
@@ -1088,6 +1352,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "   ".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],
@@ -1110,6 +1375,7 @@ mod tests {
                     tasks: vec![SubagentTask {
                         intent: "one".into(),
                         agent: None,
+                        identity: None,
                         context: None,
                         cwd: None,
                     }],
@@ -1137,6 +1403,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "artifact".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],
@@ -1201,6 +1468,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "launch nested".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],
@@ -1230,6 +1498,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "write child file".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: Some(PathBuf::from("child-dir")),
                 }],
@@ -1295,12 +1564,14 @@ mod tests {
                     SubagentTask {
                         intent: "one".into(),
                         agent: None,
+                        identity: None,
                         context: None,
                         cwd: None,
                     },
                     SubagentTask {
                         intent: "two".into(),
                         agent: None,
+                        identity: None,
                         context: None,
                         cwd: None,
                     },
@@ -1335,6 +1606,7 @@ mod tests {
                 tasks: vec![SubagentTask {
                     intent: "one".into(),
                     agent: None,
+                    identity: None,
                     context: None,
                     cwd: None,
                 }],

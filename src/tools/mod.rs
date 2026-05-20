@@ -16,6 +16,7 @@ mod process;
 mod skill;
 
 use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs};
+pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::{mvp_tool_definitions_json, ToolCapability};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -735,6 +736,64 @@ mod tests {
             parallel["parameters"]["properties"]["concurrency"]["maximum"],
             4
         );
+        let task_properties = &tasks["items"]["properties"];
+        assert!(task_properties.get("identity").is_some());
+        assert!(parallel["description"]
+            .as_str()
+            .unwrap()
+            .contains("identity"));
+        assert!(task_properties["agent"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("does not select"));
+    }
+
+    #[test]
+    fn parallel_subagents_accepts_optional_identity_and_rejects_invalid_identity() {
+        let (_temp, runtime) = runtime();
+        let valid = runtime.dispatch(
+            "parallel_subagents",
+            json!({"tasks":[{"intent":"inspect","identity":"frontend-dev_1"}],"concurrency":1}),
+        );
+        assert!(!valid.success);
+        assert!(
+            valid.content.contains("runtime is not configured"),
+            "{}",
+            valid.content
+        );
+
+        for identity in ["../frontend", " frontend-dev", "frontend-dev "] {
+            let invalid = runtime.dispatch(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect","identity":identity}],"concurrency":1}),
+            );
+            assert!(!invalid.success);
+            assert!(
+                invalid.content.contains("identity id"),
+                "identity {identity:?}: {}",
+                invalid.content
+            );
+        }
+    }
+
+    #[test]
+    fn parallel_subagents_rejects_whitespace_identity_before_dispatch() {
+        let (_temp, runtime) = runtime();
+        let runtime = runtime.with_parallel_subagents(|_arguments, _context| ToolResult {
+            tool_name: "parallel_subagents".to_string(),
+            success: true,
+            content: "runner called".to_string(),
+            metadata: json!({}),
+        });
+
+        let result = runtime.dispatch(
+            "parallel_subagents",
+            json!({"tasks":[{"intent":"inspect","identity":" frontend-dev"}],"concurrency":1}),
+        );
+
+        assert!(!result.success);
+        assert!(result.content.contains("identity id"), "{}", result.content);
+        assert_ne!(result.content, "runner called");
     }
 
     #[test]

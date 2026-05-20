@@ -1,4 +1,4 @@
-use crate::subagents::SubagentTask;
+use crate::subagents::{profiles::validate_subagent_identity_id, SubagentTask};
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 
@@ -140,6 +140,7 @@ pub(crate) struct ParallelSubagentsArgs {
 pub(crate) struct ParallelSubagentTaskArgs {
     pub(crate) intent: String,
     pub(crate) agent: Option<String>,
+    pub(crate) identity: Option<String>,
     pub(crate) context: Option<String>,
     pub(crate) cwd: Option<String>,
 }
@@ -151,13 +152,19 @@ impl TryFrom<ParallelSubagentsArgs> for crate::subagents::ParallelSubagentsArgs 
         let tasks = args
             .tasks
             .into_iter()
-            .map(|task| SubagentTask {
-                intent: task.intent,
-                agent: task.agent,
-                context: task.context,
-                cwd: task.cwd.map(PathBuf::from),
+            .map(|task| {
+                if let Some(identity) = task.identity.as_deref() {
+                    validate_subagent_identity_id(identity)?;
+                }
+                Ok(SubagentTask {
+                    intent: task.intent,
+                    agent: task.agent,
+                    identity: task.identity,
+                    context: task.context,
+                    cwd: task.cwd.map(PathBuf::from),
+                })
             })
-            .collect();
+            .collect::<anyhow::Result<Vec<_>>>()?;
         Self::from_validated_parts(tasks, args.concurrency)
     }
 }

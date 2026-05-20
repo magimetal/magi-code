@@ -1,6 +1,7 @@
 use crate::{
     instructions::{InstructionFile, InstructionSourceKind},
     skills::SkillDiscovery,
+    tools::MVP_TOOL_CAPABILITIES,
 };
 use anyhow::Context;
 use std::{fs, path::Path};
@@ -25,8 +26,23 @@ pub(super) fn build_system_prompt_with_prompt_dir(
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
 ) -> anyhow::Result<String> {
+    build_system_prompt_with_prompt_dir_and_subagents(prompt_dir, instructions, skills, None)
+}
+
+pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
+    prompt_dir: Option<&Path>,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
+) -> anyhow::Result<String> {
     let defaults = PromptTemplateDefaults::bundled();
-    build_system_prompt_from_templates(prompt_dir, &defaults, instructions, skills)
+    build_system_prompt_from_templates(
+        prompt_dir,
+        &defaults,
+        instructions,
+        skills,
+        subagents_section,
+    )
 }
 
 fn build_system_prompt_from_templates(
@@ -34,6 +50,7 @@ fn build_system_prompt_from_templates(
     defaults: &PromptTemplateDefaults<'_>,
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
 ) -> anyhow::Result<String> {
     let values = TemplateValues::from_skills(skills);
     let system = render_fragment(
@@ -52,6 +69,7 @@ fn build_system_prompt_from_templates(
     Ok(join_prompt_sections([
         system,
         tools,
+        subagents_section.unwrap_or_default().to_string(),
         skills,
         render_dynamic_instructions(instructions),
     ]))
@@ -172,19 +190,11 @@ fn join_prompt_sections(sections: impl IntoIterator<Item = String>) -> String {
 }
 
 fn render_tools_list() -> String {
-    [
-        "read",
-        "bash/shell",
-        "edit",
-        "write",
-        "ffgrep",
-        "skill",
-        "parallel_subagents",
-    ]
-    .into_iter()
-    .map(|tool| format!("- {tool}"))
-    .collect::<Vec<_>>()
-    .join("\n")
+    MVP_TOOL_CAPABILITIES
+        .iter()
+        .map(|tool| format!("- `{}`: {}", tool.canonical_name(), tool.description()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn render_skills_list(skills: &SkillDiscovery) -> String {
@@ -263,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn system_prompt_includes_agents_tools_and_skill_names_in_order() {
+    fn system_prompt_includes_agents_tools_subagents_and_skill_names_in_order() {
         let instructions = vec![InstructionFile {
             kind: InstructionSourceKind::Repository,
             path: PathBuf::from("/repo/AGENTS.md"),
@@ -272,21 +282,44 @@ mod tests {
         let mut skills = SkillDiscovery::default();
         skills.skills.insert("review".to_string(), skill("review"));
 
-        let prompt =
-            build_system_prompt_from_templates(None, &defaults(), &instructions, &skills).unwrap();
+        let prompt = build_system_prompt_from_templates(
+            None,
+            &defaults(),
+            &instructions,
+            &skills,
+            Some("SUBAGENTS"),
+        )
+        .unwrap();
 
         let system_index = prompt.find("SYSTEM").unwrap();
         let tools_index = prompt.find("TOOLS").unwrap();
+        let subagents_index = prompt.find("SUBAGENTS").unwrap();
         let skills_index = prompt.find("SKILLS").unwrap();
         let agents_index = prompt.find("Discovered instruction files").unwrap();
         assert!(system_index < tools_index);
-        assert!(tools_index < skills_index);
+        assert!(tools_index < subagents_index);
+        assert!(subagents_index < skills_index);
         assert!(skills_index < agents_index);
         assert!(prompt.contains("repo rules"));
         assert!(prompt.contains("/repo/AGENTS.md"));
         assert!(prompt.contains("- review"));
-        assert!(prompt.contains("- bash/shell"));
-        assert!(prompt.contains("- skill"));
+        assert!(prompt.contains("- `bash`: Run a non-interactive shell command"));
+        assert!(prompt.contains("- `skill`: Load the full SKILL.md"));
+    }
+
+    #[test]
+    fn empty_subagents_section_is_omitted() {
+        let prompt = build_system_prompt_from_templates(
+            None,
+            &defaults(),
+            &[],
+            &SkillDiscovery::default(),
+            None,
+        )
+        .unwrap();
+
+        assert!(!prompt.contains("SUBAGENTS"));
+        assert!(prompt.find("TOOLS").unwrap() < prompt.find("SKILLS").unwrap());
     }
 
     #[test]
@@ -302,11 +335,12 @@ mod tests {
             &defaults(),
             &[],
             &SkillDiscovery::default(),
+            None,
         )
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- read"));
+        assert!(prompt.contains("TOOLS\n- `read`: Read a bounded UTF-8 text file."));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
     }
@@ -319,25 +353,34 @@ mod tests {
             &defaults(),
             &[],
             &SkillDiscovery::default(),
+            None,
         )
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- read"));
+        assert!(prompt.contains("TOOLS\n- `read`: Read a bounded UTF-8 text file."));
         assert!(prompt.contains("SKILLS\n- none"));
     }
 
     #[test]
-    fn bundled_tools_prompt_lists_bash_shell_tool() {
+    fn bundled_tools_prompt_lists_canonical_bash_tool_with_description() {
         let prompt = build_system_prompt_from_templates(
             None,
             &PromptTemplateDefaults::bundled(),
             &[],
             &SkillDiscovery::default(),
+            None,
         )
         .unwrap();
 
-        assert!(prompt.contains("bash/shell"), "{prompt}");
+        assert!(
+            prompt.contains(&format!(
+                "- `bash`: {}",
+                crate::tools::ToolCapability::Bash.description()
+            )),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("bash/shell"), "{prompt}");
     }
 
     #[test]
@@ -364,26 +407,29 @@ mod tests {
             &BTreeSet::from(["disabled".to_string(), "unknown".to_string()]),
         );
 
-        let prompt = build_system_prompt_from_templates(None, &defaults(), &[], &enabled).unwrap();
+        let prompt =
+            build_system_prompt_from_templates(None, &defaults(), &[], &enabled, None).unwrap();
 
         assert!(prompt.contains("- enabled"), "{prompt}");
         assert!(!prompt.contains("- disabled"), "{prompt}");
     }
 
     #[test]
-    fn tools_list_contains_required_tools() {
+    fn tools_list_contains_canonical_tool_names_and_descriptions() {
         let tools = render_tools_list();
-        for name in [
-            "read",
-            "bash/shell",
-            "edit",
-            "write",
-            "ffgrep",
-            "skill",
-            "parallel_subagents",
-        ] {
-            assert!(tools.contains(&format!("- {name}")), "{tools}");
+        for capability in crate::tools::MVP_TOOL_CAPABILITIES {
+            assert!(
+                tools.contains(&format!(
+                    "- `{}`: {}",
+                    capability.canonical_name(),
+                    capability.description()
+                )),
+                "{tools}"
+            );
         }
+        assert!(tools.contains("- `read`: Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."), "{tools}");
+        assert!(tools.contains("- `bash`: Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox."), "{tools}");
+        assert!(!tools.contains("bash/shell"), "{tools}");
     }
 
     #[test]
@@ -432,6 +478,7 @@ mod tests {
             &defaults(),
             &[],
             &SkillDiscovery::default(),
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -445,9 +492,14 @@ mod tests {
 
     #[test]
     fn missing_instructions_are_non_fatal_and_reported() {
-        let prompt =
-            build_system_prompt_from_templates(None, &defaults(), &[], &SkillDiscovery::default())
-                .unwrap();
+        let prompt = build_system_prompt_from_templates(
+            None,
+            &defaults(),
+            &[],
+            &SkillDiscovery::default(),
+            None,
+        )
+        .unwrap();
 
         assert!(prompt.contains("No AGENTS.md instruction files were discovered."));
     }
