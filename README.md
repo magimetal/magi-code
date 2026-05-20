@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="magi-code logo" width="420">
+  <img src="logo.png" alt="magi-code logo" width="100%">
 </p>
 
 <h1 align="center">magi-code</h1>
