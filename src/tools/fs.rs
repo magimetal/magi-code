@@ -14,14 +14,12 @@ use std::{
 };
 
 impl ToolRuntime {
-    pub(super) fn resolve_existing(&self, path: &str) -> anyhow::Result<PathBuf> {
-        let candidate = self.join_user_path(path);
-        let canonical = candidate.canonicalize()?;
-        self.ensure_inside(&canonical)?;
-        Ok(canonical)
-    }
-
-    pub(super) fn resolve_existing_for_read(&self, path: &str) -> anyhow::Result<PathBuf> {
+    pub(super) fn resolve_existing_with_policy(
+        &self,
+        path: &str,
+        allow_absolute_paths: bool,
+        setting_name: &str,
+    ) -> anyhow::Result<PathBuf> {
         let user_path = PathBuf::from(path);
         let is_absolute = user_path.is_absolute();
         let candidate = if is_absolute {
@@ -30,14 +28,29 @@ impl ToolRuntime {
             self.cwd.join(user_path)
         };
         let canonical = candidate.canonicalize()?;
-        if !is_absolute || !self.read_absolute_paths {
-            self.ensure_inside(&canonical)?;
+        if !is_absolute || !allow_absolute_paths {
+            self.ensure_inside_with_setting(&canonical, setting_name)?;
         }
         Ok(canonical)
     }
 
+    pub(super) fn resolve_existing_for_read(&self, path: &str) -> anyhow::Result<PathBuf> {
+        self.resolve_existing_with_policy(
+            path,
+            self.read_absolute_paths,
+            "tools.read.absolute_paths",
+        )
+    }
+
     pub(super) fn resolve_for_write(&self, path: &str) -> anyhow::Result<PathBuf> {
-        let candidate = self.join_user_path(path);
+        let user_path = PathBuf::from(path);
+        let is_absolute = user_path.is_absolute();
+        let allow_absolute = self.write_absolute_paths && is_absolute;
+        let candidate = if is_absolute {
+            user_path
+        } else {
+            self.cwd.join(user_path)
+        };
         if let Ok(metadata) = fs::symlink_metadata(&candidate) {
             if metadata.file_type().is_symlink() {
                 anyhow::bail!(
@@ -46,14 +59,16 @@ impl ToolRuntime {
                 );
             }
             let canonical = candidate.canonicalize()?;
-            self.ensure_inside(&canonical)?;
+            if !allow_absolute {
+                self.ensure_inside_with_setting(&canonical, "tools.write.absolute_paths")?;
+            }
             return Ok(canonical);
         }
 
         let normalized = lexical_normalize(&candidate);
-        if !normalized.starts_with(&self.cwd_canonical) {
+        if !allow_absolute && !normalized.starts_with(&self.cwd_canonical) {
             anyhow::bail!(
-                "path '{}' escapes cwd '{}'",
+                "path '{}' escapes cwd '{}' (set tools.write.absolute_paths=true to allow absolute paths)",
                 normalized.display(),
                 self.cwd_canonical.display()
             );
@@ -64,36 +79,41 @@ impl ToolRuntime {
             .ok_or_else(|| anyhow::anyhow!("path has no parent"))?;
         let existing_parent = nearest_existing_ancestor(parent)?;
         let parent_canonical = existing_parent.canonicalize()?;
-        self.ensure_inside(&parent_canonical)?;
+        if !allow_absolute {
+            self.ensure_inside_with_setting(&parent_canonical, "tools.write.absolute_paths")?;
+        }
         Ok(normalized)
     }
 
-    pub(super) fn join_user_path(&self, path: &str) -> PathBuf {
-        let path = PathBuf::from(path);
-        if path.is_absolute() {
-            path
-        } else {
-            self.cwd.join(path)
-        }
-    }
-
-    pub(super) fn ensure_inside(&self, canonical: &Path) -> anyhow::Result<()> {
+    pub(super) fn ensure_inside_with_setting(
+        &self,
+        canonical: &Path,
+        setting_name: &str,
+    ) -> anyhow::Result<()> {
         if !canonical.starts_with(&self.cwd_canonical) {
             anyhow::bail!(
-                "path '{}' escapes cwd '{}'",
+                "path '{}' escapes cwd '{}' ({} is false)",
                 canonical.display(),
-                self.cwd_canonical.display()
+                self.cwd_canonical.display(),
+                setting_name
             );
         }
         Ok(())
     }
 
-    fn ensure_parent_inside_after_creation(&self, parent: &Path) -> anyhow::Result<()> {
+    fn ensure_parent_inside_after_creation(
+        &self,
+        parent: &Path,
+        allow_absolute_paths: bool,
+    ) -> anyhow::Result<()> {
         // Pragmatic TOCTOU hardening: re-check after directory creation and just
         // before replacement. This reduces accidental/symlink escapes but is not
         // a full OS sandbox against a malicious concurrent local filesystem race.
         let canonical = parent.canonicalize()?;
-        self.ensure_inside(&canonical)
+        if allow_absolute_paths {
+            return Ok(());
+        }
+        self.ensure_inside_with_setting(&canonical, "tools.write.absolute_paths")
     }
 
     pub(super) fn file_lock(&self, path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
@@ -151,7 +171,10 @@ impl ToolRuntime {
             .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
-            self.ensure_parent_inside_after_creation(parent)?;
+            self.ensure_parent_inside_after_creation(
+                parent,
+                self.write_absolute_paths && PathBuf::from(&args.path).is_absolute(),
+            )?;
         }
         atomic_write(&path, args.content.as_bytes())?;
         Ok(ToolResult {
@@ -186,7 +209,12 @@ impl ToolRuntime {
                 );
             }
         }
-        let candidate = self.join_user_path(&args.path);
+        let user_path = PathBuf::from(&args.path);
+        let candidate = if user_path.is_absolute() {
+            user_path.clone()
+        } else {
+            self.cwd.join(&user_path)
+        };
         if fs::symlink_metadata(&candidate)
             .map(|metadata| metadata.file_type().is_symlink())
             .unwrap_or(false)
@@ -196,7 +224,11 @@ impl ToolRuntime {
                 candidate.display()
             );
         }
-        let path = self.resolve_existing(&args.path)?;
+        let path = self.resolve_existing_with_policy(
+            &args.path,
+            self.edit_absolute_paths,
+            "tools.edit.absolute_paths",
+        )?;
         let target_bytes = fs::metadata(&path)?.len();
         if target_bytes > FILE_EDIT_TARGET_MAX_BYTES {
             anyhow::bail!(
@@ -248,7 +280,10 @@ impl ToolRuntime {
             );
         }
         if let Some(parent) = path.parent() {
-            self.ensure_parent_inside_after_creation(parent)?;
+            self.ensure_parent_inside_after_creation(
+                parent,
+                self.edit_absolute_paths && PathBuf::from(&args.path).is_absolute(),
+            )?;
         }
         atomic_write(&path, next.as_bytes())?;
         Ok(ToolResult {

@@ -26,7 +26,11 @@ use std::os::unix::process::CommandExt;
 impl ToolRuntime {
     pub(super) fn ffgrep(&self, args: FfgrepArgs) -> anyhow::Result<ToolResult> {
         let path_arg = args.path.unwrap_or_else(|| ".".to_string());
-        let path = self.resolve_existing(&path_arg)?;
+        let path = self.resolve_existing_with_policy(
+            &path_arg,
+            self.ffgrep_absolute_paths,
+            "tools.ffgrep.absolute_paths",
+        )?;
         if let Some(result) = self.ffgrep_rg(&args.pattern, &path, args.limit, args.context)? {
             return Ok(result);
         }

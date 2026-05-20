@@ -6,9 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-05-20
+
 ### Added
 
 - Added Mission Control persistence for the selected primary-agent profile in `settings.json`, including startup restore, `Shift-Tab` updates for profile ids and `None`, safe fallback diagnostics for unavailable saved ids, README/example settings guidance, PRD-0028, and ADR-0019.
+
+### Changed
+
+- Normalized per-tool `tools.<tool>.absolute_paths` settings for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`, defaulting each tool to allow absolute paths while preserving explicit `false` opt-outs, README/example settings guidance, PRD-0029, and ADR-0020.
 
 ### Fixed
 

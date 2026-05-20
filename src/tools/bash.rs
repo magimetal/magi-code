@@ -200,8 +200,8 @@ impl ToolRuntime {
                         "bash command rejected by cwd-scope preflight: parent-directory path component"
                     );
                 }
-                if is_absolute_or_drive_qualified_path(word) {
-                    anyhow::bail!("bash command rejected by cwd-scope preflight: absolute path");
+                if is_absolute_or_drive_qualified_path(word) && !self.bash_absolute_paths {
+                    anyhow::bail!("bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)");
                 }
             }
         }

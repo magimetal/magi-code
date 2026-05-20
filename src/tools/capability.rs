@@ -56,11 +56,11 @@ impl ToolCapability {
         match self {
             Self::Read => "Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
             Self::Bash => "Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox.",
-            Self::Edit => "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file under the current working directory.",
-            Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file under the current working directory.",
-            Self::Ffgrep => "Search files under the current working directory using ripgrep when available, otherwise a Rust regex walker.",
+            Self::Edit => "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
+            Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
+            Self::Ffgrep => "Search files using ripgrep when available, otherwise a Rust regex walker. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
             Self::Skill => "Load the full SKILL.md for a skill listed in the system prompt, or one UTF-8 reference file relative to that selected skill directory, with traversal, symlink, non-regular-file, and size checks.",
-            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Results are returned in input order with stable ids g1..gN.",
+            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Task cwd values may be absolute by default and can be disabled in settings.json. Results are returned in input order with stable ids g1..gN.",
         }
     }
 

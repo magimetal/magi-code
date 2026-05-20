@@ -31,6 +31,16 @@ pub struct ToolResult {
 pub struct ToolSettings {
     #[serde(default)]
     pub read: ReadToolSettings,
+    #[serde(default)]
+    pub edit: EditToolSettings,
+    #[serde(default)]
+    pub write: WriteToolSettings,
+    #[serde(default)]
+    pub ffgrep: FfgrepToolSettings,
+    #[serde(default)]
+    pub bash: BashToolSettings,
+    #[serde(default)]
+    pub parallel_subagents: ParallelSubagentsToolSettings,
 }
 
 impl ToolSettings {
@@ -39,19 +49,34 @@ impl ToolSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReadToolSettings {
-    #[serde(default = "default_true")]
-    pub absolute_paths: bool,
+macro_rules! absolute_path_tool_settings {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+            pub struct $name {
+                #[serde(default = "default_true")]
+                pub absolute_paths: bool,
+            }
+
+            impl Default for $name {
+                fn default() -> Self {
+                    Self {
+                        absolute_paths: true,
+                    }
+                }
+            }
+        )+
+    };
 }
 
-impl Default for ReadToolSettings {
-    fn default() -> Self {
-        Self {
-            absolute_paths: true,
-        }
-    }
-}
+absolute_path_tool_settings!(
+    ReadToolSettings,
+    EditToolSettings,
+    WriteToolSettings,
+    FfgrepToolSettings,
+    BashToolSettings,
+    ParallelSubagentsToolSettings,
+);
 
 fn default_true() -> bool {
     true
@@ -62,6 +87,11 @@ pub struct ToolRuntime {
     cwd: PathBuf,
     cwd_canonical: PathBuf,
     read_absolute_paths: bool,
+    edit_absolute_paths: bool,
+    write_absolute_paths: bool,
+    ffgrep_absolute_paths: bool,
+    bash_absolute_paths: bool,
+    parallel_subagents_absolute_paths: bool,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
@@ -74,6 +104,14 @@ impl std::fmt::Debug for ToolRuntime {
             .field("cwd", &self.cwd)
             .field("cwd_canonical", &self.cwd_canonical)
             .field("read_absolute_paths", &self.read_absolute_paths)
+            .field("edit_absolute_paths", &self.edit_absolute_paths)
+            .field("write_absolute_paths", &self.write_absolute_paths)
+            .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
+            .field("bash_absolute_paths", &self.bash_absolute_paths)
+            .field(
+                "parallel_subagents_absolute_paths",
+                &self.parallel_subagents_absolute_paths,
+            )
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .finish_non_exhaustive()
@@ -96,6 +134,11 @@ impl ToolRuntime {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
             read_absolute_paths: settings.read.absolute_paths,
+            edit_absolute_paths: settings.edit.absolute_paths,
+            write_absolute_paths: settings.write.absolute_paths,
+            ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
+            bash_absolute_paths: settings.bash.absolute_paths,
+            parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
@@ -125,6 +168,11 @@ impl ToolRuntime {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
             read_absolute_paths: self.read_absolute_paths,
+            edit_absolute_paths: self.edit_absolute_paths,
+            write_absolute_paths: self.write_absolute_paths,
+            ffgrep_absolute_paths: self.ffgrep_absolute_paths,
+            bash_absolute_paths: self.bash_absolute_paths,
+            parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
             mutation_locks: Arc::clone(&self.mutation_locks),
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
@@ -135,6 +183,10 @@ impl ToolRuntime {
     #[allow(dead_code)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
         self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
+    }
+
+    pub(crate) fn parallel_subagents_absolute_paths(&self) -> bool {
+        self.parallel_subagents_absolute_paths
     }
 
     pub(crate) fn dispatch_with_context(
@@ -217,6 +269,56 @@ mod tests {
     }
 
     #[test]
+    fn tool_settings_absolute_paths_default_omitted_and_false_values() {
+        let defaults = ToolSettings::default();
+        assert!(defaults.read.absolute_paths);
+        assert!(defaults.edit.absolute_paths);
+        assert!(defaults.write.absolute_paths);
+        assert!(defaults.ffgrep.absolute_paths);
+        assert!(defaults.bash.absolute_paths);
+        assert!(defaults.parallel_subagents.absolute_paths);
+
+        let omitted: ToolSettings = serde_json::from_value(json!({
+            "read": {},
+            "edit": {},
+            "write": {},
+            "ffgrep": {},
+            "bash": {},
+            "parallel_subagents": {}
+        }))
+        .unwrap();
+        assert_eq!(omitted, defaults);
+
+        let false_values: ToolSettings = serde_json::from_value(json!({
+            "read": {"absolute_paths": false},
+            "edit": {"absolute_paths": false},
+            "write": {"absolute_paths": false},
+            "ffgrep": {"absolute_paths": false},
+            "bash": {"absolute_paths": false},
+            "parallel_subagents": {"absolute_paths": false}
+        }))
+        .unwrap();
+        assert!(!false_values.read.absolute_paths);
+        assert!(!false_values.edit.absolute_paths);
+        assert!(!false_values.write.absolute_paths);
+        assert!(!false_values.ffgrep.absolute_paths);
+        assert!(!false_values.bash.absolute_paths);
+        assert!(!false_values.parallel_subagents.absolute_paths);
+
+        let temp = TempDir::new().unwrap();
+        let runtime = ToolRuntime::new_with_settings(temp.path(), false_values)
+            .unwrap()
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+        assert!(!runtime.read_absolute_paths);
+        assert!(!runtime.edit_absolute_paths);
+        assert!(!runtime.write_absolute_paths);
+        assert!(!runtime.ffgrep_absolute_paths);
+        assert!(!runtime.bash_absolute_paths);
+        assert!(!runtime.parallel_subagents_absolute_paths);
+    }
+
+    #[test]
     fn read_supports_offset_limit_and_rejects_escape() {
         let (temp, runtime) = runtime();
         fs::write(temp.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
@@ -246,6 +348,7 @@ mod tests {
                 read: ReadToolSettings {
                     absolute_paths: false,
                 },
+                ..ToolSettings::default()
             },
         )
         .unwrap();
@@ -256,6 +359,77 @@ mod tests {
             blocked.content.contains("escapes cwd"),
             "{}",
             blocked.content
+        );
+    }
+
+    #[test]
+    fn absolute_paths_default_for_edit_write_ffgrep_and_false_rejects_outside() {
+        let (temp, runtime) = runtime();
+        let outside = TempDir::new().unwrap();
+        let outside_edit = outside.path().join("edit.txt");
+        let outside_write = outside.path().join("write.txt");
+        let outside_grep = outside.path().join("grep.txt");
+        fs::write(&outside_edit, "alpha beta").unwrap();
+        fs::write(&outside_grep, "find me\n").unwrap();
+
+        let edited = runtime.dispatch(
+            "edit",
+            json!({"path": outside_edit, "edits":[{"oldText":"beta","newText":"gamma"}]}),
+        );
+        assert!(edited.success, "{}", edited.content);
+        assert_eq!(
+            fs::read_to_string(outside.path().join("edit.txt")).unwrap(),
+            "alpha gamma"
+        );
+
+        let written = runtime.dispatch(
+            "write",
+            json!({"path": outside_write, "content":"outside write"}),
+        );
+        assert!(written.success, "{}", written.content);
+        assert_eq!(
+            fs::read_to_string(outside.path().join("write.txt")).unwrap(),
+            "outside write"
+        );
+
+        let grep = runtime.dispatch("ffgrep", json!({"pattern":"find", "path": outside.path()}));
+        assert!(grep.success, "{}", grep.content);
+        assert!(grep.content.contains("find me"));
+
+        let restricted = ToolRuntime::new_with_settings(
+            temp.path(),
+            ToolSettings {
+                edit: EditToolSettings {
+                    absolute_paths: false,
+                },
+                write: WriteToolSettings {
+                    absolute_paths: false,
+                },
+                ffgrep: FfgrepToolSettings {
+                    absolute_paths: false,
+                },
+                ..ToolSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(!restricted.dispatch("edit", json!({"path": outside.path().join("edit.txt"), "edits":[{"oldText":"gamma","newText":"delta"}]})).success);
+        assert!(
+            !restricted
+                .dispatch(
+                    "write",
+                    json!({"path": outside.path().join("blocked.txt"), "content":"blocked"})
+                )
+                .success
+        );
+        assert!(
+            !restricted
+                .dispatch("ffgrep", json!({"pattern":"find", "path": outside.path()}))
+                .success
+        );
+        assert!(
+            restricted
+                .dispatch("write", json!({"path":"inside.txt", "content":"ok"}))
+                .success
         );
     }
 
@@ -863,17 +1037,8 @@ mod tests {
             "type ..\\magi-code-outside-marker",
             "type foo\\..\\magi-code-outside-marker",
             "cd .. && pwd",
-            "cat /etc/passwd",
-            "type C:\\Windows\\win.ini",
-            "type \"C:\\Windows\\win.ini\"",
-            "type 'C:\\Windows\\win.ini'",
             "type '..\\magi-code-outside-marker'",
             "type \"..\\magi-code-outside-marker\"",
-            "type \\Windows\\win.ini",
-            "type \"\\Windows\\win.ini\"",
-            "type \\\\server\\share\\secret.txt",
-            "type \"\\\\server\\share\\secret.txt\"",
-            "echo escaped > /tmp/magi-code-outside-marker",
             "cd $HOME && pwd",
             "echo escaped > $HOME/magi-code-outside-marker",
             "cd ${HOME} && pwd",
@@ -892,6 +1057,35 @@ mod tests {
             );
         }
         assert!(!outside.exists());
+    }
+
+    #[test]
+    fn bash_absolute_paths_are_allowed_by_default_and_rejected_when_disabled() {
+        let (_temp, runtime) = runtime();
+        assert!(runtime
+            .preflight_bash_cwd_scope("cat /tmp/magi-code-marker")
+            .is_ok());
+
+        let restricted = ToolRuntime::new_with_settings(
+            runtime.cwd.clone(),
+            ToolSettings {
+                bash: BashToolSettings {
+                    absolute_paths: false,
+                },
+                ..ToolSettings::default()
+            },
+        )
+        .unwrap();
+        let error = restricted
+            .preflight_bash_cwd_scope("cat /tmp/magi-code-marker")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tools.bash.absolute_paths"), "{error}");
+        assert!(restricted
+            .preflight_bash_cwd_scope("echo $HOME")
+            .unwrap_err()
+            .to_string()
+            .contains("denied shell expansion"));
     }
 
     #[cfg(unix)]

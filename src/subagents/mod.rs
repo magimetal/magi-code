@@ -225,7 +225,11 @@ impl SubagentScheduler {
             .into_iter()
             .enumerate()
             .map(|(index, task)| {
-                let cwd = resolve_child_cwd(&config.parent_cwd, task.cwd.as_deref())?;
+                let cwd = resolve_child_cwd(
+                    &config.parent_cwd,
+                    task.cwd.as_deref(),
+                    config.parent_tools.parallel_subagents_absolute_paths(),
+                )?;
                 Ok(PreparedSubagentTask {
                     index,
                     id: format!("g{}", index + 1),
@@ -681,7 +685,11 @@ fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> 
         .collect()
 }
 
-fn resolve_child_cwd(parent_cwd: &Path, child_cwd: Option<&Path>) -> anyhow::Result<PathBuf> {
+fn resolve_child_cwd(
+    parent_cwd: &Path,
+    child_cwd: Option<&Path>,
+    allow_absolute_paths: bool,
+) -> anyhow::Result<PathBuf> {
     let parent_canonical = parent_cwd.canonicalize()?;
     if !parent_canonical.is_dir() {
         anyhow::bail!(
@@ -689,6 +697,7 @@ fn resolve_child_cwd(parent_cwd: &Path, child_cwd: Option<&Path>) -> anyhow::Res
             parent_canonical.display()
         );
     }
+    let child_is_absolute = child_cwd.is_some_and(Path::is_absolute);
     let cwd = match child_cwd {
         Some(path) if path.is_absolute() => path.to_path_buf(),
         Some(path) => parent_canonical.join(path),
@@ -698,9 +707,9 @@ fn resolve_child_cwd(parent_cwd: &Path, child_cwd: Option<&Path>) -> anyhow::Res
     if !canonical.is_dir() {
         anyhow::bail!("subagent cwd is not a directory: {}", canonical.display());
     }
-    if !canonical.starts_with(&parent_canonical) {
+    if (!child_is_absolute || !allow_absolute_paths) && !canonical.starts_with(&parent_canonical) {
         anyhow::bail!(
-            "subagent cwd '{}' escapes parent cwd '{}'",
+            "subagent cwd '{}' escapes parent cwd '{}' (tools.parallel_subagents.absolute_paths is false)",
             canonical.display(),
             parent_canonical.display()
         );
@@ -1323,16 +1332,19 @@ mod tests {
     }
 
     #[test]
-    fn resolve_child_cwd_rejects_absolute_outside_and_relative_escape() {
+    fn resolve_child_cwd_allows_absolute_by_default_and_false_rejects_outside() {
         let parent = tempfile::TempDir::new().unwrap();
         let outside = tempfile::TempDir::new().unwrap();
 
-        let absolute_err = resolve_child_cwd(parent.path(), Some(outside.path()))
+        let allowed = resolve_child_cwd(parent.path(), Some(outside.path()), true).unwrap();
+        assert_eq!(allowed, outside.path().canonicalize().unwrap());
+
+        let absolute_err = resolve_child_cwd(parent.path(), Some(outside.path()), false)
             .unwrap_err()
             .to_string();
-        assert!(absolute_err.contains("escapes parent cwd"));
+        assert!(absolute_err.contains("tools.parallel_subagents.absolute_paths"));
 
-        let relative_err = resolve_child_cwd(parent.path(), Some(Path::new("..")))
+        let relative_err = resolve_child_cwd(parent.path(), Some(Path::new("..")), true)
             .unwrap_err()
             .to_string();
         assert!(relative_err.contains("escapes parent cwd"));
@@ -1668,7 +1680,7 @@ mod tests {
     #[test]
     fn resolve_child_cwd_rejects_missing_non_directory_and_symlink_escape() {
         let parent = tempfile::TempDir::new().unwrap();
-        let missing = resolve_child_cwd(parent.path(), Some(Path::new("missing")))
+        let missing = resolve_child_cwd(parent.path(), Some(Path::new("missing")), true)
             .unwrap_err()
             .to_string();
         assert!(
@@ -1677,7 +1689,7 @@ mod tests {
         );
 
         std::fs::write(parent.path().join("file-cwd"), "file").unwrap();
-        let file_err = resolve_child_cwd(parent.path(), Some(Path::new("file-cwd")))
+        let file_err = resolve_child_cwd(parent.path(), Some(Path::new("file-cwd")), true)
             .unwrap_err()
             .to_string();
         assert!(file_err.contains("not a directory"), "{file_err}");
@@ -1687,7 +1699,7 @@ mod tests {
             use std::os::unix::fs::symlink;
             let outside = tempfile::TempDir::new().unwrap();
             symlink(outside.path(), parent.path().join("escape-link")).unwrap();
-            let link_err = resolve_child_cwd(parent.path(), Some(Path::new("escape-link")))
+            let link_err = resolve_child_cwd(parent.path(), Some(Path::new("escape-link")), true)
                 .unwrap_err()
                 .to_string();
             assert!(link_err.contains("escapes parent cwd"), "{link_err}");

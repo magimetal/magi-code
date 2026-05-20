@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.6.2" src="https://img.shields.io/badge/version-0.6.2-blue">
+  <img alt="Version 0.6.3" src="https://img.shields.io/badge/version-0.6.3-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -223,9 +223,12 @@ Configuration precedence:
     "keep_recent_tokens": 20000
   },
   "tools": {
-    "read": {
-      "absolute_paths": true
-    }
+    "read": { "absolute_paths": true },
+    "edit": { "absolute_paths": true },
+    "write": { "absolute_paths": true },
+    "ffgrep": { "absolute_paths": true },
+    "bash": { "absolute_paths": true },
+    "parallel_subagents": { "absolute_paths": true }
   },
   "custom_providers": {
     "local-provider": {
@@ -245,8 +248,8 @@ Configuration precedence:
 
 Notes:
 
-- `tools.read.absolute_paths` defaults to `true`. Relative `read` paths are resolved from the runtime cwd and cannot escape it; absolute `read` paths may target files outside cwd. Set it to `false` to restore cwd-bounded absolute-path behavior for `read`.
-- Mutation tools (`write`, `edit`) and `ffgrep` remain cwd-scoped.
+- `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
+- `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
@@ -478,8 +481,9 @@ OUTPUT:
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
+- Relative paths are resolved from the active working directory and cannot escape it. `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
 - `read` and `ffgrep` are read-only.
-- `edit` and `write` reject paths outside the active working directory, reject final symlink mutation targets, and enforce size/count limits.
+- `edit` and `write` reject final symlink mutation targets and enforce size/count limits.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
@@ -499,7 +503,7 @@ Limits and behavior:
 | Allowed requested concurrency | `1` to `4` |
 | Nesting depth limit | `1` |
 
-Each child receives bounded inherited context and explicit task instructions. Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and cwd safety rules as the parent unless narrowed by task context.
+Each child receives bounded inherited context and explicit task instructions. Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and effective tool settings as the parent unless narrowed by task context.
 
 Discoverable identity profiles live under `~/.mc/subagents/*.md` or `$MC_HOME/subagents/*.md`. The filename stem is the stable identity id and must use only ASCII letters, digits, `_`, or `-`. Each profile is a UTF-8 Markdown file up to 64 KiB with YAML-style frontmatter containing non-empty `name` and `description`, followed by a non-empty prompt body:
 
