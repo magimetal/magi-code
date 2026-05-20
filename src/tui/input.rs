@@ -763,6 +763,7 @@ mod tests {
             status: ActivityStatus::Failed,
             metadata: ActivityMetadata::new("failed"),
         });
+        state.selected = 0;
         state
     }
 
@@ -786,6 +787,7 @@ mod tests {
             status: ActivityStatus::Success,
             metadata: ActivityMetadata::new("child activity"),
         });
+        state.selected = 0;
         state
     }
 

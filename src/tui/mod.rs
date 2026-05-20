@@ -3377,6 +3377,7 @@ mod tests {
                 metadata: crate::output::ActivityMetadata::new(format!("tree item {index}")),
             });
         }
+        state.selected = 0;
         assert!(handle_mouse_event(
             crossterm::event::MouseEvent {
                 kind: crossterm::event::MouseEventKind::ScrollDown,

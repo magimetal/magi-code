@@ -1671,6 +1671,10 @@ impl MissionControlState {
     }
 
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
+        let previous_visible_len = self.visible_nodes().len();
+        let was_following_activity_tail =
+            previous_visible_len == 0 || self.selected >= previous_visible_len.saturating_sub(1);
+
         match event {
             ActivityEvent::Started {
                 id,
@@ -1784,6 +1788,27 @@ impl MissionControlState {
                     self.update_tool_transcript(&id, activity_status_text(status));
                 }
             }
+        }
+
+        self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
+    }
+
+    fn follow_activity_tail_after_append(
+        &mut self,
+        previous_visible_len: usize,
+        was_following_activity_tail: bool,
+    ) {
+        if !was_following_activity_tail {
+            return;
+        }
+        let visible_len = self.visible_nodes().len();
+        if visible_len <= previous_visible_len {
+            return;
+        }
+        let previous = self.selected;
+        self.selected = visible_len.saturating_sub(1);
+        if self.selected != previous {
+            self.reset_detail_scroll();
         }
     }
 
@@ -2010,6 +2035,48 @@ impl MissionControlState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_tree_selects_new_tail_when_following_tail() {
+        let mut state = MissionControlState::default();
+        for index in 0..6 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+
+        assert_eq!(state.selected, 5);
+        assert_eq!(state.activity_tree_render_scroll(3), 3);
+    }
+
+    #[test]
+    fn activity_tree_append_preserves_manual_selection() {
+        let mut state = MissionControlState::default();
+        for index in 0..4 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        state.selected = 1;
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-4"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("tool 4"),
+        });
+
+        assert_eq!(state.selected, 1);
+    }
 
     #[test]
     fn lifecycle_expansion_and_duplicate_start_are_stable() {

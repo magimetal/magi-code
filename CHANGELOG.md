@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-05-20
+
+### Fixed
+
+- Fixed Mission Control TUI activity tree follow-tail behavior so newly appended visible activity items stay selected and scrolled into view while preserving manual off-tail selection.
+
 ## [0.6.3] - 2026-05-20
 
 ### Added
