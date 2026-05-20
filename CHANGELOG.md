@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserved full sanitized output in the Mission Control TUI selected activity detail pane instead of truncating long activity previews.
+
 ## [0.6.5] - 2026-05-20
 
 ### Fixed

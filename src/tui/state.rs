@@ -13,8 +13,6 @@ use crate::tui::layout::TuiPane;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-#[cfg(test)]
-use super::activity::MAX_PREVIEW_CHARS_FOR_TESTS as MAX_PREVIEW_CHARS;
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
 pub(crate) use super::transcript::transcript_entry_parts;
 #[cfg(test)]
@@ -2579,7 +2577,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_is_sanitized_and_bounded() {
+    fn preview_is_sanitized_without_truncating_detail_content() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("n");
         state.apply_activity_event(ActivityEvent::Delta {
@@ -2592,11 +2590,16 @@ mod tests {
         assert!(!preview.contains("\u{1b}"));
         assert!(preview.contains("secret=<redacted>"));
         assert!(preview.contains("bearer <redacted>"));
+
+        let long_output = "x".repeat(5000);
         state.apply_activity_event(ActivityEvent::Delta {
             id: id.clone(),
-            preview: "x".repeat(5000),
+            preview: long_output.clone(),
         });
-        assert!(state.nodes.get(&id).unwrap().preview.len() <= MAX_PREVIEW_CHARS + 3);
+        let node = state.nodes.get(&id).unwrap();
+        assert!(node.preview.ends_with(&long_output));
+        assert!(!node.preview_truncated);
+        assert!(state.selected_activity_text().contains(&long_output));
     }
 
     #[test]
@@ -2680,7 +2683,7 @@ mod tests {
     fn assistant_activity_preview_is_not_truncated_in_detail_panel() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("assistant-1");
-        let long_output = "x".repeat(MAX_PREVIEW_CHARS + 1000);
+        let long_output = "x".repeat(5000);
         state.apply_activity_event(ActivityEvent::Started {
             id: id.clone(),
             parent_id: None,

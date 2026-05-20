@@ -4,8 +4,6 @@ use crate::output::{
     ActivityStatus,
 };
 
-const MAX_PREVIEW_CHARS: usize = 4000;
-
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
     pub(crate) id: ActivityId,
@@ -45,9 +43,6 @@ pub(crate) fn activity_detail_text(node: &ActivityNode) -> String {
         }
     }
 
-    if node.preview_truncated {
-        text.push_str("\n\nPreview truncated: showing latest sanitized output only.");
-    }
     if !node.preview.is_empty() {
         text.push_str("\n\nSanitized output preview\n");
         text.push_str(&node.preview);
@@ -122,12 +117,6 @@ fn redact_activity_metadata_value(key: &str, value: &str) -> String {
 
 pub(super) fn append_preview(node: &mut ActivityNode, preview: &str) {
     node.preview.push_str(&sanitize_preview(preview));
-    if node.kind == ActivityKind::Assistant {
-        return;
-    }
-    if truncate_front(&mut node.preview, MAX_PREVIEW_CHARS) {
-        node.preview_truncated = true;
-    }
 }
 
 pub(super) fn final_preview_detail(tool_name: &str) -> String {
@@ -136,19 +125,3 @@ pub(super) fn final_preview_detail(tool_name: &str) -> String {
         _ => "final tool output preview".to_string(),
     }
 }
-
-fn truncate_front(text: &mut String, max: usize) -> bool {
-    if text.len() <= max {
-        return false;
-    }
-    let keep_from = text
-        .char_indices()
-        .map(|(i, _)| i)
-        .find(|i| *i >= text.len() - max)
-        .unwrap_or(text.len());
-    text.replace_range(0..keep_from, "…");
-    true
-}
-
-#[cfg(test)]
-pub(crate) const MAX_PREVIEW_CHARS_FOR_TESTS: usize = MAX_PREVIEW_CHARS;
