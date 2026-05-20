@@ -951,6 +951,46 @@ fn text_cell(
     Some((row - text_area.y, column - text_area.x, text_area))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PersistedPrimaryAgentResolution {
+    selected_id: Option<String>,
+    diagnostics: Vec<crate::primary_agents::PrimaryAgentProfileDiagnostic>,
+}
+
+fn resolve_persisted_primary_agent_selection(
+    selected_id: Option<&str>,
+    profiles: &std::collections::BTreeMap<String, crate::primary_agents::PrimaryAgentProfile>,
+) -> PersistedPrimaryAgentResolution {
+    let Some(selected_id) = selected_id else {
+        return PersistedPrimaryAgentResolution {
+            selected_id: None,
+            diagnostics: Vec::new(),
+        };
+    };
+    match crate::primary_agents::validate_primary_agent_id(selected_id) {
+        Ok(id) if profiles.contains_key(&id) => PersistedPrimaryAgentResolution {
+            selected_id: Some(id),
+            diagnostics: Vec::new(),
+        },
+        Ok(id) => PersistedPrimaryAgentResolution {
+            selected_id: None,
+            diagnostics: vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
+                id: Some(id),
+                path: None,
+                message: "stored primary agent selection is unavailable; using None".to_string(),
+            }],
+        },
+        Err(error) => PersistedPrimaryAgentResolution {
+            selected_id: None,
+            diagnostics: vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
+                id: Some(sanitized_primary_agent_diagnostic_text(selected_id)),
+                path: None,
+                message: format!("stored primary agent selection is invalid; using None: {error}"),
+            }],
+        },
+    }
+}
+
 fn record_primary_agent_startup_diagnostics(
     state: &mut state::MissionControlState,
     diagnostics: &[crate::primary_agents::PrimaryAgentProfileDiagnostic],
@@ -1072,6 +1112,25 @@ impl MissionControlApp {
         let primary_agent_discovery = crate::primary_agents::discover_primary_agent_profiles(
             &self.config.paths.primary_agents,
         );
+        let persisted_primary_agent =
+            match crate::config::selected_primary_agent(&self.config.paths) {
+                Ok(selected) => selected,
+                Err(error) => {
+                    let diagnostic = crate::primary_agents::PrimaryAgentProfileDiagnostic {
+                        id: None,
+                        path: None,
+                        message: format!(
+                            "could not read stored primary agent selection; using None: {error}"
+                        ),
+                    };
+                    record_primary_agent_startup_diagnostics(&mut state, &[diagnostic]);
+                    None
+                }
+            };
+        let persisted_resolution = resolve_persisted_primary_agent_selection(
+            persisted_primary_agent.as_deref(),
+            &primary_agent_discovery.profiles,
+        );
         state.set_primary_agents(
             primary_agent_discovery
                 .profiles
@@ -1079,7 +1138,9 @@ impl MissionControlApp {
                 .map(Into::into)
                 .collect(),
         );
+        state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
         record_primary_agent_startup_diagnostics(&mut state, &primary_agent_discovery.diagnostics);
+        record_primary_agent_startup_diagnostics(&mut state, &persisted_resolution.diagnostics);
         apply_footer_context(&mut state, self.state.active_session_id(), &self.state.cwd);
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
@@ -1192,6 +1253,12 @@ impl MissionControlApp {
                         }
                         input::InputAction::SetSkillEnabled { name, enabled } => {
                             self.set_skill_enabled(&name, enabled, &mut state);
+                        }
+                        input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
+                            self.persist_primary_agent_selection(
+                                selected_id.as_deref(),
+                                &mut state,
+                            );
                         }
                         input::InputAction::SelectLoginProvider(provider_id) => {
                             self.start_login(&provider_id, &mut state);
@@ -1359,6 +1426,20 @@ impl MissionControlApp {
             Err(error) => {
                 ui_state.set_skill_row_enabled(name, !enabled);
                 ui_state.status = format!("failed to save skill setting: {error}");
+            }
+        }
+    }
+
+    fn persist_primary_agent_selection(
+        &mut self,
+        selected_id: Option<&str>,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        match crate::config::set_selected_primary_agent(&self.config.paths, selected_id) {
+            Ok(Some(id)) => ui_state.status = format!("primary agent selected: {id}"),
+            Ok(None) => ui_state.status = "primary agent selection cleared".to_string(),
+            Err(error) => {
+                ui_state.status = format!("failed to save primary agent selection: {error}");
             }
         }
     }
@@ -2230,6 +2311,46 @@ mod tests {
         assert!(!transcript.contains("body text"), "{transcript}");
     }
 
+    fn profile(id: &str, name: &str, prompt: &str) -> crate::primary_agents::PrimaryAgentProfile {
+        crate::primary_agents::PrimaryAgentProfile {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            path: PathBuf::from(format!("{id}.md")),
+            prompt: prompt.to_string(),
+        }
+    }
+
+    #[test]
+    fn persisted_primary_agent_resolution_accepts_absent_and_valid_ids() {
+        let mut profiles = std::collections::BTreeMap::new();
+        profiles.insert("tars".to_string(), profile("tars", "TARS", "body"));
+
+        let absent = resolve_persisted_primary_agent_selection(None, &profiles);
+        assert_eq!(absent.selected_id, None);
+        assert!(absent.diagnostics.is_empty());
+
+        let valid = resolve_persisted_primary_agent_selection(Some("tars"), &profiles);
+        assert_eq!(valid.selected_id.as_deref(), Some("tars"));
+        assert!(valid.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn persisted_primary_agent_resolution_warns_for_malformed_or_unknown_ids() {
+        let profiles = std::collections::BTreeMap::new();
+
+        let malformed = resolve_persisted_primary_agent_selection(Some("bad/token"), &profiles);
+        assert_eq!(malformed.selected_id, None);
+        assert_eq!(malformed.diagnostics.len(), 1);
+        assert!(malformed.diagnostics[0].message.contains("invalid"));
+        assert!(!malformed.diagnostics[0].message.contains("prompt body"));
+
+        let unknown = resolve_persisted_primary_agent_selection(Some("missing"), &profiles);
+        assert_eq!(unknown.selected_id, None);
+        assert_eq!(unknown.diagnostics.len(), 1);
+        assert!(unknown.diagnostics[0].message.contains("unavailable"));
+    }
+
     fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
         crate::config::McPaths {
             root: root.join("mc"),
@@ -2309,6 +2430,53 @@ mod tests {
         };
         write_codex_auth(&app.config.paths);
         app
+    }
+
+    #[test]
+    fn primary_agent_selection_persistence_writes_id_and_none() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut state = state::MissionControlState::default();
+
+        app.persist_primary_agent_selection(Some("tars"), &mut state);
+        assert_eq!(state.status, "primary agent selected: tars");
+        assert_eq!(
+            crate::config::selected_primary_agent(&app.config.paths)
+                .unwrap()
+                .as_deref(),
+            Some("tars")
+        );
+
+        app.persist_primary_agent_selection(None, &mut state);
+        assert_eq!(state.status, "primary agent selection cleared");
+        assert_eq!(
+            crate::config::selected_primary_agent(&app.config.paths).unwrap(),
+            None
+        );
+        let raw: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&app.config.paths.settings_file).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(raw["selected_primary_agent"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn primary_agent_selection_persistence_reports_invalid_id_without_write() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(1);
+        let mut app = test_app(&temp, sender);
+        let mut state = state::MissionControlState::default();
+
+        app.persist_primary_agent_selection(Some("bad/id"), &mut state);
+        assert!(
+            state
+                .status
+                .contains("failed to save primary agent selection"),
+            "{}",
+            state.status
+        );
+        assert!(!app.config.paths.settings_file.exists());
     }
 
     #[test]

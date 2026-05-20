@@ -71,6 +71,8 @@ pub struct Settings {
     pub tools: crate::tools::ToolSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_primary_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_skills: Vec<String>,
 }
@@ -672,6 +674,23 @@ pub fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>>
     Ok(normalized_disabled_skill_names(&read_settings(paths)?))
 }
 
+pub fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
+    Ok(read_settings(paths)?.selected_primary_agent)
+}
+
+pub fn set_selected_primary_agent(
+    paths: &McPaths,
+    selected: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let selected = selected
+        .map(crate::primary_agents::validate_primary_agent_id)
+        .transpose()?;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.selected_primary_agent = selected.clone();
+    })?;
+    Ok(selected)
+}
+
 pub fn set_skill_disabled(
     paths: &McPaths,
     skill_name: &str,
@@ -707,12 +726,16 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
     let custom = serde_json::to_value(&settings.custom_providers)?;
+    let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
     let object = raw.as_object_mut().expect("settings raw object");
     if settings.custom_providers.is_empty() {
         object.remove("custom_providers");
     } else {
         object.insert("custom_providers".to_string(), custom);
+    }
+    if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
+        object.insert("selected_primary_agent".to_string(), selected_primary_agent);
     }
     if settings.disabled_skills.is_empty() {
         object.remove("disabled_skills");
@@ -875,6 +898,59 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn selected_primary_agent_settings_default_null_and_valid_serde() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.selected_primary_agent, None);
+        let null: Settings = serde_json::from_str(r#"{"selected_primary_agent":null}"#).unwrap();
+        assert_eq!(null.selected_primary_agent, None);
+        let valid: Settings =
+            serde_json::from_str(r#"{"selected_primary_agent":"orchestrator"}"#).unwrap();
+        assert_eq!(
+            valid.selected_primary_agent.as_deref(),
+            Some("orchestrator")
+        );
+        let serialized = serde_json::to_string(&valid).unwrap();
+        assert!(serialized.contains("selected_primary_agent"));
+        assert!(serialized.contains("orchestrator"));
+    }
+
+    #[test]
+    fn selected_primary_agent_persistence_preserves_unknown_fields_and_stores_only_id_or_null() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"provider":"openai-codex","future_setting":{"keep":true},"auth":{"accountId":"do-not-copy"}}"#,
+        )
+        .unwrap();
+
+        set_selected_primary_agent(&paths, Some("tars_1")).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["future_setting"]["keep"], true);
+        assert_eq!(value["provider"], "openai-codex");
+        assert_eq!(value["selected_primary_agent"], "tars_1");
+        assert!(!value.to_string().contains("profile body"));
+        assert!(!value.to_string().contains("sk-secret"));
+
+        set_selected_primary_agent(&paths, None).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["selected_primary_agent"], serde_json::Value::Null);
+        assert_eq!(value["future_setting"]["keep"], true);
+    }
+
+    #[test]
+    fn selected_primary_agent_persistence_rejects_invalid_ids() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let error = set_selected_primary_agent(&paths, Some("bad/id")).unwrap_err();
+        assert!(error.to_string().contains("primary agent id"), "{error}");
+        assert!(!paths.settings_file.exists());
     }
 
     #[test]

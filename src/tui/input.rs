@@ -101,6 +101,7 @@ pub(crate) enum InputAction {
     SelectModel(String),
     SelectSession(String),
     SetSkillEnabled { name: String, enabled: bool },
+    PrimaryAgentSelectionChanged(Option<String>),
     SelectLoginProvider(String),
     SelectLogoutProvider(String),
     SubmitLoginFallback(String),
@@ -617,7 +618,12 @@ fn apply_action(
             }
         }
         TuiAction::CyclePrimaryAgent => {
+            let before = state.selected_primary_agent_id().map(ToString::to_string);
             state.cycle_primary_agent();
+            let after = state.selected_primary_agent_id().map(ToString::to_string);
+            if after != before {
+                return InputAction::PrimaryAgentSelectionChanged(after);
+            }
         }
         TuiAction::ToggleHelp => {
             state.show_help = !state.show_help;
@@ -2066,17 +2072,17 @@ mod primary_agent_input_tests {
         assert_eq!(state.selected_primary_agent_name(), "None");
         assert_eq!(
             handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
-            InputAction::None
+            InputAction::PrimaryAgentSelectionChanged(Some("alpha".to_string()))
         );
         assert_eq!(state.selected_primary_agent_name(), "Alpha");
         assert_eq!(
             handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
-            InputAction::None
+            InputAction::PrimaryAgentSelectionChanged(Some("zeta".to_string()))
         );
         assert_eq!(state.selected_primary_agent_name(), "Zeta");
         assert_eq!(
             handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
-            InputAction::None
+            InputAction::PrimaryAgentSelectionChanged(None)
         );
         assert_eq!(state.selected_primary_agent_name(), "None");
     }
@@ -2091,7 +2097,7 @@ mod primary_agent_input_tests {
 
         assert_eq!(
             handle_key(key(KeyCode::BackTab, KeyModifiers::SHIFT), &mut state),
-            InputAction::None
+            InputAction::PrimaryAgentSelectionChanged(Some("alpha".to_string()))
         );
 
         assert_eq!(state.selected_primary_agent_name(), "Alpha");

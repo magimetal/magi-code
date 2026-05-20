@@ -2,6 +2,7 @@
   "provider": "openai-codex",
   "model": "gpt-5.5",
   "no_color": false,
+  "selected_primary_agent": null,
   "context": {
     "enabled": true,
     "max_tokens": 128000,

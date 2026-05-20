@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control persistence for the selected primary-agent profile in `settings.json`, including startup restore, `Shift-Tab` updates for profile ids and `None`, safe fallback diagnostics for unavailable saved ids, README/example settings guidance, PRD-0028, and ADR-0019.
+
 ## [0.6.2] - 2026-05-20
 
 ### Fixed

@@ -318,6 +318,21 @@ impl MissionControlState {
         self.selected_primary_agent = None;
     }
 
+    pub(crate) fn set_selected_primary_agent_id(&mut self, id: Option<&str>) -> bool {
+        self.selected_primary_agent = id.and_then(|id| {
+            self.primary_agents
+                .iter()
+                .position(|entry| entry.id.as_str() == id)
+        });
+        id.is_none() || self.selected_primary_agent.is_some()
+    }
+
+    pub(crate) fn selected_primary_agent_id(&self) -> Option<&str> {
+        self.selected_primary_agent
+            .and_then(|index| self.primary_agents.get(index))
+            .map(|entry| entry.id.as_str())
+    }
+
     pub(crate) fn selected_primary_agent_name(&self) -> &str {
         self.selected_primary_agent
             .and_then(|index| self.primary_agents.get(index))
@@ -3877,6 +3892,26 @@ mod primary_agent_state_tests {
         state.set_primary_agents(vec![entry("alpha", "Alpha")]);
         state.cycle_primary_agent();
         state.cycle_primary_agent();
+        assert_eq!(state.selected_primary_agent_name(), "None");
+    }
+
+    #[test]
+    fn tui_primary_agent_can_select_by_id() {
+        let mut state = MissionControlState::default();
+        state.set_primary_agents(vec![entry("alpha", "Alpha"), entry("zeta", "Zeta")]);
+        assert!(state.set_selected_primary_agent_id(Some("zeta")));
+        assert_eq!(state.selected_primary_agent_id(), Some("zeta"));
+        assert_eq!(state.selected_primary_agent_name(), "Zeta");
+        assert!(state.set_selected_primary_agent_id(None));
+        assert_eq!(state.selected_primary_agent_id(), None);
+    }
+
+    #[test]
+    fn tui_primary_agent_unknown_id_falls_back_to_none() {
+        let mut state = MissionControlState::default();
+        state.set_primary_agents(vec![entry("alpha", "Alpha")]);
+        assert!(!state.set_selected_primary_agent_id(Some("missing")));
+        assert_eq!(state.selected_primary_agent_id(), None);
         assert_eq!(state.selected_primary_agent_name(), "None");
     }
 

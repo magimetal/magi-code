@@ -191,7 +191,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, context, tool, custom-provider, and disabled-skill settings. |
+| `~/.mc/settings.json` | Non-secret provider, model, output, context, tool, custom-provider, disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
@@ -238,7 +238,8 @@ Configuration precedence:
       "api_key_env_var": "HOSTED_PROVIDER_API_KEY"
     }
   },
-  "disabled_skills": ["example-skill-name"]
+  "disabled_skills": ["example-skill-name"],
+  "selected_primary_agent": "tars"
 }
 ```
 
@@ -247,7 +248,8 @@ Notes:
 - `tools.read.absolute_paths` defaults to `true`. Relative `read` paths are resolved from the runtime cwd and cannot escape it; absolute `read` paths may target files outside cwd. Set it to `false` to restore cwd-bounded absolute-path behavior for `read`.
 - Mutation tools (`write`, `edit`) and `ffgrep` remain cwd-scoped.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
-- API-key values, OAuth tokens, refresh tokens, account ids, and bearer headers do not belong in `settings.json`.
+- `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
+- API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
 
 ### Settings, env vars, and auth records
 
@@ -259,6 +261,7 @@ Notes:
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
+| Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
 For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:
 
@@ -437,7 +440,7 @@ description: Deadpan tactical engineering assistant.
 You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
 ```
 
-Mission Control starts with `Agent: None` in the prompt border. `Shift-Tab` cycles through `None` plus valid discovered profiles, and the selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
+Mission Control restores a valid `selected_primary_agent` id from `~/.mc/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
 
 Skills are discovered from these roots:
 
