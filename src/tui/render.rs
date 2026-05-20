@@ -1707,7 +1707,7 @@ mod tests {
     }
 
     #[test]
-    fn render_shows_thin_prompt_cursor_when_prompt_focused() {
+    fn render_shows_block_prompt_cursor_when_prompt_focused() {
         let mut state = MissionControlState {
             input: "hello".to_string(),
             focus_input: true,
@@ -1719,21 +1719,21 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         assert!(find_text(buffer, "hello").is_some());
-        assert!(find_text(buffer, "▏").is_some());
-        assert!(find_text(buffer, "▌").is_none());
+        assert!(find_text(buffer, "█").is_some());
+        assert!(find_text(buffer, "▏").is_none());
 
         state.prompt_cursor_visible = false;
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let blink_off_buffer = terminal.backend().buffer();
         assert!(find_text(blink_off_buffer, "hello").is_some());
-        assert!(find_text(blink_off_buffer, "▏").is_none());
+        assert!(find_text(blink_off_buffer, "█").is_none());
 
         state.focus_input = false;
         state.prompt_cursor_visible = true;
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let activity_focus_buffer = terminal.backend().buffer();
         assert!(find_text(activity_focus_buffer, "hello").is_some());
-        assert!(find_text(activity_focus_buffer, "▏").is_none());
+        assert!(find_text(activity_focus_buffer, "█").is_none());
     }
 
     #[test]
@@ -1751,7 +1751,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
 
         let ab = find_text(buffer, "ab").unwrap();
-        let cursor = find_text(buffer, "▏").unwrap();
+        let cursor = find_text(buffer, "█").unwrap();
         let cd = find_text(buffer, "cd").unwrap();
         assert_eq!(ab.1, cursor.1);
         assert_eq!(cursor.1, cd.1);
@@ -1775,7 +1775,7 @@ mod tests {
 
         let alpha = find_text_in_area(buffer, prompt_area, "ALPHA").unwrap();
         let be = find_text_in_area(buffer, prompt_area, "BE").unwrap();
-        let cursor = find_text_in_area(buffer, prompt_area, "▏").unwrap();
+        let cursor = find_text_in_area(buffer, prompt_area, "█").unwrap();
         let ta = find_text_in_area(buffer, prompt_area, "TA").unwrap();
 
         assert_eq!(be.1, alpha.1 + 1);
@@ -2045,7 +2045,7 @@ mod tests {
         assert_eq!(buffer[transcript_text].fg, MATRIX_GREEN.text);
         assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
 
-        let cursor = find_text(buffer, "▏").unwrap();
+        let cursor = find_text(buffer, "█").unwrap();
         assert_eq!(buffer[cursor].fg, MATRIX_GREEN.green_neon);
         assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
 

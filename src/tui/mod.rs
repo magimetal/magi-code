@@ -1270,6 +1270,27 @@ impl MissionControlApp {
                     }
                     needs_redraw = true;
                 }
+                crossterm::event::Event::Paste(text) => {
+                    let layout = render::layout_for(last_area, &state);
+                    let prompt_viewport = layout.pane_area(render::TuiPane::Prompt).map(|area| {
+                        let text_area =
+                            render::content_text_area_for_pane(render::TuiPane::Prompt, area);
+                        input::PromptViewport {
+                            visible_rows: text_area.height.max(1),
+                            wrap_width: text_area.width.max(1),
+                        }
+                    });
+                    let _ = input::handle_paste_with_all_viewports(
+                        &text,
+                        &mut state,
+                        input::KeyViewports {
+                            prompt: prompt_viewport,
+                            ..input::KeyViewports::default()
+                        },
+                        &autocomplete_candidates,
+                    );
+                    needs_redraw = true;
+                }
                 crossterm::event::Event::Mouse(mouse) => {
                     let result = handle_mouse_event(mouse, last_area, &mut state);
                     if let Some(text) = result.copy {

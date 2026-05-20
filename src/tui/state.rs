@@ -1262,6 +1262,11 @@ impl MissionControlState {
         prompt::insert_char(&mut edit, ch, visible_rows, wrap_width);
     }
 
+    pub(crate) fn insert_prompt_str(&mut self, text: &str, visible_rows: u16, wrap_width: u16) {
+        let mut edit = self.prompt_edit();
+        prompt::insert_str(&mut edit, text, visible_rows, wrap_width);
+    }
+
     pub(crate) fn backspace_prompt_char(&mut self, visible_rows: u16, wrap_width: u16) {
         prompt::backspace_char(
             &mut self.input,
@@ -2866,7 +2871,7 @@ mod tests {
             prompt_cursor: 2,
             ..Default::default()
         };
-        assert_eq!(state.prompt_text(), "ab▏cd");
+        assert_eq!(state.prompt_text(), "ab█cd");
 
         state.prompt_cursor_visible = false;
         assert_eq!(state.prompt_text(), "abcd");
@@ -2882,7 +2887,7 @@ mod tests {
         state.prompt_cursor_visible = false;
         assert_eq!(state.prompt_text(), "");
         state.prompt_cursor_visible = true;
-        assert_eq!(state.prompt_text(), "▏");
+        assert_eq!(state.prompt_text(), "█");
     }
 
     #[test]
@@ -2895,7 +2900,7 @@ mod tests {
             ..Default::default()
         };
 
-        assert_eq!(state.prompt_text(), "a▏bcd");
+        assert_eq!(state.prompt_text(), "a█bcd");
         assert_eq!(state.prompt_text_position_for_cell(0, 1, 1, 20).byte, 1);
         assert_eq!(state.prompt_text_position_for_cell(0, 2, 1, 20).byte, 1);
         assert_eq!(state.prompt_text_position_for_cell(0, 3, 1, 20).byte, 2);

@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-05-20
+
+### Fixed
+
+- Fixed Mission Control TUI prompt input so Shift+Enter reliably inserts a newline instead of submitting, multiline paste inserts text without submitting by using bracketed paste, and the focused prompt uses a block cursor for clearer editing visibility.
+
 ## [0.6.1] - 2026-05-20
 
 ### Fixed

@@ -1,6 +1,6 @@
 use anyhow::Result;
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -9,8 +9,8 @@ use std::io;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TerminalOp {
     EnableRawMode,
-    EnterAlternateScreenAndEnableMouse,
-    DisableMouseAndLeaveAlternateScreen,
+    EnterAlternateScreenEnableInput,
+    DisableInputAndLeaveAlternateScreen,
     DisableRawMode,
 }
 
@@ -25,13 +25,20 @@ impl TerminalOps for CrosstermTerminalOps {
     fn run(&self, op: TerminalOp) -> Result<()> {
         match op {
             TerminalOp::EnableRawMode => enable_raw_mode().map_err(Into::into),
-            TerminalOp::EnterAlternateScreenAndEnableMouse => {
-                execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture).map_err(Into::into)
-            }
-            TerminalOp::DisableMouseAndLeaveAlternateScreen => {
-                execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen)
-                    .map_err(Into::into)
-            }
+            TerminalOp::EnterAlternateScreenEnableInput => execute!(
+                io::stdout(),
+                EnterAlternateScreen,
+                EnableMouseCapture,
+                EnableBracketedPaste
+            )
+            .map_err(Into::into),
+            TerminalOp::DisableInputAndLeaveAlternateScreen => execute!(
+                io::stdout(),
+                DisableBracketedPaste,
+                DisableMouseCapture,
+                LeaveAlternateScreen
+            )
+            .map_err(Into::into),
             TerminalOp::DisableRawMode => disable_raw_mode().map_err(Into::into),
         }
     }
@@ -48,8 +55,8 @@ impl TerminalGuard {
 
     fn enter_with_ops(ops: Box<dyn TerminalOps>) -> Result<Self> {
         ops.run(TerminalOp::EnableRawMode)?;
-        if let Err(error) = ops.run(TerminalOp::EnterAlternateScreenAndEnableMouse) {
-            let _ = ops.run(TerminalOp::DisableMouseAndLeaveAlternateScreen);
+        if let Err(error) = ops.run(TerminalOp::EnterAlternateScreenEnableInput) {
+            let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
             let _ = ops.run(TerminalOp::DisableRawMode);
             return Err(error);
         }
@@ -61,7 +68,7 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = self
             .ops
-            .run(TerminalOp::DisableMouseAndLeaveAlternateScreen);
+            .run(TerminalOp::DisableInputAndLeaveAlternateScreen);
         let _ = self.ops.run(TerminalOp::DisableRawMode);
     }
 }
@@ -106,8 +113,8 @@ mod tests {
             *ops.calls.borrow(),
             vec![
                 TerminalOp::EnableRawMode,
-                TerminalOp::EnterAlternateScreenAndEnableMouse,
-                TerminalOp::DisableMouseAndLeaveAlternateScreen,
+                TerminalOp::EnterAlternateScreenEnableInput,
+                TerminalOp::DisableInputAndLeaveAlternateScreen,
                 TerminalOp::DisableRawMode,
             ]
         );
@@ -116,7 +123,7 @@ mod tests {
     #[test]
     fn failed_alternate_screen_setup_cleans_up_raw_mode_before_returning_error() {
         let ops = std::rc::Rc::new(FakeTerminalOps::with_failure(
-            TerminalOp::EnterAlternateScreenAndEnableMouse,
+            TerminalOp::EnterAlternateScreenEnableInput,
         ));
 
         let error = TerminalGuard::enter_with_ops(Box::new(ops.clone()))
@@ -128,8 +135,8 @@ mod tests {
             *ops.calls.borrow(),
             vec![
                 TerminalOp::EnableRawMode,
-                TerminalOp::EnterAlternateScreenAndEnableMouse,
-                TerminalOp::DisableMouseAndLeaveAlternateScreen,
+                TerminalOp::EnterAlternateScreenEnableInput,
+                TerminalOp::DisableInputAndLeaveAlternateScreen,
                 TerminalOp::DisableRawMode,
             ]
         );

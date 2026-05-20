@@ -175,6 +175,53 @@ pub(crate) fn handle_key_with_viewports(
     )
 }
 
+#[cfg(test)]
+pub(crate) fn handle_paste_with_viewport(
+    text: &str,
+    state: &mut MissionControlState,
+    prompt_viewport: Option<PromptViewport>,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    let viewport = prompt_viewport.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+    handle_paste_inner(text, state, viewport, autocomplete_candidates)
+}
+
+pub(crate) fn handle_paste_with_all_viewports(
+    text: &str,
+    state: &mut MissionControlState,
+    viewports: KeyViewports,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    let viewport = viewports.prompt.unwrap_or(DEFAULT_PROMPT_VIEWPORT).safe();
+    handle_paste_inner(text, state, viewport, autocomplete_candidates)
+}
+
+fn handle_paste_inner(
+    text: &str,
+    state: &mut MissionControlState,
+    viewport: PromptViewport,
+    autocomplete_candidates: &[AutocompleteCandidate],
+) -> InputAction {
+    if prompt_accepts_paste(state) && !text.is_empty() {
+        state.insert_prompt_str(text, viewport.visible_rows, viewport.wrap_width);
+        refresh_autocomplete_after_key(state, autocomplete_candidates);
+    }
+    InputAction::None
+}
+
+fn prompt_accepts_paste(state: &MissionControlState) -> bool {
+    state.focus_input
+        && !state.session_picker_visible()
+        && !state.skills_modal_visible()
+        && !state.system_prompt_modal_visible()
+        && state.logout_confirmation.is_none()
+        && state.custom_provider_replacement_confirmation.is_none()
+        && state.custom_provider_setup.is_none()
+        && state.active_login.is_none()
+        && state.login_picker.is_none()
+        && state.model_picker.is_none()
+}
+
 fn handle_key_inner(
     key: KeyEvent,
     state: &mut MissionControlState,
@@ -462,6 +509,17 @@ fn handle_key_inner(
         KeyContext::Activity
     };
 
+    if state.focus_input && key.code == KeyCode::Enter && shifted_enter_modifiers(key.modifiers) {
+        let result = apply_action(
+            TuiAction::InsertPromptNewline,
+            state,
+            viewport,
+            transcript_viewport,
+        );
+        refresh_autocomplete_after_key(state, autocomplete_candidates);
+        return result;
+    }
+
     if let Some(action) = action_for_key(key, active_context) {
         let result = apply_action(action, state, viewport, transcript_viewport);
         if !matches!(
@@ -505,6 +563,10 @@ fn refresh_autocomplete_after_key(
     } else {
         state.hide_autocomplete();
     }
+}
+
+fn shifted_enter_modifiers(modifiers: KeyModifiers) -> bool {
+    modifiers.contains(KeyModifiers::SHIFT)
 }
 
 fn apply_action(
@@ -1466,6 +1528,45 @@ mod tests {
             InputAction::Submit(prompt) => assert_eq!(prompt, "hello\nworld"),
             _ => panic!("expected submit"),
         }
+    }
+
+    #[test]
+    fn shifted_enter_with_extra_modifier_bits_inserts_newline_without_submitting() {
+        let mut state = MissionControlState {
+            input: "helloworld".to_string(),
+            focus_input: true,
+            prompt_cursor: "hello".len(),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_key_with_viewport(
+                modified_key(KeyCode::Enter, KeyModifiers::SHIFT | KeyModifiers::CONTROL),
+                &mut state,
+                None,
+                &[]
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "hello\nworld");
+        assert_eq!(state.prompt_cursor, "hello\n".len());
+    }
+
+    #[test]
+    fn prompt_paste_multiline_inserts_newlines_without_submitting() {
+        let mut state = MissionControlState {
+            input: "alphaomega".to_string(),
+            focus_input: true,
+            prompt_cursor: "alpha".len(),
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_paste_with_viewport("\nbeta\ngamma", &mut state, None, &[]),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "alpha\nbeta\ngammaomega");
+        assert_eq!(state.prompt_cursor, "alpha\nbeta\ngamma".len());
     }
 
     #[test]

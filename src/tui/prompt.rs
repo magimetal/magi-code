@@ -1,7 +1,7 @@
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = 5;
-pub(crate) const PROMPT_CURSOR_GLYPH: char = '▏';
+pub(crate) const PROMPT_CURSOR_GLYPH: char = '█';
 
 pub(crate) struct PromptEdit<'a> {
     pub(crate) input: &'a mut String,
@@ -109,6 +109,29 @@ pub(crate) fn insert_char(edit: &mut PromptEdit<'_>, ch: char, visible_rows: u16
     clamp_cursor(edit.input, edit.cursor);
     edit.input.insert(*edit.cursor, ch);
     *edit.cursor += ch.len_utf8();
+    *edit.target_column = None;
+    ensure_cursor_visible(
+        edit.input,
+        *edit.cursor,
+        edit.scroll,
+        visible_rows,
+        wrap_width,
+    );
+    *edit.cursor_visible = true;
+}
+
+pub(crate) fn insert_str(
+    edit: &mut PromptEdit<'_>,
+    text: &str,
+    visible_rows: u16,
+    wrap_width: u16,
+) {
+    if text.is_empty() {
+        return;
+    }
+    clamp_cursor(edit.input, edit.cursor);
+    edit.input.insert_str(*edit.cursor, text);
+    *edit.cursor += text.len();
     *edit.target_column = None;
     ensure_cursor_visible(
         edit.input,
