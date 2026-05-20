@@ -1,3 +1,4 @@
+mod error;
 mod openai;
 mod request;
 mod stream;
@@ -27,6 +28,10 @@ mod tests {
     use super::*;
     use base64::Engine;
     use serde_json::{json, Value};
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
 
     #[derive(Default)]
     struct CapturingTransport {
@@ -44,6 +49,192 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    enum ScriptStep {
+        Chunks(Vec<&'static str>),
+        Error(anyhow::Error),
+    }
+
+    struct ScriptedTransport {
+        steps: Mutex<VecDeque<ScriptStep>>,
+        attempts: Arc<Mutex<usize>>,
+    }
+
+    impl ScriptedTransport {
+        fn new(steps: Vec<ScriptStep>) -> Self {
+            Self {
+                steps: Mutex::new(steps.into()),
+                attempts: Arc::new(Mutex::new(0)),
+            }
+        }
+
+        fn attempts_handle(&self) -> Arc<Mutex<usize>> {
+            Arc::clone(&self.attempts)
+        }
+    }
+
+    impl HttpTransport for ScriptedTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str),
+        ) -> anyhow::Result<()> {
+            *self.attempts.lock().unwrap() += 1;
+            match self.steps.lock().unwrap().pop_front().unwrap() {
+                ScriptStep::Chunks(chunks) => {
+                    for chunk in chunks {
+                        on_chunk(chunk);
+                    }
+                    Ok(())
+                }
+                ScriptStep::Error(error) => Err(error),
+            }
+        }
+    }
+
+    fn provider_with_scripted_transport(
+        transport: ScriptedTransport,
+    ) -> OpenAiCompatibleProvider<ScriptedTransport> {
+        OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            transport,
+        )
+    }
+
+    fn retryable_503_error() -> anyhow::Error {
+        super::error::ProviderError::http_status(
+            503,
+            "provider request failed for https://provider.test/v1/chat/completions with status 503 Service Unavailable: upstream connect error or disconnect/reset before headers. reset reason: connection termination",
+        )
+        .into()
+    }
+
+    fn non_retryable_401_error() -> anyhow::Error {
+        super::error::ProviderError::http_status(
+            401,
+            "provider request failed for https://provider.test/v1/chat/completions with status 401 Unauthorized: invalid credentials",
+        )
+        .into()
+    }
+
+    #[test]
+    fn provider_retries_retryable_http_status_before_events() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Error(retryable_503_error()),
+            ScriptStep::Error(retryable_503_error()),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 3);
+        assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn provider_does_not_retry_non_retryable_http_status() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Error(non_retryable_401_error()),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert!(error.contains("401"), "{error}");
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn provider_retries_failed_stream_response_before_events() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Chunks(vec!["data: {\"type\":\"response.failed\"}\n\n"]),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 2);
+        assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn provider_does_not_retry_retryable_stream_failure_after_text_delta() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Chunks(vec![
+                "data: {\"delta\":\"partial\"}\n\n",
+                "data: {\"type\":\"response.failed\"}\n\n",
+            ]),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert!(error.contains("failed or incomplete response"), "{error}");
+        assert_eq!(
+            events,
+            vec![ProviderEvent::TextDelta("partial".to_string())]
+        );
+    }
+
+    #[test]
+    fn provider_does_not_retry_malformed_stream_json() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Chunks(vec!["data: {bad}\n\n"]),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event)
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert!(
+            error.contains("malformed provider SSE data JSON"),
+            "{error}"
+        );
+        assert!(events.is_empty());
     }
 
     #[test]

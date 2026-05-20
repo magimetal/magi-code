@@ -1,4 +1,4 @@
-use crate::output::redact_sensitive_text;
+use crate::{output::redact_sensitive_text, providers::error::ProviderError};
 use serde_json::Value;
 use std::{collections::BTreeMap, io::Read, sync::mpsc, thread, time::Duration};
 
@@ -35,14 +35,21 @@ impl HttpTransport for ReqwestHttpTransport {
         for (name, value) in &request.headers {
             builder = builder.header(name, value);
         }
-        let response = builder.json(&request.body).send()?;
+        let response = builder
+            .json(&request.body)
+            .send()
+            .map_err(|error| ProviderError::transport(error.to_string()))?;
         if !response.status().is_success() {
             let status = response.status();
             let body = redact_response_body(&response.text().unwrap_or_default());
-            anyhow::bail!(
-                "provider request failed for {} with status {status}: {body}",
-                request.url
-            );
+            return Err(ProviderError::http_status(
+                status.as_u16(),
+                format!(
+                    "provider request failed for {} with status {status}: {body}",
+                    request.url
+                ),
+            )
+            .into());
         }
         stream_reader_with_idle_timeout(response, PROVIDER_READ_IDLE_TIMEOUT, on_chunk)
     }
@@ -79,12 +86,13 @@ where
         match receiver.recv_timeout(idle_timeout) {
             Ok(Ok(bytes)) if bytes.is_empty() => break,
             Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
-            Ok(Err(error)) => return Err(error.into()),
+            Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                anyhow::bail!(
+                return Err(ProviderError::stream_terminal(format!(
                     "provider stream idle timeout after {}s without bytes",
                     idle_timeout.as_secs()
-                )
+                ))
+                .into())
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }

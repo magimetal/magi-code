@@ -1,14 +1,15 @@
 use crate::{
     model_catalog::ModelCatalogEntry,
     providers::{
-        stream::StreamParser, ChatMessage, HttpRequest, HttpTransport, MessageRole, ProviderEvent,
-        ProviderRequest, ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
+        error::retryable_provider_error, stream::StreamParser, ChatMessage, HttpRequest,
+        HttpTransport, MessageRole, ProviderEvent, ProviderRequest, ProviderToolResult,
+        CODEX_MODELS_URL, CODEX_RESPONSES_URL,
     },
     tools::mvp_tool_definitions_json,
 };
 use base64::Engine;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 /// ChatGPT/Codex backend compatibility version for model catalog discovery.
 ///
@@ -189,33 +190,97 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
     }
 }
 
+const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
+
 fn stream_with_transport<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
     on_event: &mut dyn FnMut(ProviderEvent),
 ) -> anyhow::Result<()> {
+    let mut last_retryable_error = None;
+    for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
+        match stream_attempt(transport, http_request.clone(), on_event) {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if retryable_provider_error(&error) && attempt < PROVIDER_STREAM_MAX_ATTEMPTS =>
+            {
+                last_retryable_error = Some(error);
+                std::thread::sleep(provider_retry_backoff(attempt));
+            }
+            Err(error) if retryable_provider_error(&error) => {
+                return Err(anyhow::anyhow!(
+                    "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
+                ));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let error = last_retryable_error
+        .map(|error| error.to_string())
+        .unwrap_or_else(|| "unknown provider retry failure".to_string());
+    Err(anyhow::anyhow!(
+        "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
+    ))
+}
+
+fn stream_attempt<T: HttpTransport>(
+    transport: &T,
+    http_request: HttpRequest,
+    on_event: &mut dyn FnMut(ProviderEvent),
+) -> anyhow::Result<()> {
     let mut parser = StreamParser::default();
+    let mut emitted_event = false;
     let mut parse_error = None;
-    transport.stream_json(http_request, &mut |chunk| {
+    let stream_result = transport.stream_json(http_request, &mut |chunk| {
         if parse_error.is_some() {
             return;
         }
         match parser.push_chunk(chunk) {
             Ok(events) => {
                 for event in events {
+                    emitted_event = true;
                     on_event(event);
                 }
             }
             Err(error) => parse_error = Some(error),
         }
-    })?;
-    if let Some(error) = parse_error {
-        return Err(error);
+    });
+    if let Err(error) = stream_result {
+        return if emitted_event {
+            Err(anyhow::anyhow!(error.to_string()))
+        } else {
+            Err(error)
+        };
     }
-    for event in parser.finish()? {
+    if let Some(error) = parse_error {
+        return if emitted_event {
+            Err(anyhow::anyhow!(error.to_string()))
+        } else {
+            Err(error)
+        };
+    }
+    let finish_events = match parser.finish() {
+        Ok(events) => events,
+        Err(error) if emitted_event => return Err(anyhow::anyhow!(error.to_string())),
+        Err(error) => return Err(error),
+    };
+    for event in finish_events {
         on_event(event);
     }
     Ok(())
+}
+
+#[cfg(not(test))]
+fn provider_retry_backoff(attempt: usize) -> Duration {
+    match attempt {
+        1 => Duration::from_millis(250),
+        _ => Duration::from_millis(750),
+    }
+}
+
+#[cfg(test)]
+fn provider_retry_backoff(_attempt: usize) -> Duration {
+    Duration::ZERO
 }
 
 fn sse_json_headers(token: Option<&str>) -> BTreeMap<String, String> {

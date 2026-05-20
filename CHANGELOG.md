@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Hardened provider streaming against transient upstream failures by retrying retryable HTTP/transport/read/idle and pre-output stream terminal failures with bounded attempts while preserving no-retry safety after session-visible output.
 - Fixed Mission Control terminal setup to request enhanced keyboard escape-code disambiguation and restore those flags during startup failure or shutdown.
 
 ## [0.6.2] - 2026-05-20

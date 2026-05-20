@@ -1,3 +1,4 @@
+use crate::providers::error::ProviderError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,7 +86,10 @@ impl StreamParser {
             }
         }
         if !self.saw_terminal_completion {
-            anyhow::bail!("missing provider stream completion before EOF");
+            return Err(ProviderError::stream_terminal(
+                "missing provider stream completion before EOF",
+            )
+            .into());
         }
         Ok(Vec::new())
     }
@@ -107,10 +111,11 @@ impl StreamParser {
             .and_then(Value::as_str)
             .unwrap_or_default();
         if is_whole_response_failure(&value, item_type) {
-            anyhow::bail!(
+            return Err(ProviderError::stream_failed_incomplete(format!(
                 "provider stream ended with failed or incomplete response: {}",
                 diagnostic_snippet(data)
-            );
+            ))
+            .into());
         }
         let is_terminal_completion = is_whole_response_completion(&value, item_type);
         if !matches!(item_type, "response.function_call_arguments.delta") {
