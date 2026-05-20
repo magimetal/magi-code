@@ -389,10 +389,22 @@ mod tests {
 
         let http = provider.build_http_request(&request);
 
-        assert_eq!(http.body["messages"][2]["type"], "function_call");
-        assert_eq!(http.body["messages"][2]["call_id"], "call_1");
+        assert_eq!(http.body["messages"][2]["role"], "assistant");
+        assert_eq!(http.body["messages"][2]["tool_calls"][0]["id"], "call_1");
+        assert_eq!(
+            http.body["messages"][2]["tool_calls"][0]["function"]["name"],
+            "read"
+        );
         assert_eq!(http.body["messages"][3]["role"], "tool");
         assert_eq!(http.body["messages"].as_array().unwrap().len(), 4);
+        for message in http.body["messages"].as_array().unwrap() {
+            assert!(message.get("role").is_some());
+            assert!(message.get("type").is_none());
+            assert!(message.get("call_id").is_none());
+            assert!(message.get("arguments").is_none());
+            assert!(message.get("status").is_none());
+            assert!(message.get("output").is_none());
+        }
     }
 
     #[test]

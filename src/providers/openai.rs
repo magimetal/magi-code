@@ -437,17 +437,136 @@ fn append_chat_response_items_and_tool_results(
     messages: &mut Vec<Value>,
     request: &ProviderRequest,
 ) {
-    messages.extend(request.response_items.iter().cloned());
+    for item in &request.response_items {
+        append_chat_response_item(messages, item);
+    }
     for result in &request.tool_results {
         if has_chat_tool_result(messages, &result.call_id) {
             continue;
         }
+        messages.push(chat_tool_result_message(result));
+    }
+}
+
+fn append_chat_response_item(messages: &mut Vec<Value>, item: &Value) {
+    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+            return;
+        };
+        if has_chat_tool_call(messages, call_id) {
+            return;
+        }
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            return;
+        };
+        messages.push(json!({
+            "role": "assistant",
+            "content": " ",
+            "tool_calls": [{
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": chat_tool_arguments_text(item.get("arguments").unwrap_or(&Value::Null)),
+                }
+            }],
+        }));
+        return;
+    }
+
+    if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+            return;
+        };
+        if has_chat_tool_result(messages, call_id) {
+            return;
+        }
         messages.push(json!({
             "role": "tool",
-            "tool_call_id": result.call_id,
-            "content": result.output,
+            "tool_call_id": call_id,
+            "content": chat_content_value(item.get("output")),
         }));
+        return;
     }
+
+    let Some(role) = item.get("role").and_then(Value::as_str) else {
+        return;
+    };
+    if !matches!(role, "system" | "user" | "assistant" | "tool") {
+        return;
+    }
+    let mut message = json!({
+        "role": role,
+        "content": chat_content_value(item.get("content")),
+    });
+    if role == "assistant" {
+        if let Some(tool_calls) = item.get("tool_calls") {
+            message["tool_calls"] = sanitize_chat_tool_calls(tool_calls);
+        }
+    } else if role == "tool" {
+        if let Some(tool_call_id) = item.get("tool_call_id").and_then(Value::as_str) {
+            message["tool_call_id"] = json!(tool_call_id);
+        }
+    }
+    messages.push(message);
+}
+
+fn chat_tool_result_message(result: &ProviderToolResult) -> Value {
+    json!({
+        "role": "tool",
+        "tool_call_id": result.call_id,
+        "content": chat_content_value(Some(&Value::String(result.output.clone()))),
+    })
+}
+
+fn sanitize_chat_tool_calls(tool_calls: &Value) -> Value {
+    let calls = tool_calls
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|call| {
+            let id = call.get("id")?.as_str()?;
+            let function = call.get("function")?;
+            let name = function.get("name")?.as_str()?;
+            Some(json!({
+                "id": id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": chat_tool_arguments_text(function.get("arguments").unwrap_or(&Value::Null)),
+                }
+            }))
+        })
+        .collect::<Vec<_>>();
+    Value::Array(calls)
+}
+
+fn chat_tool_arguments_text(arguments: &Value) -> String {
+    match arguments {
+        Value::String(text) => text.clone(),
+        Value::Null => "{}".to_string(),
+        value => value.to_string(),
+    }
+}
+
+fn chat_content_value(content: Option<&Value>) -> Value {
+    match content {
+        Some(Value::String(text)) if !text.is_empty() => json!(text),
+        Some(Value::Array(parts)) if !parts.is_empty() => Value::Array(parts.clone()),
+        Some(Value::String(_)) | Some(Value::Null) | None => json!(" "),
+        Some(value) => value.clone(),
+    }
+}
+
+fn has_chat_tool_call(messages: &[Value], call_id: &str) -> bool {
+    messages.iter().any(|message| {
+        message
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|call| call.get("id").and_then(Value::as_str) == Some(call_id))
+    })
 }
 
 fn has_chat_tool_result(messages: &[Value], call_id: &str) -> bool {
@@ -586,6 +705,98 @@ mod tests {
                 .get("authorization"),
             Some(&"Bearer runtime-key".to_string())
         );
+    }
+
+    #[test]
+    fn openai_compatible_chat_body_converts_response_tool_items_to_chat_messages() {
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
+            .with_response_items(vec![
+                json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": {"path": "src/lib.rs"},
+                    "status": "completed"
+                }),
+                json!({
+                    "type": "function_call_output",
+                    "call_id": "call_1",
+                    "output": "file contents"
+                }),
+            ])
+            .with_tool_results(vec![ProviderToolResult {
+                call_id: "call_1".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "file contents".to_string(),
+            }]);
+
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let messages = body["messages"].as_array().unwrap();
+
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["content"], " ");
+        assert_eq!(messages[1]["tool_calls"][0]["id"], "call_1");
+        assert_eq!(messages[1]["tool_calls"][0]["type"], "function");
+        assert_eq!(messages[1]["tool_calls"][0]["function"]["name"], "read");
+        assert_eq!(
+            messages[1]["tool_calls"][0]["function"]["arguments"],
+            r#"{"path":"src/lib.rs"}"#
+        );
+        assert_eq!(messages[2]["role"], "tool");
+        assert_eq!(messages[2]["tool_call_id"], "call_1");
+        assert_eq!(messages[2]["content"], "file contents");
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message["role"] == "tool")
+                .count(),
+            1
+        );
+
+        for message in messages {
+            assert!(message.get("role").and_then(Value::as_str).is_some());
+            assert!(!message.as_object().unwrap().contains_key("type"));
+            assert!(!message.as_object().unwrap().contains_key("call_id"));
+            assert!(!message.as_object().unwrap().contains_key("arguments"));
+            assert!(!message.as_object().unwrap().contains_key("status"));
+            assert!(!message.as_object().unwrap().contains_key("output"));
+        }
+    }
+
+    #[test]
+    fn openai_compatible_chat_body_deduplicates_chat_and_response_tool_calls() {
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
+            .with_response_items(vec![
+                json!({
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "read", "arguments": "{\"path\":\"src/lib.rs\"}"}
+                    }]
+                }),
+                json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": {"path": "src/lib.rs"},
+                    "status": "completed"
+                }),
+            ]);
+
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let messages = body["messages"].as_array().unwrap();
+
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message.get("tool_calls").is_some())
+                .count(),
+            1
+        );
+        assert_eq!(messages[1]["content"], " ");
     }
 
     #[test]

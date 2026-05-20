@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-05-20
+
+### Fixed
+
+- Fixed OpenAI-compatible custom provider continuation messages so tool calls and tool results are serialized as Chat Completions messages, restoring compatibility with Foundry-hosted Qwen models.
+
 ## [0.6.0] - 2026-05-20
 
 ### Changed
