@@ -25,6 +25,6 @@ Presentation-only terminal renderer. Converts Markdown, code, diffs, and plain t
 
 ## ANTI-PATTERNS
 - Do not mutate session/provider/tool state from rendering code.
-- Do not expose hidden reasoning, auth headers, API keys, OAuth tokens, account ids, or raw control sequences.
+- Do not expose hidden reasoning, auth headers, API keys, OAuth tokens, account ids, bearer headers, or raw control sequences.
 - Do not introduce a new rendering architecture for formatting cleanup.
 - Do not make rendering depend on ratatui state; keep output reusable by CLI and TUI surfaces.

@@ -12,7 +12,7 @@ CLI boundary for Clap/env/settings/auth/session mode selection. It routes into p
 |------|------------|----------|
 | User args + mode routing | `mod.rs` | `CliArgs`, `run`, TUI validation, summary output. |
 | One-shot output | `print.rs` | Script-friendly streaming and final summaries. |
-| Interactive shell | `interactive.rs` | Slash-command loop and prompt context. |
+| Interactive shell | `interactive.rs` | Slash-command loop, login/logout/model/new diagnostics. |
 | Diagnostics | `diagnostics.rs` | Recoverable config/auth errors should be actionable. |
 | Binary entry | `../lib.rs`, `../bin/magi-code.rs` | `run_from_env()` is the only shipped binary path. |
 
@@ -26,5 +26,5 @@ CLI boundary for Clap/env/settings/auth/session mode selection. It routes into p
 ## ANTI-PATTERNS
 - Do not add an `mc` Cargo binary target; users may alias `magi-code` externally.
 - Do not bypass `CommandRegistry` for slash-command parity.
-- Do not route secret values into logs, summaries, errors, or fixtures.
+- Do not route secret values into logs, summaries, errors, fixtures, or session diagnostics.
 - Do not make TUI assumptions leak into print or interactive shell mode.
