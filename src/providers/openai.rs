@@ -298,9 +298,6 @@ pub(crate) fn parse_openai_compatible_model_catalog_response(
         else {
             continue;
         };
-        if model.contains('/') {
-            continue;
-        }
         entries.push(ModelCatalogEntry {
             provider: provider_id.to_string(),
             model: model.to_string(),
@@ -553,6 +550,45 @@ mod tests {
                 .headers
                 .get("authorization"),
             Some(&"Bearer runtime-key".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_openai_compatible_model_catalog_response_preserves_provider_native_slash_ids() {
+        let entries = parse_openai_compatible_model_catalog_response(
+            "foundry",
+            r#"{"data":[{"id":"gpt-5-nano"},{"id":"minimaxai/minimax-m2.7"},{"id":"moonshotai/kimi-k2.5"},{"id":"qwen3.5:9b"},{"id":"Qwen/Qwen3.6-35B-A3B-FP8"}]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (
+                    entry.provider.as_str(),
+                    entry.model.as_str(),
+                    entry.id.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("foundry", "gpt-5-nano", "foundry/gpt-5-nano"),
+                (
+                    "foundry",
+                    "minimaxai/minimax-m2.7",
+                    "foundry/minimaxai/minimax-m2.7"
+                ),
+                (
+                    "foundry",
+                    "moonshotai/kimi-k2.5",
+                    "foundry/moonshotai/kimi-k2.5"
+                ),
+                ("foundry", "qwen3.5:9b", "foundry/qwen3.5:9b"),
+                (
+                    "foundry",
+                    "Qwen/Qwen3.6-35B-A3B-FP8",
+                    "foundry/Qwen/Qwen3.6-35B-A3B-FP8"
+                ),
+            ]
         );
     }
 }

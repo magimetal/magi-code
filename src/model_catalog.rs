@@ -28,9 +28,6 @@ impl ModelId {
         if model.is_empty() {
             return Err(ModelIdError::EmptyModel);
         }
-        if model.contains('/') {
-            return Err(ModelIdError::Malformed);
-        }
         Ok(Self {
             provider: provider.to_string(),
             model: model.to_string(),
@@ -60,8 +57,6 @@ pub enum ModelIdError {
     EmptyProvider,
     #[error("model id model name is empty")]
     EmptyModel,
-    #[error("model id must contain exactly one provider/model-name separator")]
-    Malformed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -563,13 +558,16 @@ mod tests {
             ModelId::parse("openai-codex/"),
             Err(ModelIdError::EmptyModel)
         );
-        assert_eq!(
-            ModelId::parse("openai-codex/a/b"),
-            Err(ModelIdError::Malformed)
-        );
+        let slash_model = ModelId::parse("openai-codex/a/b").unwrap();
+        assert_eq!(slash_model.provider(), "openai-codex");
+        assert_eq!(slash_model.model(), "a/b");
         let openai = ModelId::parse("openai/gpt-4").unwrap();
         assert_eq!(openai.provider(), "openai");
         assert_eq!(openai.model(), "gpt-4");
+        let foundry = ModelId::parse("foundry/minimaxai/minimax-m2.7").unwrap();
+        assert_eq!(foundry.provider(), "foundry");
+        assert_eq!(foundry.model(), "minimaxai/minimax-m2.7");
+        assert_eq!(foundry.to_string(), "foundry/minimaxai/minimax-m2.7");
     }
 
     #[test]

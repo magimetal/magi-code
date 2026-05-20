@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed custom OpenAI-compatible provider model discovery and selection so provider-native slash-delimited model IDs, including Foundry catalog IDs such as `minimaxai/minimax-m2.7`, are preserved instead of rejected or filtered out.
+
 ## [0.5.0] - 2026-05-20
 
 ### Added
