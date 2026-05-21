@@ -95,6 +95,9 @@ pub(crate) enum OutputEvent {
         call: Box<ToolCall>,
         label: String,
     },
+    HookDiagnostic {
+        diagnostic: Box<crate::hooks::HookDiagnostic>,
+    },
     ToolResult {
         call: Box<ToolCall>,
         result: Box<ToolResult>,
@@ -331,6 +334,11 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
                 self.at_line_start = text.ends_with('\n');
                 Ok(())
             }
+            OutputEvent::HookDiagnostic { diagnostic } => self.render_tool_block(&format!(
+                "--- HOOK WARNING: {} ---\n{}\n--- HOOK END ---\n",
+                diagnostic.tool_name,
+                diagnostic.sanitized_message()
+            )),
             OutputEvent::ToolResult { call, result, .. } => {
                 let block = format_tool_block(call, result);
                 self.render_tool_block(&block)
@@ -527,6 +535,13 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
+            OutputEvent::HookDiagnostic { diagnostic } => {
+                self.flush_assistant()?;
+                self.begin_section(RichSection::Tool, "Hook")?;
+                writeln!(self.writer, "  {}", diagnostic.sanitized_message())?;
+                self.writer.flush()?;
+                Ok(())
+            }
             OutputEvent::ToolStarted { call, .. } => {
                 if let Some(summary) = pending_tool_display_summary(call) {
                     self.render_tool(&summary)?;

@@ -16,5 +16,27 @@
     "ffgrep": { "absolute_paths": true },
     "bash": { "absolute_paths": true },
     "parallel_subagents": { "absolute_paths": true }
+  },
+  "hooks": {
+    "enabled": false,
+    "payload": "redacted",
+    "timeout_seconds": 5,
+    "stdout_max_bytes": 8192,
+    "stderr_max_bytes": 8192,
+    "failure_policy": "warn",
+    "before_tool": [
+      {
+        "label": "audit-before",
+        "command": "./scripts/magi-hook-before.sh",
+        "include_tools": ["bash", "write"]
+      }
+    ],
+    "after_tool": [
+      {
+        "label": "audit-after",
+        "command": "./scripts/magi-hook-after.sh",
+        "failure_policy": "ignore"
+      }
+    ]
   }
 }

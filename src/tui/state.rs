@@ -1895,6 +1895,10 @@ impl MissionControlState {
                 self.assistant_streaming = false;
                 self.reconcile_assistant_text(text);
             }
+            OutputEvent::HookDiagnostic { diagnostic } => {
+                self.assistant_streaming = false;
+                self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
+            }
             OutputEvent::ToolStarted { call, label } => {
                 if !call.id.trim().is_empty() {
                     self.start_tool_transcript(call, label);

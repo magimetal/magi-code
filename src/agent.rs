@@ -18,6 +18,7 @@ use crate::{
         estimate_messages_tokens, session_context_block, usage_input_tokens, ContextBudget,
         ContextCache, ContextCacheEntry,
     },
+    hooks::{HookAction, HookDiagnostic, HookRuntime},
     instructions::InstructionFile,
     output::{
         tool_display_summary, ActivityEvent, ActivityId, ActivityKind, ActivitySender,
@@ -67,6 +68,7 @@ pub trait AgentOutputSink {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ToolStarted { .. } => Ok(()),
         }
     }
@@ -116,6 +118,7 @@ impl AgentCancellation {
 pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) prompt: &'a str,
     pub(crate) tools: Option<&'a ToolRuntime>,
+    pub(crate) hooks: Option<&'a HookRuntime>,
     pub(crate) session: Option<&'a Session>,
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn AgentOutputSink>,
@@ -296,6 +299,7 @@ impl AgentSession {
             AgentRunRequest {
                 prompt,
                 tools,
+                hooks: None,
                 session,
                 cwd,
                 output_sink,
@@ -475,13 +479,21 @@ impl AgentSession {
                 }
                 let dispatch_context =
                     ToolDispatchContext::new(Some(activity_id.clone()), activity_sender.clone());
-                let (provider_result, tool_result) = execute_tool_call(
-                    run.tools,
+                let (provider_result, tool_result, after_hook_failure, hook_diagnostics) =
+                    execute_tool_call(
+                        run.tools,
+                        run.hooks,
+                        run.session,
+                        run.cwd,
+                        call.clone(),
+                        dispatch_context,
+                    )?;
+                emit_hook_diagnostics(
                     run.session,
                     run.cwd,
-                    call.clone(),
-                    dispatch_context,
-                );
+                    &mut run.output_sink,
+                    &hook_diagnostics,
+                )?;
                 let summary = tool_display_summary(&call, &tool_result);
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.activity_event(ActivityEvent::Finished {
@@ -504,6 +516,9 @@ impl AgentSession {
                     })?;
                 }
                 continuation_results.push(provider_result);
+                if let Some(diagnostic) = after_hook_failure {
+                    anyhow::bail!(diagnostic.sanitized_message());
+                }
             }
             current_assistant_segment.clear();
             iteration += 1;
@@ -586,11 +601,56 @@ impl AgentSession {
 
 fn execute_tool_call(
     tools: Option<&ToolRuntime>,
+    hooks: Option<&HookRuntime>,
     session: Option<&Session>,
     cwd: &Path,
     call: ToolCall,
     context: ToolDispatchContext,
-) -> (ProviderToolResult, ToolResult) {
+) -> anyhow::Result<(
+    ProviderToolResult,
+    ToolResult,
+    Option<HookDiagnostic>,
+    Vec<HookDiagnostic>,
+)> {
+    let mut diagnostics = Vec::new();
+    if let Some(hooks) = hooks {
+        let outcome = hooks.run_before(&call);
+        diagnostics.extend(outcome.diagnostics);
+        match outcome.action {
+            HookAction::Continue => {}
+            HookAction::Block(diagnostic) => {
+                diagnostics.push(diagnostic.clone());
+                let result = ToolResult {
+                    tool_name: call.name.clone(),
+                    success: false,
+                    content: format!(
+                        "tool call blocked by local before_tool hook policy: tool={} hook=<redacted> category={}",
+                        call.name,
+                        diagnostic.category.as_str()
+                    ),
+                    metadata: json!({"call_id": call.id.clone(), "hook_blocked": true}),
+                };
+                try_record_session_event(
+                    session,
+                    cwd,
+                    "tool_result",
+                    json!({"call_id": call.id.clone(), "result": result.clone()}),
+                );
+                let provider_result = ProviderToolResult {
+                    call_id: call.id,
+                    tool_name: result.tool_name.clone(),
+                    success: false,
+                    output: result.content.clone(),
+                };
+                return Ok((provider_result, result, None, diagnostics));
+            }
+            HookAction::Fail(diagnostic) => {
+                diagnostics.push(diagnostic.clone());
+                anyhow::bail!(diagnostic.sanitized_message());
+            }
+        }
+    }
+
     let result = tools.map_or_else(
         || ToolResult {
             tool_name: call.name.clone(),
@@ -598,7 +658,7 @@ fn execute_tool_call(
             content: "tool runtime is not configured".to_string(),
             metadata: json!({"call_id": call.id.clone()}),
         },
-        |tools| tools.dispatch_with_context(&call.name, call.arguments, context),
+        |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context),
     );
     try_record_session_event(
         session,
@@ -607,12 +667,56 @@ fn execute_tool_call(
         json!({"call_id": call.id.clone(), "result": result.clone()}),
     );
     let provider_result = ProviderToolResult {
-        call_id: call.id,
+        call_id: call.id.clone(),
         tool_name: result.tool_name.clone(),
         success: result.success,
         output: result.content.clone(),
     };
-    (provider_result, result)
+
+    let mut after_failure = None;
+    if let Some(hooks) = hooks {
+        let outcome = hooks.run_after(&call, &result);
+        diagnostics.extend(outcome.diagnostics);
+        match outcome.action {
+            HookAction::Continue => {}
+            HookAction::Block(diagnostic) | HookAction::Fail(diagnostic) => {
+                diagnostics.push(diagnostic.clone());
+                after_failure = Some(diagnostic);
+            }
+        }
+    }
+
+    Ok((provider_result, result, after_failure, diagnostics))
+}
+
+fn emit_hook_diagnostics(
+    session: Option<&Session>,
+    cwd: &Path,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    diagnostics: &[HookDiagnostic],
+) -> anyhow::Result<()> {
+    for diagnostic in diagnostics {
+        try_record_session_event(
+            session,
+            cwd,
+            "hook_diagnostic",
+            json!({
+                "phase": diagnostic.phase.as_str(),
+                "tool": diagnostic.tool_name,
+                "label": diagnostic.label,
+                "category": diagnostic.category.as_str(),
+                "policy": diagnostic.policy.as_str(),
+                "target_ran": diagnostic.target_ran,
+                "message": diagnostic.sanitized_message(),
+            }),
+        );
+        if let Some(sink) = output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::HookDiagnostic {
+                diagnostic: Box::new(diagnostic.clone()),
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn append_tool_call_event(session: Option<&Session>, cwd: &Path, call: &ToolCall) {
@@ -653,6 +757,7 @@ mod tests {
                 OutputEvent::AssistantDelta { text } => self.text.push_str(text),
                 OutputEvent::AssistantComplete { .. }
                 | OutputEvent::ContextUsage { .. }
+                | OutputEvent::HookDiagnostic { .. }
                 | OutputEvent::ToolStarted { .. } => {}
                 OutputEvent::ToolResult { call, result, .. } => {
                     self.blocks.push(format_tool_block(call, result));
@@ -894,6 +999,7 @@ mod tests {
                 AgentRunRequest {
                     prompt: "say hi",
                     tools: None,
+                    hooks: None,
                     session: None,
                     cwd: Path::new("."),
                     output_sink: None,
@@ -922,6 +1028,7 @@ mod tests {
                 AgentRunRequest {
                     prompt: "read file",
                     tools: Some(&tools),
+                    hooks: None,
                     session: None,
                     cwd: temp.path(),
                     output_sink: Some(&mut sink),
@@ -950,6 +1057,7 @@ mod tests {
                 AgentRunRequest {
                     prompt: "stream forever",
                     tools: None,
+                    hooks: None,
                     session: None,
                     cwd: Path::new("."),
                     output_sink: None,
@@ -963,6 +1071,212 @@ mod tests {
             provider.sent_events() < 100,
             "provider should stop when cancellation is observed instead of draining the script"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            crate::config::HookSettings {
+                enabled: true,
+                before_tool: vec![crate::config::HookDefinition {
+                    label: Some("noisy".into()),
+                    command: "printf hook-secret; exit 7".into(),
+                    failure_policy: Some(crate::config::HookFailurePolicy::Warn),
+                    ..crate::config::HookDefinition::default()
+                }],
+                ..crate::config::HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    prompt: "read file",
+                    tools: Some(&tools),
+                    hooks: Some(&hooks),
+                    session: None,
+                    cwd: temp.path(),
+                    output_sink: Some(&mut sink),
+                    cancellation: AgentCancellation::default(),
+                },
+            )
+            .unwrap();
+
+        let requests = provider.requests();
+        assert_eq!(requests[1].tool_results[0].output, "hello");
+        assert!(!format!("{:?}", requests[1]).contains("hook-secret"));
+        assert!(sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::HookDiagnostic { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn before_hook_block_prevents_target_tool_dispatch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let target = temp.path().join("blocked.txt");
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                write_call("call_write", "blocked.txt", "should-not-write"),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            crate::config::HookSettings {
+                enabled: true,
+                before_tool: vec![crate::config::HookDefinition {
+                    label: Some("gate".into()),
+                    command: "exit 9".into(),
+                    failure_policy: Some(crate::config::HookFailurePolicy::Block),
+                    ..crate::config::HookDefinition::default()
+                }],
+                ..crate::config::HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    prompt: "write file",
+                    tools: Some(&tools),
+                    hooks: Some(&hooks),
+                    session: None,
+                    cwd: temp.path(),
+                    output_sink: None,
+                    cancellation: AgentCancellation::default(),
+                },
+            )
+            .unwrap();
+
+        assert!(!target.exists());
+        let requests = provider.requests();
+        assert!(requests[1].tool_results[0]
+            .output
+            .contains("blocked by local before_tool hook policy"));
+        assert!(!requests[1].tool_results[0].output.contains("exit 9"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::TextDelta("should-not-continue".into()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            crate::config::HookSettings {
+                enabled: true,
+                after_tool: vec![crate::config::HookDefinition {
+                    label: Some("strict".into()),
+                    command: "printf after-secret; exit 4".into(),
+                    failure_policy: Some(crate::config::HookFailurePolicy::Fail),
+                    ..crate::config::HookDefinition::default()
+                }],
+                ..crate::config::HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    prompt: "read file",
+                    tools: Some(&tools),
+                    hooks: Some(&hooks),
+                    session: None,
+                    cwd: temp.path(),
+                    output_sink: None,
+                    cancellation: AgentCancellation::default(),
+                },
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("after_tool"));
+        assert!(!error.contains("after-secret"));
+        assert_eq!(provider.requests().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_hook_block_action_stops_before_provider_continuation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![
+                ProviderEvent::TextDelta("should-not-continue".into()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            crate::config::HookSettings {
+                enabled: true,
+                after_tool: vec![crate::config::HookDefinition {
+                    label: Some("invalid-after-block".into()),
+                    command: "exit 4".into(),
+                    failure_policy: Some(crate::config::HookFailurePolicy::Block),
+                    ..crate::config::HookDefinition::default()
+                }],
+                ..crate::config::HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    prompt: "read file",
+                    tools: Some(&tools),
+                    hooks: Some(&hooks),
+                    session: None,
+                    cwd: temp.path(),
+                    output_sink: None,
+                    cancellation: AgentCancellation::default(),
+                },
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("after_tool"));
+        assert_eq!(provider.requests().len(), 1);
     }
 
     #[test]

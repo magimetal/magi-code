@@ -166,8 +166,10 @@ pub(crate) fn run_provider_once_streaming(
             "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
         ),
     };
-    let tool_settings = crate::config::read_settings(&config.paths)?.tools;
-    let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings)?
+    let settings = crate::config::read_settings(&config.paths)?;
+    let hook_settings = settings.hooks.clone();
+    let bash_absolute_paths = settings.tools.bash.absolute_paths;
+    let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, settings.tools)?
         .with_skills(skills);
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
@@ -192,11 +194,13 @@ pub(crate) fn run_provider_once_streaming(
         .cancellation
         .map(crate::agent::AgentCancellation::new)
         .unwrap_or_default();
+    let hooks = crate::hooks::HookRuntime::new(options.cwd, hook_settings, bash_absolute_paths)?;
     parent_agent_for_provider.run_print_with_tools_streaming_output_cancellable(
         provider.as_ref(),
         crate::agent::AgentRunRequest {
             prompt: options.prompt,
             tools: Some(&tools),
+            hooks: Some(&hooks),
             session: options.session,
             cwd: options.cwd,
             output_sink: options.output_sink,

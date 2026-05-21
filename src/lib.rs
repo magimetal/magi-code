@@ -4,6 +4,7 @@ mod cli;
 pub mod commands;
 pub mod config;
 pub mod context;
+mod hooks;
 pub mod instructions;
 mod login;
 mod model_catalog;

@@ -610,6 +610,7 @@ impl AgentOutputSink for SubagentActivitySink {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),
         }
     }

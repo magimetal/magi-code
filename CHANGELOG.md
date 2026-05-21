@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-05-21
+
+### Added
+
+- Added configurable before/after tool-call bash hooks with typed settings, redacted-by-default JSON payloads, explicit full-payload opt-in, bounded local process execution, sanitized local-only diagnostics, per-tool filters, and ignore/warn/block/fail failure policies while preserving provider-visible tool results by default (PRD-0032; ADR-0021).
+
+### Documentation
+
+- Documented hook configuration, payload redaction and full-payload risks, failure-policy semantics, safety limits, and example settings.
+
 ## [0.7.0] - 2026-05-21
 
 ### Added

@@ -206,6 +206,9 @@ pub fn recent_events_context(
         .into_iter()
         .rev()
     {
+        if !is_provider_visible_session_event(&event) {
+            continue;
+        }
         let line = event_line(&event);
         let line_tokens = estimate_text_tokens(&line);
         if !selected.is_empty() && tokens + line_tokens > keep_recent_tokens {
@@ -230,6 +233,10 @@ pub fn session_context_block(
         return Ok(String::new());
     }
     Ok(format!("Recent session events:\n{recent}\n"))
+}
+
+fn is_provider_visible_session_event(event: &SessionEvent) -> bool {
+    !matches!(event.event_type.as_str(), "hook_diagnostic")
 }
 
 fn event_line(event: &SessionEvent) -> String {
@@ -377,6 +384,44 @@ mod tests {
         let recent = recent_events_context(&session, 8).unwrap();
         assert!(recent.contains("event-49"));
         assert!(!recent.contains("event-0"));
+    }
+
+    #[test]
+    fn provider_session_context_excludes_hook_diagnostics() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let marker = "HOOK_DIAGNOSTIC_PROVIDER_LEAK_MARKER";
+        session
+            .append(&SessionEvent::new(
+                "hook_diagnostic",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"message": marker, "tool": "bash"}),
+            ))
+            .unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"provider-visible continuity"}),
+            ))
+            .unwrap();
+
+        let recent =
+            recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
+        let block = session_context_block(Some(&session), &ContextBudget::default()).unwrap();
+        let persisted = session.read_events().unwrap();
+
+        assert!(persisted
+            .iter()
+            .any(|event| event.event_type == "hook_diagnostic"));
+        for provider_context in [recent, block] {
+            assert!(provider_context.contains("provider-visible continuity"));
+            assert!(!provider_context.contains(marker));
+            assert!(!provider_context.contains("hook_diagnostic"));
+        }
     }
 
     #[test]

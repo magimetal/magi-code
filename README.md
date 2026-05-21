@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.7.0" src="https://img.shields.io/badge/version-0.7.0-blue">
+  <img alt="Version 0.8.0" src="https://img.shields.io/badge/version-0.8.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -230,6 +230,28 @@ Configuration precedence:
     "bash": { "absolute_paths": true },
     "parallel_subagents": { "absolute_paths": true }
   },
+  "hooks": {
+    "enabled": false,
+    "payload": "redacted",
+    "timeout_seconds": 5,
+    "stdout_max_bytes": 8192,
+    "stderr_max_bytes": 8192,
+    "failure_policy": "warn",
+    "before_tool": [
+      {
+        "label": "audit-before",
+        "command": "./scripts/magi-hook-before.sh",
+        "include_tools": ["bash", "write"]
+      }
+    ],
+    "after_tool": [
+      {
+        "label": "audit-after",
+        "command": "./scripts/magi-hook-after.sh",
+        "failure_policy": "ignore"
+      }
+    ]
+  },
   "custom_providers": {
     "local-provider": {
       "label": "Local Provider",
@@ -253,6 +275,41 @@ Notes:
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
+
+### Tool-call bash hooks
+
+`hooks` configures local before/after shell commands around built-in tool calls. Hooks are disabled/inert by default. When enabled, each hook command runs in the agent cwd, receives a structured JSON payload on stdin, and is bounded by `timeout_seconds`, `stdout_max_bytes`, `stderr_max_bytes`, and a hard stdin payload cap of 1 MiB. Hook stdout/stderr is local diagnostic material only; it is never sent to providers, never used to rewrite tool arguments/results, and hook execution does not recurse through the provider-callable `bash` tool.
+
+Defaults are safe: `payload: "redacted"`, `failure_policy: "warn"`, timeout `5`, and output limits `8192` bytes. Output-limit truncation is classified as a hook failure, so strict policies apply to excessive hook output.
+
+Per-hook fields may override global `payload`, `failure_policy`, timeout, and output bounds. `include_tools` and `exclude_tools` filter by tool name. A global `failure_policy: "block"` applies to hooks that do not override it, so configurations with matching `after_tool` hooks must override to `ignore`, `warn`, or `fail`; `block` is valid only before the target tool runs. Failure policies:
+
+- `ignore`: continue silently.
+- `warn`: continue and show a sanitized local warning. Default.
+- `block`: before hooks only; prevents the target tool and returns a sanitized blocked tool result to the assistant.
+- `fail`: before hooks stop the turn before the tool runs; after hooks preserve the original local tool result, then fail the turn before provider continuation.
+
+Use `payload: "full"` only for trusted local hooks. Full payload mode sends original request/result content to the hook process and can expose command bodies, file contents, and tool output locally. Redacted mode summarizes or removes command bodies, file contents, stdout/stderr, API-key-like strings, bearer/OAuth tokens, auth codes, account ids, and credential-like keys.
+
+Hooks wrap the top-level `parallel_subagents` tool call like any other built-in tool. In v1 they do not automatically run inside child subagent sessions for each internal child tool call; child sessions keep their existing bounded tool runtime and session isolation.
+
+Example advisory hook configuration:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "payload": "redacted",
+    "failure_policy": "warn",
+    "before_tool": [
+      { "label": "audit-before", "command": "./scripts/magi-hook-before.sh" }
+    ],
+    "after_tool": [
+      { "label": "audit-after", "command": "./scripts/magi-hook-after.sh" }
+    ]
+  }
+}
+```
 
 ### Settings, env vars, and auth records
 

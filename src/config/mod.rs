@@ -7,7 +7,7 @@ pub use custom_provider_config::{
     normalize_custom_provider_base_url, validate_custom_provider_id, validate_env_var_name,
     validate_optional_env_var_name,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fmt, fs,
@@ -77,12 +77,266 @@ pub struct Settings {
         skip_serializing_if = "crate::tools::ToolSettings::is_default"
     )]
     pub tools: crate::tools::ToolSettings,
+    #[serde(default, skip_serializing_if = "HookSettings::is_default")]
+    pub hooks: HookSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_primary_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_skills: Vec<String>,
+}
+
+const HOOK_DEFAULT_TIMEOUT_SECONDS: u64 = 5;
+const HOOK_MAX_TIMEOUT_SECONDS: u64 = 60;
+const HOOK_DEFAULT_OUTPUT_MAX_BYTES: usize = 8192;
+const HOOK_MAX_OUTPUT_MAX_BYTES: usize = 65536;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct HookSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub payload: HookPayloadMode,
+    #[serde(default = "default_hook_timeout_seconds")]
+    pub timeout_seconds: u64,
+    #[serde(default = "default_hook_output_max_bytes")]
+    pub stdout_max_bytes: usize,
+    #[serde(default = "default_hook_output_max_bytes")]
+    pub stderr_max_bytes: usize,
+    #[serde(default)]
+    pub failure_policy: HookFailurePolicy,
+    #[serde(default, deserialize_with = "deserialize_hook_definitions")]
+    pub before_tool: Vec<HookDefinition>,
+    #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
+    pub after_tool: Vec<HookDefinition>,
+}
+
+impl Default for HookSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            payload: HookPayloadMode::Redacted,
+            timeout_seconds: HOOK_DEFAULT_TIMEOUT_SECONDS,
+            stdout_max_bytes: HOOK_DEFAULT_OUTPUT_MAX_BYTES,
+            stderr_max_bytes: HOOK_DEFAULT_OUTPUT_MAX_BYTES,
+            failure_policy: HookFailurePolicy::Warn,
+            before_tool: Vec::new(),
+            after_tool: Vec::new(),
+        }
+    }
+}
+
+impl HookSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        validate_hook_timeout(self.timeout_seconds)?;
+        validate_hook_output_limit(self.stdout_max_bytes, "stdout_max_bytes")?;
+        validate_hook_output_limit(self.stderr_max_bytes, "stderr_max_bytes")?;
+        for hook in &self.before_tool {
+            hook.validate(false)?;
+        }
+        for hook in &self.after_tool {
+            hook.validate(true)?;
+            if hook.failure_policy.unwrap_or(self.failure_policy) == HookFailurePolicy::Block {
+                return Err(
+                    "hook failure_policy 'block' is valid only for before_tool hooks".to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HookPayloadMode {
+    #[default]
+    Redacted,
+    Full,
+}
+
+impl HookPayloadMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Redacted => "redacted",
+            Self::Full => "full",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HookFailurePolicy {
+    Ignore,
+    #[default]
+    Warn,
+    Block,
+    Fail,
+}
+
+impl HookFailurePolicy {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ignore => "ignore",
+            Self::Warn => "warn",
+            Self::Block => "block",
+            Self::Fail => "fail",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HookDefinition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<HookPayloadMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_policy: Option<HookFailurePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout_max_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_max_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_tools: Vec<String>,
+}
+
+impl HookDefinition {
+    pub(crate) fn effective_label(&self) -> String {
+        self.label
+            .as_deref()
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .unwrap_or("hook")
+            .to_string()
+    }
+
+    pub(crate) fn matches_tool(&self, tool_name: &str) -> bool {
+        (self.include_tools.is_empty() || self.include_tools.iter().any(|tool| tool == tool_name))
+            && !self.exclude_tools.iter().any(|tool| tool == tool_name)
+    }
+
+    fn validate(&self, after: bool) -> Result<(), String> {
+        if self.command.trim().is_empty() {
+            return Err("hook command must be non-empty".to_string());
+        }
+        if after && self.failure_policy == Some(HookFailurePolicy::Block) {
+            return Err(
+                "hook failure_policy 'block' is valid only for before_tool hooks".to_string(),
+            );
+        }
+        if let Some(timeout) = self.timeout_seconds {
+            validate_hook_timeout(timeout)?;
+        }
+        if let Some(limit) = self.stdout_max_bytes {
+            validate_hook_output_limit(limit, "stdout_max_bytes")?;
+        }
+        if let Some(limit) = self.stderr_max_bytes {
+            validate_hook_output_limit(limit, "stderr_max_bytes")?;
+        }
+        Ok(())
+    }
+}
+
+fn default_hook_timeout_seconds() -> u64 {
+    HOOK_DEFAULT_TIMEOUT_SECONDS
+}
+
+fn default_hook_output_max_bytes() -> usize {
+    HOOK_DEFAULT_OUTPUT_MAX_BYTES
+}
+
+fn validate_hook_timeout(value: u64) -> Result<(), String> {
+    if (1..=HOOK_MAX_TIMEOUT_SECONDS).contains(&value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "hooks timeout_seconds must be between 1 and {HOOK_MAX_TIMEOUT_SECONDS}"
+        ))
+    }
+}
+
+fn validate_hook_output_limit(value: usize, field: &str) -> Result<(), String> {
+    if (1..=HOOK_MAX_OUTPUT_MAX_BYTES).contains(&value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "hooks {field} must be between 1 and {HOOK_MAX_OUTPUT_MAX_BYTES}"
+        ))
+    }
+}
+
+fn deserialize_hook_definitions<'de, D>(deserializer: D) -> Result<Vec<HookDefinition>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let hooks = Vec::<HookDefinition>::deserialize(deserializer)?;
+    for hook in &hooks {
+        hook.validate(false).map_err(serde::de::Error::custom)?;
+    }
+    Ok(hooks)
+}
+
+fn deserialize_after_hook_definitions<'de, D>(
+    deserializer: D,
+) -> Result<Vec<HookDefinition>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let hooks = Vec::<HookDefinition>::deserialize(deserializer)?;
+    for hook in &hooks {
+        hook.validate(true).map_err(serde::de::Error::custom)?;
+    }
+    Ok(hooks)
+}
+
+impl<'de> Deserialize<'de> for HookSettings {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct RawHookSettings {
+            #[serde(default)]
+            enabled: bool,
+            #[serde(default)]
+            payload: HookPayloadMode,
+            #[serde(default = "default_hook_timeout_seconds")]
+            timeout_seconds: u64,
+            #[serde(default = "default_hook_output_max_bytes")]
+            stdout_max_bytes: usize,
+            #[serde(default = "default_hook_output_max_bytes")]
+            stderr_max_bytes: usize,
+            #[serde(default)]
+            failure_policy: HookFailurePolicy,
+            #[serde(default, deserialize_with = "deserialize_hook_definitions")]
+            before_tool: Vec<HookDefinition>,
+            #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
+            after_tool: Vec<HookDefinition>,
+        }
+        let raw = RawHookSettings::deserialize(deserializer)?;
+        let settings = HookSettings {
+            enabled: raw.enabled,
+            payload: raw.payload,
+            timeout_seconds: raw.timeout_seconds,
+            stdout_max_bytes: raw.stdout_max_bytes,
+            stderr_max_bytes: raw.stderr_max_bytes,
+            failure_policy: raw.failure_policy,
+            before_tool: raw.before_tool,
+            after_tool: raw.after_tool,
+        };
+        settings.validate().map_err(serde::de::Error::custom)?;
+        Ok(settings)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -612,6 +866,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
     let custom = serde_json::to_value(&settings.custom_providers)?;
+    let hooks = serde_json::to_value(&settings.hooks)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
     let object = raw.as_object_mut().expect("settings raw object");
@@ -619,6 +874,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("custom_providers");
     } else {
         object.insert("custom_providers".to_string(), custom);
+    }
+    if settings.hooks.is_default() {
+        object.remove("hooks");
+    } else {
+        object.insert("hooks".to_string(), hooks);
     }
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
@@ -784,6 +1044,115 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn hook_settings_defaults_are_inert_redacted_and_warn() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.hooks.enabled);
+        assert_eq!(settings.hooks.payload, HookPayloadMode::Redacted);
+        assert_eq!(settings.hooks.failure_policy, HookFailurePolicy::Warn);
+        assert!(settings.hooks.before_tool.is_empty());
+        assert!(settings.hooks.after_tool.is_empty());
+    }
+
+    #[test]
+    fn hook_settings_parse_policies_payloads_filters_and_bounds() {
+        let settings: Settings = serde_json::from_str(
+            r#"{
+                "hooks": {
+                    "enabled": true,
+                    "payload": "full",
+                    "timeout_seconds": 10,
+                    "stdout_max_bytes": 1024,
+                    "stderr_max_bytes": 2048,
+                    "failure_policy": "ignore",
+                    "before_tool": [
+                        {"label":"gate","command":"printf ok","failure_policy":"block","include_tools":["write"],"exclude_tools":["read"]}
+                    ],
+                    "after_tool": [
+                        {"label":"audit","command":"printf ok","payload":"redacted","failure_policy":"fail"}
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(settings.hooks.enabled);
+        assert_eq!(settings.hooks.payload, HookPayloadMode::Full);
+        assert_eq!(settings.hooks.failure_policy, HookFailurePolicy::Ignore);
+        assert_eq!(
+            settings.hooks.before_tool[0].failure_policy,
+            Some(HookFailurePolicy::Block)
+        );
+        assert!(settings.hooks.before_tool[0].matches_tool("write"));
+        assert!(!settings.hooks.before_tool[0].matches_tool("read"));
+        assert_eq!(
+            settings.hooks.after_tool[0].payload,
+            Some(HookPayloadMode::Redacted)
+        );
+        assert_eq!(
+            settings.hooks.after_tool[0].failure_policy,
+            Some(HookFailurePolicy::Fail)
+        );
+    }
+
+    #[test]
+    fn hook_settings_reject_after_block_and_invalid_limits() {
+        let after_block = serde_json::from_str::<Settings>(
+            r#"{"hooks":{"enabled":true,"after_tool":[{"command":"printf no","failure_policy":"block"}]}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(after_block.contains("block"), "{after_block}");
+
+        let timeout = serde_json::from_str::<Settings>(r#"{"hooks":{"timeout_seconds":0}}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(timeout.contains("timeout_seconds"), "{timeout}");
+
+        let limit = serde_json::from_str::<Settings>(r#"{"hooks":{"stdout_max_bytes":0}}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(limit.contains("stdout_max_bytes"), "{limit}");
+    }
+
+    #[test]
+    fn hook_settings_preserve_unknown_fields_on_settings_update() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":true,"hooks":{"enabled":true,"before_tool":[{"label":"audit","command":"printf ok"}]}}"#,
+        )
+        .unwrap();
+
+        set_selected_primary_agent(&paths, Some("tars_1")).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["hooks"]["enabled"], true);
+        assert_eq!(value["hooks"]["before_tool"][0]["label"], "audit");
+        assert_eq!(value["selected_primary_agent"], "tars_1");
+    }
+
+    #[test]
+    fn hook_settings_reject_after_block_after_global_override_resolution() {
+        let inherited_block = serde_json::from_str::<Settings>(
+            r#"{"hooks":{"enabled":true,"failure_policy":"block","after_tool":[{"command":"printf no"}]}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(inherited_block.contains("block"), "{inherited_block}");
+
+        let explicit_override: Settings = serde_json::from_str(
+            r#"{"hooks":{"enabled":true,"failure_policy":"block","after_tool":[{"command":"printf ok","failure_policy":"warn"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_override.hooks.after_tool[0].failure_policy,
+            Some(HookFailurePolicy::Warn)
+        );
     }
 
     #[test]

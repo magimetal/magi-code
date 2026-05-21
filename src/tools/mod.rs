@@ -12,7 +12,7 @@ mod bash;
 mod capability;
 mod fs;
 mod grep;
-mod process;
+pub(crate) mod process;
 mod skill;
 
 use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs};

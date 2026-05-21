@@ -87,3 +87,4 @@ Maintain in `docs/adr/README.md`:
 | 0018 | Codex OAuth and Custom Chat Completions Provider Boundary | Accepted | 2026-05-20 |
 | 0019 | Persist Selected Primary Agent in Settings JSON | Accepted | 2026-05-20 |
 | 0020 | Per-Tool Absolute Path Settings Default to Allowed | Accepted | 2026-05-20 |
+| 0021 | Configurable Tool-Call Bash Hooks | Accepted | 2026-05-21 |
