@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-05-21
+
 ### Added
 
 - Added Mission Control Alt-C cancellation for the active running prompt, including running prompt border context, canceling/canceled feedback, safe provider cancellation propagation at runtime boundaries, README guidance, and PRD-0031.
