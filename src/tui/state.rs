@@ -456,6 +456,7 @@ pub(crate) struct MissionControlState {
     pub(crate) prompt_target_column: Option<usize>,
     pub(crate) transcript_scroll: u16,
     pub(crate) activity_scroll: u16,
+    pub(crate) activity_follow_tail: bool,
     pub(crate) detail_scroll: u16,
     pub(crate) help_scroll: u16,
     pub(crate) status: String,
@@ -1183,6 +1184,7 @@ impl MissionControlState {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
         self.activity_scroll = before.saturating_sub(rows).min(overflow);
+        self.activity_follow_tail = false;
         self.keep_activity_selection_in_scroll_window(visible_rows);
         self.activity_tree_render_scroll(visible_rows) != before
     }
@@ -1191,6 +1193,7 @@ impl MissionControlState {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
         self.activity_scroll = before.saturating_add(rows).min(overflow);
+        self.activity_follow_tail = self.activity_scroll >= overflow;
         self.keep_activity_selection_in_scroll_window(visible_rows);
         self.activity_tree_render_scroll(visible_rows) != before
     }
@@ -1221,6 +1224,7 @@ impl MissionControlState {
         }
 
         self.selected = index;
+        self.activity_follow_tail = self.selected >= visible.len().saturating_sub(1);
         self.reset_detail_scroll();
         true
     }
@@ -1567,6 +1571,7 @@ impl MissionControlState {
         self.selected = 0;
         self.transcript_scroll = 0;
         self.activity_scroll = 0;
+        self.activity_follow_tail = false;
         self.detail_scroll = 0;
         self.help_scroll = 0;
         self.system_prompt_modal = None;
@@ -1895,8 +1900,9 @@ impl MissionControlState {
 
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
         let previous_visible_len = self.visible_nodes().len();
-        let was_following_activity_tail =
-            previous_visible_len == 0 || self.selected >= previous_visible_len.saturating_sub(1);
+        let was_following_activity_tail = previous_visible_len == 0
+            || self.selected >= previous_visible_len.saturating_sub(1)
+            || (self.activity_follow_tail && self.activity_scroll != u16::MAX);
 
         match event {
             ActivityEvent::Started {
@@ -2037,6 +2043,7 @@ impl MissionControlState {
         if previous_visible_len > 0 {
             self.activity_scroll = u16::MAX;
         }
+        self.activity_follow_tail = true;
         if self.selected != previous {
             self.reset_detail_scroll();
         }
@@ -2572,6 +2579,41 @@ mod tests {
         assert_eq!(state.selected, 4);
         assert_eq!(state.activity_scroll, u16::MAX);
         assert_eq!(state.activity_tree_render_scroll(3), 2);
+    }
+
+    #[test]
+    fn activity_tree_follows_after_manual_scroll_returns_to_bottom() {
+        let mut state = MissionControlState::default();
+        for index in 0..10 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        assert_eq!(state.activity_tree_render_scroll(3), 7);
+
+        assert!(state.scroll_activity_tree_up_by(5, 3));
+        assert_eq!(state.selected, 4);
+        assert!(!state.activity_follow_tail);
+
+        assert!(state.scroll_activity_tree_down_by(5, 3));
+        assert_eq!(state.activity_tree_render_scroll(3), 7);
+        assert_eq!(state.selected, 7);
+        assert!(state.activity_follow_tail);
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-10"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("tool 10"),
+        });
+
+        assert_eq!(state.selected, 10);
+        assert_eq!(state.activity_tree_render_scroll(3), 8);
     }
 
     #[test]

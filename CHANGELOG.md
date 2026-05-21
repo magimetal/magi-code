@@ -20,7 +20,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
-- Fixed Mission Control TUI activity-tree auto-scroll so newly appended overflowing items stay visible at the tail.
+- Fixed Mission Control TUI activity-tree auto-scroll so newly appended overflowing items stay visible at the tail while preserving manual off-tail navigation until the user returns to the bottom.
 
 ## [0.6.8] - 2026-05-21
 

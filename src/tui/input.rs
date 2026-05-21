@@ -634,6 +634,7 @@ fn apply_action(
         TuiAction::MoveSelectionUp if has_activity => {
             let previous = state.selected;
             state.selected = state.selected.saturating_sub(1);
+            state.activity_follow_tail = false;
             if state.selected != previous {
                 state.reset_detail_scroll();
             }
@@ -642,6 +643,7 @@ fn apply_action(
             let previous = state.selected;
             let max = state.visible_nodes().len().saturating_sub(1);
             state.selected = (state.selected + 1).min(max);
+            state.activity_follow_tail = state.selected >= max;
             if state.selected != previous {
                 state.reset_detail_scroll();
             }
@@ -720,6 +722,7 @@ fn select_status(state: &mut MissionControlState, status: crate::output::Activit
         if state.nodes.get(id).map(|node| node.status) == Some(status) {
             if state.selected != index {
                 state.selected = index;
+                state.activity_follow_tail = index >= state.visible_nodes().len().saturating_sub(1);
                 state.reset_detail_scroll();
             }
             break;
