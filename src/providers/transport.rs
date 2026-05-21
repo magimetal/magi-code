@@ -42,12 +42,10 @@ impl HttpTransport for ReqwestHttpTransport {
         if !response.status().is_success() {
             let status = response.status();
             let body = redact_response_body(&response.text().unwrap_or_default());
+            let endpoint = sanitize_provider_error_url(&request.url);
             return Err(ProviderError::http_status(
                 status.as_u16(),
-                format!(
-                    "provider request failed for {} with status {status}: {body}",
-                    request.url
-                ),
+                format!("provider request failed for {endpoint} with status {status}: {body}"),
             )
             .into());
         }
@@ -148,9 +146,23 @@ fn redact_response_body(body: &str) -> String {
     redact_sensitive_text(body)
 }
 
+fn sanitize_provider_error_url(url: &str) -> String {
+    let Ok(mut parsed) = reqwest::Url::parse(url) else {
+        return redact_sensitive_text(url);
+    };
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    parsed.to_string()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{provider_client_builder, redact_response_body, stream_reader_with_idle_timeout};
+    use super::{
+        provider_client_builder, redact_response_body, sanitize_provider_error_url,
+        stream_reader_with_idle_timeout,
+    };
     use std::{
         io::{self, Read},
         time::{Duration, Instant},
@@ -206,6 +218,19 @@ mod tests {
         .unwrap();
 
         assert_eq!(chunks, vec!["hello ".to_string(), "☃".to_string()]);
+    }
+
+    #[test]
+    fn provider_error_url_redacts_userinfo_query_and_fragment() {
+        let redacted = sanitize_provider_error_url(
+            "https://user:password@example.test/v1/responses?api_key=secret#token",
+        );
+
+        assert_eq!(redacted, "https://example.test/v1/responses");
+        assert!(!redacted.contains("user"));
+        assert!(!redacted.contains("password"));
+        assert!(!redacted.contains("secret"));
+        assert!(!redacted.contains("token"));
     }
 
     #[test]

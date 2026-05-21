@@ -9,6 +9,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Updated the Mission Control prompt pane border help to show `(enter) Submit - (shift-enter) Newline` with muted non-bold styling aligned to the agent selector hint.
+- Hardened provider and model-catalog network behavior with explicit timeouts, observable catalog diagnostics, and stale/base catalog fallback preservation when optional enrichment fails.
+- Rejected credential-bearing custom provider base URLs, sanitized provider error endpoint reporting, and preserved custom provider request routing without leaking userinfo or query secrets.
+- Documented the intentional public crate compatibility surface, Cargo dependency/feature posture, and normalized provider user-agent headers to the crate package version.
+
+### Documentation
+
+- Added the `src` audit items 2-7 implementation plan while preserving the intentionally unchanged continuation-loop semantics from item 1.
 
 ### Fixed
 

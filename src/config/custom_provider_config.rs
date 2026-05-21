@@ -1,0 +1,143 @@
+use super::{CustomProviderConfig, Settings};
+
+pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::Result<()> {
+    for (id, custom) in &settings.custom_providers {
+        normalize_custom_provider_base_url(&custom.base_url).map_err(|error| {
+            anyhow::anyhow!("custom provider '{id}' has invalid base_url: {error}")
+        })?;
+    }
+    Ok(())
+}
+
+pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
+    let id = id.trim();
+    if matches!(id, crate::providers::OPENAI_CODEX_PROVIDER) {
+        anyhow::bail!("custom provider id '{id}' is reserved");
+    }
+    if id.len() > 63
+        || id.is_empty()
+        || !id.as_bytes()[0].is_ascii_lowercase()
+        || id.ends_with('-')
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    {
+        anyhow::bail!(
+            "custom provider id must match ^[a-z][a-z0-9-]{{0,62}}$ with no trailing hyphen"
+        );
+    }
+    Ok(id.to_string())
+}
+
+pub fn looks_like_secret_value(value: &str) -> bool {
+    let value = value.trim();
+    value.starts_with("sk-")
+        || value.starts_with("Bearer ")
+        || value.contains('=')
+        || value.chars().any(char::is_whitespace)
+        || (value.len() >= 48
+            && value
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric())
+                .count()
+                >= 40)
+}
+
+pub fn validate_env_var_name(name: &str) -> anyhow::Result<String> {
+    let name = name.trim();
+    if looks_like_secret_value(name) {
+        anyhow::bail!("API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY");
+    }
+    if name.is_empty()
+        || !(name.as_bytes()[0].is_ascii_uppercase() || name.as_bytes()[0] == b'_')
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+    {
+        anyhow::bail!("API key environment variable name must match ^[A-Z_][A-Z0-9_]*$");
+    }
+    Ok(name.to_string())
+}
+
+pub fn validate_optional_env_var_name(name: &str) -> anyhow::Result<Option<String>> {
+    if name.trim().is_empty() {
+        return Ok(None);
+    }
+    validate_env_var_name(name).map(Some)
+}
+
+pub fn derive_custom_provider_id(label: &str) -> anyhow::Result<String> {
+    let mut id = String::new();
+    let mut last_was_separator = false;
+    for ch in label.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            id.push(ch.to_ascii_lowercase());
+            last_was_separator = false;
+        } else if !last_was_separator && !id.is_empty() {
+            id.push('-');
+            last_was_separator = true;
+        }
+    }
+    while id.ends_with('-') {
+        id.pop();
+    }
+    validate_custom_provider_id(&id)
+        .map_err(|_| anyhow::anyhow!("custom provider label must derive a provider id matching ^[a-z][a-z0-9-]{{0,62}}$ and must not be reserved"))
+}
+
+pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String> {
+    let value = input.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(value)
+        .map_err(|_| anyhow::anyhow!("custom provider base URL must be a valid URL"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        anyhow::bail!("custom provider base URL must not include URL credentials or userinfo");
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        anyhow::bail!("custom provider base URL must not include query parameters or fragments");
+    }
+    let path = parsed.path().trim_end_matches('/');
+    if path.ends_with("/responses")
+        || path.ends_with("/models")
+        || path.ends_with("/completions")
+        || path.ends_with("/chat/completions")
+    {
+        anyhow::bail!(
+            "custom provider base URL must be an API root ending in /v1, not an endpoint URL"
+        );
+    }
+    if path != "/v1" && !path.ends_with("/v1") {
+        anyhow::bail!("custom provider base URL must be an API root ending in /v1");
+    }
+    match parsed.scheme() {
+        "https" => Ok(value.to_string()),
+        "http" => {
+            let host = parsed.host_str().unwrap_or_default();
+            if matches!(host, "localhost" | "127.0.0.1" | "::1") {
+                Ok(value.to_string())
+            } else {
+                anyhow::bail!(
+                    "custom provider http:// base URLs are allowed only for localhost/loopback"
+                )
+            }
+        }
+        _ => anyhow::bail!(
+            "custom provider base URL must use https://, or http:// for localhost/loopback"
+        ),
+    }
+}
+
+pub fn make_custom_provider_config(
+    label: &str,
+    base_url: &str,
+    api_key_env_var: &str,
+) -> anyhow::Result<CustomProviderConfig> {
+    let label = label.trim();
+    if label.is_empty() || label.len() > 100 {
+        anyhow::bail!("custom provider label must be non-empty and at most 100 characters");
+    }
+    Ok(CustomProviderConfig {
+        label: label.to_string(),
+        base_url: normalize_custom_provider_base_url(base_url)?,
+        api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
+    })
+}

@@ -283,11 +283,15 @@ fn provider_retry_backoff(_attempt: usize) -> Duration {
     Duration::ZERO
 }
 
+fn package_user_agent() -> String {
+    format!("magi-code/{}", env!("CARGO_PKG_VERSION"))
+}
+
 fn sse_json_headers(token: Option<&str>) -> BTreeMap<String, String> {
     let mut headers = BTreeMap::from([
         ("accept".to_string(), "text/event-stream".to_string()),
         ("content-type".to_string(), "application/json".to_string()),
-        ("user-agent".to_string(), "magi-code/0.1".to_string()),
+        ("user-agent".to_string(), package_user_agent()),
     ]);
     if let Some(token) = token.filter(|token| !token.is_empty()) {
         headers.insert("authorization".to_string(), format!("Bearer {token}"));
@@ -298,10 +302,7 @@ fn sse_json_headers(token: Option<&str>) -> BTreeMap<String, String> {
 fn model_catalog_headers(token: Option<&str>) -> BTreeMap<String, String> {
     let mut headers = BTreeMap::from([
         ("accept".to_string(), "application/json".to_string()),
-        (
-            "user-agent".to_string(),
-            format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
-        ),
+        ("user-agent".to_string(), package_user_agent()),
     ]);
     if let Some(token) = token.filter(|token| !token.is_empty()) {
         headers.insert("authorization".to_string(), format!("Bearer {token}"));
@@ -325,10 +326,7 @@ fn codex_model_catalog_headers(token: &str, account_id: &str) -> BTreeMap<String
         ("authorization".to_string(), format!("Bearer {token}")),
         ("chatgpt-account-id".to_string(), account_id.to_string()),
         ("originator".to_string(), "pi".to_string()),
-        (
-            "user-agent".to_string(),
-            format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
-        ),
+        ("user-agent".to_string(), package_user_agent()),
         ("accept".to_string(), "application/json".to_string()),
     ])
 }
@@ -722,6 +720,19 @@ mod tests {
 
     #[derive(Debug, Clone)]
     struct NoopTransport;
+
+    #[test]
+    fn provider_headers_use_package_user_agent_for_runtime_requests() {
+        let expected = format!("magi-code/{}", env!("CARGO_PKG_VERSION"));
+
+        assert_eq!(sse_json_headers(None)["user-agent"], expected);
+        assert_eq!(model_catalog_headers(None)["user-agent"], expected);
+        assert_eq!(codex_sse_headers("token", "acct")["user-agent"], expected);
+        assert_eq!(
+            codex_model_catalog_headers("token", "acct")["user-agent"],
+            expected
+        );
+    }
 
     #[test]
     fn custom_no_auth_requests_omit_authorization_headers() {

@@ -5,7 +5,10 @@ use crate::{
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use std::{fmt, fs, path::PathBuf};
+use std::{fmt, fs, path::PathBuf, time::Duration as StdDuration};
+
+const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
 
 // Version 2 invalidates catalogs fetched with the old Codex model discovery
 // request semantics (`client_version` incorrectly set to this crate version),
@@ -153,10 +156,26 @@ pub fn load_aggregated_catalog(
     paths: &McPaths,
     preference: CachePreference,
 ) -> AggregatedCatalogForUi {
-    let settings = read_settings(paths).unwrap_or_default();
-    let auth = crate::config::read_auth(paths).unwrap_or_default();
     let mut entries = Vec::new();
     let mut notices = Vec::new();
+    let settings = match read_settings(paths) {
+        Ok(settings) => settings,
+        Err(error) => {
+            notices.push(format!(
+                "settings.json could not be read; custom providers are unavailable until settings are fixed: {error}"
+            ));
+            Default::default()
+        }
+    };
+    let auth = match crate::config::read_auth(paths) {
+        Ok(auth) => auth,
+        Err(error) => {
+            notices.push(format!(
+                "auth.json could not be read; openai-codex model discovery is unavailable until auth is fixed: {error}"
+            ));
+            Default::default()
+        }
+    };
     let credential = crate::config::resolve_provider_credential(
         providers::OPENAI_CODEX_PROVIDER,
         &auth,
@@ -176,6 +195,12 @@ pub fn load_aggregated_catalog(
         Err(error) => notices.push(error),
     }
     for (provider, custom) in settings.custom_providers {
+        if let Err(error) = crate::config::normalize_custom_provider_base_url(&custom.base_url) {
+            notices.push(format!(
+                "custom provider '{provider}' has invalid base_url and was skipped: {error}"
+            ));
+            continue;
+        }
         let credential = match &custom.api_key_env_var {
             Some(env_var) => match std::env::var(env_var).ok().filter(|v| !v.is_empty()) {
                 Some(key) => Some(Some(key)),
@@ -306,19 +331,35 @@ fn fetch_live_openai_codex_catalog(
         .map(enrich_with_models_dev)
 }
 
-fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
-    let Ok(response) = reqwest::blocking::Client::new()
-        .get("https://models.dev/api.json")
+fn fetch_models_dev_catalog() -> anyhow::Result<serde_json::Value> {
+    fetch_models_dev_catalog_with_timeouts(
+        "https://models.dev/api.json",
+        MODEL_CATALOG_CONNECT_TIMEOUT,
+        MODEL_CATALOG_REQUEST_TIMEOUT,
+    )
+}
+
+fn fetch_models_dev_catalog_with_timeouts(
+    url: &str,
+    connect_timeout: StdDuration,
+    request_timeout: StdDuration,
+) -> anyhow::Result<serde_json::Value> {
+    let response = reqwest::blocking::Client::builder()
+        .connect_timeout(connect_timeout)
+        .timeout(request_timeout)
+        .build()?
+        .get(url)
         .header("accept", "application/json")
         .header(
             "user-agent",
             format!("magi-code/{}", env!("CARGO_PKG_VERSION")),
         )
-        .send()
-    else {
-        return entries;
-    };
-    let Ok(value) = response.json::<serde_json::Value>() else {
+        .send()?;
+    Ok(response.json::<serde_json::Value>()?)
+}
+
+fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
+    let Ok(value) = fetch_models_dev_catalog() else {
         return entries;
     };
     for entry in &mut entries {
@@ -515,6 +556,59 @@ mod tests {
     use super::*;
     use crate::config::AuthState;
     use tempfile::TempDir;
+
+    #[test]
+    fn aggregated_catalog_reports_settings_and_auth_read_failures() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, "not json").unwrap();
+        fs::write(&paths.auth_file, "not json").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&paths.auth_file).unwrap().permissions();
+            permissions.set_mode(0o600);
+            fs::set_permissions(&paths.auth_file, permissions).unwrap();
+        }
+
+        let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
+
+        assert!(catalog.entries.is_empty());
+        assert!(catalog
+            .notices
+            .iter()
+            .any(|notice| notice.contains("settings.json could not be read")));
+        assert!(catalog
+            .notices
+            .iter()
+            .any(|notice| notice.contains("auth.json could not be read")));
+        let notices = catalog.notices.join("\n");
+        assert!(!notices.contains("sk-"));
+        assert!(!notices.contains("access_token"));
+    }
+
+    #[test]
+    fn models_dev_fetch_uses_observable_request_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let _accepted = listener.accept();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+        let started = std::time::Instant::now();
+        let error = fetch_models_dev_catalog_with_timeouts(
+            &format!("http://{address}/api.json"),
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(100),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(error.contains("sending request"), "{error}");
+        handle.join().unwrap();
+    }
 
     #[test]
     fn model_catalog_model_id_parses_strict_provider_model_shape() {

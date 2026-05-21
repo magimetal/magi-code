@@ -14,6 +14,9 @@ name = "magi-code"
 path = "src/bin/magi-code.rs"
 
 [dependencies]
+# This CLI intentionally ships TUI, shell, markdown, syntax highlighting, and provider
+# transports as unconditional default capabilities. No feature gates are introduced until
+# there is measured packaging value and a maintained feature-matrix verification path.
 anyhow = "1.0"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
