@@ -6,7 +6,8 @@ use super::{
     transcript,
 };
 use crate::output::{
-    ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+    pending_tool_display_summary, ActivityEvent, ActivityId, ActivityKind, ActivityMetadata,
+    ActivityStatus, OutputEvent,
 };
 use crate::tool_display::format_tool_block;
 use crate::tui::layout::TuiPane;
@@ -2223,12 +2224,22 @@ impl MissionControlState {
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
         let id = ActivityId::new(call.id.clone());
         let label = transcript::sanitize_preview(label);
+        let activity = pending_tool_display_summary(call)
+            .map(|summary| {
+                let parts = transcript_tool_metadata(&summary);
+                if parts.is_empty() {
+                    "running".to_string()
+                } else {
+                    format!("running · {}", parts.join(" · "))
+                }
+            })
+            .unwrap_or_else(|| "starting".to_string());
         let subagents = (call.name == "parallel_subagents")
             .then(|| ActiveSubagentTranscript::from_tool_call(&id, &call.arguments));
         let active = ActiveToolTranscript {
             index: self.transcript.len(),
             label,
-            activity: "starting".to_string(),
+            activity,
             subagents,
         };
         let line = active.render_line();
@@ -2480,6 +2491,129 @@ mod tests {
                 ]
             }),
         )
+    }
+
+    #[test]
+    fn write_tool_transcript_pending_row_resolves_to_success_without_duplicate() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_write",
+            "write",
+            serde_json::json!({"path":"file.txt","content":"secret payload"}),
+        );
+
+        apply_tool_started(&mut state, call.clone(), "write file.txt");
+        assert_eq!(state.transcript.len(), 1);
+        assert!(state.transcript[0].contains("tool: ⟳ write file.txt · running · 14 bytes"));
+        assert!(!state.transcript[0].contains("secret payload"));
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "write",
+                true,
+                "wrote 14 bytes",
+                serde_json::json!({"bytes":14}),
+            ),
+        );
+        assert_eq!(state.transcript.len(), 1);
+        assert!(state.transcript[0].contains("tool: ✓ write file.txt · 14 bytes"));
+        assert!(state.active_tool_transcripts.is_empty());
+    }
+
+    #[test]
+    fn edit_tool_transcript_pending_row_resolves_to_failure_without_duplicate() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_edit",
+            "edit",
+            serde_json::json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+        );
+
+        apply_tool_started(&mut state, call.clone(), "edit file.txt");
+        assert_eq!(state.transcript.len(), 1);
+        assert!(state.transcript[0].contains("tool: ⟳ edit file.txt · running · 1 edit"));
+        assert!(!state.transcript[0].contains("oldText"));
+        assert!(!state.transcript[0].contains("newText"));
+        assert!(!state.transcript[0].contains("secret"));
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result("edit", false, "missing text", serde_json::json!({})),
+        );
+        assert_eq!(state.transcript.len(), 1);
+        assert!(state.transcript[0].contains("tool: ✗ edit file.txt · 1 edit"));
+        assert!(state.active_tool_transcripts.is_empty());
+    }
+
+    #[test]
+    fn write_activity_node_starts_running_and_finishes_success_with_same_id() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("call_write");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata {
+                label: "write file.txt".to_string(),
+                detail: None,
+                fields: vec![("bytes".to_string(), "14".to_string())],
+            },
+        });
+
+        assert_eq!(state.roots, vec![id.clone()]);
+        assert_eq!(state.nodes[&id].status, ActivityStatus::Running);
+        assert_eq!(state.nodes[&id].metadata.fields[0].1, "14");
+
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Success,
+            metadata: Some(ActivityMetadata {
+                label: "write file.txt".to_string(),
+                detail: None,
+                fields: vec![("bytes".to_string(), "14".to_string())],
+            }),
+        });
+
+        assert_eq!(state.roots, vec![id.clone()]);
+        assert_eq!(state.nodes.len(), 1);
+        assert_eq!(state.nodes[&id].status, ActivityStatus::Success);
+    }
+
+    #[test]
+    fn edit_activity_node_starts_running_and_finishes_failed_with_same_id() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("call_edit");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata {
+                label: "edit file.txt".to_string(),
+                detail: None,
+                fields: vec![("edit_count".to_string(), "1".to_string())],
+            },
+        });
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Failed,
+            metadata: Some(ActivityMetadata {
+                label: "edit file.txt".to_string(),
+                detail: None,
+                fields: vec![("edit_count".to_string(), "1".to_string())],
+            }),
+        });
+
+        assert_eq!(state.roots, vec![id.clone()]);
+        assert_eq!(state.nodes.len(), 1);
+        assert_eq!(state.nodes[&id].status, ActivityStatus::Failed);
+        let debug = format!("{:?}", state.nodes[&id].metadata);
+        assert!(!debug.contains("oldText"));
+        assert!(!debug.contains("newText"));
     }
 
     #[test]

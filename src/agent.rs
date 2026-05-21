@@ -704,6 +704,22 @@ mod tests {
         })
     }
 
+    fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
+        ProviderEvent::ToolCall(ToolCall {
+            id: id.to_string(),
+            name: "write".to_string(),
+            arguments: json!({"path": path, "content": content}),
+        })
+    }
+
+    fn edit_call(id: &str, path: &str, old_text: &str, new_text: &str) -> ProviderEvent {
+        ProviderEvent::ToolCall(ToolCall {
+            id: id.to_string(),
+            name: "edit".to_string(),
+            arguments: json!({"path": path, "edits": [{"oldText": old_text, "newText": new_text}]}),
+        })
+    }
+
     #[test]
     fn text_only_run_does_not_continue() {
         let provider = ScriptedProvider::new(vec![vec![
@@ -1429,6 +1445,185 @@ mod tests {
                 && second_delta == "Done."
                 && second_complete == "Done."
         ));
+    }
+
+    #[test]
+    fn write_tool_start_event_precedes_result_and_provider_gets_raw_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let target = temp.path().join("new.txt");
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                write_call("call_write", "new.txt", "secret payload"),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "write file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        let start_position = sink
+            .outputs
+            .iter()
+            .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_write"))
+            .unwrap();
+        let result_position = sink
+            .outputs
+            .iter()
+            .position(|event| matches!(event, OutputEvent::ToolResult { call, .. } if call.id == "call_write"))
+            .unwrap();
+        assert!(start_position < result_position);
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "secret payload");
+        let requests = provider.requests();
+        assert!(requests[1].tool_results[0].output.contains("wrote"));
+        assert!(!requests[1].tool_results[0].output.contains("RUNNING"));
+        assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    }
+
+    #[test]
+    fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                edit_call("call_edit", "file.txt", "missing", "secret replacement"),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "edit file",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        let start_position = sink
+            .outputs
+            .iter()
+            .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_edit"))
+            .unwrap();
+        let result_position = sink
+            .outputs
+            .iter()
+            .position(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.id == "call_edit" && !result.success))
+            .unwrap();
+        assert!(start_position < result_position);
+        let requests = provider.requests();
+        assert_eq!(
+            requests[1].tool_results[0].output,
+            sink.outputs
+                .iter()
+                .find_map(|event| match event {
+                    OutputEvent::ToolResult { result, .. } => Some(result.content.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        );
+        assert!(!requests[1].tool_results[0].output.contains("RUNNING"));
+        assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    }
+
+    #[test]
+    fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchanged() {
+        struct FileAbsentOnStartSink {
+            target: std::path::PathBuf,
+            outputs: Vec<OutputEvent>,
+            activities: Vec<ActivityEvent>,
+        }
+
+        impl AgentOutputSink for FileAbsentOnStartSink {
+            fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+                Ok(())
+            }
+
+            fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+                self.outputs.push(event);
+                Ok(())
+            }
+
+            fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+                if matches!(event, ActivityEvent::Started { .. }) {
+                    assert!(
+                        !self.target.exists(),
+                        "write executed before started activity event"
+                    );
+                }
+                self.activities.push(event);
+                Ok(())
+            }
+
+            fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+                Ok(())
+            }
+        }
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let target = temp.path().join("new.txt");
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                write_call("call_write", "new.txt", "hello"),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = FileAbsentOnStartSink {
+            target,
+            outputs: Vec::new(),
+            activities: Vec::new(),
+        };
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "write file",
+                Some(&tools),
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            sink.activities.as_slice(),
+            [
+                ActivityEvent::Started { .. },
+                ActivityEvent::Finished { .. }
+            ]
+        ));
+        let event_types = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            event_types,
+            vec!["user_input", "tool_call", "tool_result", "assistant_output"]
+        );
     }
 
     #[test]

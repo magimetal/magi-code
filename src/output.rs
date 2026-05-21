@@ -114,6 +114,7 @@ pub(crate) struct ToolDisplaySummary {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolStatus {
+    Running,
     Success,
     Failure,
 }
@@ -239,6 +240,7 @@ pub(crate) fn output_mode(is_tty: bool, no_color: bool) -> OutputMode {
 
 fn unicode_mark(status: ToolStatus) -> &'static str {
     match status {
+        ToolStatus::Running => "⟳",
         ToolStatus::Success => "✓",
         ToolStatus::Failure => "✗",
     }
@@ -246,6 +248,7 @@ fn unicode_mark(status: ToolStatus) -> &'static str {
 
 fn ascii_mark(status: ToolStatus) -> &'static str {
     match status {
+        ToolStatus::Running => "RUNNING",
         ToolStatus::Success => "OK",
         ToolStatus::Failure => "FAIL",
     }
@@ -292,8 +295,14 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
-            | OutputEvent::AssistantComplete { .. }
-            | OutputEvent::ToolStarted { .. } => Ok(()),
+            | OutputEvent::AssistantComplete { .. } => Ok(()),
+            OutputEvent::ToolStarted { call, .. } => {
+                if let Some(summary) = pending_tool_display_summary(call) {
+                    let block = format_pending_tool_block(&summary);
+                    self.render_tool_block(&block)?;
+                }
+                Ok(())
+            }
             OutputEvent::AssistantDelta { text } => {
                 self.writer.write_all(text.as_bytes())?;
                 self.writer.flush()?;
@@ -402,6 +411,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             return mark.to_string();
         }
         match summary.status {
+            ToolStatus::Running => format!("\x1b[33m{mark}\x1b[0m"),
             ToolStatus::Success => format!("\x1b[32m{mark}\x1b[0m"),
             ToolStatus::Failure => format!("\x1b[31m{mark}\x1b[0m"),
         }
@@ -474,9 +484,13 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 self.render_indented_block(text)
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
-            OutputEvent::AssistantComplete { .. }
-            | OutputEvent::ContextUsage { .. }
-            | OutputEvent::ToolStarted { .. } => Ok(()),
+            OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
+            OutputEvent::ToolStarted { call, .. } => {
+                if let Some(summary) = pending_tool_display_summary(call) {
+                    self.render_tool(&summary)?;
+                }
+                Ok(())
+            }
             OutputEvent::ToolResult { summary, .. } => self.render_tool(summary),
         }
     }
@@ -538,6 +552,39 @@ impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
     }
 }
 
+pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDisplaySummary> {
+    if !matches!(call.name.as_str(), "write" | "edit") {
+        return None;
+    }
+    let status = ToolStatus::Running;
+    let metadata = pending_tool_metadata(call)
+        .into_iter()
+        .map(|(key, value)| (key, redact_sensitive_text(&value)))
+        .collect();
+    Some(ToolDisplaySummary {
+        tool_name: call.name.clone(),
+        status,
+        unicode_mark: unicode_mark(status),
+        ascii_mark: ascii_mark(status),
+        label: tool_display_label(call),
+        metadata,
+    })
+}
+
+pub(crate) fn format_pending_tool_block(summary: &ToolDisplaySummary) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("--- TOOL START: {} ---", summary.tool_name));
+    lines.push("STATUS: running".to_string());
+    lines.push(format!("LABEL: {}", summary.label));
+    for (key, value) in &summary.metadata {
+        lines.push(format!("{}: {}", key.to_ascii_uppercase(), value));
+    }
+    lines.push(format!("--- TOOL PENDING: {} ---", summary.tool_name));
+    let mut block = lines.join("\n");
+    block.push('\n');
+    block
+}
+
 pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> ToolDisplaySummary {
     let tool_name = if result.tool_name.is_empty() {
         call.name.clone()
@@ -591,6 +638,29 @@ fn tool_label(call: &ToolCall) -> String {
             .unwrap_or_else(|| call.name.clone()),
         _ => call.name.clone(),
     }
+}
+
+fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
+    let mut metadata = Vec::new();
+    match call.name.as_str() {
+        "write" => {
+            if let Some(content) = call.arguments.get("content").and_then(Value::as_str) {
+                metadata.push(("bytes".to_string(), content.len().to_string()));
+            }
+        }
+        "edit" => {
+            if let Some(count) = call
+                .arguments
+                .get("edits")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+            {
+                metadata.push(("edit_count".to_string(), count.to_string()));
+            }
+        }
+        _ => {}
+    }
+    metadata
 }
 
 fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> {
@@ -1197,6 +1267,235 @@ mod tests {
         assert_eq!(summary.tool_name, "custom");
         assert_eq!(summary.label, "custom");
         assert!(summary.metadata.is_empty());
+    }
+
+    #[test]
+    fn pending_write_summary_uses_path_and_content_bytes_without_content() {
+        let secret = "secret payload";
+        let summary = pending_tool_display_summary(&call(
+            "write",
+            json!({"path":"src/lib.rs","content":secret}),
+        ))
+        .unwrap();
+
+        assert_eq!(summary.status, ToolStatus::Running);
+        assert_eq!(summary.unicode_mark, "⟳");
+        assert_eq!(summary.ascii_mark, "RUNNING");
+        assert_eq!(summary.label, "write src/lib.rs");
+        assert_eq!(
+            summary.metadata,
+            vec![("bytes".to_string(), "14".to_string())]
+        );
+        assert!(!format!("{:?}", summary).contains(secret));
+    }
+
+    #[test]
+    fn pending_edit_summary_uses_path_and_edit_count_without_payloads() {
+        let summary = pending_tool_display_summary(&call(
+            "edit",
+            json!({"path":"src/lib.rs","edits":[{"oldText":"secret","newText":"other"}]}),
+        ))
+        .unwrap();
+
+        assert_eq!(summary.status, ToolStatus::Running);
+        assert_eq!(summary.label, "edit src/lib.rs");
+        assert_eq!(
+            summary.metadata,
+            vec![("edit_count".to_string(), "1".to_string())]
+        );
+        let debug = format!("{:?}", summary);
+        assert!(!debug.contains("oldText"));
+        assert!(!debug.contains("newText"));
+        assert!(!debug.contains("secret"));
+    }
+
+    #[test]
+    fn non_mutating_tool_has_no_pending_transcript_summary() {
+        assert!(
+            pending_tool_display_summary(&call("read", json!({"path":"src/lib.rs"}))).is_none()
+        );
+    }
+
+    #[test]
+    fn plain_renderer_outputs_pending_write_before_final_result() {
+        let call = call(
+            "write",
+            json!({"path":"file.txt","content":"secret payload"}),
+        );
+        let result = result("write", true, "wrote", json!({"bytes":14}));
+        let summary = tool_display_summary(&call, &result);
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(call.clone()),
+                label: tool_display_label(&call),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        let running = text.find("STATUS: running").unwrap();
+        let success = text.find("STATUS: success").unwrap();
+        assert!(running < success);
+        assert!(text.contains("LABEL: write file.txt"));
+        assert!(text.contains("BYTES: 14"));
+        assert!(!text.contains("secret payload"));
+    }
+
+    #[test]
+    fn plain_renderer_outputs_pending_edit_before_final_failure() {
+        let call = call(
+            "edit",
+            json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+        );
+        let result = result("edit", false, "missing text", json!({}));
+        let summary = tool_display_summary(&call, &result);
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(call.clone()),
+                label: tool_display_label(&call),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.find("STATUS: running").unwrap() < text.find("STATUS: failure").unwrap());
+        assert!(text.contains("EDIT_COUNT: 1"));
+        assert!(!text.contains("oldText"));
+        assert!(!text.contains("newText"));
+        assert!(!text.contains("secret"));
+    }
+
+    #[test]
+    fn rich_renderer_outputs_pending_write_with_safe_metadata() {
+        let call = call(
+            "write",
+            json!({"path":"file.txt","content":"secret payload"}),
+        );
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(call),
+                label: "write file.txt".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Tool · write\n  RUNNING write file.txt\n    bytes 14\n"));
+        assert!(!text.contains("secret payload"));
+    }
+
+    #[test]
+    fn pending_tool_start_after_assistant_delta_preserves_newline_hygiene() {
+        let call = call("write", json!({"path":"file.txt","content":"hi"}));
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "before".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(call),
+                label: "write file.txt".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("before\n--- TOOL START: write ---"));
+    }
+
+    #[test]
+    fn plain_renderer_keeps_sequential_write_edit_lifecycle_order_readable() {
+        let write_call = call("write", json!({"path":"a.txt","content":"alpha"}));
+        let write_result = result("write", true, "wrote 5 bytes", json!({"bytes":5}));
+        let edit_call = call(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"alpha","newText":"beta"}]}),
+        );
+        let edit_result = result("edit", true, "applied 1 edit", json!({}));
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "before".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(write_call.clone()),
+                label: tool_display_label(&write_call),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolResult {
+                summary: Box::new(tool_display_summary(&write_call, &write_result)),
+                call: Box::new(write_call),
+                result: Box::new(write_result),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(edit_call.clone()),
+                label: tool_display_label(&edit_call),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ToolResult {
+                summary: Box::new(tool_display_summary(&edit_call, &edit_result)),
+                call: Box::new(edit_call),
+                result: Box::new(edit_result),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "after".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        let before = text.find("before").unwrap();
+        let write_running = text.find("LABEL: write a.txt").unwrap();
+        let write_success = text.find("STATUS: success").unwrap();
+        let edit_running = text.find("LABEL: edit a.txt").unwrap();
+        let edit_success = text.rfind("STATUS: success").unwrap();
+        let after = text.find("after").unwrap();
+        assert!(before < write_running);
+        assert!(write_running < write_success);
+        assert!(write_success < edit_running);
+        assert!(edit_running < edit_success);
+        assert!(edit_success < after);
+        assert!(!text.contains("alpha"));
+        assert!(!text.contains("beta"));
     }
 
     #[test]

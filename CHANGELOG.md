@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-05-21
+
+### Added
+
+- Added pending/running transcript and Mission Control activity visibility for mutating `write` and `edit` tool calls, with safe start metadata and final success/failure reconciliation while preserving provider-facing tool results and JSONL session semantics.
+
+### Documentation
+
+- Added and completed PRD-0030 for pending `write`/`edit` tool visibility, preserving the manual real-TTY Mission Control smoke caveat.
+
 ## [0.6.7] - 2026-05-21
 
 ### Added

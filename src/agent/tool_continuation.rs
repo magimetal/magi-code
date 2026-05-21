@@ -1,5 +1,8 @@
 use crate::{
-    output::{tool_display_label, tool_display_summary, ActivityId, ActivityMetadata},
+    output::{
+        pending_tool_display_summary, tool_display_label, tool_display_summary, ActivityId,
+        ActivityMetadata,
+    },
     providers::{ProviderToolResult, ToolCall},
     tools::ToolResult,
 };
@@ -70,7 +73,9 @@ pub(super) fn tool_activity_metadata(
     call: &ToolCall,
     result: Option<&ToolResult>,
 ) -> ActivityMetadata {
-    let summary = result.map(|result| tool_display_summary(call, result));
+    let summary = result
+        .map(|result| tool_display_summary(call, result))
+        .or_else(|| pending_tool_display_summary(call));
     let mut metadata = ActivityMetadata::new(
         summary
             .as_ref()
@@ -120,5 +125,44 @@ mod tests {
         let metadata = tool_activity_metadata(&call, None);
 
         assert_eq!(metadata.label, "skill rust-dev");
+    }
+
+    #[test]
+    fn running_write_activity_metadata_includes_content_bytes_without_content() {
+        let call = ToolCall {
+            id: "call_write".to_string(),
+            name: "write".to_string(),
+            arguments: json!({"path":"file.txt","content":"secret payload"}),
+        };
+
+        let metadata = tool_activity_metadata(&call, None);
+
+        assert_eq!(metadata.label, "write file.txt");
+        assert_eq!(
+            metadata.fields,
+            vec![("bytes".to_string(), "14".to_string())]
+        );
+        assert!(!format!("{:?}", metadata).contains("secret payload"));
+    }
+
+    #[test]
+    fn running_edit_activity_metadata_includes_edit_count_without_payloads() {
+        let call = ToolCall {
+            id: "call_edit".to_string(),
+            name: "edit".to_string(),
+            arguments: json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+        };
+
+        let metadata = tool_activity_metadata(&call, None);
+
+        assert_eq!(metadata.label, "edit file.txt");
+        assert_eq!(
+            metadata.fields,
+            vec![("edit_count".to_string(), "1".to_string())]
+        );
+        let debug = format!("{:?}", metadata);
+        assert!(!debug.contains("oldText"));
+        assert!(!debug.contains("newText"));
+        assert!(!debug.contains("secret"));
     }
 }

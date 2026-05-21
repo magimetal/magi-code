@@ -591,6 +591,7 @@ impl AgentOutputSink for SubagentActivitySink {
             } => {
                 let preview = format_tool_block(&call, &result);
                 let status = match summary.status {
+                    ToolStatus::Running => ActivityStatus::Running,
                     ToolStatus::Success => ActivityStatus::Success,
                     ToolStatus::Failure => ActivityStatus::Failed,
                 };
