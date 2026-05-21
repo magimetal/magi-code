@@ -21,6 +21,10 @@ enum TerminalOp {
 
 trait TerminalOps {
     fn run(&self, op: TerminalOp) -> Result<()>;
+
+    fn enhanced_keyboard_supported(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Default)]
@@ -55,10 +59,15 @@ impl TerminalOps for CrosstermTerminalOps {
             TerminalOp::DisableRawMode => disable_raw_mode().map_err(Into::into),
         }
     }
+
+    fn enhanced_keyboard_supported(&self) -> bool {
+        !cfg!(windows)
+    }
 }
 
 pub(crate) struct TerminalGuard {
     ops: Box<dyn TerminalOps>,
+    enhanced_keyboard_enabled: bool,
 }
 
 impl TerminalGuard {
@@ -73,19 +82,27 @@ impl TerminalGuard {
             let _ = ops.run(TerminalOp::DisableRawMode);
             return Err(error);
         }
-        if let Err(error) = ops.run(TerminalOp::EnableEnhancedKeyboard) {
-            let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
-            let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
-            let _ = ops.run(TerminalOp::DisableRawMode);
-            return Err(error);
+        let enhanced_keyboard_supported = ops.enhanced_keyboard_supported();
+        if enhanced_keyboard_supported {
+            if let Err(error) = ops.run(TerminalOp::EnableEnhancedKeyboard) {
+                let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
+                let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
+                let _ = ops.run(TerminalOp::DisableRawMode);
+                return Err(error);
+            }
         }
-        Ok(Self { ops })
+        Ok(Self {
+            ops,
+            enhanced_keyboard_enabled: enhanced_keyboard_supported,
+        })
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
-        let _ = self.ops.run(TerminalOp::DisableEnhancedKeyboard);
+        if self.enhanced_keyboard_enabled {
+            let _ = self.ops.run(TerminalOp::DisableEnhancedKeyboard);
+        }
         let _ = self
             .ops
             .run(TerminalOp::DisableInputAndLeaveAlternateScreen);
@@ -97,17 +114,35 @@ impl Drop for TerminalGuard {
 mod tests {
     use super::*;
 
-    #[derive(Debug, Default)]
+    #[derive(Debug)]
     struct FakeTerminalOps {
         calls: std::cell::RefCell<Vec<TerminalOp>>,
         fail_on: Option<TerminalOp>,
+        enhanced_keyboard_supported: bool,
+    }
+
+    impl Default for FakeTerminalOps {
+        fn default() -> Self {
+            Self {
+                calls: std::cell::RefCell::new(Vec::new()),
+                fail_on: None,
+                enhanced_keyboard_supported: true,
+            }
+        }
     }
 
     impl FakeTerminalOps {
         fn with_failure(fail_on: TerminalOp) -> Self {
             Self {
-                calls: std::cell::RefCell::new(Vec::new()),
                 fail_on: Some(fail_on),
+                ..Self::default()
+            }
+        }
+
+        fn without_enhanced_keyboard_support() -> Self {
+            Self {
+                enhanced_keyboard_supported: false,
+                ..Self::default()
             }
         }
     }
@@ -119,6 +154,10 @@ mod tests {
                 anyhow::bail!("injected terminal failure: {op:?}");
             }
             Ok(())
+        }
+
+        fn enhanced_keyboard_supported(&self) -> bool {
+            self.enhanced_keyboard_supported
         }
     }
 
@@ -136,6 +175,24 @@ mod tests {
                 TerminalOp::EnterAlternateScreenEnableInput,
                 TerminalOp::EnableEnhancedKeyboard,
                 TerminalOp::DisableEnhancedKeyboard,
+                TerminalOp::DisableInputAndLeaveAlternateScreen,
+                TerminalOp::DisableRawMode,
+            ]
+        );
+    }
+
+    #[test]
+    fn unsupported_enhanced_keyboard_starts_without_push_or_pop() {
+        let ops = std::rc::Rc::new(FakeTerminalOps::without_enhanced_keyboard_support());
+        {
+            let _guard = TerminalGuard::enter_with_ops(Box::new(ops.clone())).unwrap();
+        }
+
+        assert_eq!(
+            *ops.calls.borrow(),
+            vec![
+                TerminalOp::EnableRawMode,
+                TerminalOp::EnterAlternateScreenEnableInput,
                 TerminalOp::DisableInputAndLeaveAlternateScreen,
                 TerminalOp::DisableRawMode,
             ]

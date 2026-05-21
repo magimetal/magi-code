@@ -6,8 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-05-21
+
 ### Fixed
 
+- Fixed Mission Control TUI startup on Windows by skipping Crossterm keyboard progressive enhancement when the platform does not support it.
 - Preserved full sanitized output in the Mission Control TUI selected activity detail pane instead of truncating long activity previews.
 
 ## [0.6.5] - 2026-05-20
