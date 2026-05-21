@@ -254,6 +254,8 @@ fn ascii_mark(status: ToolStatus) -> &'static str {
     }
 }
 
+const ASSISTANT_FLUSH_BYTE_THRESHOLD: usize = 1024;
+
 pub(crate) trait OutputRenderer {
     fn render(&mut self, event: &OutputEvent) -> anyhow::Result<()>;
     fn finish(&mut self) -> anyhow::Result<()>;
@@ -263,6 +265,7 @@ pub(crate) struct PlainOutputRenderer<'a, W: Write> {
     writer: &'a mut W,
     wrote_stream: bool,
     at_line_start: bool,
+    assistant_unflushed_bytes: usize,
 }
 
 impl<'a, W: Write> PlainOutputRenderer<'a, W> {
@@ -271,10 +274,28 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             writer,
             wrote_stream: false,
             at_line_start: true,
+            assistant_unflushed_bytes: 0,
         }
     }
 
+    fn flush_assistant(&mut self) -> anyhow::Result<()> {
+        if self.assistant_unflushed_bytes > 0 {
+            self.writer.flush()?;
+            self.assistant_unflushed_bytes = 0;
+        }
+        Ok(())
+    }
+
+    fn flush_assistant_if_needed(&mut self, text: &str) -> anyhow::Result<()> {
+        self.assistant_unflushed_bytes = self.assistant_unflushed_bytes.saturating_add(text.len());
+        if text.contains('\n') || self.assistant_unflushed_bytes >= ASSISTANT_FLUSH_BYTE_THRESHOLD {
+            self.flush_assistant()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn render_tool_block(&mut self, block: &str) -> anyhow::Result<()> {
+        self.flush_assistant()?;
         if !self.at_line_start {
             writeln!(self.writer)?;
         }
@@ -305,7 +326,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             }
             OutputEvent::AssistantDelta { text } => {
                 self.writer.write_all(text.as_bytes())?;
-                self.writer.flush()?;
+                self.flush_assistant_if_needed(text)?;
                 self.wrote_stream = true;
                 self.at_line_start = text.ends_with('\n');
                 Ok(())
@@ -322,6 +343,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             writeln!(self.writer)?;
             self.at_line_start = true;
         }
+        self.flush_assistant()?;
         Ok(())
     }
 }
@@ -340,6 +362,7 @@ pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     current_section: Option<RichSection>,
     at_line_start: bool,
     assistant_indent_pending: bool,
+    assistant_unflushed_bytes: usize,
 }
 
 impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
@@ -351,7 +374,24 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             current_section: None,
             at_line_start: true,
             assistant_indent_pending: false,
+            assistant_unflushed_bytes: 0,
         }
+    }
+
+    fn flush_assistant(&mut self) -> anyhow::Result<()> {
+        if self.assistant_unflushed_bytes > 0 {
+            self.writer.flush()?;
+            self.assistant_unflushed_bytes = 0;
+        }
+        Ok(())
+    }
+
+    fn note_assistant_delta_for_flush(&mut self, text: &str) -> anyhow::Result<()> {
+        self.assistant_unflushed_bytes = self.assistant_unflushed_bytes.saturating_add(text.len());
+        if text.contains('\n') || self.assistant_unflushed_bytes >= ASSISTANT_FLUSH_BYTE_THRESHOLD {
+            self.flush_assistant()?;
+        }
+        Ok(())
     }
 
     fn render_header(
@@ -376,6 +416,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
     }
 
     fn begin_section(&mut self, section: RichSection, title: &str) -> anyhow::Result<()> {
+        self.flush_assistant()?;
         if !self.at_line_start {
             writeln!(self.writer)?;
         }
@@ -443,11 +484,12 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
                 self.at_line_start = false;
             }
         }
-        self.writer.flush()?;
+        self.note_assistant_delta_for_flush(text)?;
         Ok(())
     }
 
     fn render_tool(&mut self, summary: &ToolDisplaySummary) -> anyhow::Result<()> {
+        self.flush_assistant()?;
         let title = format!("Tool · {}", redact_sensitive_text(&summary.tool_name));
         self.begin_section(RichSection::Tool, &title)?;
         writeln!(
@@ -500,7 +542,7 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             writeln!(self.writer)?;
             self.at_line_start = true;
         }
-        self.writer.flush()?;
+        self.flush_assistant()?;
         Ok(())
     }
 }
@@ -522,6 +564,7 @@ impl<'a, W: Write> CliRenderer<'a, W> {
         match self {
             Self::Plain(renderer) => renderer.render_tool_block(block),
             Self::Rich(renderer) => {
+                renderer.flush_assistant()?;
                 if !renderer.at_line_start {
                     writeln!(renderer.writer)?;
                 }
@@ -850,6 +893,105 @@ mod tests {
             content: content.to_string(),
             metadata,
         }
+    }
+
+    struct CountingWriter {
+        bytes: Vec<u8>,
+        flushes: usize,
+    }
+
+    impl CountingWriter {
+        fn new() -> Self {
+            Self {
+                bytes: Vec::new(),
+                flushes: 0,
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8(self.bytes.clone()).unwrap()
+        }
+    }
+
+    impl Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.flushes += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn plain_renderer_coalesces_assistant_delta_flushes_and_preserves_order() {
+        let call = call("read", json!({"path":"file.txt"}));
+        let result = result("read", true, "ok", json!({}));
+        let summary = tool_display_summary(&call, &result);
+        let mut output = CountingWriter::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "a".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "b".to_string(),
+            })
+            .unwrap();
+        assert_eq!(renderer.writer.flushes, 0);
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "c".to_string(),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+        drop(renderer);
+
+        let text = output.text();
+        assert!(text.contains("ab\n--- TOOL START: read ---"));
+        assert!(text.contains("--- TOOL END: read ---\nc\n"));
+        assert!(output.flushes < 4);
+    }
+
+    #[test]
+    fn rich_renderer_coalesces_assistant_delta_flushes_until_finish() {
+        let mut output = CountingWriter::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "hello".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: " world".to_string(),
+            })
+            .unwrap();
+        assert_eq!(renderer.writer.flushes, 0);
+        renderer.finish().unwrap();
+        drop(renderer);
+
+        assert!(output.text().contains("Assistant\n  hello world\n"));
+        assert_eq!(output.flushes, 1);
     }
 
     #[test]

@@ -11,13 +11,15 @@ use crate::output::{
 };
 use crate::tool_display::format_tool_block;
 use crate::tui::layout::TuiPane;
+use ratatui::text::Line;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
-pub(crate) use super::transcript::transcript_entry_parts;
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
+pub(crate) use super::transcript::{transcript_entry_parts, TranscriptRenderCache};
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteState};
 #[cfg(test)]
@@ -440,6 +442,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: Vec<String>,
+    pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
@@ -482,6 +485,26 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
+    pub(crate) fn invalidate_transcript_cache(&self) {
+        self.transcript_cache.borrow_mut().clear();
+    }
+
+    pub(crate) fn cached_transcript_lines(&self) -> Vec<Line<'static>> {
+        let selection_active = self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.pane == TuiPane::Transcript);
+        if selection_active {
+            return super::render_transcript::uncached_transcript_lines(self);
+        }
+        if let Some(lines) = self.transcript_cache.borrow().rendered_lines.clone() {
+            return lines;
+        }
+        let lines = super::render_transcript::uncached_transcript_lines(self);
+        self.transcript_cache.borrow_mut().rendered_lines = Some(lines.clone());
+        lines
+    }
+
     pub(crate) fn set_primary_agents(&mut self, entries: Vec<PrimaryAgentEntry>) {
         self.primary_agents = entries;
         self.selected_primary_agent = None;
@@ -1104,17 +1127,39 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
-        transcript::ratatui_wrapped_visual_rows(&self.transcript_visual_text(), wrap_width)
+        let wrap_width = wrap_width.max(1);
+        if let Some(rows) = self
+            .transcript_cache
+            .borrow()
+            .visual_rows
+            .get(&wrap_width)
+            .copied()
+        {
+            return rows;
+        }
+        let rows =
+            transcript::ratatui_wrapped_visual_rows(&self.transcript_visual_text(), wrap_width);
+        self.transcript_cache
+            .borrow_mut()
+            .visual_rows
+            .insert(wrap_width, rows);
+        rows
     }
 
     pub(crate) fn transcript_visual_text(&self) -> String {
-        if self.transcript.is_empty() {
-            return "Transcript will appear here. Type a prompt below.".to_string();
+        if let Some(text) = self.transcript_cache.borrow().visual_text.clone() {
+            return text;
         }
-        transcript::transcript_visual_text_with_active_assistant(
-            &self.transcript,
-            self.active_assistant_transcript_index(),
-        )
+        let text = if self.transcript.is_empty() {
+            "Transcript will appear here. Type a prompt below.".to_string()
+        } else {
+            transcript::transcript_visual_text_with_active_assistant(
+                &self.transcript,
+                self.active_assistant_transcript_index(),
+            )
+        };
+        self.transcript_cache.borrow_mut().visual_text = Some(text.clone());
+        text
     }
 
     pub(crate) fn active_assistant_transcript_index(&self) -> Option<usize> {
@@ -1530,6 +1575,7 @@ impl MissionControlState {
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();
+        self.invalidate_transcript_cache();
     }
 
     pub(crate) fn hide_autocomplete(&mut self) {
@@ -1829,14 +1875,22 @@ impl MissionControlState {
     }
 
     pub(crate) fn finish_assistant_streaming(&mut self) {
-        self.assistant_streaming = false;
+        if self.assistant_streaming {
+            self.assistant_streaming = false;
+            self.invalidate_transcript_cache();
+        }
     }
 
     pub(crate) fn record_error_transcript(&mut self, message: &str) {
         if is_transient_status_error(message) {
             return;
         }
+        let before = self.transcript.len();
+        let last = self.transcript.last().cloned();
         transcript::push_error_transcript(&mut self.transcript, message);
+        if self.transcript.len() != before || self.transcript.last() != last.as_ref() {
+            self.invalidate_transcript_cache();
+        }
     }
 
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
@@ -2123,6 +2177,7 @@ impl MissionControlState {
         if let Some((index, line)) = rendered {
             if let Some(transcript_line) = self.transcript.get_mut(index) {
                 *transcript_line = line;
+                self.invalidate_transcript_cache();
             }
         }
     }
@@ -2222,6 +2277,7 @@ impl MissionControlState {
     fn push_transcript(&mut self, line: String) {
         transcript::push_transcript(&mut self.transcript, line);
         self.retain_valid_active_tool_transcripts();
+        self.invalidate_transcript_cache();
     }
 
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
@@ -2248,6 +2304,7 @@ impl MissionControlState {
         let line = active.render_line();
         transcript::push_transcript(&mut self.transcript, line);
         self.active_tool_transcripts.insert(id, active);
+        self.invalidate_transcript_cache();
     }
 
     fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
@@ -2260,6 +2317,7 @@ impl MissionControlState {
         let line = active.render_line();
         if let Some(transcript_line) = self.transcript.get_mut(index) {
             *transcript_line = line;
+            self.invalidate_transcript_cache();
         }
     }
     fn finish_tool_transcript(&mut self, id: ActivityId, final_row: String) {
@@ -2267,6 +2325,7 @@ impl MissionControlState {
         if let Some(active) = self.active_tool_transcripts.remove(&id) {
             if let Some(line) = self.transcript.get_mut(active.index) {
                 *line = transcript::sanitize_preview(&format!("tool: {final_row}"));
+                self.invalidate_transcript_cache();
                 return;
             }
         }
@@ -2281,10 +2340,12 @@ impl MissionControlState {
 
     fn append_assistant_delta(&mut self, text: &str) {
         transcript::append_assistant_delta(&mut self.transcript, text);
+        self.invalidate_transcript_cache();
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
         transcript::reconcile_assistant_text(&mut self.transcript, text);
+        self.invalidate_transcript_cache();
     }
 
     fn upsert_activity_final_preview(
@@ -2372,6 +2433,102 @@ impl MissionControlState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cached_render_line_text(lines: &[Line<'static>]) -> String {
+        lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "**hello**".to_string(),
+        });
+        let visual = state.transcript_visual_text();
+        assert!(visual.contains("✦ Assistant …"));
+        assert!(state.transcript_cache.borrow().visual_text.is_some());
+
+        state.finish_assistant_streaming();
+        assert!(state.transcript_cache.borrow().visual_text.is_none());
+        assert!(state.transcript_visual_text().contains("✦ Assistant\n"));
+        assert!(!state.transcript_visual_text().contains("✦ Assistant …"));
+    }
+
+    #[test]
+    fn transcript_cache_invalidates_after_tool_error_and_reset_entries() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "hi".to_string(),
+        });
+        let _ = state.cached_transcript_lines();
+        let _ = state.transcript_visual_rows(8);
+        assert!(state.transcript_cache.borrow().rendered_lines.is_some());
+        assert!(state.transcript_cache.borrow().visual_rows.contains_key(&8));
+
+        apply_tool_started(
+            &mut state,
+            test_tool_call(
+                "call_write",
+                "write",
+                serde_json::json!({"path":"file.txt","content":"hi"}),
+            ),
+            "write file.txt",
+        );
+        assert!(state.transcript_cache.borrow().rendered_lines.is_none());
+
+        let _ = state.transcript_visual_text();
+        state.record_error_transcript("boom");
+        assert!(state.transcript_cache.borrow().visual_text.is_none());
+
+        let _ = state.transcript_visual_rows(8);
+        state.reset_for_new_session();
+        assert!(state.transcript_cache.borrow().visual_rows.is_empty());
+    }
+
+    #[test]
+    fn cached_transcript_lines_match_uncached_projection() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "show markdown".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "# Title\n\n- item".to_string(),
+        });
+
+        let cached = state.cached_transcript_lines();
+        let uncached = super::super::render_transcript::uncached_transcript_lines(&state);
+        assert_eq!(
+            cached_render_line_text(&cached),
+            cached_render_line_text(&uncached)
+        );
+    }
+
+    #[test]
+    fn transcript_selection_uses_cached_visual_text() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "hello world".to_string(),
+        });
+        let text = state.transcript_visual_text();
+        let start = text.find("hello").unwrap();
+        let end = start + "hello".len();
+        state.start_selection(TuiPane::Transcript, TextPosition::new(start, 0, 0));
+        state.update_selection(TuiPane::Transcript, TextPosition::new(end, 0, 5));
+
+        assert_eq!(
+            state.finish_selection(TuiPane::Transcript).as_deref(),
+            Some("hello")
+        );
+    }
 
     #[test]
     fn activity_tree_selects_new_tail_when_following_tail() {

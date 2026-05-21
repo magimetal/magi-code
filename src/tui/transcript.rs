@@ -2,12 +2,27 @@ use crate::{
     output::redact_sensitive_text,
     rendering::{plain_projection, render, RenderInputKind},
 };
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use unicode_width::UnicodeWidthChar;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 
 pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
+
+#[derive(Debug, Default)]
+pub(crate) struct TranscriptRenderCache {
+    pub(crate) rendered_lines: Option<Vec<ratatui::text::Line<'static>>>,
+    pub(crate) visual_text: Option<String>,
+    pub(crate) visual_rows: HashMap<u16, usize>,
+}
+
+impl TranscriptRenderCache {
+    pub(crate) fn clear(&mut self) {
+        self.rendered_lines = None;
+        self.visual_text = None;
+        self.visual_rows.clear();
+    }
+}
 
 pub(crate) fn push_transcript(transcript: &mut Vec<String>, line: String) {
     transcript.push(sanitize_preview(&line));

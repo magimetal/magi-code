@@ -85,6 +85,10 @@ fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
 }
 
 fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
+    state.cached_transcript_lines()
+}
+
+pub(super) fn uncached_transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
     if let Some(selection) = state
         .selection
         .as_ref()
