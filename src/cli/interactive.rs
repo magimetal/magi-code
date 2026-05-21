@@ -103,6 +103,7 @@ impl InteractivePromptContext<'_> {
                 cwd: &state.cwd,
                 output_sink: Some(&mut sink),
                 selected_primary_agent: None,
+                cancellation: None,
             },
         );
         sink.finish_line()?;

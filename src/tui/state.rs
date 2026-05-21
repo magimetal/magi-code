@@ -435,6 +435,19 @@ fn activity_kind_text(kind: &ActivityKind) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunningPromptStatus {
+    Running,
+    Canceling,
+    Canceled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunningPromptState {
+    pub(crate) text: String,
+    pub(crate) status: RunningPromptStatus,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
@@ -466,6 +479,7 @@ pub(crate) struct MissionControlState {
     pub(crate) provider: String,
     pub(crate) model: String,
     pub(crate) provider_ready: bool,
+    pub(crate) running_prompt: Option<RunningPromptState>,
     pub(crate) show_help: bool,
     pub(crate) autocomplete: Option<AutocompleteState>,
     pub(crate) autocomplete_dismissed_token: Option<String>,
@@ -539,6 +553,43 @@ impl MissionControlState {
         self.selected_primary_agent
             .and_then(|index| self.primary_agents.get(index).cloned())
             .map(Into::into)
+    }
+
+    pub(crate) fn start_running_prompt(&mut self, text: String) {
+        self.running_prompt = Some(RunningPromptState {
+            text,
+            status: RunningPromptStatus::Running,
+        });
+    }
+
+    pub(crate) fn request_running_prompt_cancel(&mut self) -> Option<String> {
+        let running = self.running_prompt.as_mut()?;
+        if running.status == RunningPromptStatus::Running {
+            running.status = RunningPromptStatus::Canceling;
+        }
+        Some(running.text.clone())
+    }
+
+    pub(crate) fn mark_running_prompt_canceled(&mut self) -> Option<String> {
+        let running = self.running_prompt.as_mut()?;
+        running.status = RunningPromptStatus::Canceled;
+        Some(running.text.clone())
+    }
+
+    pub(crate) fn clear_running_prompt(&mut self) {
+        self.running_prompt = None;
+    }
+
+    pub(crate) fn running_prompt_cancelable(&self) -> bool {
+        self.running_prompt
+            .as_ref()
+            .is_some_and(|running| running.status == RunningPromptStatus::Running)
+    }
+
+    pub(crate) fn running_prompt_text(&self) -> Option<&str> {
+        self.running_prompt
+            .as_ref()
+            .map(|running| running.text.as_str())
     }
 
     pub(crate) fn cycle_primary_agent(&mut self) {
@@ -1565,6 +1616,7 @@ impl MissionControlState {
         self.expanded.clear();
         self.transcript.clear();
         self.active_tool_transcripts.clear();
+        self.running_prompt = None;
         self.assistant_streaming = false;
         self.context_usage = None;
         self.pending_tool_result_context_usage = false;
@@ -1896,6 +1948,19 @@ impl MissionControlState {
         if self.transcript.len() != before || self.transcript.last() != last.as_ref() {
             self.invalidate_transcript_cache();
         }
+    }
+
+    pub(crate) fn record_canceled_transcript(&mut self, prompt_preview: &str) {
+        let preview = transcript::sanitize_preview(prompt_preview);
+        let line = if preview.trim().is_empty() {
+            "canceled: prompt".to_string()
+        } else {
+            format!("canceled: {preview}")
+        };
+        if self.transcript.last().is_some_and(|last| last == &line) {
+            return;
+        }
+        self.push_transcript(line);
     }
 
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
@@ -4889,5 +4954,48 @@ mod primary_agent_state_tests {
         let state = MissionControlState::default();
         assert_eq!(state.selected_primary_agent_name(), "None");
         assert!(state.selected_primary_agent_profile().is_none());
+    }
+
+    #[test]
+    fn running_prompt_lifecycle_tracks_cancelability_and_clear() {
+        let mut state = MissionControlState::default();
+        assert!(!state.running_prompt_cancelable());
+
+        state.start_running_prompt("inspect repo".to_string());
+        assert!(state.running_prompt_cancelable());
+        assert_eq!(state.running_prompt_text(), Some("inspect repo"));
+
+        assert_eq!(
+            state.request_running_prompt_cancel().as_deref(),
+            Some("inspect repo")
+        );
+        assert!(!state.running_prompt_cancelable());
+        assert_eq!(
+            state.running_prompt.as_ref().map(|prompt| prompt.status),
+            Some(RunningPromptStatus::Canceling)
+        );
+
+        assert_eq!(
+            state.mark_running_prompt_canceled().as_deref(),
+            Some("inspect repo")
+        );
+        assert_eq!(
+            state.running_prompt.as_ref().map(|prompt| prompt.status),
+            Some(RunningPromptStatus::Canceled)
+        );
+
+        state.clear_running_prompt();
+        assert!(state.running_prompt.is_none());
+    }
+
+    #[test]
+    fn reset_for_new_session_clears_running_prompt_state() {
+        let mut state = MissionControlState::default();
+        state.start_running_prompt("old prompt".to_string());
+
+        state.reset_for_new_session();
+
+        assert!(state.running_prompt.is_none());
+        assert!(!state.running_prompt_cancelable());
     }
 }

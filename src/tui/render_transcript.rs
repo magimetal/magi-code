@@ -19,7 +19,7 @@ use ratatui::{
 };
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let mut block = themed_block("Transcript", state.focus_input);
+    let mut block = themed_block("", state.focus_input).title(transcript_title(state));
     let inner = block.inner(area);
     let text_area = pane_text_area(inner);
     let visible_rows = text_area.height;
@@ -33,11 +33,8 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .alignment(Alignment::Right),
         );
     }
-    if !state.status.is_empty() {
-        block = block.title_bottom(padded_title_text(
-            state.status.clone(),
-            MATRIX_GREEN.title(state.focus_input),
-        ));
+    if let Some(status_title) = transcript_status_title(state) {
+        block = block.title_bottom(status_title);
     }
     if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
         block = block.title_bottom(
@@ -53,6 +50,52 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
         text_area,
     );
+}
+
+fn transcript_title(state: &MissionControlState) -> Line<'static> {
+    let title_style = MATRIX_GREEN.title(state.focus_input);
+    let Some(prompt) = state.running_prompt_text() else {
+        return padded_title_text("Transcript", title_style);
+    };
+    let prompt = elide_border_prompt(prompt, 80);
+    let mut spans = vec![Span::styled(" Transcript · ".to_string(), title_style)];
+    spans.push(Span::styled(prompt, MATRIX_GREEN.accent(state.focus_input)));
+    spans.push(Span::styled(" ".to_string(), title_style));
+    Line::from(spans)
+}
+
+fn transcript_status_title(state: &MissionControlState) -> Option<Line<'static>> {
+    if state.status.is_empty() && !state.running_prompt_cancelable() {
+        return None;
+    }
+
+    let title_style = MATRIX_GREEN.title(state.focus_input);
+    let hint_style = Style::new()
+        .fg(MATRIX_GREEN.green_dim)
+        .bg(MATRIX_GREEN.background)
+        .remove_modifier(Modifier::BOLD);
+    let mut spans = Vec::new();
+    spans.push(Span::styled(" ".to_string(), title_style));
+    if !state.status.is_empty() {
+        spans.push(Span::styled(state.status.clone(), title_style));
+    }
+    if state.running_prompt_cancelable() {
+        spans.push(Span::styled(" (alt-c to cancel)".to_string(), hint_style));
+    }
+    spans.push(Span::styled(" ".to_string(), title_style));
+    Some(Line::from(spans))
+}
+
+fn elide_border_prompt(prompt: &str, max_chars: usize) -> String {
+    let sanitized = super::transcript::sanitize_preview(prompt);
+    let compact = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let truncated: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
 }
 
 fn transcript_scroll_label(
@@ -256,4 +299,129 @@ fn indent_display_line(line: DisplayLine, indent: &'static str) -> Line<'static>
             .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role))),
     );
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, style::Modifier};
+
+    #[test]
+    fn transcript_title_shows_running_prompt_without_cancel_hint() {
+        let mut state = MissionControlState::default();
+        state.start_running_prompt("inspect\nrepo".to_string());
+
+        let title = transcript_title(&state);
+        let text = title
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+
+        assert!(text.contains("Transcript · inspect repo"));
+        assert!(!text.contains("(alt-c to cancel)"));
+    }
+
+    #[test]
+    fn transcript_bottom_status_shows_cancel_hint_when_cancelable() {
+        let mut state = MissionControlState {
+            status: "running prompt…".to_string(),
+            ..Default::default()
+        };
+        state.start_running_prompt("inspect".to_string());
+
+        let status = transcript_status_title(&state).expect("bottom status");
+        let text = status
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+
+        assert!(text.contains("running prompt…"));
+        assert!(text.contains("(alt-c to cancel)"));
+        let hint = status
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == " (alt-c to cancel)")
+            .expect("hint span");
+        assert_eq!(hint.style.fg, Some(MATRIX_GREEN.green_dim));
+        assert!(!hint.style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn transcript_bottom_status_hides_hint_when_canceling_or_idle() {
+        let state = MissionControlState::default();
+        let idle = transcript_title(&state)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert_eq!(idle, " Transcript ");
+
+        let mut state = MissionControlState {
+            status: "running prompt…".to_string(),
+            ..Default::default()
+        };
+        state.start_running_prompt("inspect".to_string());
+        state.request_running_prompt_cancel();
+        let canceling = transcript_status_title(&state)
+            .expect("bottom status")
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert!(canceling.contains("running prompt…"));
+        assert!(!canceling.contains("alt-c to cancel"));
+    }
+
+    #[test]
+    fn draw_transcript_places_cancel_hint_on_bottom_status_border() {
+        let mut state = MissionControlState {
+            status: "running prompt…".to_string(),
+            ..Default::default()
+        };
+        state.start_running_prompt("inspect".to_string());
+        let backend = TestBackend::new(80, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let area = Rect::new(0, 0, 80, 8);
+
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let title = find_text(buffer, "Transcript · inspect").expect("top title");
+        let status = find_text(buffer, "running prompt…").expect("bottom status");
+        let hint = find_text(buffer, "(alt-c to cancel)").expect("bottom hint");
+
+        assert_eq!(title.1, area.y);
+        assert_eq!(status.1, area.y + area.height - 1);
+        assert_eq!(hint.1, area.y + area.height - 1);
+        assert!(hint.0 > status.0);
+        assert_eq!(buffer[hint].fg, MATRIX_GREEN.green_dim);
+        assert!(!buffer[hint].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn border_prompt_is_sanitized_and_elided() {
+        let prompt = format!("first\n{}", "x".repeat(100));
+        let elided = elide_border_prompt(&prompt, 12);
+
+        assert_eq!(elided, "first xxxxxx…");
+        assert!(!elided.contains('\n'));
+    }
+
+    fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
+        let width = buffer.area.width;
+        let height = buffer.area.height;
+        for y in 0..height {
+            let row = (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>();
+            if let Some(index) = row.find(needle) {
+                return Some((index as u16, y));
+            }
+        }
+        None
+    }
 }

@@ -17,7 +17,7 @@ pub trait HttpTransport {
     fn stream_json(
         &self,
         request: HttpRequest,
-        on_chunk: &mut dyn FnMut(&str),
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
 }
 
@@ -28,7 +28,7 @@ impl HttpTransport for ReqwestHttpTransport {
     fn stream_json(
         &self,
         request: HttpRequest,
-        on_chunk: &mut dyn FnMut(&str),
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let client = provider_client()?;
         let mut builder = client.post(&request.url);
@@ -56,7 +56,7 @@ impl HttpTransport for ReqwestHttpTransport {
 fn stream_reader_with_idle_timeout<R>(
     mut reader: R,
     idle_timeout: Duration,
-    on_chunk: &mut dyn FnMut(&str),
+    on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()>
 where
     R: Read + Send + 'static,
@@ -97,7 +97,7 @@ where
     }
     if !pending_utf8.is_empty() {
         let chunk = std::str::from_utf8(&pending_utf8)?;
-        on_chunk(chunk);
+        on_chunk(chunk)?;
     }
     Ok(())
 }
@@ -105,12 +105,12 @@ where
 pub(crate) fn dispatch_utf8_bytes(
     pending: &mut Vec<u8>,
     bytes: &[u8],
-    on_chunk: &mut dyn FnMut(&str),
+    on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     pending.extend_from_slice(bytes);
     match std::str::from_utf8(pending) {
         Ok(chunk) => {
-            on_chunk(chunk);
+            on_chunk(chunk)?;
             pending.clear();
             Ok(())
         }
@@ -118,7 +118,7 @@ pub(crate) fn dispatch_utf8_bytes(
             let valid_up_to = error.valid_up_to();
             if valid_up_to > 0 {
                 let valid = std::str::from_utf8(&pending[..valid_up_to])?;
-                on_chunk(valid);
+                on_chunk(valid)?;
                 pending.drain(..valid_up_to);
             }
             if error.error_len().is_some() {
@@ -189,7 +189,10 @@ mod tests {
         let error = stream_reader_with_idle_timeout(
             StalledReader,
             Duration::from_millis(100),
-            &mut |chunk| chunks.push(chunk.to_string()),
+            &mut |chunk| {
+                chunks.push(chunk.to_string());
+                Ok(())
+            },
         )
         .unwrap_err()
         .to_string();
@@ -204,16 +207,19 @@ mod tests {
         let mut pending = Vec::new();
         let mut chunks = Vec::new();
         super::dispatch_utf8_bytes(&mut pending, "hello ".as_bytes(), &mut |chunk| {
-            chunks.push(chunk.to_string())
+            chunks.push(chunk.to_string());
+            Ok(())
         })
         .unwrap();
         let snowman = "☃".as_bytes();
         super::dispatch_utf8_bytes(&mut pending, &snowman[..1], &mut |chunk| {
-            chunks.push(chunk.to_string())
+            chunks.push(chunk.to_string());
+            Ok(())
         })
         .unwrap();
         super::dispatch_utf8_bytes(&mut pending, &snowman[1..], &mut |chunk| {
-            chunks.push(chunk.to_string())
+            chunks.push(chunk.to_string());
+            Ok(())
         })
         .unwrap();
 

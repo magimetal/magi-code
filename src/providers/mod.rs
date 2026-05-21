@@ -42,10 +42,10 @@ mod tests {
         fn stream_json(
             &self,
             _request: HttpRequest,
-            on_chunk: &mut dyn FnMut(&str),
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             for chunk in &self.chunks {
-                on_chunk(chunk);
+                on_chunk(chunk)?;
             }
             Ok(())
         }
@@ -78,13 +78,13 @@ mod tests {
         fn stream_json(
             &self,
             _request: HttpRequest,
-            on_chunk: &mut dyn FnMut(&str),
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             *self.attempts.lock().unwrap() += 1;
             match self.steps.lock().unwrap().pop_front().unwrap() {
                 ScriptStep::Chunks(chunks) => {
                     for chunk in chunks {
-                        on_chunk(chunk);
+                        on_chunk(chunk)?;
                     }
                     Ok(())
                 }
@@ -134,7 +134,8 @@ mod tests {
 
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
 
@@ -154,7 +155,8 @@ mod tests {
 
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap_err()
             .to_string();
@@ -176,7 +178,8 @@ mod tests {
 
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
 
@@ -199,7 +202,8 @@ mod tests {
 
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap_err()
             .to_string();
@@ -224,7 +228,8 @@ mod tests {
 
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap_err()
             .to_string();
@@ -246,11 +251,13 @@ mod tests {
         let mut chunks = Vec::new();
 
         dispatch_utf8_bytes(&mut pending, &bytes[..split], &mut |chunk| {
-            chunks.push(chunk.to_string())
+            chunks.push(chunk.to_string());
+            Ok(())
         })
         .unwrap();
         dispatch_utf8_bytes(&mut pending, &bytes[split..], &mut |chunk| {
-            chunks.push(chunk.to_string())
+            chunks.push(chunk.to_string());
+            Ok(())
         })
         .unwrap();
 
@@ -636,7 +643,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
         assert!(events.contains(&ProviderEvent::TextDelta("hi".to_string())));
@@ -675,7 +683,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
 
@@ -709,7 +718,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
 
@@ -757,6 +767,7 @@ mod tests {
                     text.push_str(delta);
                 }
                 events.push(event);
+                Ok(())
             })
             .unwrap();
 
@@ -793,7 +804,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
         assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
@@ -822,7 +834,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
         assert_eq!(
@@ -859,7 +872,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
         assert_eq!(
@@ -907,7 +921,8 @@ mod tests {
         let mut events = Vec::new();
         provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap();
         assert_eq!(
@@ -938,7 +953,8 @@ mod tests {
         let mut events = Vec::new();
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap_err()
             .to_string();
@@ -972,7 +988,8 @@ mod tests {
         let mut events = Vec::new();
         let error = provider
             .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
-                events.push(event)
+                events.push(event);
+                Ok(())
             })
             .unwrap_err()
             .to_string();

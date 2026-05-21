@@ -35,6 +35,10 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 #[allow(dead_code)]
@@ -67,6 +71,55 @@ pub trait AgentOutputSink {
         }
     }
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct AgentRunCanceled;
+
+impl std::fmt::Display for AgentRunCanceled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("prompt canceled")
+    }
+}
+
+impl std::error::Error for AgentRunCanceled {}
+
+pub(crate) fn is_run_canceled(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<AgentRunCanceled>().is_some()
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AgentCancellation {
+    flag: Option<Arc<AtomicBool>>,
+}
+
+impl AgentCancellation {
+    pub(crate) fn new(flag: Arc<AtomicBool>) -> Self {
+        Self { flag: Some(flag) }
+    }
+
+    fn is_canceled(&self) -> bool {
+        self.flag
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        if self.is_canceled() {
+            Err(AgentRunCanceled.into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub(crate) struct AgentRunRequest<'a, 'sink> {
+    pub(crate) prompt: &'a str,
+    pub(crate) tools: Option<&'a ToolRuntime>,
+    pub(crate) session: Option<&'a Session>,
+    pub(crate) cwd: &'a Path,
+    pub(crate) output_sink: Option<&'sink mut dyn AgentOutputSink>,
+    pub(crate) cancellation: AgentCancellation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +274,14 @@ impl AgentSession {
         }
     }
 
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming_output_inner(provider, request)
+    }
+
     pub fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -228,34 +289,61 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
         session: Option<&Session>,
         cwd: &Path,
-        mut output_sink: Option<&mut dyn AgentOutputSink>,
+        output_sink: Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<AgentRunOutput> {
-        let messages = self.build_messages(prompt, session)?;
+        self.run_print_with_tools_streaming_output_inner(
+            provider,
+            AgentRunRequest {
+                prompt,
+                tools,
+                session,
+                cwd,
+                output_sink,
+                cancellation: AgentCancellation::default(),
+            },
+        )
+    }
+
+    fn run_print_with_tools_streaming_output_inner<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        mut run: AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        let cancellation = run.cancellation;
+        cancellation.check()?;
+        let messages = self.build_messages(run.prompt, run.session)?;
         self.ensure_context_fits(&messages)?;
-        self.record_context_cache(&messages, session, cwd);
-        record_session_event(session, cwd, "user_input", json!({"text": prompt})).map_err(
-            |error| anyhow::anyhow!("failed to persist user input before provider run: {error}"),
-        )?;
-        if let Some(sink) = output_sink.as_deref_mut() {
+        self.record_context_cache(&messages, run.session, run.cwd);
+        record_session_event(
+            run.session,
+            run.cwd,
+            "user_input",
+            json!({"text": run.prompt}),
+        )
+        .map_err(|error| {
+            anyhow::anyhow!("failed to persist user input before provider run: {error}")
+        })?;
+        if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
-                text: prompt.to_string(),
+                text: run.prompt.to_string(),
             })?;
         }
 
         let mut output = AgentRunOutput::default();
         let mut current_assistant_segment = String::new();
         // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
-        let mut assistant_chunk_batch = AssistantChunkBatch::new(session, cwd);
+        let mut assistant_chunk_batch = AssistantChunkBatch::new(run.session, run.cwd);
         let mut conversation_items = Vec::new();
         let mut continuation_results = Vec::new();
         let mut seen_tool_calls = HashSet::new();
         let mut seen_tool_call_ids: HashMap<String, ToolCallFingerprint> = HashMap::new();
         let mut iteration = 0;
         loop {
+            cancellation.check()?;
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
                 .with_response_items(conversation_items.clone())
                 .with_tool_results(continuation_results.clone());
-            if let Some(sink) = output_sink.as_deref_mut() {
+            if let Some(sink) = run.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ContextUsage {
                     current_tokens: estimate_provider_request_input_tokens(&request),
                     max_tokens: self.context_budget.max_tokens,
@@ -263,35 +351,33 @@ impl AgentSession {
             }
             let mut tool_calls = Vec::new();
             let mut turn_response_items = Vec::new();
-            let mut sink_error = None;
             let stream_result = provider.stream(request, &mut |event| {
-                if sink_error.is_some() {
-                    return;
+                if cancellation.is_canceled() {
+                    return Err(AgentRunCanceled.into());
                 }
                 match event {
                     ProviderEvent::TextDelta(delta) => {
                         output.text.push_str(&delta);
                         current_assistant_segment.push_str(&delta);
                         assistant_chunk_batch.push(&delta);
-                        if let Some(sink) = output_sink.as_deref_mut() {
+                        if let Some(sink) = run.output_sink.as_deref_mut() {
                             if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
                                 text: delta.clone(),
                             }) {
                                 assistant_chunk_batch.flush();
-                                sink_error = Some(error);
+                                return Err(error);
                             }
                         }
                         assistant_chunk_batch.flush_if_full();
                     }
                     ProviderEvent::Usage(usage) => {
-                        if let Some(sink) = output_sink.as_deref_mut() {
+                        if let Some(sink) = run.output_sink.as_deref_mut() {
                             if let Err(error) = sink.output_event(OutputEvent::ContextUsage {
                                 current_tokens: usage_input_tokens(&usage),
                                 max_tokens: self.context_budget.max_tokens,
                             }) {
                                 assistant_chunk_batch.flush();
-                                sink_error = Some(error);
-                                return;
+                                return Err(error);
                             }
                         }
                         output.usage = Some(usage);
@@ -304,11 +390,9 @@ impl AgentSession {
                     ProviderEvent::ResponseItem(item) => turn_response_items.push(item),
                     ProviderEvent::Done => {}
                 }
+                cancellation.check()
             });
-            if let Some(error) = sink_error {
-                assistant_chunk_batch.flush();
-                return Err(error);
-            }
+            cancellation.check()?;
             if let Err(error) = stream_result {
                 assistant_chunk_batch.flush();
                 return Err(error);
@@ -317,15 +401,16 @@ impl AgentSession {
             conversation_items.extend(turn_response_items);
 
             if tool_calls.is_empty() {
+                cancellation.check()?;
                 assistant_chunk_batch.flush();
-                if let Some(sink) = output_sink.as_deref_mut() {
+                if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: current_assistant_segment.clone(),
                     })?;
                 }
                 try_record_session_event(
-                    session,
-                    cwd,
+                    run.session,
+                    run.cwd,
                     "assistant_output",
                     json!({"text": output.text, "usage": output.usage}),
                 );
@@ -334,7 +419,7 @@ impl AgentSession {
 
             if !current_assistant_segment.is_empty() {
                 assistant_chunk_batch.flush();
-                if let Some(sink) = output_sink.as_deref_mut() {
+                if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: current_assistant_segment.clone(),
                     })?;
@@ -343,6 +428,7 @@ impl AgentSession {
 
             continuation_results = Vec::new();
             for (tool_index, call) in tool_calls.into_iter().enumerate() {
+                cancellation.check()?;
                 let fingerprint = ToolCallFingerprint::from(&call);
                 if !call.id.trim().is_empty() {
                     if let Some(existing) = seen_tool_call_ids.get(&call.id) {
@@ -356,7 +442,7 @@ impl AgentSession {
                 if !seen_tool_calls.insert(fingerprint) {
                     anyhow::bail!("duplicate tool call suppressed");
                 }
-                append_tool_call_event(session, cwd, &call);
+                append_tool_call_event(run.session, run.cwd, &call);
                 if !has_function_call_item(&conversation_items, &call.id) {
                     conversation_items.push(function_call_item(&call));
                 }
@@ -365,14 +451,16 @@ impl AgentSession {
                 if display_call.id.trim().is_empty() {
                     display_call.id = activity_id.as_str().to_string();
                 }
-                let parent_activity_id = output_sink
+                let parent_activity_id = run
+                    .output_sink
                     .as_deref()
                     .and_then(AgentOutputSink::current_parent_activity_id);
-                let activity_sender = output_sink
+                let activity_sender = run
+                    .output_sink
                     .as_deref()
                     .and_then(AgentOutputSink::activity_sender);
                 let metadata = tool_activity_metadata(&call, None);
-                if let Some(sink) = output_sink.as_deref_mut() {
+                if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolStarted {
                         call: Box::new(display_call.clone()),
                         label: crate::output::tool_display_label(&call),
@@ -387,10 +475,15 @@ impl AgentSession {
                 }
                 let dispatch_context =
                     ToolDispatchContext::new(Some(activity_id.clone()), activity_sender.clone());
-                let (provider_result, tool_result) =
-                    execute_tool_call(tools, session, cwd, call.clone(), dispatch_context);
+                let (provider_result, tool_result) = execute_tool_call(
+                    run.tools,
+                    run.session,
+                    run.cwd,
+                    call.clone(),
+                    dispatch_context,
+                );
                 let summary = tool_display_summary(&call, &tool_result);
-                if let Some(sink) = output_sink.as_deref_mut() {
+                if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.activity_event(ActivityEvent::Finished {
                         id: activity_id,
                         status: if tool_result.success {
@@ -403,7 +496,7 @@ impl AgentSession {
                 }
                 conversation_items.push(function_call_output_item(&provider_result));
                 output.tool_results.push(tool_result.clone());
-                if let Some(sink) = output_sink.as_deref_mut() {
+                if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(summary),
                         call: Box::new(display_call),
@@ -414,6 +507,7 @@ impl AgentSession {
             }
             current_assistant_segment.clear();
             iteration += 1;
+            cancellation.check()?;
         }
         Ok(output)
     }
@@ -535,7 +629,10 @@ mod tests {
     use super::*;
     use crate::sessions::SessionEvent;
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
 
     #[derive(Default)]
     struct CapturingOutputSink {
@@ -660,12 +757,77 @@ mod tests {
         fn stream(
             &self,
             request: ProviderRequest,
-            on_event: &mut dyn FnMut(ProviderEvent),
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             self.requests.lock().unwrap().push(request);
             let events = self.responses.lock().unwrap().pop().unwrap_or_default();
             for event in events {
-                on_event(event);
+                on_event(event)?;
+            }
+            Ok(())
+        }
+    }
+
+    struct CancelingProvider {
+        cancel: Arc<AtomicBool>,
+        requests: Mutex<Vec<ProviderRequest>>,
+    }
+
+    impl CancelingProvider {
+        fn new(cancel: Arc<AtomicBool>) -> Self {
+            Self {
+                cancel,
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for CancelingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.requests.lock().unwrap().push(request);
+            on_event(read_call("cancel_read"))?;
+            self.cancel.store(true, Ordering::SeqCst);
+            on_event(ProviderEvent::TextDelta("ignored".to_string()))?;
+            Ok(())
+        }
+    }
+
+    struct ActiveCancelingProvider {
+        cancel: Arc<AtomicBool>,
+        sent_events: Arc<Mutex<usize>>,
+        total_events: usize,
+    }
+
+    impl ActiveCancelingProvider {
+        fn new(cancel: Arc<AtomicBool>, total_events: usize) -> Self {
+            Self {
+                cancel,
+                sent_events: Arc::new(Mutex::new(0)),
+                total_events,
+            }
+        }
+
+        fn sent_events(&self) -> usize {
+            *self.sent_events.lock().unwrap()
+        }
+    }
+
+    impl Provider for ActiveCancelingProvider {
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            for index in 0..self.total_events {
+                *self.sent_events.lock().unwrap() += 1;
+                on_event(ProviderEvent::TextDelta(format!("chunk-{index}")))?;
+                if index == 0 {
+                    self.cancel.store(true, Ordering::SeqCst);
+                }
             }
             Ok(())
         }
@@ -679,10 +841,10 @@ mod tests {
         fn stream(
             &self,
             _request: ProviderRequest,
-            on_event: &mut dyn FnMut(ProviderEvent),
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             for event in self.events.clone() {
-                on_event(event);
+                on_event(event)?;
             }
             anyhow::bail!("provider broke")
         }
@@ -718,6 +880,89 @@ mod tests {
             name: "edit".to_string(),
             arguments: json!({"path": path, "edits": [{"oldText": old_text, "newText": new_text}]}),
         })
+    }
+
+    #[test]
+    fn cancellation_before_start_skips_provider_request() {
+        let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        let error = agent
+            .run_print_with_tools_streaming_output_cancellable(
+                &provider,
+                AgentRunRequest {
+                    prompt: "say hi",
+                    tools: None,
+                    session: None,
+                    cwd: Path::new("."),
+                    output_sink: None,
+                    cancellation: AgentCancellation::new(cancel),
+                },
+            )
+            .unwrap_err();
+
+        assert!(is_run_canceled(&error));
+        assert!(provider.requests().is_empty());
+    }
+
+    #[test]
+    fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "secret").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = CancelingProvider::new(Arc::clone(&cancel));
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let error = agent
+            .run_print_with_tools_streaming_output_cancellable(
+                &provider,
+                AgentRunRequest {
+                    prompt: "read file",
+                    tools: Some(&tools),
+                    session: None,
+                    cwd: temp.path(),
+                    output_sink: Some(&mut sink),
+                    cancellation: AgentCancellation::new(cancel),
+                },
+            )
+            .unwrap_err();
+
+        assert!(is_run_canceled(&error));
+        assert!(sink.blocks.is_empty());
+        assert!(sink.outputs.iter().all(|event| !matches!(
+            event,
+            OutputEvent::ToolStarted { .. } | OutputEvent::ToolResult { .. }
+        )));
+    }
+
+    #[test]
+    fn cancellation_during_provider_callback_stops_active_stream_promptly() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = ActiveCancelingProvider::new(Arc::clone(&cancel), 100);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let error = agent
+            .run_print_with_tools_streaming_output_cancellable(
+                &provider,
+                AgentRunRequest {
+                    prompt: "stream forever",
+                    tools: None,
+                    session: None,
+                    cwd: Path::new("."),
+                    output_sink: None,
+                    cancellation: AgentCancellation::new(cancel),
+                },
+            )
+            .unwrap_err();
+
+        assert!(is_run_canceled(&error));
+        assert!(
+            provider.sent_events() < 100,
+            "provider should stop when cancellation is observed instead of draining the script"
+        );
     }
 
     #[test]

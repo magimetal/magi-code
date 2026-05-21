@@ -74,6 +74,9 @@ pub(crate) enum TuiEvent {
         result: Result<String, String>,
     },
     Done,
+    RunCanceled {
+        prompt: String,
+    },
     RunFinished,
 }
 
@@ -177,8 +180,16 @@ fn drain_tui_events(
                 state.finish_assistant_streaming();
                 state.status = "run complete".to_string();
             }
+            TuiEvent::RunCanceled { prompt } => {
+                state.finish_assistant_streaming();
+                let preview = crate::tui::transcript::sanitize_preview(&prompt);
+                state.mark_running_prompt_canceled();
+                state.record_canceled_transcript(&preview);
+                state.status = format!("canceled: {preview}");
+            }
             TuiEvent::RunFinished => {
                 state.finish_assistant_streaming();
+                state.clear_running_prompt();
                 result.run_finished = true;
             }
         }
@@ -1327,6 +1338,9 @@ impl MissionControlApp {
                             state.clear_custom_provider_setup();
                             state.status = "custom provider replacement cancelled; existing provider unchanged".to_string();
                         }
+                        input::InputAction::CancelRunningPrompt => {
+                            self.cancel_running_prompt(&mut state);
+                        }
                         input::InputAction::Exit => {
                             if let Some(status) = self.cancel_active_worker() {
                                 state.status = status;
@@ -1484,6 +1498,18 @@ impl MissionControlApp {
                 "cancellation requested; provider worker is still shutting down its current blocking call"
                     .to_string(),
             )
+        }
+    }
+
+    fn cancel_running_prompt(&mut self, ui_state: &mut state::MissionControlState) {
+        let prompt = ui_state.request_running_prompt_cancel().unwrap_or_default();
+        let preview = crate::tui::transcript::sanitize_preview(&prompt);
+        if let Some(status) = self.cancel_active_worker() {
+            ui_state.status = status;
+        } else if preview.trim().is_empty() {
+            ui_state.status = "prompt cancellation requested".to_string();
+        } else {
+            ui_state.status = format!("canceling: {preview}");
         }
     }
 
@@ -1753,13 +1779,19 @@ impl MissionControlApp {
             let _ = send_critical(&sender, TuiEvent::Error(message));
             return;
         }
-        let _ = send_critical(&sender, TuiEvent::Error("running prompt…".to_string()));
+        ui_state.start_running_prompt(prompt.clone());
+        ui_state.status = "running prompt…".to_string();
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let handle = thread::spawn(move || {
             if worker_cancel.load(Ordering::SeqCst) {
-                send_completion(&sender, None);
+                send_completion(
+                    &sender,
+                    Some(TuiEvent::RunCanceled {
+                        prompt: prompt.clone(),
+                    }),
+                );
                 return;
             }
             let mut sink =
@@ -1774,15 +1806,29 @@ impl MissionControlApp {
                     cwd: &cwd,
                     output_sink: Some(&mut sink),
                     selected_primary_agent,
+                    cancellation: Some(Arc::clone(&worker_cancel)),
                 },
             );
             if worker_cancel.load(Ordering::SeqCst) {
-                send_completion(&sender, None);
+                send_completion(
+                    &sender,
+                    Some(TuiEvent::RunCanceled {
+                        prompt: prompt.clone(),
+                    }),
+                );
                 return;
             }
             match result {
                 Ok(_) => {
                     send_completion(&sender, Some(TuiEvent::Done));
+                }
+                Err(error) if crate::agent::is_run_canceled(&error) => {
+                    send_completion(
+                        &sender,
+                        Some(TuiEvent::RunCanceled {
+                            prompt: prompt.clone(),
+                        }),
+                    );
                 }
                 Err(error) => {
                     let _ = record_session_event(
@@ -2550,6 +2596,27 @@ mod tests {
         assert!(result.changed);
         assert!(result.run_finished);
         assert_eq!(state.status, "failed");
+    }
+
+    #[test]
+    fn drain_tui_events_records_canceled_prompt_without_error_event() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        sender
+            .send(TuiEvent::RunCanceled {
+                prompt: "inspect repo".to_string(),
+            })
+            .unwrap();
+        sender.send(TuiEvent::RunFinished).unwrap();
+
+        let mut state = state::MissionControlState::default();
+        state.start_running_prompt("inspect repo".to_string());
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.changed);
+        assert!(result.run_finished);
+        assert_eq!(state.status, "canceled: inspect repo");
+        assert_eq!(state.transcript, vec!["canceled: inspect repo".to_string()]);
+        assert!(state.running_prompt.is_none());
     }
 
     #[test]

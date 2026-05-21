@@ -291,7 +291,7 @@ pub(super) fn help_text() -> String {
         "Mission Control Help".to_string(),
         "".to_string(),
         "Prompt: type normally; Enter submits; Shift-Enter inserts a newline; arrows move the cursor.".to_string(),
-        "Transcript: Alt-Up/Alt-Down scrolls transcript while prompt focus stays active.".to_string(),
+        "Transcript: Alt-Up/Alt-Down scrolls transcript while prompt focus stays active; while a prompt is running, Alt-C requests cancellation.".to_string(),
         "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
         "Focus: Ctrl-T activity tree; Esc focuses prompt and closes help; Tab toggles focus; Shift-Tab cycles primary agent selection.".to_string(),
         "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),

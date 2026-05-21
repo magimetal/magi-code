@@ -113,6 +113,7 @@ pub(crate) enum InputAction {
     CancelLogout,
     ConfirmCustomProviderReplacement,
     CancelCustomProviderReplacement,
+    CancelRunningPrompt,
     Exit,
 }
 
@@ -480,6 +481,13 @@ fn handle_key_inner(
             }
             _ => return InputAction::None,
         }
+    }
+
+    if state.running_prompt_cancelable()
+        && key.code == KeyCode::Char('c')
+        && key.modifiers == KeyModifiers::ALT
+    {
+        return InputAction::CancelRunningPrompt;
     }
 
     if state.focus_input && state.autocomplete_visible() {
@@ -1150,6 +1158,9 @@ mod tests {
     fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
         let mut state = MissionControlState {
             focus_input: false,
+            input: "draft stays".to_string(),
+            prompt_cursor: "draft stays".len(),
+            transcript: vec!["you: existing".to_string()],
             ..Default::default()
         };
         let parent = ActivityId::new("parent");
@@ -1181,6 +1192,9 @@ mod tests {
         ));
 
         assert_eq!(state.visible_nodes().len(), 1);
+        assert_eq!(state.input, "draft stays");
+        assert_eq!(state.prompt_cursor, "draft stays".len());
+        assert_eq!(state.transcript, vec!["you: existing".to_string()]);
         assert_eq!(state.selected, 0);
         assert_eq!(state.detail_scroll, 0);
         let detail = state.selected_activity_text();
@@ -2048,6 +2062,77 @@ mod tests {
         assert_eq!(modal.selected, 3);
         assert!(modal.selected >= modal.scroll);
         assert!(modal.selected < modal.scroll + 2);
+    }
+
+    #[test]
+    fn alt_c_cancels_running_prompt_without_editing_prompt() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            input: "draft".to_string(),
+            prompt_cursor: 5,
+            ..Default::default()
+        };
+        state.start_running_prompt("active".to_string());
+
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::CancelRunningPrompt
+        ));
+        assert_eq!(state.input, "draft");
+        assert_eq!(state.prompt_cursor, 5);
+    }
+
+    #[test]
+    fn alt_c_running_prompt_takes_priority_over_activity_collapse() {
+        let mut state = state_with_parent_and_child();
+        state.start_running_prompt("active".to_string());
+        assert_eq!(state.visible_nodes().len(), 2);
+
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::CancelRunningPrompt
+        ));
+        assert_eq!(state.visible_nodes().len(), 2);
+    }
+
+    #[test]
+    fn alt_c_idle_prompt_focus_does_not_mutate_prompt_or_submit() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            input: "draft".to_string(),
+            prompt_cursor: 5,
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        ));
+        assert_eq!(state.input, "draft");
+        assert_eq!(state.prompt_cursor, 5);
+        assert!(state.transcript.is_empty());
+    }
+
+    #[test]
+    fn alt_c_release_does_not_cancel_running_prompt() {
+        let mut state = MissionControlState::default();
+        state.start_running_prompt("active".to_string());
+        let key = KeyEvent::new_with_kind(
+            KeyCode::Char('c'),
+            KeyModifiers::ALT,
+            crossterm::event::KeyEventKind::Release,
+        );
+
+        assert!(matches!(handle_key(key, &mut state), InputAction::None));
     }
 }
 

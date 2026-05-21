@@ -10,7 +10,13 @@ use crate::{
     sessions::Session,
 };
 use anyhow::Result;
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) prompt: &'a str,
@@ -18,6 +24,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
+    pub(crate) cancellation: Option<Arc<AtomicBool>>,
 }
 
 pub(crate) fn new_parent_agent_with_subagent_profiles(
@@ -56,6 +63,13 @@ pub(crate) fn run_provider_once_streaming(
     skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
+    if options
+        .cancellation
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::SeqCst))
+    {
+        return Err(crate::agent::AgentRunCanceled.into());
+    }
     let mut refreshed_config;
     let config = if config.provider_id() == OPENAI_CODEX_PROVIDER {
         refreshed_config = config.clone();
@@ -174,13 +188,20 @@ pub(crate) fn run_provider_once_streaming(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_parallel_subagents(arguments, config)
     });
-    parent_agent_for_provider.run_print_with_tools_streaming_output(
+    let cancellation = options
+        .cancellation
+        .map(crate::agent::AgentCancellation::new)
+        .unwrap_or_default();
+    parent_agent_for_provider.run_print_with_tools_streaming_output_cancellable(
         provider.as_ref(),
-        options.prompt,
-        Some(&tools),
-        options.session,
-        options.cwd,
-        options.output_sink,
+        crate::agent::AgentRunRequest {
+            prompt: options.prompt,
+            tools: Some(&tools),
+            session: options.session,
+            cwd: options.cwd,
+            output_sink: options.output_sink,
+            cancellation,
+        },
     )
 }
 

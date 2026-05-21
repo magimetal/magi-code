@@ -270,11 +270,11 @@ mod tests {
         fn stream(
             &self,
             _request: ProviderRequest,
-            on_event: &mut dyn FnMut(ProviderEvent),
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             let events = self.responses.lock().unwrap().pop().unwrap_or_default();
             for event in events {
-                on_event(event);
+                on_event(event)?;
             }
             Ok(())
         }

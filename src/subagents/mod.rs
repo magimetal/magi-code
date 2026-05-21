@@ -805,7 +805,7 @@ mod tests {
         fn stream(
             &self,
             request: ProviderRequest,
-            on_event: &mut dyn FnMut(ProviderEvent),
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             self.requests.lock().unwrap().push(request.clone());
             let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
@@ -822,8 +822,8 @@ mod tests {
             }
             on_event(ProviderEvent::TextDelta(
                 user.lines().next().unwrap_or_default().to_string(),
-            ));
-            on_event(ProviderEvent::Done);
+            ))?;
+            on_event(ProviderEvent::Done)?;
             Ok(())
         }
     }
@@ -862,20 +862,20 @@ mod tests {
         fn stream(
             &self,
             request: ProviderRequest,
-            on_event: &mut dyn FnMut(ProviderEvent),
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             let has_tool_result = !request.tool_results.is_empty();
             self.requests.lock().unwrap().push(request);
             if has_tool_result {
-                on_event(ProviderEvent::TextDelta("done".to_string()));
+                on_event(ProviderEvent::TextDelta("done".to_string()))?;
             } else {
                 on_event(ProviderEvent::ToolCall(ToolCall {
                     id: "write_1".to_string(),
                     name: "write".to_string(),
                     arguments: json!({"path":"child.txt","content":"made by child"}),
-                }));
+                }))?;
             }
-            on_event(ProviderEvent::Done);
+            on_event(ProviderEvent::Done)?;
             Ok(())
         }
     }
@@ -906,20 +906,20 @@ mod tests {
         fn stream(
             &self,
             request: ProviderRequest,
-            on_event: &mut dyn FnMut(ProviderEvent),
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             let has_tool_result = !request.tool_results.is_empty();
             self.requests.lock().unwrap().push(request);
             if has_tool_result {
-                on_event(ProviderEvent::TextDelta("nested rejected".to_string()));
+                on_event(ProviderEvent::TextDelta("nested rejected".to_string()))?;
             } else {
                 on_event(ProviderEvent::ToolCall(ToolCall {
                     id: "nested_1".to_string(),
                     name: "parallel_subagents".to_string(),
                     arguments: json!({"tasks":[{"intent":"nested"}],"concurrency":1}),
-                }));
+                }))?;
             }
-            on_event(ProviderEvent::Done);
+            on_event(ProviderEvent::Done)?;
             Ok(())
         }
     }

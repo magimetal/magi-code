@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control Alt-C cancellation for the active running prompt, including running prompt border context, canceling/canceled feedback, safe provider cancellation propagation at runtime boundaries, README guidance, and PRD-0031.
+
 ### Changed
 
 - Cached Mission Control transcript display projections and visual row counts, and coalesced CLI assistant-delta flushes to reduce redraw and streaming overhead without changing output order.

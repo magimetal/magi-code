@@ -22,7 +22,7 @@ pub trait Provider: Send + Sync {
     fn stream(
         &self,
         request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent),
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
 }
 
@@ -99,7 +99,7 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
     fn stream(
         &self,
         request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent),
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         stream_with_transport(&self.transport, self.build_http_request(&request), on_event)
     }
@@ -183,7 +183,7 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
     fn stream(
         &self,
         request: ProviderRequest,
-        on_event: &mut dyn FnMut(ProviderEvent),
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let http_request = self.build_http_request(&request)?;
         stream_with_transport(&self.transport, http_request, on_event)
@@ -195,7 +195,7 @@ const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
 fn stream_with_transport<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
-    on_event: &mut dyn FnMut(ProviderEvent),
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let mut last_retryable_error = None;
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
@@ -226,27 +226,28 @@ fn stream_with_transport<T: HttpTransport>(
 fn stream_attempt<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
-    on_event: &mut dyn FnMut(ProviderEvent),
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let mut parser = StreamParser::default();
     let mut emitted_event = false;
     let mut parse_error = None;
     let stream_result = transport.stream_json(http_request, &mut |chunk| {
         if parse_error.is_some() {
-            return;
+            return Ok(());
         }
         match parser.push_chunk(chunk) {
             Ok(events) => {
                 for event in events {
                     emitted_event = true;
-                    on_event(event);
+                    on_event(event)?;
                 }
             }
             Err(error) => parse_error = Some(error),
         }
+        Ok(())
     });
     if let Err(error) = stream_result {
-        return if emitted_event {
+        return if emitted_event && !crate::agent::is_run_canceled(&error) {
             Err(anyhow::anyhow!(error.to_string()))
         } else {
             Err(error)
@@ -265,7 +266,7 @@ fn stream_attempt<T: HttpTransport>(
         Err(error) => return Err(error),
     };
     for event in finish_events {
-        on_event(event);
+        on_event(event)?;
     }
     Ok(())
 }
