@@ -10,7 +10,7 @@ use crate::output::{
 };
 use crate::tool_display::format_tool_block;
 use crate::tui::layout::TuiPane;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
@@ -260,6 +260,176 @@ impl From<PrimaryAgentEntry> for crate::primary_agents::PrimaryAgentProfile {
 pub(crate) struct ActiveToolTranscript {
     index: usize,
     label: String,
+    activity: String,
+    subagents: Option<ActiveSubagentTranscript>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActiveSubagentTranscript {
+    tasks: Vec<ActiveSubagentTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActiveSubagentTask {
+    id: ActivityId,
+    label: String,
+    status: ActivityStatus,
+    recent: VecDeque<String>,
+}
+
+impl ActiveToolTranscript {
+    fn render_line(&self) -> String {
+        let mut line = format!("tool: ⟳ {} · {}", self.label, self.activity);
+        if let Some(subagents) = &self.subagents {
+            for task in &subagents.tasks {
+                let branch = if subagents
+                    .tasks
+                    .last()
+                    .is_some_and(|last| last.id == task.id)
+                {
+                    "└─"
+                } else {
+                    "├─"
+                };
+                line.push_str(&format!(
+                    "\n  {branch} {} · {}",
+                    task.label,
+                    activity_status_text(task.status)
+                ));
+                for recent in &task.recent {
+                    line.push_str(&format!("\n  │  • {recent}"));
+                }
+            }
+        }
+        transcript::sanitize_preview(&line)
+    }
+}
+
+impl ActiveSubagentTranscript {
+    fn from_tool_call(parent_id: &ActivityId, arguments: &serde_json::Value) -> Self {
+        let tasks = arguments
+            .get("tasks")
+            .and_then(|value| value.as_array())
+            .map(|tasks| {
+                tasks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, task)| {
+                        let task_key = format!("g{}", index + 1);
+                        ActiveSubagentTask {
+                            id: ActivityId::new(format!("{}/{task_key}", parent_id.as_str())),
+                            label: task_label(&task_key, task),
+                            status: ActivityStatus::Queued,
+                            recent: VecDeque::new(),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { tasks }
+    }
+
+    fn task_for_descendant_mut(&mut self, id: &ActivityId) -> Option<&mut ActiveSubagentTask> {
+        self.tasks.iter_mut().find(|task| {
+            id == &task.id || id.as_str().starts_with(&format!("{}/", task.id.as_str()))
+        })
+    }
+
+    fn task_for_descendant(&self, id: &ActivityId) -> Option<&ActiveSubagentTask> {
+        self.tasks.iter().find(|task| {
+            id == &task.id || id.as_str().starts_with(&format!("{}/", task.id.as_str()))
+        })
+    }
+
+    fn task_id_from_prefixed_descendant(
+        &self,
+        parent_id: &ActivityId,
+        id: &ActivityId,
+    ) -> Option<ActivityId> {
+        let rest = id
+            .as_str()
+            .strip_prefix(&format!("{}/", parent_id.as_str()))?;
+        let task_key = rest.split('/').next().filter(|key| !key.is_empty())?;
+        Some(ActivityId::new(format!(
+            "{}/{task_key}",
+            parent_id.as_str()
+        )))
+    }
+
+    fn ensure_task_from_descendant(&mut self, parent_id: &ActivityId, id: &ActivityId) {
+        let Some(rest) = id
+            .as_str()
+            .strip_prefix(&format!("{}/", parent_id.as_str()))
+        else {
+            return;
+        };
+        let Some(task_key) = rest.split('/').next().filter(|key| !key.is_empty()) else {
+            return;
+        };
+        let task_id = ActivityId::new(format!("{}/{task_key}", parent_id.as_str()));
+        if self.tasks.iter().any(|task| task.id == task_id) {
+            return;
+        }
+        self.tasks.push(ActiveSubagentTask {
+            id: task_id,
+            label: bounded_transcript_label(task_key, 80),
+            status: ActivityStatus::Queued,
+            recent: VecDeque::new(),
+        });
+    }
+}
+
+impl ActiveSubagentTask {
+    fn push_recent(&mut self, summary: impl AsRef<str>) {
+        let summary = transcript::sanitize_preview(summary.as_ref());
+        if summary.trim().is_empty() {
+            return;
+        }
+        self.recent.push_back(summary);
+        while self.recent.len() > 3 {
+            self.recent.pop_front();
+        }
+    }
+}
+
+fn task_label(task_key: &str, task: &serde_json::Value) -> String {
+    let mut parts = vec![task_key.to_string()];
+    if let Some(identity) = task
+        .get("identity")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    {
+        parts.push(format!("identity {identity}"));
+    }
+    if let Some(agent) = task
+        .get("agent")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+    {
+        parts.push(format!("agent {agent}"));
+    }
+    bounded_transcript_label(&parts.join(" · "), 80)
+}
+
+fn bounded_transcript_label(value: &str, max_chars: usize) -> String {
+    let sanitized = transcript::sanitize_preview(value);
+    let mut chars = sanitized.chars();
+    let truncated: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
+fn activity_kind_text(kind: &ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Tool => "tool",
+        ActivityKind::SubagentBatch => "batch",
+        ActivityKind::SubagentTask => "subagent",
+        ActivityKind::Assistant => "assistant",
+        ActivityKind::Diagnostic => "diagnostic",
+    }
 }
 
 #[derive(Debug, Default)]
@@ -1623,7 +1793,7 @@ impl MissionControlState {
             }
             OutputEvent::ToolStarted { call, label } => {
                 if !call.id.trim().is_empty() {
-                    self.start_tool_transcript(ActivityId::new(call.id.clone()), label);
+                    self.start_tool_transcript(call, label);
                 }
             }
             OutputEvent::ToolResult {
@@ -1697,7 +1867,7 @@ impl MissionControlState {
                     ActivityNode {
                         id: id.clone(),
                         parent_id,
-                        kind,
+                        kind: kind.clone(),
                         status,
                         metadata,
                         preview,
@@ -1709,6 +1879,7 @@ impl MissionControlState {
                 } else {
                     self.update_tool_transcript(&id, "running");
                 }
+                self.update_subagent_transcript_started(&id, &kind, status, &metadata_label);
             }
             ActivityEvent::Delta { id, preview } => {
                 if !self.nodes.contains_key(&id) {
@@ -1748,8 +1919,9 @@ impl MissionControlState {
                         .map(|node| node.status)
                         .unwrap_or(ActivityStatus::Success)
                 });
-                self.upsert_activity_final_preview(id.clone(), &preview, metadata, status);
+                self.upsert_activity_final_preview(id.clone(), &preview, metadata.clone(), status);
                 self.aggregate_parent_status(&id);
+                self.update_subagent_transcript_final_preview(&id, &metadata, status);
             }
             ActivityEvent::Finished {
                 id,
@@ -1785,6 +1957,8 @@ impl MissionControlState {
                 } else {
                     self.update_tool_transcript(&id, activity_status_text(status));
                 }
+                let metadata = self.nodes.get(&id).map(|node| node.metadata.clone());
+                self.update_subagent_transcript_finished(&id, status, metadata.as_ref());
             }
         }
 
@@ -1845,6 +2019,154 @@ impl MissionControlState {
         }
     }
 
+    fn update_subagent_transcript_started(
+        &mut self,
+        id: &ActivityId,
+        kind: &ActivityKind,
+        status: ActivityStatus,
+        label: &str,
+    ) {
+        self.update_subagent_transcript(id, |task, is_task| {
+            if is_task {
+                task.status = status;
+                if matches!(kind, ActivityKind::SubagentTask) {
+                    task.push_recent(format!("started {}", bounded_transcript_label(label, 80)));
+                }
+            } else {
+                task.push_recent(format!(
+                    "{}: {}",
+                    activity_kind_text(kind),
+                    bounded_transcript_label(label, 80)
+                ));
+            }
+        });
+    }
+
+    fn update_subagent_transcript_final_preview(
+        &mut self,
+        id: &ActivityId,
+        metadata: &ActivityMetadata,
+        status: ActivityStatus,
+    ) {
+        self.update_subagent_transcript(id, |task, _| {
+            let summary = metadata
+                .detail
+                .as_deref()
+                .unwrap_or(metadata.label.as_str())
+                .trim();
+            if summary.is_empty() {
+                task.push_recent(format!("final: {}", activity_status_text(status)));
+            } else {
+                task.push_recent(format!("final: {}", bounded_transcript_label(summary, 100)));
+            }
+        });
+    }
+
+    fn update_subagent_transcript_finished(
+        &mut self,
+        id: &ActivityId,
+        status: ActivityStatus,
+        metadata: Option<&ActivityMetadata>,
+    ) {
+        self.update_subagent_transcript(id, |task, is_task| {
+            if is_task {
+                task.status = status;
+            }
+            let label = metadata
+                .map(|metadata| metadata.label.as_str())
+                .unwrap_or_default()
+                .trim();
+            if label.is_empty() || is_task {
+                task.push_recent(format!("finished: {}", activity_status_text(status)));
+            } else {
+                task.push_recent(format!(
+                    "finished {}: {}",
+                    activity_status_text(status),
+                    bounded_transcript_label(label, 80)
+                ));
+            }
+        });
+    }
+
+    fn update_subagent_transcript(
+        &mut self,
+        id: &ActivityId,
+        update: impl FnOnce(&mut ActiveSubagentTask, bool),
+    ) {
+        self.retain_valid_active_tool_transcripts();
+        let mut update = Some(update);
+        let parent_ids = self
+            .active_tool_transcripts
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        let rendered = parent_ids.into_iter().find_map(|parent_id| {
+            let task_id = {
+                let active = self.active_tool_transcripts.get(&parent_id)?;
+                let subagents = active.subagents.as_ref()?;
+                self.resolve_subagent_transcript_task(&parent_id, subagents, id)?
+            };
+            let active = self.active_tool_transcripts.get_mut(&parent_id)?;
+            let subagents = active.subagents.as_mut()?;
+            subagents.ensure_task_from_descendant(&parent_id, &task_id);
+            let task = subagents.task_for_descendant_mut(&task_id)?;
+            let is_task = task.id == *id;
+            let update = update.take()?;
+            update(task, is_task);
+            Some((active.index, active.render_line()))
+        });
+
+        if let Some((index, line)) = rendered {
+            if let Some(transcript_line) = self.transcript.get_mut(index) {
+                *transcript_line = line;
+            }
+        }
+    }
+
+    fn resolve_subagent_transcript_task(
+        &self,
+        parent_id: &ActivityId,
+        subagents: &ActiveSubagentTranscript,
+        id: &ActivityId,
+    ) -> Option<ActivityId> {
+        if let Some(task) = subagents.tasks.iter().find(|task| task.id == *id) {
+            return Some(task.id.clone());
+        }
+        if let Some(task) = subagents.task_for_descendant(id) {
+            return Some(task.id.clone());
+        }
+        if let Some(task_id) = subagents.task_id_from_prefixed_descendant(parent_id, id) {
+            return Some(task_id);
+        }
+
+        let mut ancestor = self.nodes.get(id).and_then(|node| node.parent_id.clone());
+        let mut visited = HashSet::new();
+        while let Some(ancestor_id) = ancestor {
+            if !visited.insert(ancestor_id.clone()) {
+                break;
+            }
+            if let Some(task) = subagents.tasks.iter().find(|task| task.id == ancestor_id) {
+                return Some(task.id.clone());
+            }
+            if let Some(task) = subagents.task_for_descendant(&ancestor_id) {
+                return Some(task.id.clone());
+            }
+            if let Some(task_id) =
+                subagents.task_id_from_prefixed_descendant(parent_id, &ancestor_id)
+            {
+                return Some(task_id);
+            }
+            if ancestor_id == *parent_id {
+                break;
+            }
+            ancestor = self
+                .nodes
+                .get(&ancestor_id)
+                .and_then(|node| node.parent_id.clone());
+        }
+        None
+    }
+
     fn activity_child_progress(&self, parent_id: &ActivityId) -> String {
         let children = self.children.get(parent_id).cloned().unwrap_or_default();
         if children.is_empty() {
@@ -1898,31 +2220,34 @@ impl MissionControlState {
         self.retain_valid_active_tool_transcripts();
     }
 
-    fn start_tool_transcript(&mut self, id: ActivityId, label: &str) {
-        let line = format!("tool: ⟳ {} · starting", transcript::sanitize_preview(label));
+    fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
+        let id = ActivityId::new(call.id.clone());
+        let label = transcript::sanitize_preview(label);
+        let subagents = (call.name == "parallel_subagents")
+            .then(|| ActiveSubagentTranscript::from_tool_call(&id, &call.arguments));
+        let active = ActiveToolTranscript {
+            index: self.transcript.len(),
+            label,
+            activity: "starting".to_string(),
+            subagents,
+        };
+        let line = active.render_line();
         transcript::push_transcript(&mut self.transcript, line);
-        if let Some(index) = self.transcript.len().checked_sub(1) {
-            self.active_tool_transcripts.insert(
-                id,
-                ActiveToolTranscript {
-                    index,
-                    label: transcript::sanitize_preview(label),
-                },
-            );
-        }
+        self.active_tool_transcripts.insert(id, active);
     }
 
     fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
         self.retain_valid_active_tool_transcripts();
-        let Some(active) = self.active_tool_transcripts.get(id).cloned() else {
+        let Some(active) = self.active_tool_transcripts.get_mut(id) else {
             return;
         };
-        if let Some(line) = self.transcript.get_mut(active.index) {
-            *line =
-                transcript::sanitize_preview(&format!("tool: ⟳ {} · {}", active.label, activity));
+        active.activity = transcript::sanitize_preview(activity);
+        let index = active.index;
+        let line = active.render_line();
+        if let Some(transcript_line) = self.transcript.get_mut(index) {
+            *transcript_line = line;
         }
     }
-
     fn finish_tool_transcript(&mut self, id: ActivityId, final_row: String) {
         self.retain_valid_active_tool_transcripts();
         if let Some(active) = self.active_tool_transcripts.remove(&id) {
@@ -2131,6 +2456,217 @@ mod tests {
             result: Box::new(result),
             summary: Box::new(summary),
         });
+    }
+
+    fn apply_tool_started(
+        state: &mut MissionControlState,
+        call: crate::providers::ToolCall,
+        label: &str,
+    ) {
+        state.apply_output_event(&OutputEvent::ToolStarted {
+            call: Box::new(call),
+            label: label.to_string(),
+        });
+    }
+
+    fn parallel_subagents_call() -> crate::providers::ToolCall {
+        test_tool_call(
+            "call_subagents",
+            "parallel_subagents",
+            serde_json::json!({
+                "tasks": [
+                    {"identity":"frontend-dev"},
+                    {"agent":"reviewer"}
+                ]
+            }),
+        )
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_start_creates_live_task_rows() {
+        let mut state = MissionControlState::default();
+
+        apply_tool_started(
+            &mut state,
+            parallel_subagents_call(),
+            "parallel_subagents · 2 tasks",
+        );
+
+        assert_eq!(state.transcript.len(), 1);
+        let entry = &state.transcript[0];
+        assert!(entry.contains("tool: ⟳ parallel_subagents · 2 tasks · starting"));
+        assert!(entry.contains("├─ g1 · identity frontend-dev · queued"));
+        assert!(entry.contains("└─ g2 · agent reviewer · queued"));
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_read_start_stays_single_line() {
+        let mut state = MissionControlState::default();
+
+        apply_tool_started(
+            &mut state,
+            test_tool_call(
+                "call_read",
+                "read",
+                serde_json::json!({"path":"src/lib.rs"}),
+            ),
+            "read src/lib.rs",
+        );
+
+        assert_eq!(state.transcript, vec!["tool: ⟳ read src/lib.rs · starting"]);
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_tracks_recent_activity_and_bounds_to_three() {
+        let mut state = MissionControlState::default();
+        apply_tool_started(
+            &mut state,
+            parallel_subagents_call(),
+            "parallel_subagents · 2 tasks",
+        );
+        let parent = ActivityId::new("call_subagents");
+        let task = ActivityId::new("call_subagents/g1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(parent),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 inspect"),
+        });
+
+        for (index, label) in ["read a", "bash b", "assistant", "read d"]
+            .iter()
+            .enumerate()
+        {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("call_subagents/g1/activity-{index}")),
+                parent_id: Some(task.clone()),
+                kind: if *label == "assistant" {
+                    ActivityKind::Assistant
+                } else {
+                    ActivityKind::Tool
+                },
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(*label),
+            });
+        }
+
+        let entry = &state.transcript[0];
+        assert!(entry.contains("g1 · identity frontend-dev · running"));
+        assert!(!entry.contains("started g1 inspect"));
+        assert!(!entry.contains("tool: read a"));
+        assert!(entry.contains("tool: bash b"));
+        assert!(entry.contains("assistant: assistant"));
+        assert!(entry.contains("tool: read d"));
+        assert_eq!(entry.matches("  │  • ").count(), 3);
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_maps_parent_id_child_activity_to_owner_task() {
+        let mut state = MissionControlState::default();
+        apply_tool_started(
+            &mut state,
+            parallel_subagents_call(),
+            "parallel_subagents · 2 tasks",
+        );
+        let parent = ActivityId::new("call_subagents");
+        let task = ActivityId::new("call_subagents/g1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(parent),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 inspect"),
+        });
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("write_1"),
+            parent_id: Some(task),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("write src/lib.rs"),
+        });
+
+        let entry = &state.transcript[0];
+        assert!(entry.contains("g1 · identity frontend-dev · running"));
+        assert!(entry.contains("tool: write src/lib.rs"));
+        assert!(!entry.contains("g2 · agent reviewer · running"));
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_failed_task_updates_row_and_keeps_recent_bounded() {
+        let mut state = MissionControlState::default();
+        apply_tool_started(
+            &mut state,
+            parallel_subagents_call(),
+            "parallel_subagents · 2 tasks",
+        );
+        let task = ActivityId::new("call_subagents/g1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(ActivityId::new("call_subagents")),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 inspect"),
+        });
+        for index in 0..3 {
+            state.apply_activity_event(ActivityEvent::FinalPreview {
+                id: ActivityId::new(format!("call_subagents/g1/final-{index}")),
+                preview: "secret child output should not be used here".to_string(),
+                metadata: Some(ActivityMetadata {
+                    label: format!("child {index}"),
+                    detail: Some(format!("detail {index}")),
+                    fields: Vec::new(),
+                }),
+                status: Some(ActivityStatus::Success),
+            });
+        }
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: task,
+            status: ActivityStatus::Failed,
+            metadata: None,
+        });
+
+        let entry = &state.transcript[0];
+        assert!(entry.contains("g1 · identity frontend-dev · failed"));
+        assert!(entry.contains("finished: failed"));
+        assert!(!entry.contains("secret child output"));
+        assert!(entry.matches("  │  • ").count() <= 3);
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_tool_result_replaces_live_rows() {
+        let mut state = MissionControlState::default();
+        apply_tool_started(
+            &mut state,
+            parallel_subagents_call(),
+            "parallel_subagents · 2 tasks",
+        );
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("call_subagents/g1"),
+            parent_id: Some(ActivityId::new("call_subagents")),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 inspect"),
+        });
+
+        apply_tool_result(
+            &mut state,
+            parallel_subagents_call(),
+            test_tool_result(
+                "parallel_subagents",
+                true,
+                "safe aggregate",
+                serde_json::json!({"completed":2}),
+            ),
+        );
+
+        assert_eq!(state.transcript.len(), 1);
+        let entry = &state.transcript[0];
+        assert!(entry.starts_with("tool: ✓ parallel_subagents"));
+        assert!(!entry.contains("queued"));
+        assert!(!entry.contains("running"));
+        assert!(!entry.contains("g1 inspect"));
     }
 
     #[test]

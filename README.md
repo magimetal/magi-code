@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.6.6" src="https://img.shields.io/badge/version-0.6.6-blue">
+  <img alt="Version 0.6.7" src="https://img.shields.io/badge/version-0.6.7-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>

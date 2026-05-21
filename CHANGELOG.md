@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-05-21
+
+### Added
+
+- Added live Mission Control TUI transcript updates for active parallel_subagents runs, including queued/running subagent rows and up to three recent sanitized activity summaries per subagent before the final aggregate result replaces the live view.
+
 ## [0.6.6] - 2026-05-21
 
 ### Fixed
