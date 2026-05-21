@@ -3,6 +3,11 @@
   "model": "gpt-5.5",
   "no_color": false,
   "selected_primary_agent": null,
+  "session_titles": {
+    "enabled": false,
+    "provider": "local-provider",
+    "model": "small-title-model"
+  },
   "context": {
     "enabled": true,
     "max_tokens": 128000,

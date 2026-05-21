@@ -104,6 +104,7 @@ impl InteractivePromptContext<'_> {
                 output_sink: Some(&mut sink),
                 selected_primary_agent: None,
                 cancellation: None,
+                session_title_notifier: None,
             },
         );
         sink.finish_line()?;

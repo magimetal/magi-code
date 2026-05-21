@@ -88,3 +88,4 @@ Maintain in `docs/adr/README.md`:
 | 0019 | Persist Selected Primary Agent in Settings JSON | Accepted | 2026-05-20 |
 | 0020 | Per-Tool Absolute Path Settings Default to Allowed | Accepted | 2026-05-20 |
 | 0021 | Configurable Tool-Call Bash Hooks | Accepted | 2026-05-21 |
+| 0022 | Session Title Metadata and Generation Boundary | Accepted | 2026-05-21 |

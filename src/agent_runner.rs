@@ -4,8 +4,8 @@ use crate::{
     output::OutputEvent,
     primary_agents::{render_primary_agent_prompt_append, PrimaryAgentProfile},
     providers::{
-        OpenAiCodexProvider, OpenAiCompatibleProvider, ProviderSelection, ReqwestHttpTransport,
-        OPENAI_CODEX_PROVIDER,
+        OpenAiCodexProvider, OpenAiCompatibleProvider, Provider, ProviderSelection,
+        ReqwestHttpTransport, OPENAI_CODEX_PROVIDER,
     },
     sessions::Session,
 };
@@ -25,6 +25,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
     pub(crate) cancellation: Option<Arc<AtomicBool>>,
+    pub(crate) session_title_notifier: Option<crate::session_titles::SessionTitleNotifier>,
 }
 
 pub(crate) fn new_parent_agent_with_subagent_profiles(
@@ -54,6 +55,55 @@ pub(crate) fn append_primary_agent_to_main_prompt(
             agent.with_appended_system_prompt(&render_primary_agent_prompt_append(profile))
         }
         None => agent,
+    }
+}
+
+pub(crate) fn provider_from_selection(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+) -> Result<Arc<dyn Provider>> {
+    let selected_custom_provider = config.custom_providers.get(&selection.provider).cloned();
+    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+        anyhow::bail!(
+            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
+            selection.provider,
+            OPENAI_CODEX_PROVIDER
+        );
+    }
+    let auth = config.require_auth()?;
+    match (selection.provider.as_str(), auth) {
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Ok(Arc::new(
+            OpenAiCodexProvider::new(selection.model.clone(), access, account_id, ReqwestHttpTransport),
+        )),
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
+            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
+        ),
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
+        ),
+        (provider_id, ProviderCredential::ApiKey { key }) => {
+            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
+            Ok(Arc::new(OpenAiCompatibleProvider::custom(
+                provider_id.to_string(),
+                selection.model.clone(),
+                Some(key),
+                custom.base_url,
+                ReqwestHttpTransport,
+            )))
+        }
+        (provider_id, ProviderCredential::NoAuth) => {
+            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
+            Ok(Arc::new(OpenAiCompatibleProvider::custom(
+                provider_id.to_string(),
+                selection.model.clone(),
+                None,
+                custom.base_url,
+                ReqwestHttpTransport,
+            )))
+        }
+        (provider_id, ProviderCredential::OAuth { .. }) => anyhow::bail!(
+            "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
+        ),
     }
 }
 
@@ -88,7 +138,6 @@ pub(crate) fn run_provider_once_streaming(
             OPENAI_CODEX_PROVIDER
         );
     }
-    let auth = config.require_auth()?;
     let mut context_budget = load_context_budget(config)?;
     if selection.provider == OPENAI_CODEX_PROVIDER || selected_custom_provider.is_some() {
         if let Some(context_window) = crate::model_catalog::cached_model_context_window(
@@ -132,41 +181,40 @@ pub(crate) fn run_provider_once_streaming(
             cwd: options.cwd.to_path_buf(),
         })?;
     }
-    let provider: Arc<dyn crate::providers::Provider> = match (selection.provider.as_str(), auth) {
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Arc::new(
-            OpenAiCodexProvider::new(selection.model, access, account_id, ReqwestHttpTransport),
-        ),
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
-            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
-        ),
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
-            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
-        ),
-        (provider_id, ProviderCredential::ApiKey { key }) => {
-            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
-            Arc::new(OpenAiCompatibleProvider::custom(
-                provider_id.to_string(),
-                selection.model,
-                Some(key),
-                custom.base_url,
-                ReqwestHttpTransport,
-            ))
-        }
-        (provider_id, ProviderCredential::NoAuth) => {
-            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
-            Arc::new(OpenAiCompatibleProvider::custom(
-                provider_id.to_string(),
-                selection.model,
-                None,
-                custom.base_url,
-                ReqwestHttpTransport,
-            ))
-        }
-        (provider_id, ProviderCredential::OAuth { .. }) => anyhow::bail!(
-            "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
-        ),
-    };
+    let provider = provider_from_selection(config, &selection)?;
     let settings = crate::config::read_settings(&config.paths)?;
+    let title_job = match settings.session_titles.eligible_config() {
+        Ok(Some(title_config)) => {
+            options
+                .session
+                .cloned()
+                .map(|session| crate::session_titles::SessionTitleJob {
+                    paths: config.paths.clone(),
+                    session,
+                    cwd: options.cwd.to_path_buf(),
+                    config: title_config,
+                    first_prompt: options.prompt.to_string(),
+                    notifier: options.session_title_notifier.clone(),
+                })
+        }
+        Ok(None) => None,
+        Err(message) => {
+            let sanitized = crate::output::redact_sensitive_text(&message);
+            crate::sessions::try_record_session_event(
+                options.session,
+                options.cwd,
+                "diagnostic",
+                serde_json::json!({"level":"warning", "message": sanitized}),
+            );
+            if let Some(sink) = options.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: sanitized,
+                })?;
+            }
+            None
+        }
+    };
     let hook_settings = settings.hooks.clone();
     let bash_absolute_paths = settings.tools.bash.absolute_paths;
     let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, settings.tools)?
@@ -205,6 +253,7 @@ pub(crate) fn run_provider_once_streaming(
             cwd: options.cwd,
             output_sink: options.output_sink,
             cancellation,
+            session_title_job: title_job,
         },
     )
 }

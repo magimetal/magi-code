@@ -72,6 +72,8 @@ pub struct Settings {
     pub model: Option<String>,
     pub no_color: Option<bool>,
     pub context: Option<crate::context::ContextBudget>,
+    #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
+    pub session_titles: SessionTitleSettings,
     #[serde(
         default,
         skip_serializing_if = "crate::tools::ToolSettings::is_default"
@@ -88,6 +90,51 @@ pub struct Settings {
 }
 
 const HOOK_DEFAULT_TIMEOUT_SECONDS: u64 = 5;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionTitleSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionTitleConfig {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+}
+
+impl SessionTitleSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn eligible_config(&self) -> Result<Option<SessionTitleConfig>, String> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        let provider = self
+            .provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "session_titles.enabled is true but session_titles.provider is missing or blank; set an explicit title provider or disable session_titles".to_string())?;
+        let model = self
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "session_titles.enabled is true but session_titles.model is missing or blank; set an explicit title model or disable session_titles".to_string())?;
+        Ok(Some(SessionTitleConfig {
+            provider: provider.to_string(),
+            model: model.to_string(),
+        }))
+    }
+}
+
 const HOOK_MAX_TIMEOUT_SECONDS: u64 = 60;
 const HOOK_DEFAULT_OUTPUT_MAX_BYTES: usize = 8192;
 const HOOK_MAX_OUTPUT_MAX_BYTES: usize = 65536;
@@ -866,6 +913,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
     let custom = serde_json::to_value(&settings.custom_providers)?;
+    let session_titles = serde_json::to_value(&settings.session_titles)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
@@ -874,6 +922,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("custom_providers");
     } else {
         object.insert("custom_providers".to_string(), custom);
+    }
+    if settings.session_titles.is_default() {
+        object.remove("session_titles");
+    } else {
+        object.insert("session_titles".to_string(), session_titles);
     }
     if settings.hooks.is_default() {
         object.remove("hooks");
@@ -1044,6 +1097,96 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn session_title_settings_require_enabled_and_explicit_provider_model() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.session_titles.eligible_config().unwrap(), None);
+
+        let disabled: Settings = serde_json::from_str(
+            r#"{"session_titles":{"enabled":false,"provider":"title-provider","model":"title-model"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            disabled.session_titles.provider.as_deref(),
+            Some("title-provider")
+        );
+        assert_eq!(
+            disabled.session_titles.model.as_deref(),
+            Some("title-model")
+        );
+        assert_eq!(disabled.session_titles.eligible_config().unwrap(), None);
+
+        let enabled: Settings = serde_json::from_str(
+            r#"{"session_titles":{"enabled":true,"provider":" title-provider ","model":" title-model "}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            enabled.session_titles.eligible_config().unwrap(),
+            Some(SessionTitleConfig {
+                provider: "title-provider".to_string(),
+                model: "title-model".to_string(),
+            })
+        );
+
+        let missing_provider: Settings =
+            serde_json::from_str(r#"{"session_titles":{"enabled":true,"model":"title-model"}}"#)
+                .unwrap();
+        assert!(missing_provider
+            .session_titles
+            .eligible_config()
+            .unwrap_err()
+            .contains("provider"));
+
+        let blank_model: Settings = serde_json::from_str(
+            r#"{"session_titles":{"enabled":true,"provider":"title-provider","model":"  "}}"#,
+        )
+        .unwrap();
+        assert!(blank_model
+            .session_titles
+            .eligible_config()
+            .unwrap_err()
+            .contains("model"));
+    }
+
+    #[test]
+    fn title_provider_selection_uses_explicit_settings_without_assistant_fallback() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        upsert_custom_provider(
+            &paths,
+            "title-provider",
+            make_custom_provider_config("Title Provider", "http://localhost:8080/v1", "").unwrap(),
+        )
+        .unwrap();
+        update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.provider = Some("assistant-provider".to_string());
+            settings.model = Some("assistant-model".to_string());
+            settings.session_titles = SessionTitleSettings {
+                enabled: true,
+                provider: Some("title-provider".to_string()),
+                model: Some("title-model".to_string()),
+            };
+        })
+        .unwrap();
+        env::set_var("MC_PROVIDER", "env-provider");
+        env::set_var("MC_MODEL", "env-model");
+
+        let title = read_settings(&paths)
+            .unwrap()
+            .session_titles
+            .eligible_config()
+            .unwrap()
+            .unwrap();
+        let config =
+            load_effective_provider_selection(paths, &title.provider, &title.model).unwrap();
+
+        assert_eq!(config.provider.as_deref(), Some("title-provider"));
+        assert_eq!(config.model.as_deref(), Some("title-model"));
+        assert!(matches!(config.auth, Some(ProviderCredential::NoAuth)));
     }
 
     #[test]

@@ -107,6 +107,8 @@ fn session_from_entry(path: PathBuf) -> Option<(String, PathBuf)> {
     Some((id, path))
 }
 
+pub const SESSION_TITLE_EVENT: &str = "session_title";
+
 /// Append a session event for paths where persistence is part of user-visible behavior.
 ///
 /// Use this for CLI-managed user input, diagnostics, explicit session creation/resume flows,
@@ -139,6 +141,79 @@ pub fn try_record_session_event(
     payload: Value,
 ) {
     let _ = record_session_event(session, cwd, event_type, payload);
+}
+
+pub fn sanitize_session_title(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_matches(|ch| matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’'));
+    let collapsed = trimmed
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’') {
+                return ' ';
+            }
+            if ch.is_control() || ch.is_whitespace() {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let collapsed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = collapsed
+        .trim()
+        .trim_matches(|ch| matches!(ch, '"' | '\'' | '“' | '”' | '‘' | '’'))
+        .trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some(
+        title
+            .chars()
+            .take(crate::session_titles::SESSION_TITLE_MAX_CHARS)
+            .collect(),
+    )
+}
+
+pub fn record_session_title(
+    session: &Session,
+    cwd: &Path,
+    title: &str,
+    provider: &str,
+    model: &str,
+) -> anyhow::Result<()> {
+    let Some(title) = sanitize_session_title(title) else {
+        anyhow::bail!("session title is empty after sanitization");
+    };
+    session.append(&SessionEvent::new(
+        SESSION_TITLE_EVENT,
+        session.id().to_string(),
+        cwd.to_path_buf(),
+        serde_json::json!({"title": title, "provider": provider, "model": model}),
+    ))
+}
+
+pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
+    let mut latest = None;
+    for event in session.read_events()? {
+        if event.event_type == SESSION_TITLE_EVENT {
+            if let Some(title) = event.payload.get("title").and_then(Value::as_str) {
+                if let Some(title) = sanitize_session_title(title) {
+                    latest = Some(title);
+                }
+            }
+        }
+    }
+    Ok(latest)
+}
+
+pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
+    Ok(session
+        .read_events()?
+        .into_iter()
+        .filter(|event| event.event_type == "user_input")
+        .count())
 }
 
 pub fn validate_session_id(id: String) -> anyhow::Result<String> {
@@ -328,6 +403,80 @@ mod tests {
     use chrono::TimeZone;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[test]
+    fn session_titles_sanitize_round_trip_and_latest_wins() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+
+        assert_eq!(latest_session_title(&session).unwrap(), None);
+        assert_eq!(
+            sanitize_session_title(" \"Fix parser\"\nnow "),
+            Some("Fix parser now".to_string())
+        );
+        assert_eq!(sanitize_session_title("\n\t\r"), None);
+        assert_eq!(
+            sanitize_session_title(&"é".repeat(60))
+                .unwrap()
+                .chars()
+                .count(),
+            50
+        );
+
+        record_session_title(
+            &session,
+            temp.path(),
+            "First title",
+            "provider-a",
+            "model-a",
+        )
+        .unwrap();
+        record_session_title(
+            &session,
+            temp.path(),
+            "'Second title'",
+            "provider-b",
+            "model-b",
+        )
+        .unwrap();
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].event_type, SESSION_TITLE_EVENT);
+        assert_eq!(events[0].payload["title"], "First title");
+        assert_eq!(events[0].payload["provider"], "provider-a");
+        assert_eq!(events[0].payload["model"], "model-a");
+        assert!(events[0].payload.get("access_token").is_none());
+        assert_eq!(
+            latest_session_title(&session).unwrap().as_deref(),
+            Some("Second title")
+        );
+    }
+
+    #[test]
+    fn session_user_input_count_supports_first_message_trigger() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        assert_eq!(session_user_input_count(&session).unwrap(), 0);
+        record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            json!({"text":"one"}),
+        )
+        .unwrap();
+        assert_eq!(session_user_input_count(&session).unwrap(), 1);
+        record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            json!({"text":"two"}),
+        )
+        .unwrap();
+        assert_eq!(session_user_input_count(&session).unwrap(), 2);
+    }
 
     #[test]
     fn session_jsonl_append_and_read_round_trip() {

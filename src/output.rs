@@ -95,6 +95,10 @@ pub(crate) enum OutputEvent {
         call: Box<ToolCall>,
         label: String,
     },
+    Diagnostic {
+        level: String,
+        message: String,
+    },
     HookDiagnostic {
         diagnostic: Box<crate::hooks::HookDiagnostic>,
     },
@@ -334,6 +338,11 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
                 self.at_line_start = text.ends_with('\n');
                 Ok(())
             }
+            OutputEvent::Diagnostic { level, message } => self.render_tool_block(&format!(
+                "--- {} ---\n{}\n--- END ---\n",
+                level.to_ascii_uppercase(),
+                redact_sensitive_text(message)
+            )),
             OutputEvent::HookDiagnostic { diagnostic } => self.render_tool_block(&format!(
                 "--- HOOK WARNING: {} ---\n{}\n--- HOOK END ---\n",
                 diagnostic.tool_name,
@@ -535,6 +544,13 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
+            OutputEvent::Diagnostic { level, message } => {
+                self.flush_assistant()?;
+                self.begin_section(RichSection::Tool, level)?;
+                writeln!(self.writer, "  {}", redact_sensitive_text(message))?;
+                self.writer.flush()?;
+                Ok(())
+            }
             OutputEvent::HookDiagnostic { diagnostic } => {
                 self.flush_assistant()?;
                 self.begin_section(RichSection::Tool, "Hook")?;

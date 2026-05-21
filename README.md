@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.8.0" src="https://img.shields.io/badge/version-0.8.0-blue">
+  <img alt="Version 0.9.0" src="https://img.shields.io/badge/version-0.9.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -191,7 +191,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, context, tool, custom-provider, disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret provider, model, output, context, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
@@ -216,6 +216,11 @@ Configuration precedence:
   "provider": "openai-codex",
   "model": "gpt-5.5",
   "no_color": false,
+  "session_titles": {
+    "enabled": false,
+    "provider": "local-provider",
+    "model": "small-title-model"
+  },
   "context": {
     "enabled": true,
     "max_tokens": 128000,
@@ -270,6 +275,9 @@ Configuration precedence:
 
 Notes:
 
+- `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
+- When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
+- Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
@@ -321,6 +329,7 @@ Example advisory hook configuration:
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
+| Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
 For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:

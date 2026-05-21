@@ -474,6 +474,7 @@ pub(crate) struct MissionControlState {
     pub(crate) help_scroll: u16,
     pub(crate) status: String,
     pub(crate) footer_session: String,
+    pub(crate) footer_session_id: Option<String>,
     pub(crate) footer_cwd: String,
     pub(crate) footer_git_branch: Option<String>,
     pub(crate) provider: String,
@@ -1895,6 +1896,14 @@ impl MissionControlState {
                 self.assistant_streaming = false;
                 self.reconcile_assistant_text(text);
             }
+            OutputEvent::Diagnostic { level, message } => {
+                self.assistant_streaming = false;
+                self.push_transcript(format!(
+                    "{}: {}",
+                    level,
+                    crate::output::redact_sensitive_text(message)
+                ));
+            }
             OutputEvent::HookDiagnostic { diagnostic } => {
                 self.assistant_streaming = false;
                 self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
@@ -1931,6 +1940,18 @@ impl MissionControlState {
                         },
                     );
                 }
+            }
+        }
+    }
+
+    pub(crate) fn apply_session_title_update(&mut self, session_id: &str, title: &str) {
+        let label = format!("{}  [{}]", title, short_session_id(session_id));
+        if self.footer_session_id.as_deref() == Some(session_id) {
+            self.footer_session = label.clone();
+        }
+        if let Some(picker) = &mut self.session_picker {
+            if let Some(row) = picker.rows.iter_mut().find(|row| row.id == session_id) {
+                row.label = label;
             }
         }
     }
@@ -2506,6 +2527,23 @@ impl MissionControlState {
     }
 }
 
+fn short_session_id(session_id: &str) -> String {
+    let char_count = session_id.chars().count();
+    if char_count <= 8 {
+        return session_id.to_string();
+    }
+    let prefix: String = session_id.chars().take(4).collect();
+    let suffix: String = session_id
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{prefix}...{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2521,6 +2559,62 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn matching_session_title_update_updates_footer_and_picker() {
+        let mut state = MissionControlState {
+            footer_session_id: Some("session-abcdef12".to_string()),
+            footer_session: "abcd...ef12".to_string(),
+            ..MissionControlState::default()
+        };
+        state.open_session_picker(
+            vec![
+                SessionPickerRow {
+                    id: "session-abcdef12".to_string(),
+                    label: "abcd...ef12".to_string(),
+                    is_current: true,
+                },
+                SessionPickerRow {
+                    id: "session-other99".to_string(),
+                    label: "othe...er99".to_string(),
+                    is_current: false,
+                },
+            ],
+            10,
+        );
+
+        state.apply_session_title_update("session-abcdef12", "Friendly title");
+
+        assert_eq!(state.footer_session, "Friendly title  [sess...ef12]");
+        let rows = &state.session_picker.as_ref().unwrap().rows;
+        assert_eq!(rows[0].label, "Friendly title  [sess...ef12]");
+        assert_eq!(rows[1].label, "othe...er99");
+    }
+
+    #[test]
+    fn stale_session_title_update_does_not_update_active_footer() {
+        let mut state = MissionControlState {
+            footer_session_id: Some("session-active1".to_string()),
+            footer_session: "acti...ive1".to_string(),
+            ..MissionControlState::default()
+        };
+        state.open_session_picker(
+            vec![SessionPickerRow {
+                id: "session-stale99".to_string(),
+                label: "stal...le99".to_string(),
+                is_current: false,
+            }],
+            10,
+        );
+
+        state.apply_session_title_update("session-stale99", "Old run title");
+
+        assert_eq!(state.footer_session, "acti...ive1");
+        assert_eq!(
+            state.session_picker.as_ref().unwrap().rows[0].label,
+            "Old run title  [sess...le99]"
+        );
     }
 
     #[test]
@@ -4865,6 +4959,7 @@ mod tests {
             model: "model".to_string(),
             provider_ready: true,
             footer_session: "sess".to_string(),
+            footer_session_id: Some("sess".to_string()),
             footer_cwd: "/tmp".to_string(),
             ..Default::default()
         };

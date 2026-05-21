@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-05-21
+
+### Added
+
+- Added AI-generated friendly session titles for new persisted sessions, gated by explicit `session_titles.enabled`, provider, and model settings, with no fallback to the active assistant provider/model. Titles are generated best-effort in the background after the first durable user message, sanitized to a 50-character append-only session metadata event, and displayed in Mission Control with short-session-ID fallback (PRD-0033; ADR-0022).
+
+### Documentation
+
+- Documented session-title configuration, provider/model boundary, best-effort network/cost behavior, immutable session identity, and completed the related PRD/ADR governance artifacts.
+
 ## [0.8.0] - 2026-05-21
 
 ### Added

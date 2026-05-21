@@ -77,6 +77,12 @@ pub struct ProviderToolResult {
     pub output: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderToolMode {
+    Enabled,
+    Disabled,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRequest {
     pub model: String,
@@ -84,6 +90,7 @@ pub struct ProviderRequest {
     pub response_items: Vec<Value>,
     pub tool_results: Vec<ProviderToolResult>,
     pub stream: bool,
+    pub tool_mode: ProviderToolMode,
 }
 
 impl ProviderRequest {
@@ -94,7 +101,23 @@ impl ProviderRequest {
             response_items: Vec::new(),
             tool_results: Vec::new(),
             stream: true,
+            tool_mode: ProviderToolMode::Enabled,
         }
+    }
+
+    pub fn new_without_tools(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
+        Self {
+            model: model.into(),
+            messages,
+            response_items: Vec::new(),
+            tool_results: Vec::new(),
+            stream: true,
+            tool_mode: ProviderToolMode::Disabled,
+        }
+    }
+
+    pub fn tools_enabled(&self) -> bool {
+        self.tool_mode == ProviderToolMode::Enabled
     }
 
     pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {

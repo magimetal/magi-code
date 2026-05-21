@@ -78,6 +78,10 @@ pub(crate) enum TuiEvent {
         prompt: String,
     },
     RunFinished,
+    SessionTitleUpdated {
+        session_id: String,
+        title: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +195,9 @@ fn drain_tui_events(
                 state.finish_assistant_streaming();
                 state.clear_running_prompt();
                 result.run_finished = true;
+            }
+            TuiEvent::SessionTitleUpdated { session_id, title } => {
+                state.apply_session_title_update(&session_id, &title);
             }
         }
         result.changed = true;
@@ -321,7 +328,7 @@ fn session_picker_rows(
         .map(|session| {
             let id = session.id().to_string();
             state::SessionPickerRow {
-                label: short_session_id(&id),
+                label: session_title_label(&session),
                 is_current: active_session_id == Some(id.as_str()),
                 id,
             }
@@ -355,7 +362,11 @@ fn execute_switch_session_command(
     shell_state.current_session = Some(session);
     ui_state.reset_for_new_session();
     hydrate_session_history(ui_state, &events);
-    apply_footer_context(ui_state, shell_state.active_session_id(), &shell_state.cwd);
+    apply_footer_context(
+        ui_state,
+        shell_state.current_session.as_ref(),
+        &shell_state.cwd,
+    );
     Ok(format!(
         "switched session: {}",
         short_session_id(session_id)
@@ -519,20 +530,35 @@ fn execute_new_session_command(
 ) -> anyhow::Result<String> {
     let status = handle_builtin(BuiltInCommand::New, None, shell_state)?;
     ui_state.reset_for_new_session();
-    apply_footer_context(ui_state, shell_state.active_session_id(), &shell_state.cwd);
+    apply_footer_context(
+        ui_state,
+        shell_state.current_session.as_ref(),
+        &shell_state.cwd,
+    );
     Ok(status)
 }
 
 fn apply_footer_context(
     ui_state: &mut state::MissionControlState,
-    session_id: Option<&str>,
+    session: Option<&Session>,
     cwd: &Path,
 ) {
-    ui_state.footer_session = session_id
-        .map(short_session_id)
+    ui_state.footer_session_id = session.map(|session| session.id().to_string());
+    ui_state.footer_session = session
+        .map(session_title_label)
         .unwrap_or_else(|| "<disabled>".to_string());
     ui_state.footer_cwd = cwd.display().to_string();
     ui_state.footer_git_branch = current_git_branch(cwd);
+}
+
+fn session_title_label(session: &Session) -> String {
+    match crate::sessions::latest_session_title(session)
+        .ok()
+        .flatten()
+    {
+        Some(title) => format!("{}  [{}]", title, short_session_id(session.id())),
+        None => short_session_id(session.id()),
+    }
 }
 
 fn short_session_id(session_id: &str) -> String {
@@ -1152,7 +1178,11 @@ impl MissionControlApp {
         state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
         record_primary_agent_startup_diagnostics(&mut state, &primary_agent_discovery.diagnostics);
         record_primary_agent_startup_diagnostics(&mut state, &persisted_resolution.diagnostics);
-        apply_footer_context(&mut state, self.state.active_session_id(), &self.state.cwd);
+        apply_footer_context(
+            &mut state,
+            self.state.current_session.as_ref(),
+            &self.state.cwd,
+        );
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
@@ -1796,6 +1826,17 @@ impl MissionControlApp {
             }
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
+            let title_sender = sender.clone();
+            let title_notifier: crate::session_titles::SessionTitleNotifier =
+                Arc::new(move |update| {
+                    let _ = send_critical(
+                        &title_sender,
+                        TuiEvent::SessionTitleUpdated {
+                            session_id: update.session_id,
+                            title: update.title,
+                        },
+                    );
+                });
             let result = run_provider_once_streaming(
                 &run_config,
                 &instructions,
@@ -1807,6 +1848,7 @@ impl MissionControlApp {
                     output_sink: Some(&mut sink),
                     selected_primary_agent,
                     cancellation: Some(Arc::clone(&worker_cancel)),
+                    session_title_notifier: Some(title_notifier),
                 },
             );
             if worker_cancel.load(Ordering::SeqCst) {

@@ -68,6 +68,7 @@ pub trait AgentOutputSink {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ToolStarted { .. } => Ok(()),
         }
@@ -123,6 +124,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn AgentOutputSink>,
     pub(crate) cancellation: AgentCancellation,
+    pub(crate) session_title_job: Option<crate::session_titles::SessionTitleJob>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,6 +306,7 @@ impl AgentSession {
                 cwd,
                 output_sink,
                 cancellation: AgentCancellation::default(),
+                session_title_job: None,
             },
         )
     }
@@ -327,6 +330,11 @@ impl AgentSession {
         .map_err(|error| {
             anyhow::anyhow!("failed to persist user input before provider run: {error}")
         })?;
+        if let (Some(session), Some(job)) = (run.session, run.session_title_job.take()) {
+            if crate::session_titles::should_start_title_generation(session) {
+                crate::session_titles::spawn_background(job);
+            }
+        }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
                 text: run.prompt.to_string(),
@@ -757,6 +765,7 @@ mod tests {
                 OutputEvent::AssistantDelta { text } => self.text.push_str(text),
                 OutputEvent::AssistantComplete { .. }
                 | OutputEvent::ContextUsage { .. }
+                | OutputEvent::Diagnostic { .. }
                 | OutputEvent::HookDiagnostic { .. }
                 | OutputEvent::ToolStarted { .. } => {}
                 OutputEvent::ToolResult { call, result, .. } => {
@@ -1004,6 +1013,7 @@ mod tests {
                     cwd: Path::new("."),
                     output_sink: None,
                     cancellation: AgentCancellation::new(cancel),
+                    session_title_job: None,
                 },
             )
             .unwrap_err();
@@ -1033,6 +1043,7 @@ mod tests {
                     cwd: temp.path(),
                     output_sink: Some(&mut sink),
                     cancellation: AgentCancellation::new(cancel),
+                    session_title_job: None,
                 },
             )
             .unwrap_err();
@@ -1062,6 +1073,7 @@ mod tests {
                     cwd: Path::new("."),
                     output_sink: None,
                     cancellation: AgentCancellation::new(cancel),
+                    session_title_job: None,
                 },
             )
             .unwrap_err();
@@ -1112,6 +1124,7 @@ mod tests {
                     cwd: temp.path(),
                     output_sink: Some(&mut sink),
                     cancellation: AgentCancellation::default(),
+                    session_title_job: None,
                 },
             )
             .unwrap();
@@ -1166,6 +1179,7 @@ mod tests {
                     cwd: temp.path(),
                     output_sink: None,
                     cancellation: AgentCancellation::default(),
+                    session_title_job: None,
                 },
             )
             .unwrap();
@@ -1219,6 +1233,7 @@ mod tests {
                     cwd: temp.path(),
                     output_sink: None,
                     cancellation: AgentCancellation::default(),
+                    session_title_job: None,
                 },
             )
             .unwrap_err()
@@ -1270,6 +1285,7 @@ mod tests {
                     cwd: temp.path(),
                     output_sink: None,
                     cancellation: AgentCancellation::default(),
+                    session_title_job: None,
                 },
             )
             .unwrap_err()

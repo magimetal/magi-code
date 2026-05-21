@@ -13,6 +13,7 @@ mod persistence;
 mod primary_agents;
 mod providers;
 mod rendering;
+mod session_titles;
 pub mod sessions;
 mod shell;
 pub mod skills;

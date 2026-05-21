@@ -461,13 +461,16 @@ pub(crate) fn openai_compatible_chat_completions_body(
         .map(chat_completion_message_json)
         .collect::<Vec<_>>();
     append_chat_response_items_and_tool_results(&mut messages, request);
-    json!({
+    let mut body = json!({
         "model": model,
         "stream": request.stream,
         "messages": messages,
-        "tools": chat_completion_tools_json(),
-        "tool_choice": "auto",
-    })
+    });
+    if request.tools_enabled() {
+        body["tools"] = chat_completion_tools_json();
+        body["tool_choice"] = json!("auto");
+    }
+    body
 }
 
 fn chat_completion_message_json(message: &ChatMessage) -> Value {
@@ -663,10 +666,12 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         "input": input,
         "text": {"verbosity": "low"},
         "include": ["reasoning.encrypted_content"],
-        "tools": mvp_tool_definitions_json(),
-        "tool_choice": "auto",
-        "parallel_tool_calls": true
     });
+    if request.tools_enabled() {
+        body["tools"] = mvp_tool_definitions_json();
+        body["tool_choice"] = json!("auto");
+        body["parallel_tool_calls"] = json!(true);
+    }
     insert_default_reasoning(&mut body, model);
     body
 }
@@ -782,6 +787,49 @@ mod tests {
                 .get("authorization"),
             Some(&"Bearer runtime-key".to_string())
         );
+    }
+
+    #[test]
+    fn no_tools_requests_omit_tool_fields_from_provider_bodies() {
+        let request =
+            ProviderRequest::new_without_tools("model-a", vec![ChatMessage::user("title")]);
+
+        let chat_provider = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            None,
+            "http://localhost:8080/v1",
+            NoopTransport,
+        );
+        let chat_body = chat_provider.build_http_request(&request).body;
+        assert!(chat_body.get("tools").is_none());
+        assert!(chat_body.get("tool_choice").is_none());
+        assert!(chat_body.get("parallel_tool_calls").is_none());
+
+        let codex_provider = OpenAiCodexProvider::new(
+            "gpt-5",
+            "not-a-real-token",
+            Some("acct".to_string()),
+            NoopTransport,
+        );
+        let codex_body = codex_provider.build_http_request(&request).unwrap().body;
+        assert!(codex_body.get("tools").is_none());
+        assert!(codex_body.get("tool_choice").is_none());
+        assert!(codex_body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn default_requests_include_tool_fields_in_provider_bodies() {
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")]);
+
+        let chat_body = openai_compatible_chat_completions_body("model-a", &request);
+        assert!(chat_body.get("tools").is_some());
+        assert_eq!(chat_body["tool_choice"], "auto");
+
+        let codex_body = codex_responses_body("gpt-5", &request);
+        assert!(codex_body.get("tools").is_some());
+        assert_eq!(codex_body["tool_choice"], "auto");
+        assert_eq!(codex_body["parallel_tool_calls"], true);
     }
 
     #[test]

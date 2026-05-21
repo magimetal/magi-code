@@ -130,6 +130,7 @@ impl AgentOutputSink for TuiOutputSink {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ToolStarted { .. }
             | OutputEvent::ToolResult { .. } => {
