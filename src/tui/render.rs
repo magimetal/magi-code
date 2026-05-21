@@ -2175,7 +2175,19 @@ mod tests {
         assert!(rendered_text_in_area(buffer, layout.detail).contains(" Selected Activity Detail "));
         let prompt = rendered_text_in_area(buffer, layout.prompt);
         assert!(prompt.contains(" Prompt - (shift-tab) Agent: None "));
-        assert!(prompt.contains(" Enter submit - Shift-Enter newline "));
+        assert!(prompt.contains(" (enter) Submit - (shift-enter) Newline "));
+        let prompt_help = find_text_in_area(
+            buffer,
+            layout.prompt,
+            "(enter) Submit - (shift-enter) Newline",
+        )
+        .expect("prompt help title rendered");
+        let agent_help = find_text_in_area(buffer, layout.prompt, "(shift-tab) Agent: None")
+            .expect("prompt agent title rendered");
+        assert_eq!(buffer[prompt_help].fg, buffer[agent_help].fg);
+        assert_eq!(buffer[prompt_help].fg, MATRIX_GREEN.green_muted);
+        assert!(!buffer[prompt_help].modifier.contains(Modifier::BOLD));
+        assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
         assert!(prompt.contains(" provider · model "));
     }
 

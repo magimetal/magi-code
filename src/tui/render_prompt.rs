@@ -20,8 +20,8 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         .title(prompt_agent_title(state))
         .title(
             padded_title_text(
-                "Enter submit - Shift-Enter newline",
-                MATRIX_GREEN.title(state.focus_input),
+                "(enter) Submit - (shift-enter) Newline",
+                MATRIX_GREEN.muted(state.focus_input),
             )
             .alignment(Alignment::Right),
         )

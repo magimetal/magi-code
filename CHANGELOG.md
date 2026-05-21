@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the Mission Control prompt pane border help to show `(enter) Submit - (shift-enter) Newline` with muted non-bold styling aligned to the agent selector hint.
+
 ## [0.6.8] - 2026-05-21
 
 ### Added
