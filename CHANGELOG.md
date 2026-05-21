@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Updated the Mission Control prompt pane border help to show `(enter) Submit - (shift-enter) Newline` with muted non-bold styling aligned to the agent selector hint.
 
+### Fixed
+
+- Fixed Mission Control TUI activity-tree auto-scroll so newly appended overflowing items stay visible at the tail.
+
 ## [0.6.8] - 2026-05-21
 
 ### Added

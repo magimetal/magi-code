@@ -1137,7 +1137,7 @@ impl MissionControlState {
     pub(crate) fn scroll_activity_tree_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll = self.activity_scroll.saturating_sub(rows).min(overflow);
+        self.activity_scroll = before.saturating_sub(rows).min(overflow);
         self.keep_activity_selection_in_scroll_window(visible_rows);
         self.activity_tree_render_scroll(visible_rows) != before
     }
@@ -1145,7 +1145,7 @@ impl MissionControlState {
     pub(crate) fn scroll_activity_tree_down_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll = self.activity_scroll.saturating_add(rows).min(overflow);
+        self.activity_scroll = before.saturating_add(rows).min(overflow);
         self.keep_activity_selection_in_scroll_window(visible_rows);
         self.activity_tree_render_scroll(visible_rows) != before
     }
@@ -1980,6 +1980,9 @@ impl MissionControlState {
         }
         let previous = self.selected;
         self.selected = visible_len.saturating_sub(1);
+        if previous_visible_len > 0 {
+            self.activity_scroll = u16::MAX;
+        }
         if self.selected != previous {
             self.reset_detail_scroll();
         }
@@ -2385,6 +2388,33 @@ mod tests {
 
         assert_eq!(state.selected, 5);
         assert_eq!(state.activity_tree_render_scroll(3), 3);
+    }
+
+    #[test]
+    fn activity_tree_auto_scrolls_to_new_tail_on_append() {
+        let mut state = MissionControlState::default();
+        for index in 0..4 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        assert_eq!(state.activity_tree_render_scroll(3), 1);
+
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-4"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("tool 4"),
+        });
+
+        assert_eq!(state.selected, 4);
+        assert_eq!(state.activity_scroll, u16::MAX);
+        assert_eq!(state.activity_tree_render_scroll(3), 2);
     }
 
     #[test]
