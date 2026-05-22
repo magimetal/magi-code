@@ -1421,6 +1421,43 @@ mod tests {
     }
 
     #[test]
+    fn redact_sensitive_text_redacts_bearer_tokens() {
+        let redacted = redact_sensitive_text("server replied Bearer sentinelBearerToken123");
+
+        assert_eq!(redacted, "server replied Bearer <redacted>");
+        assert!(!redacted.contains("sentinelBearerToken123"));
+    }
+
+    #[test]
+    fn redact_sensitive_text_redacts_api_key_assignments() {
+        let redacted = redact_sensitive_text("api_key = sentinel-api-key");
+
+        assert_eq!(redacted, "api_key = <redacted>");
+        assert!(!redacted.contains("sentinel-api-key"));
+    }
+
+    #[test]
+    fn redact_sensitive_text_redacts_oauth_token_keys() {
+        let redacted = redact_sensitive_text(
+            r#"access_token="sentinel-access" refresh_token='sentinel-refresh' id_token=sentinel-id"#,
+        );
+
+        assert!(redacted.contains("access_token=<redacted>"));
+        assert!(redacted.contains("refresh_token=<redacted>"));
+        assert!(redacted.contains("id_token=<redacted>"));
+        assert!(!redacted.contains("sentinel-access"));
+        assert!(!redacted.contains("sentinel-refresh"));
+        assert!(!redacted.contains("sentinel-id"));
+    }
+
+    #[test]
+    fn redact_sensitive_text_preserves_non_secret_text() {
+        let text = "cwd=/tmp/project input_tokens=42 status=ok model=demo";
+
+        assert_eq!(redact_sensitive_text(text), text);
+    }
+
+    #[test]
     fn credential_like_key_does_not_match_usage_counts() {
         assert!(!is_credential_like_key("input_tokens"));
         assert!(!is_credential_like_key("output_token_count"));

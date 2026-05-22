@@ -3977,6 +3977,19 @@ mod tests {
     }
 
     #[test]
+    fn submit_decision_characterizes_empty_active_and_normal_prompts() {
+        assert_eq!(submit_decision(false, "   \t"), SubmitDecision::IgnoreEmpty);
+        assert_eq!(
+            submit_decision(true, "next prompt"),
+            SubmitDecision::RejectActive
+        );
+        assert_eq!(
+            submit_decision(false, "next prompt"),
+            SubmitDecision::Accept
+        );
+    }
+
+    #[test]
     fn submit_decision_rejects_while_run_active() {
         assert_eq!(submit_decision(true, "next"), SubmitDecision::RejectActive);
     }

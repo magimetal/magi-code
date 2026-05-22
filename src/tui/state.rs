@@ -90,25 +90,37 @@ pub(crate) struct CustomProviderReplacementConfirmationState {
     pub(crate) api_key_env_var: Option<String>,
 }
 
+fn clamp_picker_window(
+    item_count: usize,
+    selected: &mut usize,
+    scroll: &mut usize,
+    visible_rows: usize,
+) {
+    if item_count == 0 {
+        *selected = 0;
+        *scroll = 0;
+        return;
+    }
+    *selected = (*selected).min(item_count - 1);
+    let visible_rows = visible_rows.max(1);
+    if *selected < *scroll {
+        *scroll = *selected;
+    }
+    let bottom = (*scroll).saturating_add(visible_rows);
+    if *selected >= bottom {
+        *scroll = (*selected).saturating_add(1).saturating_sub(visible_rows);
+    }
+    *scroll = (*scroll).min(item_count.saturating_sub(visible_rows));
+}
+
 impl LoginPickerState {
     fn clamp(&mut self, visible_rows: usize) {
-        if self.entries.is_empty() {
-            self.selected = 0;
-            self.scroll = 0;
-            return;
-        }
-        self.selected = self.selected.min(self.entries.len() - 1);
-        let visible_rows = visible_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        }
-        let bottom = self.scroll.saturating_add(visible_rows);
-        if self.selected >= bottom {
-            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
-        }
-        self.scroll = self
-            .scroll
-            .min(self.entries.len().saturating_sub(visible_rows));
+        clamp_picker_window(
+            self.entries.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
     }
 }
 
@@ -123,23 +135,12 @@ pub(crate) struct ModelPickerState {
 
 impl ModelPickerState {
     fn clamp(&mut self, visible_rows: usize) {
-        if self.entries.is_empty() {
-            self.selected = 0;
-            self.scroll = 0;
-            return;
-        }
-        self.selected = self.selected.min(self.entries.len() - 1);
-        let visible_rows = visible_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        }
-        let bottom = self.scroll.saturating_add(visible_rows);
-        if self.selected >= bottom {
-            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
-        }
-        self.scroll = self
-            .scroll
-            .min(self.entries.len().saturating_sub(visible_rows));
+        clamp_picker_window(
+            self.entries.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
     }
 }
 
@@ -159,23 +160,12 @@ pub(crate) struct SessionPickerState {
 
 impl SessionPickerState {
     fn clamp(&mut self, visible_rows: usize) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-            self.scroll = 0;
-            return;
-        }
-        self.selected = self.selected.min(self.rows.len() - 1);
-        let visible_rows = visible_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        }
-        let bottom = self.scroll.saturating_add(visible_rows);
-        if self.selected >= bottom {
-            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
-        }
-        self.scroll = self
-            .scroll
-            .min(self.rows.len().saturating_sub(visible_rows));
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
     }
 }
 
@@ -194,23 +184,12 @@ pub(crate) struct SkillsModalState {
 
 impl SkillsModalState {
     fn clamp(&mut self, visible_rows: usize) {
-        if self.rows.is_empty() {
-            self.selected = 0;
-            self.scroll = 0;
-            return;
-        }
-        self.selected = self.selected.min(self.rows.len() - 1);
-        let visible_rows = visible_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        }
-        let bottom = self.scroll.saturating_add(visible_rows);
-        if self.selected >= bottom {
-            self.scroll = self.selected.saturating_add(1).saturating_sub(visible_rows);
-        }
-        self.scroll = self
-            .scroll
-            .min(self.rows.len().saturating_sub(visible_rows));
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
     }
 }
 
@@ -2573,6 +2552,136 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn login_entry(id: &str) -> LoginProviderEntry {
+        LoginProviderEntry {
+            id: id.to_string(),
+            label: id.to_string(),
+            description: String::new(),
+            status: String::new(),
+        }
+    }
+
+    fn session_row(id: &str) -> SessionPickerRow {
+        SessionPickerRow {
+            id: id.to_string(),
+            label: id.to_string(),
+            is_current: false,
+        }
+    }
+
+    fn skill_row(name: &str) -> SkillToggleRow {
+        SkillToggleRow {
+            name: name.to_string(),
+            enabled: true,
+        }
+    }
+
+    fn assert_all_picker_clamps(
+        selected: usize,
+        scroll: usize,
+        visible_rows: usize,
+        expected: (usize, usize),
+    ) {
+        let mut login = LoginPickerState {
+            entries: vec![login_entry("a"), login_entry("b"), login_entry("c")],
+            selected,
+            scroll,
+            notice: None,
+            mode: AuthPickerMode::Login,
+        };
+        login.clamp(visible_rows);
+        assert_eq!((login.selected, login.scroll), expected);
+
+        let mut model = ModelPickerState {
+            entries: vec![
+                crate::model_catalog::ModelCatalogEntry::new_codex("a"),
+                crate::model_catalog::ModelCatalogEntry::new_codex("b"),
+                crate::model_catalog::ModelCatalogEntry::new_codex("c"),
+            ],
+            selected,
+            scroll,
+            current_model_id: String::new(),
+            notice: None,
+        };
+        model.clamp(visible_rows);
+        assert_eq!((model.selected, model.scroll), expected);
+
+        let mut session = SessionPickerState {
+            rows: vec![session_row("a"), session_row("b"), session_row("c")],
+            selected,
+            scroll,
+        };
+        session.clamp(visible_rows);
+        assert_eq!((session.selected, session.scroll), expected);
+
+        let mut skills = SkillsModalState {
+            rows: vec![skill_row("a"), skill_row("b"), skill_row("c")],
+            selected,
+            scroll,
+        };
+        skills.clamp(visible_rows);
+        assert_eq!((skills.selected, skills.scroll), expected);
+    }
+
+    #[test]
+    fn picker_clamp_resets_empty_lists() {
+        let mut login = LoginPickerState {
+            entries: Vec::new(),
+            selected: 4,
+            scroll: 3,
+            notice: None,
+            mode: AuthPickerMode::Login,
+        };
+        login.clamp(5);
+        assert_eq!((login.selected, login.scroll), (0, 0));
+
+        let mut model = ModelPickerState {
+            entries: Vec::new(),
+            selected: 4,
+            scroll: 3,
+            current_model_id: String::new(),
+            notice: None,
+        };
+        model.clamp(5);
+        assert_eq!((model.selected, model.scroll), (0, 0));
+
+        let mut session = SessionPickerState {
+            rows: Vec::new(),
+            selected: 4,
+            scroll: 3,
+        };
+        session.clamp(5);
+        assert_eq!((session.selected, session.scroll), (0, 0));
+
+        let mut skills = SkillsModalState {
+            rows: Vec::new(),
+            selected: 4,
+            scroll: 3,
+        };
+        skills.clamp(5);
+        assert_eq!((skills.selected, skills.scroll), (0, 0));
+    }
+
+    #[test]
+    fn picker_clamp_bounds_selected_past_end_for_all_pickers() {
+        assert_all_picker_clamps(9, 0, 2, (2, 1));
+    }
+
+    #[test]
+    fn picker_clamp_moves_scroll_up_when_selected_is_above_visible_window_for_all_pickers() {
+        assert_all_picker_clamps(1, 2, 2, (1, 1));
+    }
+
+    #[test]
+    fn picker_clamp_moves_scroll_up_when_selected_is_below_visible_window_for_all_pickers() {
+        assert_all_picker_clamps(2, 0, 2, (2, 1));
+    }
+
+    #[test]
+    fn picker_clamp_treats_zero_visible_rows_as_one_for_all_pickers() {
+        assert_all_picker_clamps(1, 0, 0, (1, 1));
     }
 
     #[test]

@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Completed the initial maintainability cleanup slices from `docs/plans/src-maintainability-cleanup-initial-slices.md`, adding characterization coverage for TUI picker clamping, TUI submit decisions, and output redaction while deduplicating picker clamp logic without runtime behavior changes.
+
+### Documentation
+
+- Added the scoped `src/` maintainability cleanup plan covering low-risk TUI and output cleanup slices.
+
 ## [0.10.2] - 2026-05-22
 
 ### Fixed
