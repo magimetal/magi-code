@@ -6,14 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-05-22
+
 ### Changed
 
 - Moved prompt cancellation into a crate-private helper shared by agent and provider-runner code, deduplicated provider support validation, and reused cached context-window lookup without changing provider behavior.
 - Completed the initial maintainability cleanup slices from `docs/plans/src-maintainability-cleanup-initial-slices.md`, adding characterization coverage for TUI picker clamping, TUI submit decisions, and output redaction while deduplicating picker clamp logic without runtime behavior changes.
+- Extracted Mission Control slash-command submit routing into a private command classifier, preserving existing command behavior while reducing repeated busy-state checks.
 
 ### Documentation
 
-- Added the scoped `src/` maintainability cleanup plan covering low-risk TUI and output cleanup slices.
+- Added scoped maintainability cleanup planning artifacts covering low-risk TUI and output cleanup slices plus the initial implementation pass.
 
 ## [0.10.2] - 2026-05-22
 

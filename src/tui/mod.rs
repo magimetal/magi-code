@@ -283,12 +283,88 @@ fn slash_command_token(prompt: &str) -> Option<&str> {
     )
 }
 
-fn is_new_session_command(prompt: &str) -> bool {
-    slash_command_token(prompt) == Some("/new")
+fn slash_command_arg(prompt: &str) -> Option<&str> {
+    prompt
+        .trim()
+        .split_once(char::is_whitespace)
+        .map(|(_, arg)| arg.trim())
+        .filter(|arg| !arg.is_empty())
 }
 
+fn built_in_command_for_token(token: &str) -> Option<BuiltInCommand> {
+    let name = token.strip_prefix('/')?;
+    BuiltInCommand::ALL
+        .iter()
+        .copied()
+        .find(|command| command.name() == name)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TuiSubmitCommand<'a> {
+    Login(Option<&'a str>),
+    Logout(Option<&'a str>),
+    Model(Option<&'a str>),
+    Skills,
+    Sessions(Option<&'a str>),
+    SystemPrompt,
+    New,
+    Quit,
+    Unsupported(&'a str),
+    None,
+}
+
+impl TuiSubmitCommand<'_> {
+    fn requires_idle(&self) -> bool {
+        matches!(
+            self,
+            Self::Login(_)
+                | Self::Logout(_)
+                | Self::Model(_)
+                | Self::Skills
+                | Self::Sessions(_)
+                | Self::New
+        )
+    }
+
+    fn active_run_error(&self) -> Option<&'static str> {
+        match self {
+            Self::Login(_) => Some("cannot start login while a prompt is running"),
+            Self::Logout(_) => Some("cannot logout while a prompt is running"),
+            Self::Model(_) => Some("cannot change model while a prompt is running"),
+            Self::Skills => Some("cannot manage skills while a prompt is running"),
+            Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
+            Self::New => Some("cannot start a new session while a prompt is running"),
+            Self::SystemPrompt | Self::Quit | Self::Unsupported(_) | Self::None => None,
+        }
+    }
+}
+
+fn tui_submit_command(prompt: &str) -> TuiSubmitCommand<'_> {
+    let Some(token) = slash_command_token(prompt) else {
+        return TuiSubmitCommand::None;
+    };
+    let arg = slash_command_arg(prompt);
+    match built_in_command_for_token(token) {
+        Some(BuiltInCommand::Login) => TuiSubmitCommand::Login(arg),
+        Some(BuiltInCommand::Logout) => TuiSubmitCommand::Logout(arg),
+        Some(BuiltInCommand::New) => TuiSubmitCommand::New,
+        Some(BuiltInCommand::Model) => TuiSubmitCommand::Model(arg),
+        Some(BuiltInCommand::SystemPrompt) => TuiSubmitCommand::SystemPrompt,
+        Some(BuiltInCommand::Skills) => TuiSubmitCommand::Skills,
+        Some(BuiltInCommand::Sessions) => TuiSubmitCommand::Sessions(arg),
+        Some(BuiltInCommand::Quit) => TuiSubmitCommand::Quit,
+        None => TuiSubmitCommand::Unsupported(token),
+    }
+}
+
+#[cfg(test)]
+fn is_new_session_command(prompt: &str) -> bool {
+    matches!(tui_submit_command(prompt), TuiSubmitCommand::New)
+}
+
+#[cfg(test)]
 fn is_quit_command(prompt: &str) -> bool {
-    slash_command_token(prompt) == Some("/quit")
+    matches!(tui_submit_command(prompt), TuiSubmitCommand::Quit)
 }
 
 fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {
@@ -300,22 +376,19 @@ fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {
     }
 }
 
+#[cfg(test)]
 fn unsupported_slash_command(prompt: &str) -> Option<&str> {
-    let command = slash_command_token(prompt)?;
-    if matches!(
-        command,
-        "/login"
-            | "/logout"
-            | "/new"
-            | "/model"
-            | "/skills"
-            | "/sessions"
-            | "/system-prompt"
-            | "/quit"
-    ) {
-        None
-    } else {
-        Some(command)
+    match tui_submit_command(prompt) {
+        TuiSubmitCommand::Unsupported(command) => Some(command),
+        TuiSubmitCommand::Login(_)
+        | TuiSubmitCommand::Logout(_)
+        | TuiSubmitCommand::Model(_)
+        | TuiSubmitCommand::Skills
+        | TuiSubmitCommand::Sessions(_)
+        | TuiSubmitCommand::SystemPrompt
+        | TuiSubmitCommand::New
+        | TuiSubmitCommand::Quit
+        | TuiSubmitCommand::None => None,
     }
 }
 
@@ -1578,178 +1651,112 @@ impl MissionControlApp {
             self.finish_worker_if_ready();
         }
 
-        if prompt.trim().is_empty() {
+        let command = tui_submit_command(&prompt);
+        if command.requires_idle() && (self.active_run || self.worker.is_some()) {
+            if let Some(message) = command.active_run_error() {
+                let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
+            }
             return;
         }
 
-        if slash_command_token(&prompt) == Some("/login") {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("cannot start login while a prompt is running".to_string()),
-                );
-                return;
-            }
-            let arg = prompt
-                .trim()
-                .split_once(char::is_whitespace)
-                .map(|(_, arg)| arg.trim())
-                .filter(|arg| !arg.is_empty());
-            if let Some(provider_id) = arg {
+        match command {
+            TuiSubmitCommand::Login(Some(provider_id)) => {
                 self.start_login(provider_id, ui_state);
-            } else {
+                return;
+            }
+            TuiSubmitCommand::Login(None) => {
                 self.open_login_picker(ui_state);
-            }
-            return;
-        }
-
-        if slash_command_token(&prompt) == Some("/logout") {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("cannot logout while a prompt is running".to_string()),
-                );
                 return;
             }
-            let arg = prompt
-                .trim()
-                .split_once(char::is_whitespace)
-                .map(|(_, arg)| arg.trim())
-                .filter(|arg| !arg.is_empty());
-            if let Some(provider_id) = arg {
+            TuiSubmitCommand::Logout(Some(provider_id)) => {
                 self.logout_provider(provider_id, ui_state);
-            } else {
+                return;
+            }
+            TuiSubmitCommand::Logout(None) => {
                 self.open_logout_picker(ui_state);
-            }
-            return;
-        }
-
-        if slash_command_token(&prompt) == Some("/model") {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("cannot change model while a prompt is running".to_string()),
-                );
                 return;
             }
-            let arg = prompt
-                .trim()
-                .split_once(char::is_whitespace)
-                .map(|(_, arg)| arg.trim())
-                .filter(|arg| !arg.is_empty());
-            if let Some(model_id) = arg {
+            TuiSubmitCommand::Model(Some(model_id)) => {
                 self.select_model(model_id, ui_state);
-            } else {
+                return;
+            }
+            TuiSubmitCommand::Model(None) => {
                 self.open_model_picker(ui_state);
-            }
-            return;
-        }
-
-        if slash_command_token(&prompt) == Some("/skills") {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("cannot manage skills while a prompt is running".to_string()),
-                );
                 return;
             }
-            self.open_skills_modal(ui_state);
-            return;
-        }
-
-        if slash_command_token(&prompt) == Some("/sessions") {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("cannot switch sessions while a prompt is running".to_string()),
-                );
+            TuiSubmitCommand::Skills => {
+                self.open_skills_modal(ui_state);
                 return;
             }
-            let arg = prompt
-                .trim()
-                .split_once(char::is_whitespace)
-                .map(|(_, arg)| arg.trim())
-                .filter(|arg| !arg.is_empty());
-            if arg.is_some() {
+            TuiSubmitCommand::Sessions(Some(_)) => {
                 ui_state.status = "usage: /sessions".to_string();
                 return;
             }
-            self.open_sessions_modal(ui_state);
-            return;
-        }
-
-        if slash_command_token(&prompt) == Some("/system-prompt") {
-            let mut run_config = self
-                .state
-                .config
-                .clone()
-                .unwrap_or_else(|| self.config.clone());
-            run_config.model = Some(self.state.model.clone());
-            let discovery =
-                crate::subagents::profiles::discover_subagent_profiles(&run_config.paths.subagents);
-            let agent = new_parent_agent_with_subagent_profiles(
-                run_config
-                    .model
-                    .clone()
-                    .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
-                Some(&run_config.paths.prompts),
-                &self.instructions,
-                &self.skills,
-                &discovery,
-            );
-            match agent {
-                Ok(agent) => {
-                    let agent = append_primary_agent_to_main_prompt(
-                        agent,
-                        ui_state.selected_primary_agent_profile().as_ref(),
-                    );
-                    ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
-                    ui_state.status = "showing current computed system prompt".to_string();
-                }
-                Err(error) => {
-                    ui_state.open_system_prompt_modal(format!(
-                        "Failed to compute system prompt: {error}"
-                    ));
-                    ui_state.status = "failed to compute system prompt".to_string();
-                }
-            }
-            return;
-        }
-
-        if is_new_session_command(&prompt) {
-            if self.active_run || self.worker.is_some() {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error(
-                        "cannot start a new session while a prompt is running".to_string(),
-                    ),
-                );
+            TuiSubmitCommand::Sessions(None) => {
+                self.open_sessions_modal(ui_state);
                 return;
             }
-            let _ = drain_stale_tui_events(receiver);
-            match execute_new_session_command(&mut self.state, ui_state) {
-                Ok(status) => ui_state.status = status,
-                Err(error) => {
-                    let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+            TuiSubmitCommand::SystemPrompt => {
+                let mut run_config = self
+                    .state
+                    .config
+                    .clone()
+                    .unwrap_or_else(|| self.config.clone());
+                run_config.model = Some(self.state.model.clone());
+                let discovery = crate::subagents::profiles::discover_subagent_profiles(
+                    &run_config.paths.subagents,
+                );
+                let agent = new_parent_agent_with_subagent_profiles(
+                    run_config
+                        .model
+                        .clone()
+                        .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+                    Some(&run_config.paths.prompts),
+                    &self.instructions,
+                    &self.skills,
+                    &discovery,
+                );
+                match agent {
+                    Ok(agent) => {
+                        let agent = append_primary_agent_to_main_prompt(
+                            agent,
+                            ui_state.selected_primary_agent_profile().as_ref(),
+                        );
+                        ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
+                        ui_state.status = "showing current computed system prompt".to_string();
+                    }
+                    Err(error) => {
+                        ui_state.open_system_prompt_modal(format!(
+                            "Failed to compute system prompt: {error}"
+                        ));
+                        ui_state.status = "failed to compute system prompt".to_string();
+                    }
                 }
+                return;
             }
-            return;
-        }
-
-        if let Some(command) = unsupported_slash_command(&prompt) {
-            let message = format!("unknown command: {command}");
-            let _ = record_session_event(
-                self.state.current_session.as_ref(),
-                &self.state.cwd,
-                "diagnostic",
-                serde_json::json!({"level":"error", "message": message}),
-            );
-            let _ = send_critical(&self.events, TuiEvent::Error(message));
-            return;
-        }
-
-        if is_quit_command(&prompt) {
-            return;
+            TuiSubmitCommand::New => {
+                let _ = drain_stale_tui_events(receiver);
+                match execute_new_session_command(&mut self.state, ui_state) {
+                    Ok(status) => ui_state.status = status,
+                    Err(error) => {
+                        let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                    }
+                }
+                return;
+            }
+            TuiSubmitCommand::Unsupported(command) => {
+                let message = format!("unknown command: {command}");
+                let _ = record_session_event(
+                    self.state.current_session.as_ref(),
+                    &self.state.cwd,
+                    "diagnostic",
+                    serde_json::json!({"level":"error", "message": message}),
+                );
+                let _ = send_critical(&self.events, TuiEvent::Error(message));
+                return;
+            }
+            TuiSubmitCommand::Quit => return,
+            TuiSubmitCommand::None => {}
         }
 
         match submit_decision(self.active_run, &prompt) {
@@ -2799,6 +2806,10 @@ mod tests {
 
     #[test]
     fn slash_command_recognizers_use_command_token_after_trim() {
+        assert_eq!(slash_command_token("/new"), Some("/new"));
+        assert_eq!(slash_command_token("  /new please  "), Some("/new"));
+        assert_eq!(slash_command_token("/new\ntext"), Some("/new"));
+        assert_eq!(slash_command_token("not /new"), None);
         assert!(is_new_session_command("/new"));
         assert!(is_new_session_command("  /new  "));
         assert!(is_new_session_command("/new please"));
@@ -2807,6 +2818,21 @@ mod tests {
         assert!(!is_new_session_command("/model"));
         assert!(is_quit_command(" /quit "));
         assert!(is_quit_command(" /quit now "));
+    }
+
+    #[test]
+    fn unsupported_slash_command_recognizer_treats_all_builtins_as_supported() {
+        for command in BuiltInCommand::ALL {
+            let prompt = format!(" /{} ignored ", command.name());
+            assert_eq!(unsupported_slash_command(&prompt), None, "{prompt}");
+            assert!(
+                !matches!(
+                    tui_submit_command(&prompt),
+                    TuiSubmitCommand::Unsupported(_)
+                ),
+                "{prompt}"
+            );
+        }
     }
 
     #[test]
@@ -2828,6 +2854,64 @@ mod tests {
         assert_eq!(unsupported_slash_command("/quit"), None);
         assert_eq!(unsupported_slash_command("/quit extra"), None);
         assert_eq!(unsupported_slash_command("hello"), None);
+    }
+
+    #[test]
+    fn submit_idle_only_commands_reject_while_provider_run_active() {
+        let cases = [
+            ("/login", "cannot start login while a prompt is running"),
+            ("/logout", "cannot logout while a prompt is running"),
+            ("/model", "cannot change model while a prompt is running"),
+            ("/skills", "cannot manage skills while a prompt is running"),
+            (
+                "/sessions",
+                "cannot switch sessions while a prompt is running",
+            ),
+            (
+                "/new",
+                "cannot start a new session while a prompt is running",
+            ),
+        ];
+
+        for (prompt, expected) in cases {
+            let temp = tempfile::TempDir::new().unwrap();
+            let (sender, receiver) = bounded::<TuiEvent>(4);
+            let mut app = test_app(&temp, sender);
+            app.active_run = true;
+            let mut ui_state = state::MissionControlState::default();
+
+            app.submit(prompt.to_string(), &mut ui_state, &receiver);
+
+            assert!(matches!(
+                receiver.try_recv().unwrap(),
+                TuiEvent::Error(message) if message == expected
+            ));
+            assert!(receiver.try_recv().is_err());
+            assert!(app.worker.is_none());
+            assert!(app.active_run, "{prompt}");
+        }
+    }
+
+    #[test]
+    fn submit_system_prompt_and_quit_preserve_active_run_bypass_behavior() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit("/system-prompt".to_string(), &mut ui_state, &receiver);
+
+        assert!(ui_state.system_prompt_modal_visible());
+        assert!(app.active_run);
+        assert!(app.worker.is_none());
+        assert!(receiver.try_recv().is_err());
+
+        app.submit("/quit".to_string(), &mut ui_state, &receiver);
+
+        assert!(app.active_run);
+        assert!(app.worker.is_none());
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

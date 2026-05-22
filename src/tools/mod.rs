@@ -119,6 +119,9 @@ impl std::fmt::Debug for ToolRuntime {
 }
 
 impl ToolRuntime {
+    // Retained for compatibility with simple callers that construct the default,
+    // cwd-scoped built-in tool runtime directly; production paths use
+    // `new_with_settings` so settings-root guards stay explicit.
     #[allow(dead_code)]
     pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
         Self::new_with_settings(cwd, ToolSettings::default())
@@ -179,7 +182,8 @@ impl ToolRuntime {
         })
     }
 
-    // Public compatibility helper; production dispatch adds output context explicitly.
+    // Public compatibility helper for callers that do not have session/activity
+    // output context. The main runtime path remains `dispatch_with_context`.
     #[allow(dead_code)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
         self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
