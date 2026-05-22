@@ -469,7 +469,7 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --
 
 The update check is Mission Control-only, ignores prereleases and `main`, does not use provider credentials or API keys, and network/rate-limit/malformed-response failures are non-fatal and may be silent. `magi-code --update` remains a separate explicit user action that runs the authenticated SSH Cargo install path documented above.
 
-`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`.
+`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Completed successful `edit` activities show a readable applied unified-diff-style preview in the Selected Activity Detail pane only. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`.
 
 Useful controls:
 
@@ -560,7 +560,7 @@ The model can request these built-in tools:
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. Pending `write`/`edit` entries do not include file contents or edit replacement payloads.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
 --- TOOL START: read ---

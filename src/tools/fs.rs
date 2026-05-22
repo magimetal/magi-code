@@ -3,7 +3,7 @@ use super::{
         EditArgs, ReadArgs, WriteArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
     },
-    ToolResult, ToolRuntime,
+    ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use crate::persistence::atomic_write;
 use serde_json::json;
@@ -154,6 +154,7 @@ impl ToolRuntime {
             success: true,
             content: selected,
             metadata: json!({"path": path, "offset": offset, "limit": limit, "truncated": truncated, "total_lines": lines.len(), "bytes": byte_len, "byte_limit": FILE_READ_MAX_BYTES, "line_limit": FILE_READ_MAX_LINES}),
+            display: ToolResultDisplay::default(),
         })
     }
 
@@ -182,6 +183,7 @@ impl ToolRuntime {
             success: true,
             content: format!("wrote {} bytes", args.content.len()),
             metadata: json!({"path": path, "bytes": args.content.len()}),
+            display: ToolResultDisplay::default(),
         })
     }
 
@@ -267,9 +269,18 @@ impl ToolRuntime {
         }
         let mut next = String::with_capacity(original.len());
         let mut cursor = 0;
+        let mut applied_edits = Vec::new();
         for (start, end, index) in ranges {
             next.push_str(&original[cursor..start]);
+            let new_start = next.len();
             next.push_str(&args.edits[index].new_text);
+            let new_end = next.len();
+            applied_edits.push(AppliedEdit {
+                old_start: start,
+                old_end: end,
+                new_start,
+                new_end,
+            });
             cursor = end;
         }
         next.push_str(&original[cursor..]);
@@ -285,14 +296,187 @@ impl ToolRuntime {
                 self.edit_absolute_paths && PathBuf::from(&args.path).is_absolute(),
             )?;
         }
+        let edit_diff = edit_unified_diff(&path, &original, &next, &applied_edits);
         atomic_write(&path, next.as_bytes())?;
         Ok(ToolResult {
             tool_name: "edit".to_string(),
             success: true,
             content: format!("applied {} edits", args.edits.len()),
             metadata: json!({"path": path, "edits": args.edits.len()}),
+            display: ToolResultDisplay {
+                edit_diff: Some(edit_diff),
+            },
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AppliedEdit {
+    old_start: usize,
+    old_end: usize,
+    new_start: usize,
+    new_end: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DiffRegion {
+    old_start: usize,
+    old_end: usize,
+    new_start: usize,
+    new_end: usize,
+}
+
+fn edit_unified_diff(path: &Path, original: &str, next: &str, edits: &[AppliedEdit]) -> String {
+    const CONTEXT_LINES: usize = 3;
+    let old_lines = diff_lines(original);
+    let new_lines = diff_lines(next);
+    let mut regions = edits
+        .iter()
+        .map(|edit| diff_region_for_edit(original, next, edit, old_lines.len(), new_lines.len()))
+        .collect::<Vec<_>>();
+    coalesce_diff_regions(&mut regions);
+
+    let mut hunks: Vec<DiffRegion> = Vec::new();
+    for region in regions.iter().copied() {
+        let window = DiffRegion {
+            old_start: region.old_start.saturating_sub(CONTEXT_LINES),
+            old_end: (region.old_end + CONTEXT_LINES).min(old_lines.len()),
+            new_start: region.new_start.saturating_sub(CONTEXT_LINES),
+            new_end: (region.new_end + CONTEXT_LINES).min(new_lines.len()),
+        };
+        if let Some(previous) = hunks.last_mut() {
+            if window.old_start <= previous.old_end || window.new_start <= previous.new_end {
+                previous.old_end = previous.old_end.max(window.old_end);
+                previous.new_end = previous.new_end.max(window.new_end);
+                continue;
+            }
+        }
+        hunks.push(window);
+    }
+
+    let display_path = path.display();
+    let mut output = format!(
+        "diff --git a/{display_path} b/{display_path}\n--- a/{display_path}\n+++ b/{display_path}"
+    );
+    for hunk in hunks {
+        output.push('\n');
+        output.push_str(&format!(
+            "@@ -{},{} +{},{} @@",
+            hunk.old_start + 1,
+            hunk.old_end.saturating_sub(hunk.old_start),
+            hunk.new_start + 1,
+            hunk.new_end.saturating_sub(hunk.new_start)
+        ));
+        let changed = regions
+            .iter()
+            .copied()
+            .filter(|region| region.old_start < hunk.old_end && region.old_end > hunk.old_start)
+            .collect::<Vec<_>>();
+        let mut old_cursor = hunk.old_start;
+        for region in changed {
+            for line in &old_lines[old_cursor..region.old_start] {
+                output.push('\n');
+                output.push(' ');
+                output.push_str(line);
+            }
+            for line in &old_lines[region.old_start..region.old_end] {
+                output.push('\n');
+                output.push('-');
+                output.push_str(line);
+            }
+            for line in &new_lines[region.new_start..region.new_end] {
+                output.push('\n');
+                output.push('+');
+                output.push_str(line);
+            }
+            old_cursor = region.old_end;
+        }
+        for line in &old_lines[old_cursor..hunk.old_end] {
+            output.push('\n');
+            output.push(' ');
+            output.push_str(line);
+        }
+    }
+    output
+}
+
+fn coalesce_diff_regions(regions: &mut Vec<DiffRegion>) {
+    regions.sort_by_key(|region| (region.old_start, region.new_start));
+    let mut merged: Vec<DiffRegion> = Vec::with_capacity(regions.len());
+    for region in regions.drain(..) {
+        if let Some(previous) = merged.last_mut() {
+            if region.old_start <= previous.old_end || region.new_start <= previous.new_end {
+                previous.old_end = previous.old_end.max(region.old_end);
+                previous.new_end = previous.new_end.max(region.new_end);
+                continue;
+            }
+        }
+        merged.push(region);
+    }
+    *regions = merged;
+}
+fn diff_region_for_edit(
+    original: &str,
+    next: &str,
+    edit: &AppliedEdit,
+    old_line_count: usize,
+    new_line_count: usize,
+) -> DiffRegion {
+    let old_start = line_index_at_byte(original, edit.old_start);
+    let old_end = line_exclusive_at_byte(original, edit.old_end, old_line_count);
+    let new_start = line_index_at_byte(next, edit.new_start);
+    let mut new_end = line_exclusive_at_byte(next, edit.new_end, new_line_count);
+    if edit.new_start == edit.new_end
+        && !deletion_removed_complete_lines(original, edit.old_start, edit.old_end)
+        && new_start < new_line_count
+    {
+        new_end = (new_start + 1).min(new_line_count);
+    }
+    DiffRegion {
+        old_start,
+        old_end,
+        new_start,
+        new_end,
+    }
+}
+
+fn deletion_removed_complete_lines(original: &str, old_start: usize, old_end: usize) -> bool {
+    is_line_start(original, old_start)
+        && (old_end == original.len() || original[..old_end].ends_with('\n'))
+}
+
+fn is_line_start(text: &str, byte: usize) -> bool {
+    byte == 0 || text[..byte].ends_with('\n')
+}
+
+fn diff_lines(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split_inclusive('\n')
+        .map(|line| {
+            let line = line.strip_suffix('\n').unwrap_or(line);
+            line.strip_suffix('\r').unwrap_or(line).to_string()
+        })
+        .collect()
+}
+
+fn line_index_at_byte(text: &str, byte: usize) -> usize {
+    text[..byte].bytes().filter(|byte| *byte == b'\n').count()
+}
+
+fn line_exclusive_at_byte(text: &str, byte: usize, total_lines: usize) -> usize {
+    if byte == 0 {
+        return 0;
+    }
+    let before = &text[..byte];
+    let newlines = before.bytes().filter(|byte| *byte == b'\n').count();
+    let exclusive = if before.ends_with('\n') {
+        newlines
+    } else {
+        newlines + 1
+    };
+    exclusive.min(total_lines)
 }
 
 fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {

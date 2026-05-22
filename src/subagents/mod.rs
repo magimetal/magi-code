@@ -9,7 +9,7 @@ use crate::{
     providers::Provider,
     sessions::SessionManager,
     tool_display::format_tool_block,
-    tools::{ToolResult, ToolRuntime},
+    tools::{ToolResult, ToolResultDisplay, ToolRuntime},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -137,12 +137,14 @@ pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) 
             success: output.summary.failed == 0,
             content: serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string()),
             metadata: json!({"summary": output.summary}),
+            display: ToolResultDisplay::default(),
         },
         Err(error) => ToolResult {
             tool_name: "parallel_subagents".to_string(),
             success: false,
             content: error.to_string(),
             metadata: json!({}),
+            display: ToolResultDisplay::default(),
         },
     }
 }
@@ -758,6 +760,7 @@ mod tests {
             success: false,
             content: "stderr: boom".to_string(),
             metadata: json!({"exit_code":1}),
+            display: crate::tools::ToolResultDisplay::default(),
         };
         let summary = crate::output::tool_display_summary(&call, &result);
 
@@ -1584,30 +1587,35 @@ mod tests {
                 success: true,
                 content: String::new(),
                 metadata: json!({"path":"z.txt"}),
+                display: crate::tools::ToolResultDisplay::default(),
             },
             ToolResult {
                 tool_name: "write".into(),
                 success: false,
                 content: String::new(),
                 metadata: json!({"path":"b.txt"}),
+                display: crate::tools::ToolResultDisplay::default(),
             },
             ToolResult {
                 tool_name: "write".into(),
                 success: true,
                 content: String::new(),
                 metadata: json!({"path":"b.txt"}),
+                display: crate::tools::ToolResultDisplay::default(),
             },
             ToolResult {
                 tool_name: "edit".into(),
                 success: true,
                 content: String::new(),
                 metadata: json!({"path":"a.txt"}),
+                display: crate::tools::ToolResultDisplay::default(),
             },
             ToolResult {
                 tool_name: "write".into(),
                 success: true,
                 content: String::new(),
                 metadata: json!({"path":"b.txt"}),
+                display: crate::tools::ToolResultDisplay::default(),
             },
         ];
         assert_eq!(

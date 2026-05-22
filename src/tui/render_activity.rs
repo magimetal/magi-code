@@ -89,15 +89,7 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
     let detail_text = state.selected_activity_text();
-    let detail_kind = if looks_like_git_diff(&detail_text) {
-        RenderInputKind::Diff
-    } else {
-        RenderInputKind::Plain
-    };
-    let detail_lines: Vec<Line<'static>> = render(&detail_text, detail_kind)
-        .into_iter()
-        .map(display_line_to_tui_line)
-        .collect();
+    let detail_lines = rendered_detail_lines(&detail_text);
     frame.render_widget(
         Paragraph::new(detail_lines)
             .style(MATRIX_GREEN.pane())
@@ -105,6 +97,18 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             .scroll((state.detail_render_scroll(visible_rows, wrap_width), 0)),
         text_area,
     );
+}
+
+fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
+    let detail_kind = if looks_like_git_diff(detail_text) {
+        RenderInputKind::Diff
+    } else {
+        RenderInputKind::Plain
+    };
+    render(detail_text, detail_kind)
+        .into_iter()
+        .map(display_line_to_tui_line)
+        .collect()
 }
 
 fn looks_like_git_diff(text: &str) -> bool {
@@ -129,5 +133,39 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
         ActivityKind::SubagentTask => "◇",
         ActivityKind::Assistant => "✦",
         ActivityKind::Diagnostic => "!",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rendering::DisplayRole;
+
+    #[test]
+    fn mixed_activity_detail_with_embedded_diff_uses_diff_styles() {
+        let detail = "Status: finished\nOutput preview:\nDIFF:\ndiff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n context";
+        let lines = rendered_detail_lines(detail);
+
+        assert_eq!(lines[0].spans[0].content.as_ref(), "Status: finished");
+        let file_header = MATRIX_GREEN.display_role(DisplayRole::DiffFileHeader);
+        let hunk_header = MATRIX_GREEN.display_role(DisplayRole::DiffHunkHeader);
+        let removed = MATRIX_GREEN.display_role(DisplayRole::DiffRemoved);
+        let inserted = MATRIX_GREEN.display_role(DisplayRole::DiffInserted);
+        assert!(lines.iter().any(|line| line.spans[0].content.as_ref()
+            == "diff --git a/file.txt b/file.txt"
+            && line.spans[0].style == file_header));
+        assert!(lines
+            .iter()
+            .any(|line| line.spans[0].content.as_ref() == "@@ -1,1 +1,1 @@"
+                && line.spans[0].style == hunk_header));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.spans[0].content.as_ref() == "-old"
+                    && line.spans[0].style == removed)
+        );
+        assert!(lines.iter().any(
+            |line| line.spans[0].content.as_ref() == "+new" && line.spans[0].style == inserted
+        ));
     }
 }

@@ -16,7 +16,7 @@ pub(crate) fn format_tool_activity_detail_block(call: &ToolCall, result: &ToolRe
 fn format_tool_block_with_options(
     call: &ToolCall,
     result: &ToolResult,
-    include_write_payload: bool,
+    activity_detail: bool,
 ) -> String {
     let tool_name = if result.tool_name.is_empty() {
         call.name.as_str()
@@ -30,7 +30,7 @@ fn format_tool_block_with_options(
         if result.success { "success" } else { "failure" }
     ));
     append_metadata_lines(&mut lines, call, result);
-    if include_write_payload && result.success && call.name == "write" {
+    if activity_detail && result.success && call.name == "write" {
         append_write_activity_detail_lines(&mut lines, &call.arguments);
     }
     lines.push("OUTPUT:".to_string());
@@ -45,6 +45,15 @@ fn format_tool_block_with_options(
     block.push_str(&display_content);
     if !display_content.ends_with('\n') {
         block.push('\n');
+    }
+    if activity_detail && result.success && call.name == "edit" {
+        if let Some(diff) = result.display.edit_diff.as_deref() {
+            block.push_str("DIFF:\n");
+            block.push_str(&redact_sensitive_text(diff));
+            if !block.ends_with('\n') {
+                block.push('\n');
+            }
+        }
     }
     block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
     block
@@ -267,7 +276,93 @@ mod tests {
             success,
             content: content.to_string(),
             metadata,
+            display: crate::tools::ToolResultDisplay::default(),
         }
+    }
+
+    fn result_with_diff(
+        name: &str,
+        success: bool,
+        content: &str,
+        metadata: Value,
+        diff: &str,
+    ) -> ToolResult {
+        ToolResult {
+            tool_name: name.to_string(),
+            success,
+            content: content.to_string(),
+            metadata,
+            display: crate::tools::ToolResultDisplay {
+                edit_diff: Some(diff.to_string()),
+            },
+        }
+    }
+
+    #[test]
+    fn edit_tool_activity_detail_includes_success_diff() {
+        let diff =
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
+        let block = format_tool_activity_detail_block(
+            &call(
+                "edit",
+                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
+            ),
+            &result_with_diff("edit", true, "applied 1 edits", json!({}), diff),
+        );
+
+        assert!(block.contains("EDIT_COUNT: 1"));
+        assert!(block.contains("OUTPUT:\napplied 1 edits"));
+        assert!(block.contains("DIFF:\ndiff --git a/a.txt b/a.txt"));
+        assert!(block.contains("-old"));
+        assert!(block.contains("+new"));
+    }
+
+    #[test]
+    fn edit_tool_block_omits_activity_diff_for_plain_output() {
+        let diff = "diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
+        let block = format_tool_block(
+            &call(
+                "edit",
+                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
+            ),
+            &result_with_diff("edit", true, "applied 1 edits", json!({}), diff),
+        );
+
+        assert!(block.contains("OUTPUT:\napplied 1 edits"));
+        assert!(!block.contains("DIFF:"), "{block}");
+        assert!(!block.contains("@@ -1"), "{block}");
+    }
+
+    #[test]
+    fn failed_edit_activity_detail_omits_diff() {
+        let diff = "diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
+        let block = format_tool_activity_detail_block(
+            &call(
+                "edit",
+                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
+            ),
+            &result_with_diff("edit", false, "edit 0 old_text not found", json!({}), diff),
+        );
+
+        assert!(block.contains("STATUS: failure"));
+        assert!(!block.contains("DIFF:"), "{block}");
+        assert!(!block.contains("@@ -1"), "{block}");
+    }
+
+    #[test]
+    fn edit_activity_detail_redacts_secret_like_diff_text() {
+        let secret = "sk-editSecret123456";
+        let diff = format!("diff --git a/a.txt b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+{secret}");
+        let block = format_tool_activity_detail_block(
+            &call(
+                "edit",
+                json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
+            ),
+            &result_with_diff("edit", true, "applied 1 edits", json!({}), &diff),
+        );
+
+        assert!(block.contains("<redacted>"));
+        assert!(!block.contains(secret));
     }
 
     #[test]

@@ -19,12 +19,20 @@ use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs};
 pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::{mvp_tool_definitions_json, ToolCapability};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolResultDisplay {
+    #[serde(default, skip_serializing, skip_deserializing)]
+    pub edit_diff: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolResult {
     pub tool_name: String,
     pub success: bool,
     pub content: String,
     pub metadata: Value,
+    #[serde(default, skip_serializing, skip_deserializing)]
+    pub display: ToolResultDisplay,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -206,6 +214,7 @@ impl ToolRuntime {
                 success: false,
                 content: error.to_string(),
                 metadata: json!({}),
+                display: ToolResultDisplay::default(),
             },
         }
     }
@@ -435,6 +444,173 @@ mod tests {
                 .dispatch("write", json!({"path":"inside.txt", "content":"ok"}))
                 .success
         );
+    }
+
+    #[test]
+    fn edit_diff_single_success_is_display_only_and_serialization_skips_it() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "one\ntwo\nthree\n").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"two","newText":"TWO"}]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "one\nTWO\nthree\n"
+        );
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(diff.contains("diff --git a/"), "{diff}");
+        assert!(diff.contains("--- a/"), "{diff}");
+        assert!(diff.contains("+++ b/"), "{diff}");
+        assert!(diff.contains("@@ -1,3 +1,3 @@"), "{diff}");
+        assert!(diff.contains("-two"), "{diff}");
+        assert!(diff.contains("+TWO"), "{diff}");
+        let serialized = serde_json::to_string(&result).unwrap();
+        assert!(!serialized.contains("edit_diff"), "{serialized}");
+        assert!(!serialized.contains("TWO"), "{serialized}");
+    }
+
+    #[test]
+    fn edit_diff_multiple_edits_merges_nearby_and_splits_unrelated_hunks() {
+        let (temp, runtime) = runtime();
+        let content = (1..=15)
+            .map(|index| format!("line{index}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(temp.path().join("a.txt"), content).unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[
+                {"oldText":"line2","newText":"LINE2"},
+                {"oldText":"line4","newText":"LINE4"},
+                {"oldText":"line12","newText":"LINE12"}
+            ]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(
+            diff.find("-line2").unwrap() < diff.find("-line4").unwrap(),
+            "{diff}"
+        );
+        assert!(
+            diff.find("-line4").unwrap() < diff.find("-line12").unwrap(),
+            "{diff}"
+        );
+        assert_eq!(diff.matches("@@ ").count(), 2, "{diff}");
+        assert!(diff.contains("-line2"), "{diff}");
+        assert!(diff.contains("+LINE2"), "{diff}");
+        assert!(diff.contains("-line12"), "{diff}");
+        assert!(diff.contains("+LINE12"), "{diff}");
+        assert!(
+            !diff.contains(" line8\n line9\n line10\n line11"),
+            "unrelated middle context leaked: {diff}"
+        );
+    }
+
+    #[test]
+    fn edit_diff_same_line_multiple_edits_coalesces_changed_region_without_panic() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "alpha beta gamma\n").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[
+                {"oldText":"alpha","newText":"ALPHA"},
+                {"oldText":"gamma","newText":"GAMMA"}
+            ]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "ALPHA beta GAMMA\n"
+        );
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(diff.contains("-alpha beta gamma"), "{diff}");
+        assert!(diff.contains("+ALPHA beta GAMMA"), "{diff}");
+        assert_eq!(diff.matches("@@ ").count(), 1, "{diff}");
+    }
+
+    #[test]
+    fn edit_diff_prefix_deletion_at_file_start_shows_modified_line() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "prefix body\nnext\n").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"prefix ","newText":""}]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "body\nnext\n"
+        );
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(diff.contains("-prefix body"), "{diff}");
+        assert!(diff.contains("+body"), "{diff}");
+    }
+
+    #[test]
+    fn edit_diff_prefix_deletion_at_later_line_start_shows_modified_line() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "before\nprefix body\nafter\n").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"prefix ","newText":""}]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "before\nbody\nafter\n"
+        );
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(diff.contains("-prefix body"), "{diff}");
+        assert!(diff.contains("+body"), "{diff}");
+    }
+
+    #[test]
+    fn edit_diff_whole_line_deletion_remains_deletion_only() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "before\nremove me\nafter\n").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"remove me\n","newText":""}]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "before\nafter\n"
+        );
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(diff.contains("-remove me"), "{diff}");
+        assert!(!diff.contains("+after"), "{diff}");
+    }
+
+    #[test]
+    fn failed_edit_has_no_display_diff() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "alpha beta").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"missing","newText":"gamma"}]}),
+        );
+
+        assert!(!result.success);
+        assert!(result.display.edit_diff.is_none());
+        let serialized = serde_json::to_string(&result).unwrap();
+        assert!(!serialized.contains("gamma"), "{serialized}");
     }
 
     #[test]
@@ -962,6 +1138,7 @@ mod tests {
             success: true,
             content: "runner called".to_string(),
             metadata: json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
         });
 
         let result = runtime.dispatch(

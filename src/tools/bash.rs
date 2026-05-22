@@ -1,7 +1,7 @@
 use super::{
     args::{BashArgs, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES},
     process::{read_bounded_pipe, terminate_child_tree_and_wait},
-    ToolResult, ToolRuntime,
+    ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use serde_json::json;
 use std::{
@@ -169,6 +169,7 @@ impl ToolRuntime {
                 && !stderr_truncated,
             content,
             metadata: json!({"exit_code": exit_code, "timed_out": timed_out, "stdout": stdout, "stderr": stderr, "stdout_truncated": stdout_truncated, "stderr_truncated": stderr_truncated, "stdout_limit_bytes": BASH_STDOUT_MAX_BYTES, "stderr_limit_bytes": BASH_STDERR_MAX_BYTES}),
+            display: ToolResultDisplay::default(),
         })
     }
 

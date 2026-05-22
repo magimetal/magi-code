@@ -31,7 +31,7 @@ use crate::{
     sessions::{record_session_event, try_record_session_event, Session},
     skills::SkillDiscovery,
     tool_display::format_tool_block,
-    tools::{ToolResult, ToolRuntime},
+    tools::{ToolResult, ToolResultDisplay, ToolRuntime},
 };
 use serde_json::json;
 use std::{
@@ -596,6 +596,7 @@ fn execute_tool_call(
                         diagnostic.category.as_str()
                     ),
                     metadata: json!({"call_id": call.id.clone(), "hook_blocked": true}),
+                    display: ToolResultDisplay::default(),
                 };
                 try_record_session_event(
                     session,
@@ -624,6 +625,7 @@ fn execute_tool_call(
             success: false,
             content: "tool runtime is not configured".to_string(),
             metadata: json!({"call_id": call.id.clone()}),
+            display: ToolResultDisplay::default(),
         },
         |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context),
     );
@@ -2531,6 +2533,7 @@ mod tests {
                     success: true,
                     content: "{\"summary\":{\"total\":1,\"completed\":1}}".to_string(),
                     metadata: json!({}),
+                    display: crate::tools::ToolResultDisplay::default(),
                 }
             });
         let agent = AgentSession::new("model", &[], &SkillDiscovery::default());

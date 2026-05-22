@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control Selected Activity Detail diffs for successful `edit` tool calls so applied changes can be reviewed without affecting provider results, JSONL sessions, or classic plain tool output.
+
 ### Changed
 
 - Show successful `write` tool activity details in Mission Control with the destination file and redacted written data, while continuing to omit attempted payloads for failed writes.

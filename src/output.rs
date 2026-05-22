@@ -923,6 +923,7 @@ mod tests {
             success,
             content: content.to_string(),
             metadata,
+            display: crate::tools::ToolResultDisplay::default(),
         }
     }
 

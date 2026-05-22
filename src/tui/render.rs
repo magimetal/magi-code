@@ -1485,6 +1485,7 @@ mod tests {
                 success: true,
                 content: "ok".to_string(),
                 metadata: serde_json::json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(ToolDisplaySummary {
                 tool_name: "bash".to_string(),

@@ -1,7 +1,7 @@
 use super::{
     args::{FfgrepArgs, FfgrepFallbackLimits, DEFAULT_FFGREP_FALLBACK_LIMITS},
     process::{read_bounded_pipe, terminate_child_tree_and_wait},
-    ToolResult, ToolRuntime,
+    ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use regex::Regex;
 use serde_json::json;
@@ -125,6 +125,7 @@ impl ToolRuntime {
                     || intentional_local_truncation),
             content,
             metadata: json!({"engine": "rg", "exit_code": status.as_ref().and_then(|status| status.code()), "matches_returned": returned_lines, "truncated": truncated, "timed_out": timed_out, "stderr": stderr}),
+            display: ToolResultDisplay::default(),
         }))
     }
 
@@ -218,6 +219,7 @@ impl ToolRuntime {
                 "bytes_scanned": scan.bytes_scanned,
                 "limit_reason": scan.limit_reason,
             }),
+            display: ToolResultDisplay::default(),
         })
     }
 }

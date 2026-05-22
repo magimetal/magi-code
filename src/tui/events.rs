@@ -222,6 +222,7 @@ mod tests {
                     success: true,
                     content: "hello".to_string(),
                     metadata: serde_json::json!({}),
+                    display: crate::tools::ToolResultDisplay::default(),
                 }),
                 summary: Box::new(ToolDisplaySummary {
                     tool_name: "read".to_string(),

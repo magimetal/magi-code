@@ -2968,6 +2968,7 @@ mod tests {
             success,
             content: content.to_string(),
             metadata,
+            display: crate::tools::ToolResultDisplay::default(),
         }
     }
 
@@ -3383,6 +3384,36 @@ mod tests {
     }
 
     #[test]
+    fn edit_tool_result_detail_includes_display_diff() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_edit_diff",
+            "edit",
+            serde_json::json!({"path":"a.txt","edits":[{"oldText":"old","newText":"new"}]}),
+        );
+        let mut result = test_tool_result(
+            "edit",
+            true,
+            "applied 1 edits",
+            serde_json::json!({"path":"a.txt","edits":1}),
+        );
+        result.display.edit_diff = Some(
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new"
+                .to_string(),
+        );
+        apply_tool_result(&mut state, call, result);
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("EDIT_COUNT: 1"), "{detail}");
+        assert!(
+            detail.contains("DIFF:\ndiff --git a/a.txt b/a.txt"),
+            "{detail}"
+        );
+        assert!(detail.contains("-old"), "{detail}");
+        assert!(detail.contains("+new"), "{detail}");
+    }
+
+    #[test]
     fn write_tool_result_detail_redacts_sensitive_written_data() {
         let mut state = MissionControlState::default();
         let secret = "sk-testSecret123456";
@@ -3705,6 +3736,7 @@ mod tests {
             success: true,
             content: "contents".to_string(),
             metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
         };
         let summary = crate::output::tool_display_summary(&call, &result);
         let mut state = MissionControlState {
@@ -4139,6 +4171,7 @@ mod tests {
             success: true,
             content: "hi\n".to_string(),
             metadata: serde_json::json!({"exit_code":0,"timed_out":false}),
+            display: crate::tools::ToolResultDisplay::default(),
         };
         let summary = crate::output::tool_display_summary(&call, &result);
         let mut state = MissionControlState::default();
@@ -4618,6 +4651,7 @@ mod tests {
                 success: true,
                 content: "hi\n".to_string(),
                 metadata: serde_json::json!({"exit_code":0}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(crate::output::ToolDisplaySummary {
                 tool_name: "bash".to_string(),
@@ -4650,6 +4684,7 @@ mod tests {
             success: true,
             content: "ok\n".to_string(),
             metadata: serde_json::json!({"exit_code":0}),
+            display: crate::tools::ToolResultDisplay::default(),
         };
         let summary = crate::output::tool_display_summary(&call, &result);
 
@@ -4689,6 +4724,7 @@ mod tests {
             success: true,
             content: "one\ntwo\n".to_string(),
             metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
         };
         let summary = crate::output::tool_display_summary(&call, &result);
 
@@ -4754,6 +4790,7 @@ mod tests {
                 success: true,
                 content: "done".to_string(),
                 metadata: serde_json::json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(crate::output::ToolDisplaySummary {
                 tool_name: "parallel_subagents".to_string(),
@@ -4788,6 +4825,7 @@ mod tests {
                 success: true,
                 content: "done".to_string(),
                 metadata: serde_json::json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(crate::output::ToolDisplaySummary {
                 tool_name: "parallel_subagents".to_string(),
@@ -4826,6 +4864,7 @@ mod tests {
                 success: true,
                 content: "done".to_string(),
                 metadata: serde_json::json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(crate::output::ToolDisplaySummary {
                 tool_name: "parallel_subagents".to_string(),
@@ -4860,6 +4899,7 @@ mod tests {
             success: false,
             content: "error\nmore\n".to_string(),
             metadata: serde_json::json!({"exit_code":101,"timed_out":false}),
+            display: crate::tools::ToolResultDisplay::default(),
         };
         let summary = crate::output::tool_display_summary(&call, &result);
 
@@ -4897,6 +4937,7 @@ mod tests {
                 success: true,
                 content: "file contents".to_string(),
                 metadata: serde_json::json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(crate::output::ToolDisplaySummary {
                 tool_name: "read".to_string(),
@@ -4957,6 +4998,7 @@ mod tests {
                 success: true,
                 content: "file contents".to_string(),
                 metadata: serde_json::json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
             }),
             summary: Box::new(crate::output::ToolDisplaySummary {
                 tool_name: "read".to_string(),

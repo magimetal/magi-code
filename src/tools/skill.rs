@@ -1,4 +1,6 @@
-use super::{args::SkillArgs, args::FILE_READ_MAX_BYTES, ToolResult, ToolRuntime};
+use super::{
+    args::SkillArgs, args::FILE_READ_MAX_BYTES, ToolResult, ToolResultDisplay, ToolRuntime,
+};
 use serde_json::json;
 use std::{
     fs,
@@ -130,6 +132,7 @@ fn load_skill_file(
             "bytes": bytes,
             "byte_limit": FILE_READ_MAX_BYTES,
         }),
+        display: ToolResultDisplay::default(),
     })
 }
 
