@@ -533,7 +533,10 @@ fn handle_key_inner(
         let result = apply_action(action, state, viewport, transcript_viewport);
         if !matches!(
             action,
-            TuiAction::ScrollTranscriptUp | TuiAction::ScrollTranscriptDown
+            TuiAction::ScrollTranscriptUp
+                | TuiAction::ScrollTranscriptDown
+                | TuiAction::FocusTranscriptLayout
+                | TuiAction::FocusActivityLayout
         ) {
             refresh_autocomplete_after_key(state, autocomplete_candidates);
         }
@@ -639,6 +642,8 @@ fn apply_action(
                 state.help_scroll = 0;
             }
         }
+        TuiAction::FocusTranscriptLayout => state.focus_transcript_layout(),
+        TuiAction::FocusActivityLayout => state.focus_activity_layout(),
         TuiAction::MoveSelectionUp if has_activity => {
             let previous = state.selected;
             state.selected = state.selected.saturating_sub(1);
@@ -1060,6 +1065,202 @@ mod tests {
                 KeyContext::Activity
             ),
             Some(TuiAction::ScrollDetailDown)
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_left_right_keybindings_are_global_layout_shortcuts() {
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::FocusActivityLayout)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::FocusTranscriptLayout)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+                KeyContext::Activity
+            ),
+            Some(TuiAction::FocusActivityLayout)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+                KeyContext::Activity
+            ),
+            Some(TuiAction::FocusTranscriptLayout)
+        );
+    }
+
+    #[test]
+    fn alt_left_right_keybindings_remain_global_layout_aliases() {
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Right, KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::FocusActivityLayout)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Left, KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::FocusTranscriptLayout)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Right, KeyModifiers::ALT),
+                KeyContext::Activity
+            ),
+            Some(TuiAction::FocusActivityLayout)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Left, KeyModifiers::ALT),
+                KeyContext::Activity
+            ),
+            Some(TuiAction::FocusTranscriptLayout)
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_left_right_switch_layout_without_changing_prompt_activity_or_scroll_state() {
+        let candidates = autocomplete_candidates();
+        let mut state = state_with_activity();
+        state.focus_input = true;
+        state.input = "/q".to_string();
+        state.prompt_cursor = 2;
+        state.prompt_scroll = 3;
+        state.prompt_target_column = Some(9);
+        state.transcript_scroll = 4;
+        state.activity_scroll = 5;
+        state.detail_scroll = 6;
+        state.recompute_autocomplete(&candidates);
+        let autocomplete_before = state.autocomplete.clone();
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            state.layout_mode,
+            super::super::state::TuiLayoutMode::ActivityFocused
+        );
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            state.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
+        );
+        assert_eq!(state.input, "/q");
+        assert_eq!(state.prompt_cursor, 2);
+        assert_eq!(state.prompt_scroll, 3);
+        assert_eq!(state.prompt_target_column, Some(9));
+        assert_eq!(state.transcript_scroll, 4);
+        assert_eq!(state.activity_scroll, 5);
+        assert_eq!(state.detail_scroll, 6);
+        assert_eq!(state.selected, 0);
+        assert!(state.focus_input);
+        assert_eq!(state.autocomplete, autocomplete_before);
+    }
+
+    #[test]
+    fn active_modals_ignore_layout_shortcuts() {
+        let modal_key = modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+
+        let mut session = MissionControlState::default();
+        session.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "session-a".into(),
+                label: "session-a".into(),
+                is_current: false,
+            }],
+            1,
+        );
+        handle_key(modal_key, &mut session);
+        assert_eq!(
+            session.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
+        );
+
+        let mut skills = MissionControlState::default();
+        skills.open_skills_modal(
+            vec![crate::tui::state::SkillToggleRow {
+                name: "skill-a".into(),
+                enabled: true,
+            }],
+            1,
+        );
+        handle_key(modal_key, &mut skills);
+        assert_eq!(
+            skills.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
+        );
+
+        let mut system = MissionControlState::default();
+        system.open_system_prompt_modal("modal".into());
+        handle_key(modal_key, &mut system);
+        assert_eq!(
+            system.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
+        );
+
+        let mut login = MissionControlState::default();
+        login.open_login_picker(
+            vec![super::super::state::LoginProviderEntry {
+                id: "openai-codex".into(),
+                label: "OpenAI Codex".into(),
+                description: String::new(),
+                status: String::new(),
+            }],
+            None,
+            1,
+        );
+        handle_key(modal_key, &mut login);
+        assert_eq!(
+            login.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
+        );
+
+        let mut active_login = MissionControlState::default();
+        active_login.start_active_login("openai-codex".into());
+        handle_key(modal_key, &mut active_login);
+        assert_eq!(
+            active_login.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
+        );
+
+        let mut model = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-a".to_string(),
+            ..Default::default()
+        };
+        model.open_model_picker(
+            vec![crate::model_catalog::ModelCatalogEntry::new_codex("gpt-a")],
+            None,
+            1,
+        );
+        handle_key(modal_key, &mut model);
+        assert_eq!(
+            model.layout_mode,
+            super::super::state::TuiLayoutMode::TranscriptFocused
         );
     }
 
@@ -1718,6 +1919,8 @@ mod tests {
         assert!(help.contains("type normally"));
         assert!(help.contains("arrows move the cursor"));
         assert!(help.contains("Alt-Up/Alt-Down scrolls transcript"));
+        assert!(help.contains("Ctrl-Shift-Right uses activity-focused columns"));
+        assert!(help.contains("Alt-Right/Alt-Left remain secondary aliases"));
         assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));
         assert!(!help.contains("Alt-Up/Alt-Down or mouse wheel over Prompt"));
         assert!(!help.contains("scroll prompt up"));

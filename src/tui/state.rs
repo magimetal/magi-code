@@ -428,8 +428,16 @@ pub(crate) struct RunningPromptState {
     pub(crate) status: RunningPromptStatus,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TuiLayoutMode {
+    #[default]
+    TranscriptFocused,
+    ActivityFocused,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
+    pub(crate) layout_mode: TuiLayoutMode,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
@@ -482,6 +490,14 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
+    pub(crate) fn focus_activity_layout(&mut self) {
+        self.layout_mode = TuiLayoutMode::ActivityFocused;
+    }
+
+    pub(crate) fn focus_transcript_layout(&mut self) {
+        self.layout_mode = TuiLayoutMode::TranscriptFocused;
+    }
+
     pub(crate) fn invalidate_transcript_cache(&self) {
         self.transcript_cache.borrow_mut().clear();
     }
@@ -2576,6 +2592,43 @@ mod tests {
             name: name.to_string(),
             enabled: true,
         }
+    }
+
+    #[test]
+    fn layout_mode_defaults_and_switches_without_touching_display_state() {
+        let mut state = MissionControlState {
+            input: "draft".to_string(),
+            focus_input: false,
+            prompt_cursor: 3,
+            transcript_scroll: 4,
+            activity_scroll: 5,
+            detail_scroll: 6,
+            show_help: true,
+            ..Default::default()
+        };
+
+        assert_eq!(state.layout_mode, TuiLayoutMode::TranscriptFocused);
+        state.focus_activity_layout();
+        state.focus_activity_layout();
+        assert_eq!(state.layout_mode, TuiLayoutMode::ActivityFocused);
+        assert_eq!(state.input, "draft");
+        assert!(!state.focus_input);
+        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.transcript_scroll, 4);
+        assert_eq!(state.activity_scroll, 5);
+        assert_eq!(state.detail_scroll, 6);
+        assert!(state.show_help);
+
+        state.focus_transcript_layout();
+        state.focus_transcript_layout();
+        assert_eq!(state.layout_mode, TuiLayoutMode::TranscriptFocused);
+        assert_eq!(state.input, "draft");
+        assert!(!state.focus_input);
+        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.transcript_scroll, 4);
+        assert_eq!(state.activity_scroll, 5);
+        assert_eq!(state.detail_scroll, 6);
+        assert!(state.show_help);
     }
 
     fn assert_all_picker_clamps(

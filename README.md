@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.10.3" src="https://img.shields.io/badge/version-0.10.3-blue">
+  <img alt="Version 0.11.0" src="https://img.shields.io/badge/version-0.11.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -482,6 +482,7 @@ Useful controls:
 | `Tab` | Toggle prompt/activity focus. |
 | `Shift-Tab` | Cycle primary-agent selection (`None`, then discovered profiles). |
 | `Ctrl-T` | Focus the activity tree. |
+| `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `F1` | Toggle help. |
 | `Up` / `Down` | Navigate prompt suggestions, model/session/skill/provider modals, or activity selection depending on focus. |

@@ -1379,6 +1379,17 @@ mod tests {
             metadata: ActivityMetadata::new("bash echo"),
         });
 
+        let area = Rect::new(0, 0, 100, 30);
+        let layout = layout_for(area, &state);
+        assert_eq!(
+            state.layout_mode,
+            crate::tui::state::TuiLayoutMode::TranscriptFocused
+        );
+        assert!(layout.transcript.width > layout.activity_tree.width);
+        assert_eq!(layout.activity_tree.width, layout.detail.width);
+        assert_eq!(layout.activity_tree.x, layout.detail.x);
+        assert!(layout.activity_tree.y < layout.detail.y);
+
         let backend = TestBackend::new(100, 30);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -1392,6 +1403,23 @@ mod tests {
         assert!(tree.1 < detail.1);
         assert!(transcript.0 < tree.0);
         assert!(tree.0 >= 60);
+    }
+
+    #[test]
+    fn activity_focused_layout_makes_activity_column_wider() {
+        let mut state = MissionControlState::default();
+        state.focus_activity_layout();
+
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+
+        assert_eq!(
+            state.layout_mode,
+            crate::tui::state::TuiLayoutMode::ActivityFocused
+        );
+        assert!(layout.activity_tree.width > layout.transcript.width);
+        assert_eq!(layout.activity_tree.width, layout.detail.width);
+        assert_eq!(layout.activity_tree.x, layout.detail.x);
+        assert!(layout.activity_tree.y < layout.detail.y);
     }
 
     #[test]

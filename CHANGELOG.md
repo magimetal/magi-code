@@ -6,13 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-05-22
+
 ### Added
 
+- Added Mission Control `Ctrl-Shift-Right` and `Ctrl-Shift-Left` layout shortcuts to switch between activity-focused and transcript-focused columns, while retaining `Alt-Right` and `Alt-Left` as secondary aliases where terminals deliver them.
 - Added Mission Control Selected Activity Detail diffs for successful `edit` tool calls so applied changes can be reviewed without affecting provider results, JSONL sessions, or classic plain tool output.
 
 ### Changed
 
 - Show successful `write` tool activity details in Mission Control with the destination file and redacted written data, while continuing to omit attempted payloads for failed writes.
+
+### Documentation
+
+- Completed PRD-0037 documentation and index updates for Mission Control layout shortcuts, with the manual real-TTY shortcut smoke caveat retained.
 
 ## [0.10.3] - 2026-05-22
 

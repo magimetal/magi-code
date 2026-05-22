@@ -1,4 +1,4 @@
-use super::state::MissionControlState;
+use super::state::{MissionControlState, TuiLayoutMode};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,9 +66,15 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
             Constraint::Length(1),
         ])
         .split(area);
+    let body_constraints = match state.layout_mode {
+        TuiLayoutMode::TranscriptFocused => {
+            [Constraint::Percentage(60), Constraint::Percentage(40)]
+        }
+        TuiLayoutMode::ActivityFocused => [Constraint::Percentage(40), Constraint::Percentage(60)],
+    };
     let body = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+        .constraints(body_constraints)
         .split(root[1]);
     let activity = Layout::default()
         .direction(Direction::Vertical)
