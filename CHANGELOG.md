@@ -6,6 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-05-22
+
+### Added
+
+- Added Mission Control fuzzy `@filename` file-tag autocomplete anywhere in the prompt, inserting cwd-scoped slash-normalized relative tags for regular files.
+
+### Changed
+
+- Added the `file_autocomplete_respects_gitignore` setting, defaulting file-tag suggestions to respect repository `.gitignore` patterns while allowing an explicit opt-out (PRD-0038).
+
+### Documentation
+
+- Documented file-tag autocomplete behavior, the gitignore-respecting setting, config example, and completed PRD-0038.
+
 ## [0.11.0] - 2026-05-22
 
 ### Added
