@@ -1,11 +1,20 @@
 use serde::Deserialize;
-use std::{fmt, time::Duration};
+use std::{
+    fmt, io,
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
 
 pub(crate) const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const REPOSITORY: &str = "magimetal/magi-code";
 const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/magimetal/magi-code/releases";
+const AUTHENTICATED_GIT_URL: &str = "ssh://git@github.com/magimetal/magi-code.git";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const GIT_SSH_COMMAND: &str =
+    "ssh -o BatchMode=yes -o NumberOfPasswordPrompts=0 -o StrictHostKeyChecking=yes -o ConnectTimeout=2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct StableVersion {
@@ -39,6 +48,21 @@ pub(crate) struct GitHubRelease {
     tag_name: String,
     #[serde(default)]
     prerelease: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReleaseFetchError {
+    HttpStatus(u16),
+    Other(String),
+}
+
+impl ReleaseFetchError {
+    fn message(&self) -> String {
+        match self {
+            Self::HttpStatus(status) => format!("GitHub update check failed with HTTP {status}"),
+            Self::Other(error) => error.clone(),
+        }
+    }
 }
 
 impl StableVersion {
@@ -105,16 +129,55 @@ pub(crate) fn select_newest_stable_release(releases: &[GitHubRelease]) -> Option
         .max_by_key(|release| release.version)
 }
 
+fn select_newest_stable_tag<'a>(tags: impl IntoIterator<Item = &'a str>) -> Option<StableRelease> {
+    tags.into_iter()
+        .filter_map(|tag| {
+            stable_version_from_tag(tag).map(|version| StableRelease {
+                tag: tag.to_string(),
+                version,
+            })
+        })
+        .max_by_key(|release| release.version)
+}
+
+pub(crate) fn parse_git_tag_refs(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let ref_name = line.split_whitespace().nth(1)?;
+            ref_name
+                .strip_prefix("refs/tags/")
+                .map(|tag| tag.to_string())
+        })
+        .collect()
+}
+
 pub(crate) fn decide_update(
     current_version: &str,
     releases: &[GitHubRelease],
 ) -> UpdateCheckResult {
-    let Some(current) = stable_version_from_tag(current_version) else {
+    if stable_version_from_tag(current_version).is_none() {
         return UpdateCheckResult::Failed("current version is not stable SemVer".to_string());
-    };
+    }
     let Some(latest) = select_newest_stable_release(releases) else {
         return UpdateCheckResult::UpToDate;
     };
+    decide_update_for_latest(current_version, latest)
+}
+
+fn decide_update_for_tags(current_version: &str, tags: &[String]) -> UpdateCheckResult {
+    if stable_version_from_tag(current_version).is_none() {
+        return UpdateCheckResult::Failed("current version is not stable SemVer".to_string());
+    }
+    let Some(latest) = select_newest_stable_tag(tags.iter().map(String::as_str)) else {
+        return UpdateCheckResult::UpToDate;
+    };
+    decide_update_for_latest(current_version, latest)
+}
+
+fn decide_update_for_latest(current_version: &str, latest: StableRelease) -> UpdateCheckResult {
+    let current = stable_version_from_tag(current_version)
+        .expect("current version was validated before update comparison");
     if latest.version > current {
         UpdateCheckResult::Available(UpdateNotice {
             tag: latest.tag.clone(),
@@ -127,17 +190,35 @@ pub(crate) fn decide_update(
 }
 
 pub(crate) fn check_github_releases() -> UpdateCheckResult {
-    match fetch_github_releases() {
-        Ok(releases) => decide_update(CURRENT_VERSION, &releases),
-        Err(error) => UpdateCheckResult::Failed(error),
-    }
+    check_for_update_with_sources(
+        CURRENT_VERSION,
+        fetch_github_releases,
+        fetch_authenticated_git_tags,
+    )
 }
 
 pub(crate) fn check_github_for_update() -> UpdateCheckResult {
     check_github_releases()
 }
 
-fn fetch_github_releases() -> Result<Vec<GitHubRelease>, String> {
+fn check_for_update_with_sources(
+    current_version: &str,
+    release_source: impl FnOnce() -> Result<Vec<GitHubRelease>, ReleaseFetchError>,
+    tag_source: impl FnOnce() -> Result<Vec<String>, String>,
+) -> UpdateCheckResult {
+    match release_source() {
+        Ok(releases) => decide_update(current_version, &releases),
+        Err(ReleaseFetchError::HttpStatus(404)) => match tag_source() {
+            Ok(tags) => decide_update_for_tags(current_version, &tags),
+            Err(error) => UpdateCheckResult::Failed(format!(
+                "GitHub update check failed with HTTP 404; authenticated SSH git tag lookup failed: {error}"
+            )),
+        },
+        Err(error) => UpdateCheckResult::Failed(error.message()),
+    }
+}
+
+fn fetch_github_releases() -> Result<Vec<GitHubRelease>, ReleaseFetchError> {
     let response = reqwest::blocking::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
@@ -151,17 +232,73 @@ fn fetch_github_releases() -> Result<Vec<GitHubRelease>, String> {
         });
     let response = match response {
         Ok(response) => response,
-        Err(error) => return Err(sanitize_error(error)),
+        Err(error) => return Err(ReleaseFetchError::Other(sanitize_error(error))),
     };
     if !response.status().is_success() {
-        return Err(format!(
-            "GitHub update check failed with HTTP {}",
-            response.status().as_u16()
-        ));
+        return Err(ReleaseFetchError::HttpStatus(response.status().as_u16()));
     }
     response
         .json::<Vec<GitHubRelease>>()
-        .map_err(sanitize_error)
+        .map_err(|error| ReleaseFetchError::Other(sanitize_error(error)))
+}
+
+fn fetch_authenticated_git_tags() -> Result<Vec<String>, String> {
+    let output = run_command_with_timeout(
+        authenticated_git_tags_command(),
+        GIT_COMMAND_TIMEOUT,
+        "authenticated SSH git tag lookup",
+    )
+    .map_err(|error| {
+        format!("failed to run `git ls-remote --tags --refs {AUTHENTICATED_GIT_URL}`: {error}")
+    })?;
+    if !output.status.success() {
+        let status = output.status.code().unwrap_or(1);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(sanitize_error(format!(
+            "git ls-remote exited with status {status}: {}",
+            stderr.trim()
+        )));
+    }
+    Ok(parse_git_tag_refs(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn authenticated_git_tags_command() -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(["ls-remote", "--tags", "--refs", AUTHENTICATED_GIT_URL])
+        // Keep update discovery safe for CLI/TUI startup. Git must not prompt for
+        // credentials, and SSH must fail quickly/non-interactively instead of
+        // waiting on passwords, host-key prompts, or a slow network path.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "true")
+        .env("GIT_SSH_COMMAND", GIT_SSH_COMMAND);
+    command
+}
+
+fn run_command_with_timeout(
+    mut command: Command,
+    timeout: Duration,
+    description: &str,
+) -> io::Result<Output> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if child.try_wait()?.is_some() {
+            return child.wait_with_output();
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{description} timed out after {}s", timeout.as_secs()),
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
 }
 
 pub(crate) fn sanitize_error(error: impl fmt::Display) -> String {
@@ -259,6 +396,121 @@ mod tests {
         assert_eq!(
             notice.command,
             "cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.9.1 --locked --force"
+        );
+    }
+
+    #[test]
+    fn parses_git_tag_refs_from_ls_remote_output() {
+        let tags = parse_git_tag_refs(
+            "abc123\trefs/tags/v0.10.1\n\
+             def456 refs/tags/v0.10.2\n\
+             ignored refs/heads/main\n\
+             ghi789\trefs/tags/v0.11.0-rc.1\n",
+        );
+        assert_eq!(tags, vec!["v0.10.1", "v0.10.2", "v0.11.0-rc.1"]);
+    }
+
+    #[test]
+    fn authenticated_git_tag_command_is_non_interactive_and_bounded() {
+        let command = authenticated_git_tags_command();
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            args,
+            vec!["ls-remote", "--tags", "--refs", AUTHENTICATED_GIT_URL]
+        );
+
+        let envs = command
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(
+            envs.get("GIT_TERMINAL_PROMPT"),
+            Some(&Some("0".to_string()))
+        );
+        assert_eq!(envs.get("GIT_ASKPASS"), Some(&Some("true".to_string())));
+        let ssh_command = envs
+            .get("GIT_SSH_COMMAND")
+            .and_then(Option::as_deref)
+            .expect("GIT_SSH_COMMAND should be configured");
+        assert!(ssh_command.contains("BatchMode=yes"));
+        assert!(ssh_command.contains("NumberOfPasswordPrompts=0"));
+        assert!(ssh_command.contains("StrictHostKeyChecking=yes"));
+        assert!(ssh_command.contains("ConnectTimeout=2"));
+        assert!(GIT_COMMAND_TIMEOUT <= REQUEST_TIMEOUT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_timeout_returns_before_slow_process_can_hang_startup() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 1"]);
+
+        let start = Instant::now();
+        let error =
+            run_command_with_timeout(command, Duration::from_millis(50), "test slow command")
+                .expect_err("slow command should time out");
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn ssh_tag_fallback_after_404_reports_available_latest_stable() {
+        let result = check_for_update_with_sources(
+            "0.10.1",
+            || Err(ReleaseFetchError::HttpStatus(404)),
+            || Ok(vec!["v0.10.2".to_string(), "v0.11.0-rc.1".to_string()]),
+        );
+        assert!(matches!(
+            result,
+            UpdateCheckResult::Available(UpdateNotice { ref tag, ref version, .. })
+                if tag == "v0.10.2" && version == "0.10.2"
+        ));
+    }
+
+    #[test]
+    fn ssh_tag_fallback_after_404_reports_up_to_date_when_no_newer_stable_tag() {
+        let result = check_for_update_with_sources(
+            "0.10.1",
+            || Err(ReleaseFetchError::HttpStatus(404)),
+            || Ok(vec!["v0.10.1".to_string(), "v0.10.2-rc.1".to_string()]),
+        );
+        assert_eq!(result, UpdateCheckResult::UpToDate);
+    }
+
+    #[test]
+    fn ssh_tag_fallback_failure_keeps_private_repo_context() {
+        let result = check_for_update_with_sources(
+            "0.10.1",
+            || Err(ReleaseFetchError::HttpStatus(404)),
+            || Err("Permission denied (publickey)".to_string()),
+        );
+        let UpdateCheckResult::Failed(error) = result else {
+            panic!("expected failure");
+        };
+        assert!(error.contains("HTTP 404"));
+        assert!(error.contains("authenticated SSH git tag lookup failed"));
+        assert!(error.contains("Permission denied (publickey)"));
+    }
+
+    #[test]
+    fn non_404_release_error_does_not_run_ssh_fallback() {
+        let result = check_for_update_with_sources(
+            "0.10.1",
+            || Err(ReleaseFetchError::HttpStatus(500)),
+            || panic!("fallback should only run for private/404 release lookup failures"),
+        );
+        assert_eq!(
+            result,
+            UpdateCheckResult::Failed("GitHub update check failed with HTTP 500".to_string())
         );
     }
 

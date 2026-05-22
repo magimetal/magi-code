@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-05-22
+
+### Fixed
+
+- Fixed stable update discovery for private GitHub release visibility by falling back from GitHub Releases API 404 responses to a bounded non-interactive authenticated SSH git tag lookup for `magi-code --update` and Mission Control update notifications.
+
 ## [0.10.1] - 2026-05-22
 
 ### Fixed
