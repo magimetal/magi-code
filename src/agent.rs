@@ -14,6 +14,7 @@ use self::{
     },
 };
 use crate::{
+    cancellation::{AgentCancellation, AgentRunCanceled},
     context::{
         estimate_messages_tokens, session_context_block, usage_input_tokens, ContextBudget,
         ContextCache, ContextCacheEntry,
@@ -36,11 +37,9 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
 };
+
+pub(crate) use crate::cancellation::is_run_canceled;
 
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
@@ -74,46 +73,6 @@ pub trait AgentOutputSink {
         }
     }
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct AgentRunCanceled;
-
-impl std::fmt::Display for AgentRunCanceled {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("prompt canceled")
-    }
-}
-
-impl std::error::Error for AgentRunCanceled {}
-
-pub(crate) fn is_run_canceled(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<AgentRunCanceled>().is_some()
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct AgentCancellation {
-    flag: Option<Arc<AtomicBool>>,
-}
-
-impl AgentCancellation {
-    pub(crate) fn new(flag: Arc<AtomicBool>) -> Self {
-        Self { flag: Some(flag) }
-    }
-
-    fn is_canceled(&self) -> bool {
-        self.flag
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::SeqCst))
-    }
-
-    fn check(&self) -> anyhow::Result<()> {
-        if self.is_canceled() {
-            Err(AgentRunCanceled.into())
-        } else {
-            Ok(())
-        }
-    }
 }
 
 pub(crate) struct AgentRunRequest<'a, 'sink> {

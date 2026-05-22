@@ -1,6 +1,8 @@
 use crate::{
     agent::AgentSession,
-    config::{load_context_budget, EffectiveConfig, ProviderCredential},
+    cancellation::AgentCancellation,
+    config::{load_context_budget, CustomProviderConfig, EffectiveConfig, ProviderCredential},
+    context::ContextBudget,
     output::OutputEvent,
     primary_agents::{render_primary_agent_prompt_append, PrimaryAgentProfile},
     providers::{
@@ -10,13 +12,7 @@ use crate::{
     sessions::Session,
 };
 use anyhow::Result;
-use std::{
-    path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-};
+use std::{path::Path, sync::Arc};
 
 pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) prompt: &'a str,
@@ -24,7 +20,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
-    pub(crate) cancellation: Option<Arc<AtomicBool>>,
+    pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) session_title_notifier: Option<crate::session_titles::SessionTitleNotifier>,
 }
 
@@ -58,11 +54,11 @@ pub(crate) fn append_primary_agent_to_main_prompt(
     }
 }
 
-pub(crate) fn provider_from_selection(
-    config: &EffectiveConfig,
+fn supported_custom_provider<'a>(
+    config: &'a EffectiveConfig,
     selection: &ProviderSelection,
-) -> Result<Arc<dyn Provider>> {
-    let selected_custom_provider = config.custom_providers.get(&selection.provider).cloned();
+) -> Result<Option<&'a CustomProviderConfig>> {
+    let selected_custom_provider = config.custom_providers.get(&selection.provider);
     if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
         anyhow::bail!(
             "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
@@ -70,6 +66,32 @@ pub(crate) fn provider_from_selection(
             OPENAI_CODEX_PROVIDER
         );
     }
+    Ok(selected_custom_provider)
+}
+
+fn apply_cached_context_window_if_eligible(
+    context_budget: &mut ContextBudget,
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    selected_custom_provider: Option<&CustomProviderConfig>,
+) {
+    if selection.provider != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+        return;
+    }
+    if let Some(context_window) = crate::model_catalog::cached_model_context_window(
+        &config.paths,
+        &selection.provider,
+        &selection.model,
+    ) {
+        context_budget.max_tokens = context_window;
+    }
+}
+
+pub(crate) fn provider_from_selection(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+) -> Result<Arc<dyn Provider>> {
+    let selected_custom_provider = supported_custom_provider(config, selection)?;
     let auth = config.require_auth()?;
     match (selection.provider.as_str(), auth) {
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Ok(Arc::new(
@@ -87,7 +109,7 @@ pub(crate) fn provider_from_selection(
                 provider_id.to_string(),
                 selection.model.clone(),
                 Some(key),
-                custom.base_url,
+                custom.base_url.clone(),
                 ReqwestHttpTransport,
             )))
         }
@@ -97,7 +119,7 @@ pub(crate) fn provider_from_selection(
                 provider_id.to_string(),
                 selection.model.clone(),
                 None,
-                custom.base_url,
+                custom.base_url.clone(),
                 ReqwestHttpTransport,
             )))
         }
@@ -113,13 +135,12 @@ pub(crate) fn run_provider_once_streaming(
     skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
-    if options
+    let cancellation = options
         .cancellation
-        .as_ref()
-        .is_some_and(|flag| flag.load(Ordering::SeqCst))
-    {
-        return Err(crate::agent::AgentRunCanceled.into());
-    }
+        .take()
+        .map(AgentCancellation::new)
+        .unwrap_or_default();
+    cancellation.check()?;
     let mut refreshed_config;
     let config = if config.provider_id() == OPENAI_CODEX_PROVIDER {
         refreshed_config = config.clone();
@@ -130,24 +151,14 @@ pub(crate) fn run_provider_once_streaming(
         config
     };
     let selection = ProviderSelection::from_config(config)?;
-    let selected_custom_provider = config.custom_providers.get(&selection.provider).cloned();
-    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
-        anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
-            selection.provider,
-            OPENAI_CODEX_PROVIDER
-        );
-    }
+    let selected_custom_provider = supported_custom_provider(config, &selection)?;
     let mut context_budget = load_context_budget(config)?;
-    if selection.provider == OPENAI_CODEX_PROVIDER || selected_custom_provider.is_some() {
-        if let Some(context_window) = crate::model_catalog::cached_model_context_window(
-            &config.paths,
-            &selection.provider,
-            &selection.model,
-        ) {
-            context_budget.max_tokens = context_window;
-        }
-    }
+    apply_cached_context_window_if_eligible(
+        &mut context_budget,
+        config,
+        &selection,
+        selected_custom_provider,
+    );
     let model = selection.model.clone();
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
@@ -238,10 +249,6 @@ pub(crate) fn run_provider_once_streaming(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_parallel_subagents(arguments, config)
     });
-    let cancellation = options
-        .cancellation
-        .map(crate::agent::AgentCancellation::new)
-        .unwrap_or_default();
     let hooks = crate::hooks::HookRuntime::new(options.cwd, hook_settings, bash_absolute_paths)?;
     parent_agent_for_provider.run_print_with_tools_streaming_output_cancellable(
         provider.as_ref(),
@@ -261,8 +268,13 @@ pub(crate) fn run_provider_once_streaming(
 #[cfg(test)]
 mod primary_agent_tests {
     use super::*;
-    use crate::{instructions::InstructionFile, skills::SkillDiscovery};
-    use std::path::PathBuf;
+    use crate::{
+        config::{McPaths, ProviderCredential},
+        instructions::InstructionFile,
+        model_catalog::ModelCatalogEntry,
+        skills::SkillDiscovery,
+    };
+    use std::{collections::BTreeMap, path::PathBuf};
 
     fn profile() -> PrimaryAgentProfile {
         PrimaryAgentProfile {
@@ -280,6 +292,81 @@ mod primary_agent_tests {
             &[] as &[InstructionFile],
             &SkillDiscovery::default(),
         )
+    }
+
+    fn base_config(paths: McPaths, provider: &str, model: &str) -> EffectiveConfig {
+        EffectiveConfig {
+            provider: Some(provider.to_string()),
+            model: Some(model.to_string()),
+            no_color: false,
+            custom_providers: BTreeMap::new(),
+            api_key: None,
+            auth: Some(ProviderCredential::OAuth {
+                access: "test-token".to_string(),
+                account_id: Some("acct".to_string()),
+            }),
+            paths,
+        }
+    }
+
+    #[test]
+    fn unsupported_provider_validation_preserves_error_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            "unsupported",
+            "model-a",
+        );
+        let selection = ProviderSelection {
+            provider: "unsupported".to_string(),
+            model: "model-a".to_string(),
+        };
+
+        let error = supported_custom_provider(&config, &selection)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            "unsupported provider 'unsupported'; supported providers: 'openai-codex' and configured custom providers"
+        );
+    }
+
+    #[test]
+    fn cached_context_window_applies_only_for_supported_catalog_providers() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            OPENAI_CODEX_PROVIDER,
+            "gpt-test",
+        );
+        let mut entry = ModelCatalogEntry::new_codex("gpt-test");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache(&config.paths, OPENAI_CODEX_PROVIDER, &[entry])
+            .unwrap();
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-test".to_string(),
+        };
+        let mut budget = ContextBudget {
+            max_tokens: 10,
+            ..ContextBudget::default()
+        };
+
+        apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
+        assert_eq!(budget.max_tokens, 196_000);
+
+        config.provider = Some("unsupported".to_string());
+        let unsupported = ProviderSelection {
+            provider: "unsupported".to_string(),
+            model: "gpt-test".to_string(),
+        };
+        let mut budget = ContextBudget {
+            max_tokens: 10,
+            ..ContextBudget::default()
+        };
+        apply_cached_context_window_if_eligible(&mut budget, &config, &unsupported, None);
+        assert_eq!(budget.max_tokens, 10);
     }
 
     #[test]

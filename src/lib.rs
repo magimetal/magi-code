@@ -1,5 +1,6 @@
 mod agent;
 mod agent_runner;
+mod cancellation;
 mod cli;
 pub mod commands;
 pub mod config;

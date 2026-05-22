@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Moved prompt cancellation into a crate-private helper shared by agent and provider-runner code, deduplicated provider support validation, and reused cached context-window lookup without changing provider behavior.
 - Completed the initial maintainability cleanup slices from `docs/plans/src-maintainability-cleanup-initial-slices.md`, adding characterization coverage for TUI picker clamping, TUI submit decisions, and output redaction while deduplicating picker clamp logic without runtime behavior changes.
 
 ### Documentation

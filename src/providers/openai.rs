@@ -247,7 +247,7 @@ fn stream_attempt<T: HttpTransport>(
         Ok(())
     });
     if let Err(error) = stream_result {
-        return if emitted_event && !crate::agent::is_run_canceled(&error) {
+        return if emitted_event && !crate::cancellation::is_run_canceled(&error) {
             Err(anyhow::anyhow!(error.to_string()))
         } else {
             Err(error)
