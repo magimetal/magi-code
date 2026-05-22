@@ -282,13 +282,16 @@ fn parse_profile_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String
         .lines()
         .filter(|line| !line.trim().is_empty())
     {
+        if line.starts_with(char::is_whitespace) {
+            continue;
+        }
         let Some((key, value)) = line.split_once(':') else {
-            anyhow::bail!("malformed frontmatter line");
+            anyhow::bail!("malformed frontmatter line: {line}");
         };
-        frontmatter.insert(
-            key.trim().to_string(),
-            value.trim().trim_matches('"').to_string(),
-        );
+        let key = key.trim();
+        if matches!(key, "name" | "description") {
+            frontmatter.insert(key.to_string(), value.trim().trim_matches('"').to_string());
+        }
     }
     Ok((frontmatter, body))
 }
@@ -332,6 +335,27 @@ mod tests {
         let profile = &discovery.profiles["frontend-dev"];
         assert_eq!(profile.id, "frontend-dev");
         assert_eq!(profile.name, "frontend-dev");
+        assert_eq!(profile.description, "UI work");
+        assert_eq!(profile.prompt, "Prompt body");
+    }
+
+    #[test]
+    fn extra_frontmatter_fields_are_ignored_for_profile_loading() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "frontend-dev.md",
+            "---\nname: Frontend Developer\ndescription: UI work\ntools:\n  - read\n  - write\nskills:\n  - rust-dev\nmodel: gpt-5\ncolor: blue\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
+        assert!(
+            discovery.diagnostics.is_empty(),
+            "{:?}",
+            discovery.diagnostics
+        );
+        let profile = &discovery.profiles["frontend-dev"];
         assert_eq!(profile.description, "UI work");
         assert_eq!(profile.prompt, "Prompt body");
     }

@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-05-22
+
+### Fixed
+
+- Fixed subagent identity profile loading so optional nested frontmatter fields such as `tools`, `skills`, `model`, and `color` are ignored instead of causing malformed-frontmatter diagnostics, while preserving `name` and `description` metadata.
+
 ## [0.10.0] - 2026-05-21
 
 ### Added
