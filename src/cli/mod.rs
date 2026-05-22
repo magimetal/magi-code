@@ -69,6 +69,12 @@ impl<W: Write> crate::agent::AgentOutputSink for CliOutputSink<'_, W> {
 #[derive(Debug, Parser)]
 #[command(name = "magi-code", about = "Local CLI coding agent MVP foundation")]
 pub struct CliArgs {
+    #[arg(
+        long,
+        help = "Update magi-code from the authenticated SSH Git release source and exit"
+    )]
+    pub update: bool,
+
     #[arg(long, help = "Run a single prompt and print the assistant response")]
     pub print: bool,
 
@@ -101,6 +107,12 @@ pub struct CliArgs {
 }
 
 pub fn run(args: CliArgs) -> Result<()> {
+    if args.update {
+        validate_update_launch(&args)?;
+        let mut stdout = io::stdout();
+        return crate::self_update::run(&mut stdout);
+    }
+
     let cwd = env::current_dir()?;
     validate_tui_launch(&args)?;
     let paths = McPaths::resolve()?;
@@ -181,6 +193,50 @@ pub fn run(args: CliArgs) -> Result<()> {
         active_session,
         cwd,
     )
+}
+
+fn validate_update_launch(args: &CliArgs) -> Result<()> {
+    if !args.update {
+        return Ok(());
+    }
+    if args.print {
+        anyhow::bail!("--update cannot be combined with --print; use one mode per invocation");
+    }
+    if args.tui {
+        anyhow::bail!("--update cannot be combined with --tui; use one mode per invocation");
+    }
+    if args.continue_session {
+        anyhow::bail!(
+            "--update cannot be combined with --continue; updater does not attach to sessions"
+        );
+    }
+    if args.resume.is_some() {
+        anyhow::bail!(
+            "--update cannot be combined with --resume; updater does not attach to sessions"
+        );
+    }
+    if args.no_session {
+        anyhow::bail!(
+            "--update cannot be combined with --no-session; updater never creates sessions"
+        );
+    }
+    if args.provider.is_some() {
+        anyhow::bail!("--update cannot be combined with --provider; provider credentials are not install credentials");
+    }
+    if args.model.is_some() {
+        anyhow::bail!(
+            "--update cannot be combined with --model; model selection is not used for updates"
+        );
+    }
+    if args.api_key.is_some() {
+        anyhow::bail!("--update cannot be combined with --api-key; provider API keys are not install credentials");
+    }
+    if !args.prompt.is_empty() {
+        anyhow::bail!(
+            "--update does not accept trailing PROMPT arguments; run only `magi-code --update`"
+        );
+    }
+    Ok(())
 }
 
 fn validate_tui_launch(args: &CliArgs) -> Result<()> {
@@ -278,6 +334,41 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn update_launch_rejects_session_provider_and_prompt_conflicts() {
+        for (argv, expected) in [
+            (vec!["magi-code", "--update", "--print"], "--print"),
+            (vec!["magi-code", "--update", "--tui"], "--tui"),
+            (vec!["magi-code", "--update", "--continue"], "--continue"),
+            (vec!["magi-code", "--update", "--resume", "abc"], "--resume"),
+            (
+                vec!["magi-code", "--update", "--no-session"],
+                "--no-session",
+            ),
+            (
+                vec!["magi-code", "--update", "--provider", "local"],
+                "--provider",
+            ),
+            (vec!["magi-code", "--update", "--model", "gpt"], "--model"),
+            (
+                vec!["magi-code", "--update", "--api-key", "placeholder"],
+                "--api-key",
+            ),
+            (vec!["magi-code", "--update", "hello"], "PROMPT"),
+        ] {
+            let args = CliArgs::parse_from(argv);
+            let err = validate_update_launch(&args).unwrap_err().to_string();
+            assert!(err.contains(expected), "{err} should contain {expected}");
+        }
+    }
+
+    #[test]
+    fn update_flag_parses_without_other_startup_mode() {
+        let args = CliArgs::parse_from(["magi-code", "--update"]);
+        assert!(args.update);
+        validate_update_launch(&args).unwrap();
     }
 
     #[test]

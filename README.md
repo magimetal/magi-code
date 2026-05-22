@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.9.0" src="https://img.shields.io/badge/version-0.9.0-blue">
+  <img alt="Version 0.10.0" src="https://img.shields.io/badge/version-0.10.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -146,16 +146,32 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 ### Install from GitHub
 
-Install a release tag when one is available:
+Install a release tag when one is available. The authenticated SSH form is recommended for protected distribution:
 
 ```sh
-cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
 ```
+
+Update an installed Cargo binary to the latest stable release with:
+
+```sh
+magi-code --update
+```
+
+`magi-code --update` discovers the newest immutable stable SemVer release tag, then runs the Cargo install equivalent of:
+
+```sh
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+```
+
+SSH authentication is delegated to your existing Git/GitHub SSH setup. Provider credentials such as Codex OAuth tokens, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, and `--api-key` are not install credentials and are not reused for updates.
+
+The command reinstalls into Cargo's active install root/bin directory for the invoking environment. If you are running a source-checkout binary, or another `magi-code` appears earlier on `PATH`, the next shell invocation may still use that other binary.
 
 For a moving development snapshot:
 
 ```sh
-cargo install --git https://github.com/magimetal/magi-code.git --branch main --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force
 ```
 
 ### Recommended aliases
@@ -413,6 +429,7 @@ magi-code --model gpt-5.5         # override model
 magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
 magi-code "Prompt"                # same one-shot behavior using a trailing prompt
+magi-code --update                # update installed Cargo binary from authenticated SSH release source
 magi-code --tui                   # opt-in Mission Control TUI; requires TTY stdin/stdout
 ```
 
@@ -444,7 +461,15 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 `magi-code --tui` launches the opt-in Mission Control interface. It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print`.
 
-Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. `write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`.
+Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The header displays the running package version as `MAGI-CODE vX.Y.Z` before the focus indicator. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, it shows a non-modal update notice with this command form:
+
+```sh
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+```
+
+The update check is Mission Control-only, ignores prereleases and `main`, does not use provider credentials or API keys, and network/rate-limit/malformed-response failures are non-fatal and may be silent. `magi-code --update` remains a separate explicit user action that runs the authenticated SSH Cargo install path documented above.
+
+`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`.
 
 Useful controls:
 
@@ -593,6 +618,9 @@ Profiles are prompt-only: they do not alter tools, provider/model, auth, permiss
 - `magi-code: command not found`: run through Cargo, install with `cargo install --path . --locked`, or add `~/.cargo/bin` to `PATH`.
 - Alias runs in the wrong project: use `--manifest-path /absolute/path/to/magi-code/Cargo.toml` in the alias and keep the trailing `--` before CLI flags.
 - `rg: command not found`: install ripgrep for faster `ffgrep`; fallback search still works without it.
+- `magi-code --update` fails with `current version is not stable SemVer`: install or run a stable `vMAJOR.MINOR.PATCH` release before using the stable self-update path.
+- `magi-code --update` fails with Cargo/Git/SSH output: confirm `cargo --version`, GitHub SSH key access, and that `ssh -T git@github.com` succeeds for the account with repository access. Provider login does not grant Git install access.
+- `magi-code --update` appears to succeed but behavior did not change: verify Cargo's bin directory is earlier on `PATH` than any source-checkout or other installed binary.
 
 ### Auth and provider problems
 
@@ -616,6 +644,8 @@ Profiles are prompt-only: they do not alter tools, provider/model, auth, permiss
 - Prefer environment variables for short-lived local smoke tests and `~/.mc/auth.json` with restrictive permissions for longer-lived local use.
 - On Unix, `auth.json` must be owner-only (`0600` or stricter); CLI writes use `0600`, and symlinked auth files are rejected before parsing.
 - Review tool calls and transcript output when working in sensitive repositories.
+- Provider credentials are assistant transport credentials only. They are never used for `magi-code --update`, Cargo, Git, or GitHub SSH authentication.
+- `magi-code --update` uses the fixed non-secret SSH Git URL `ssh://git@github.com/magimetal/magi-code.git`, captures Cargo/Git output, and redacts credential-shaped diagnostics before displaying failures.
 - Set `MC_HOME` to an isolated directory when testing with disposable config/state.
 - `bash` / `shell` has guardrails but no OS-level isolation. Use additional sandboxing for hostile repositories or untrusted prompts.
 

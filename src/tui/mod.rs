@@ -35,6 +35,7 @@ use crate::{
     shell::{handle_builtin, ShellState},
     skills::{filter_enabled_skills, SkillDiscovery},
     tools::ToolResult,
+    update_check::UpdateCheckResult,
 };
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -82,6 +83,7 @@ pub(crate) enum TuiEvent {
         session_id: String,
         title: String,
     },
+    UpdateCheck(UpdateCheckResult),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +201,9 @@ fn drain_tui_events(
             TuiEvent::SessionTitleUpdated { session_id, title } => {
                 state.apply_session_title_update(&session_id, &title);
             }
+            TuiEvent::UpdateCheck(result_value) => {
+                state.apply_update_check_result(result_value, Instant::now());
+            }
         }
         result.changed = true;
     }
@@ -251,6 +256,18 @@ fn send_completion(sender: &Sender<TuiEvent>, final_event: Option<TuiEvent>) {
     if let Err(error) = send_critical(sender, TuiEvent::RunFinished) {
         let _ = sender.try_send(TuiEvent::Error(error.to_string()));
     }
+}
+
+fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: F) -> JoinHandle<()>
+where
+    F: FnOnce() -> UpdateCheckResult + Send + 'static,
+{
+    thread::spawn(move || {
+        let result = check_fn();
+        if matches!(result, UpdateCheckResult::Available(_)) {
+            send_best_effort(&sender, TuiEvent::UpdateCheck(result));
+        }
+    })
 }
 
 fn slash_command_token(prompt: &str) -> Option<&str> {
@@ -1182,6 +1199,10 @@ impl MissionControlApp {
             &mut state,
             self.state.current_session.as_ref(),
             &self.state.cwd,
+        );
+        let _update_check_handle = spawn_startup_update_check(
+            self.events.clone(),
+            crate::update_check::check_github_for_update,
         );
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
@@ -2565,6 +2586,63 @@ mod tests {
             state.status
         );
         assert!(!app.config.paths.settings_file.exists());
+    }
+
+    #[test]
+    fn startup_update_check_sends_available_event_without_network() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let handle = spawn_startup_update_check(sender, || {
+            UpdateCheckResult::Available(crate::update_check::UpdateNotice {
+                tag: "v0.9.1".to_string(),
+                version: "0.9.1".to_string(),
+                command: crate::update_check::install_command_for_tag("v0.9.1"),
+            })
+        });
+        handle.join().unwrap();
+        let event = receiver.try_recv().unwrap();
+        assert!(matches!(
+            event,
+            TuiEvent::UpdateCheck(UpdateCheckResult::Available(crate::update_check::UpdateNotice { ref tag, .. })) if tag == "v0.9.1"
+        ));
+    }
+
+    #[test]
+    fn startup_update_check_does_not_send_up_to_date_or_failure_events() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        spawn_startup_update_check(sender.clone(), || UpdateCheckResult::UpToDate)
+            .join()
+            .unwrap();
+        spawn_startup_update_check(sender, || {
+            UpdateCheckResult::Failed("sanitized".to_string())
+        })
+        .join()
+        .unwrap();
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn update_check_event_sets_display_only_notice() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender
+            .send(TuiEvent::UpdateCheck(UpdateCheckResult::Available(
+                crate::update_check::UpdateNotice {
+                    tag: "v0.9.1".to_string(),
+                    version: "0.9.1".to_string(),
+                    command: crate::update_check::install_command_for_tag("v0.9.1"),
+                },
+            )))
+            .unwrap();
+        let mut state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.changed);
+        let notice = state.update_notice.as_deref().unwrap();
+        assert!(notice.contains("Update available: v0.9.1"), "{notice}");
+        assert!(notice.contains("--tag v0.9.1 --locked --force"), "{notice}");
+        assert_eq!(state.status, notice);
+        assert!(state.toast.is_some());
+        assert!(state.transcript.is_empty());
     }
 
     #[test]

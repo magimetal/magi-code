@@ -11,6 +11,7 @@ use crate::output::{
 };
 use crate::tool_display::format_tool_block;
 use crate::tui::layout::TuiPane;
+use crate::update_check::UpdateCheckResult;
 use ratatui::text::Line;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -473,6 +474,7 @@ pub(crate) struct MissionControlState {
     pub(crate) detail_scroll: u16,
     pub(crate) help_scroll: u16,
     pub(crate) status: String,
+    pub(crate) update_notice: Option<String>,
     pub(crate) footer_session: String,
     pub(crate) footer_session_id: Option<String>,
     pub(crate) footer_cwd: String,
@@ -1116,6 +1118,18 @@ impl MissionControlState {
             ToastSeverity::Error,
             now,
         ));
+    }
+
+    pub(crate) fn apply_update_check_result(&mut self, result: UpdateCheckResult, now: Instant) {
+        if let UpdateCheckResult::Available(notice) = result {
+            let message = format!(
+                "Update available: {} ({}). Run: {}",
+                notice.tag, notice.version, notice.command
+            );
+            self.update_notice = Some(message.clone());
+            self.status = message.clone();
+            self.toast = Some(ToastState::new(message, ToastSeverity::Success, now));
+        }
     }
 
     pub(crate) fn expire_toast(&mut self, now: Instant) -> bool {

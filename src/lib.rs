@@ -13,6 +13,7 @@ mod persistence;
 mod primary_agents;
 mod providers;
 mod rendering;
+mod self_update;
 mod session_titles;
 pub mod sessions;
 mod shell;
@@ -21,6 +22,7 @@ mod subagents;
 mod tool_display;
 mod tools;
 mod tui;
+mod update_check;
 
 // Intentional public API surface for the MVP library crate:
 // - `run_from_env()` is the supported binary entrypoint.

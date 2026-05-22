@@ -4,30 +4,32 @@
 
 ## User install and update commands
 
-After the first public release is tagged, install the latest release from GitHub over HTTPS by replacing `vX.Y.Z` with an existing release tag:
+After the first public release is tagged, install the latest release from GitHub over authenticated SSH by replacing `vX.Y.Z` with an existing release tag:
 
 ```sh
-cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
 ```
 
-Update to a newer stable release by replacing `vX.Y.Z` with the latest release tag:
+Update to the newest stable release with the built-in authenticated self-update path:
 
 ```sh
-cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+magi-code --update
 ```
 
-`--locked` tells Cargo to use the repository `Cargo.lock` for reproducible dependency resolution. `--force` replaces the currently installed `magi-code` binary.
-
-If HTTPS is not suitable and the user has GitHub SSH access configured, the equivalent remote form is:
+`magi-code --update` discovers the latest immutable stable SemVer tag and runs the Cargo install equivalent of:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
 ```
 
+`--locked` tells Cargo to use the repository `Cargo.lock` for reproducible dependency resolution. `--force` replaces the currently installed `magi-code` binary in Cargo's active install root/bin directory for the invoking environment; PATH ordering or source-checkout binaries may still select another executable.
+
+SSH authentication is delegated to the user's existing Git/GitHub SSH setup. Provider credentials, Codex OAuth tokens, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, and `--api-key` are not install credentials and are not reused by the updater.
+
 Do not document `main` as the normal install or update target. Users who explicitly accept development snapshots can install it with:
 
 ```sh
-cargo install --git https://github.com/magimetal/magi-code.git --branch main --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force
 ```
 
 ## Release policy
@@ -87,10 +89,10 @@ Do not tag from a dirty working tree. Do not create a release tag while `CHANGEL
 
 ## Update-check behavior
 
-The intended update-check behavior is to discover the latest immutable public release tag from GitHub Releases or Git tags, compare it with the version embedded by Cargo, and print the exact Git install command for the newer tag:
+Mission Control (`magi-code --tui`) checks for updates once on startup in a best-effort background path. It discovers the latest immutable public stable release from GitHub Releases, compares it with the version embedded by Cargo, and displays the authenticated SSH Git install command for a newer stable tag:
 
 ```sh
-cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
 ```
 
-Update checks must treat `main` as irrelevant for stable user updates, ignore prerelease tags, avoid GitHub authentication, and fail non-fatally with a clear diagnostic when the network or GitHub is unavailable. The update-check command is not implemented yet; until it exists, users update by checking the latest GitHub Release tag and running the command above.
+The check treats `main` as irrelevant for stable user updates, ignores prerelease and non-SemVer tags, avoids GitHub authentication, never uses provider credentials/API keys, and fails non-fatally if the network or GitHub is unavailable. `magi-code --update` is still a separate explicit path using the same authenticated SSH Cargo install source.

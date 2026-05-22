@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-05-21
+
+### Added
+
+- Added Mission Control header version display and a best-effort startup stable-release update notice that ignores prereleases/non-SemVer tags, avoids provider credentials, and surfaces an immutable tag-based update command (PRD-0034).
+- Added `magi-code --update` to reinstall the latest stable release through the authenticated SSH Git Cargo source without starting provider, session, or TUI flows (PRD-0035).
+
+### Documentation
+
+- Documented authenticated SSH release installs, the explicit self-update path, stable-release update-check behavior, troubleshooting, and security boundaries for provider credentials versus Git/Cargo authentication.
+
 ## [0.9.0] - 2026-05-21
 
 ### Added
