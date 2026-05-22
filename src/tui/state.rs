@@ -9,7 +9,7 @@ use crate::output::{
     pending_tool_display_summary, ActivityEvent, ActivityId, ActivityKind, ActivityMetadata,
     ActivityStatus, OutputEvent,
 };
-use crate::tool_display::format_tool_block;
+use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::layout::TuiPane;
 use crate::update_check::UpdateCheckResult;
 use ratatui::text::Line;
@@ -1917,7 +1917,7 @@ impl MissionControlState {
                     transcript_tool_row(call, summary),
                 );
                 if !call.id.trim().is_empty() {
-                    let preview = format_tool_block(call, result);
+                    let preview = format_tool_activity_detail_block(call, result);
                     self.upsert_tool_result_preview(
                         ActivityId::new(call.id.clone()),
                         &preview,
@@ -3351,6 +3351,58 @@ mod tests {
             state.nodes.get(&id).unwrap().status,
             ActivityStatus::Success
         );
+    }
+
+    #[test]
+    fn write_tool_result_detail_includes_destination_path_and_written_data() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_write",
+            "write",
+            serde_json::json!({"path":"file.txt","content":"hello\nworld"}),
+        );
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "write",
+                true,
+                "wrote 11 bytes",
+                serde_json::json!({"bytes":11}),
+            ),
+        );
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("PATH: file.txt"));
+        assert!(detail.contains("DESTINATION_FILE: file.txt"));
+        assert!(
+            detail.contains("WRITTEN_DATA:\nhello\nworld\nOUTPUT:"),
+            "{detail}"
+        );
+        assert!(detail.contains("OUTPUT:\nwrote 11 bytes"));
+    }
+
+    #[test]
+    fn write_tool_result_detail_redacts_sensitive_written_data() {
+        let mut state = MissionControlState::default();
+        let secret = "sk-testSecret123456";
+        let call = test_tool_call(
+            "call_write",
+            "write",
+            serde_json::json!({"path":"file.txt","content":format!("token={secret}")}),
+        );
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result("write", true, "wrote", serde_json::json!({"bytes":27})),
+        );
+
+        let detail = state.selected_activity_text();
+        assert!(
+            detail.contains("WRITTEN_DATA:\ntoken=<redacted>"),
+            "{detail}"
+        );
+        assert!(!detail.contains(secret), "{detail}");
     }
 
     #[test]

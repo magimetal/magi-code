@@ -6,6 +6,18 @@ use crate::{
 use serde_json::Value;
 
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
+    format_tool_block_with_options(call, result, false)
+}
+
+pub(crate) fn format_tool_activity_detail_block(call: &ToolCall, result: &ToolResult) -> String {
+    format_tool_block_with_options(call, result, true)
+}
+
+fn format_tool_block_with_options(
+    call: &ToolCall,
+    result: &ToolResult,
+    include_write_payload: bool,
+) -> String {
     let tool_name = if result.tool_name.is_empty() {
         call.name.as_str()
     } else {
@@ -18,6 +30,9 @@ pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String 
         if result.success { "success" } else { "failure" }
     ));
     append_metadata_lines(&mut lines, call, result);
+    if include_write_payload && result.success && call.name == "write" {
+        append_write_activity_detail_lines(&mut lines, &call.arguments);
+    }
     lines.push("OUTPUT:".to_string());
 
     let mut block = lines.join("\n");
@@ -33,6 +48,16 @@ pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String 
     }
     block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
     block
+}
+
+fn append_write_activity_detail_lines(lines: &mut Vec<String>, args: &Value) {
+    if let Some(path) = args.get("path").and_then(Value::as_str) {
+        lines.push(format!("DESTINATION_FILE: {}", redact_sensitive_text(path)));
+    }
+    if let Some(content) = args.get("content").and_then(Value::as_str) {
+        lines.push("WRITTEN_DATA:".to_string());
+        lines.push(redact_sensitive_text(content));
+    }
 }
 
 fn parallel_subagents_safe_output(result: &ToolResult) -> String {
@@ -305,6 +330,45 @@ mod tests {
         assert!(edit.contains("EDIT_COUNT: 1"));
         assert!(!edit.contains("oldText"));
         assert!(!edit.contains("secret"));
+    }
+
+    #[test]
+    fn write_tool_result_detail_includes_written_data_for_success() {
+        let block = format_tool_activity_detail_block(
+            &call("write", json!({"path":"a.txt","content":"actual payload"})),
+            &result("write", true, "wrote 14 bytes", json!({})),
+        );
+
+        assert!(block.contains("DESTINATION_FILE: a.txt"));
+        assert!(block.contains("WRITTEN_DATA:\nactual payload"));
+    }
+
+    #[test]
+    fn write_tool_result_detail_omits_attempted_payload_for_failure() {
+        let attempted_payload = "attempted payload that was not written";
+        let block = format_tool_activity_detail_block(
+            &call("write", json!({"path":"a.txt","content":attempted_payload})),
+            &result("write", false, "failed before writing", json!({})),
+        );
+
+        assert!(block.contains("STATUS: failure"));
+        assert!(block.contains("PATH: a.txt"));
+        assert!(!block.contains("DESTINATION_FILE:"), "{block}");
+        assert!(!block.contains("WRITTEN_DATA:"), "{block}");
+        assert!(!block.contains(attempted_payload), "{block}");
+    }
+
+    #[test]
+    fn write_tool_result_detail_redacts_secret_written_data_for_success() {
+        let secret = "sk-writtenSecret123456";
+        let block = format_tool_activity_detail_block(
+            &call("write", json!({"path":"secret.txt","content":secret})),
+            &result("write", true, "wrote secret", json!({})),
+        );
+
+        assert!(block.contains("DESTINATION_FILE: secret.txt"));
+        assert!(block.contains("WRITTEN_DATA:\n<redacted>"));
+        assert!(!block.contains(secret));
     }
 
     #[test]

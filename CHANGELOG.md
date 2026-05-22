@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Show successful `write` tool activity details in Mission Control with the destination file and redacted written data, while continuing to omit attempted payloads for failed writes.
+
 ## [0.10.3] - 2026-05-22
 
 ### Changed
