@@ -1928,6 +1928,7 @@ mod tests {
         assert!(help.contains("mouse wheel over Help scrolls this text"));
         assert!(help.contains("Mouse: wheel follows the hovered scrollable pane"));
         assert!(help.contains("System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll."));
+        assert!(help.contains("@ anywhere tags cwd files with fuzzy matching"));
         assert!(help.contains("/login openai-codex authenticates"));
         assert!(help.contains("/logout openai-codex removes local auth"));
         assert!(help.contains("/new starts a fresh session"));
@@ -1937,14 +1938,8 @@ mod tests {
 
     fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {
         vec![
-            AutocompleteCandidate {
-                name: "new".to_string(),
-                description: "start a new session".to_string(),
-            },
-            AutocompleteCandidate {
-                name: "quit".to_string(),
-                description: "exit magi-code".to_string(),
-            },
+            AutocompleteCandidate::slash_command("new", "start a new session"),
+            AutocompleteCandidate::slash_command("quit", "exit magi-code"),
         ]
     }
 
@@ -2086,6 +2081,27 @@ mod tests {
     }
 
     #[test]
+    fn file_autocomplete_tab_accepts_active_at_token_anywhere_without_toggling_focus() {
+        let candidates = vec![AutocompleteCandidate::file_tag("src/tui/input.rs")];
+        let mut state = MissionControlState {
+            input: "check @tuiinp".to_string(),
+            prompt_cursor: "check @tuiinp".len(),
+            focus_input: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete_visible());
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Tab), &mut state, None, &candidates),
+            InputAction::None
+        ));
+
+        assert_eq!(state.input, "check @src/tui/input.rs ");
+        assert!(state.focus_input);
+    }
+
+    #[test]
     fn model_picker_keys_take_priority_over_autocomplete_and_prompt() {
         let mut state = MissionControlState {
             provider: "openai-codex".to_string(),
@@ -2095,10 +2111,7 @@ mod tests {
             ..Default::default()
         };
         state.autocomplete = Some(crate::tui::state::AutocompleteState {
-            candidates: vec![AutocompleteCandidate {
-                name: "model".to_string(),
-                description: "select".to_string(),
-            }],
+            candidates: vec![AutocompleteCandidate::slash_command("model", "select")],
             selected: 0,
             token_start: 0,
             token_end: 2,

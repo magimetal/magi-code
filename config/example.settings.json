@@ -2,6 +2,7 @@
   "provider": "openai-codex",
   "model": "gpt-5.5",
   "no_color": false,
+  "file_autocomplete_respects_gitignore": true,
   "selected_primary_agent": null,
   "session_titles": {
     "enabled": false,

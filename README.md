@@ -207,7 +207,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, context, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
@@ -223,7 +223,7 @@ Configuration precedence:
 1. CLI flags: `--provider`, `--model`, `--api-key`.
 2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
 3. `~/.mc/settings.json` for non-secret settings and provider-keyed `~/.mc/auth.json` for credentials.
-4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, and `no_color: false`.
+4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
 
 ### Example `~/.mc/settings.json`
 
@@ -232,6 +232,7 @@ Configuration precedence:
   "provider": "openai-codex",
   "model": "gpt-5.5",
   "no_color": false,
+  "file_autocomplete_respects_gitignore": true,
   "session_titles": {
     "enabled": false,
     "provider": "local-provider",
@@ -294,6 +295,7 @@ Notes:
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
+- `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
@@ -469,7 +471,7 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --
 
 The update check is Mission Control-only, ignores prereleases and `main`, does not use provider credentials or API keys, and network/rate-limit/malformed-response failures are non-fatal and may be silent. `magi-code --update` remains a separate explicit user action that runs the authenticated SSH Cargo install path documented above.
 
-`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Completed successful `edit` activities show a readable applied unified-diff-style preview in the Selected Activity Detail pane only. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`.
+`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Completed successful `edit` activities show a readable applied unified-diff-style preview in the Selected Activity Detail pane only. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`. Typing `@` anywhere in the prompt opens fuzzy file-tag suggestions for regular files under the active working directory; accepted suggestions insert slash-normalized relative tags such as `@src/lib.rs`.
 
 Useful controls:
 
@@ -485,7 +487,7 @@ Useful controls:
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `F1` | Toggle help. |
-| `Up` / `Down` | Navigate prompt suggestions, model/session/skill/provider modals, or activity selection depending on focus. |
+| `Up` / `Down` | Navigate prompt suggestions, model/session/skill/provider modals, or activity selection depending on focus. Prompt suggestions include slash commands at the first character and `@filename` file tags anywhere in the prompt. File-tag autocomplete is cwd-scoped, bounded, includes non-ignored dotfiles, and respects `.gitignore` by default; set `"file_autocomplete_respects_gitignore": false` in `settings.json` to include ignored files. |
 | `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` instead requests cancellation of that active prompt and does not submit editor text. |
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
 

@@ -152,6 +152,7 @@ mod tests {
             provider: Some("local-ai".to_string()),
             model: Some("model-a".to_string()),
             no_color: false,
+            file_autocomplete_respects_gitignore: true,
             custom_providers,
             api_key: None,
             auth: Some(ProviderCredential::NoAuth),
@@ -174,6 +175,7 @@ mod tests {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: Some(DEFAULT_CODEX_MODEL.to_string()),
             no_color: false,
+            file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             api_key: Some("not-for-codex".to_string()),
             auth: Some(ProviderCredential::ApiKey {

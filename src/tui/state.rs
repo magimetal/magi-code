@@ -22,7 +22,7 @@ pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 pub(crate) use super::transcript::{transcript_entry_parts, TranscriptRenderCache};
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
-pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteState};
+pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteKind, AutocompleteState};
 #[cfg(test)]
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
@@ -3595,10 +3595,7 @@ mod tests {
     fn session_picker_open_hides_autocomplete_and_clamps_empty_state() {
         let mut state = MissionControlState::default();
         state.autocomplete = Some(AutocompleteState {
-            candidates: vec![AutocompleteCandidate {
-                name: "sessions".into(),
-                description: "switch".into(),
-            }],
+            candidates: vec![AutocompleteCandidate::slash_command("sessions", "switch")],
             selected: 0,
             token_start: 0,
             token_end: 2,
@@ -3685,10 +3682,10 @@ mod tests {
             focus_input: true,
             show_help: true,
             autocomplete: Some(AutocompleteState {
-                candidates: vec![AutocompleteCandidate {
-                    name: "new".to_string(),
-                    description: "start a new session".to_string(),
-                }],
+                candidates: vec![AutocompleteCandidate::slash_command(
+                    "new",
+                    "start a new session",
+                )],
                 selected: 0,
                 token_start: 0,
                 token_end: 2,
@@ -5082,14 +5079,8 @@ mod tests {
 
     fn autocomplete_candidates() -> Vec<AutocompleteCandidate> {
         vec![
-            AutocompleteCandidate {
-                name: "new".to_string(),
-                description: "start a new session".to_string(),
-            },
-            AutocompleteCandidate {
-                name: "quit".to_string(),
-                description: "exit magi-code".to_string(),
-            },
+            AutocompleteCandidate::slash_command("new", "start a new session"),
+            AutocompleteCandidate::slash_command("quit", "exit magi-code"),
         ]
     }
 
@@ -5213,6 +5204,70 @@ mod tests {
         assert!(state.autocomplete_visible());
         assert_eq!(state.take_prompt_for_submit(), "/n");
         assert!(state.autocomplete.is_none());
+    }
+
+    fn file_autocomplete_candidates() -> Vec<AutocompleteCandidate> {
+        vec![
+            AutocompleteCandidate::slash_command("new", "start a new session"),
+            AutocompleteCandidate::file_tag("README.md"),
+            AutocompleteCandidate::file_tag("src/tui/autocomplete.rs"),
+            AutocompleteCandidate::file_tag("src/main.rs"),
+        ]
+    }
+
+    #[test]
+    fn autocomplete_fuzzy_matches_file_tokens_anywhere_in_prompt() {
+        let mut state = MissionControlState {
+            input: "please inspect @tuiac".to_string(),
+            prompt_cursor: "please inspect @tuiac".len(),
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&file_autocomplete_candidates());
+        let autocomplete = state.autocomplete.as_ref().unwrap();
+        assert_eq!(autocomplete.token_start, "please inspect ".len());
+        assert_eq!(autocomplete.token_end, state.input.len());
+        assert_eq!(autocomplete.candidates[0].name, "src/tui/autocomplete.rs");
+        assert_eq!(autocomplete.candidates[0].kind, AutocompleteKind::FileTag);
+    }
+
+    #[test]
+    fn autocomplete_file_token_accepts_with_trailing_space_only_at_end() {
+        let candidates = file_autocomplete_candidates();
+        let mut state = MissionControlState {
+            input: "see @read".to_string(),
+            prompt_cursor: "see @read".len(),
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.accept_autocomplete(1, 80));
+        assert_eq!(state.input, "see @README.md ");
+        assert_eq!(state.prompt_cursor, "see @README.md ".len());
+
+        let mut state = MissionControlState {
+            input: "see @read, please".to_string(),
+            prompt_cursor: "see @read".len(),
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.accept_autocomplete(1, 80));
+        assert_eq!(state.input, "see @README.md, please");
+        assert_eq!(state.prompt_cursor, "see @README.md".len());
+    }
+
+    #[test]
+    fn autocomplete_file_token_terminators_preserve_slash_dot_underscore_and_dash() {
+        let candidates = vec![AutocompleteCandidate::file_tag("src/foo_bar-baz.rs")];
+        let input = "open (@src/foo_bar-baz.rs)";
+        let mut state = MissionControlState {
+            input: input.to_string(),
+            prompt_cursor: "open (@src/foo_bar".len(),
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        let autocomplete = state.autocomplete.as_ref().unwrap();
+        assert_eq!(autocomplete.token_start, "open (".len());
+        assert_eq!(autocomplete.token_end, input.len() - 1);
+        assert_eq!(autocomplete.candidates[0].name, "src/foo_bar-baz.rs");
     }
 
     #[test]

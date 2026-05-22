@@ -66,11 +66,16 @@ impl McPaths {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Settings {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub no_color: Option<bool>,
+    #[serde(
+        default = "default_file_autocomplete_respects_gitignore",
+        skip_serializing_if = "is_true"
+    )]
+    pub file_autocomplete_respects_gitignore: bool,
     pub context: Option<crate::context::ContextBudget>,
     #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
     pub session_titles: SessionTitleSettings,
@@ -87,6 +92,32 @@ pub struct Settings {
     pub selected_primary_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_skills: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            provider: None,
+            model: None,
+            no_color: None,
+            file_autocomplete_respects_gitignore: true,
+            context: None,
+            session_titles: SessionTitleSettings::default(),
+            tools: crate::tools::ToolSettings::default(),
+            hooks: HookSettings::default(),
+            custom_providers: BTreeMap::new(),
+            selected_primary_agent: None,
+            disabled_skills: Vec::new(),
+        }
+    }
+}
+
+fn default_file_autocomplete_respects_gitignore() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 const HOOK_DEFAULT_TIMEOUT_SECONDS: u64 = 5;
@@ -598,6 +629,7 @@ pub struct EffectiveConfig {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub no_color: bool,
+    pub file_autocomplete_respects_gitignore: bool,
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     /// Deprecated compatibility surface. Present only when resolved auth is an API key.
     pub api_key: Option<String>,
@@ -611,6 +643,10 @@ impl fmt::Debug for EffectiveConfig {
             .field("provider", &self.provider)
             .field("model", &self.model)
             .field("no_color", &self.no_color)
+            .field(
+                "file_autocomplete_respects_gitignore",
+                &self.file_autocomplete_respects_gitignore,
+            )
             .field("custom_providers", &self.custom_providers)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("auth", &self.auth)
@@ -652,6 +688,7 @@ impl EffectiveConfig {
             provider,
             model,
             no_color,
+            file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
             custom_providers: settings.custom_providers,
             api_key,
             auth,
@@ -709,6 +746,7 @@ pub fn load_effective_provider_selection(
         provider: Some(provider.to_string()),
         model: Some(model.to_string()),
         no_color: resolve_no_color(&settings),
+        file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
         custom_providers: settings.custom_providers,
         api_key,
         auth,
@@ -1800,6 +1838,57 @@ mod tests {
     }
 
     #[test]
+    fn file_autocomplete_respects_gitignore_defaults_true() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+
+        assert!(settings.file_autocomplete_respects_gitignore);
+    }
+
+    #[test]
+    fn file_autocomplete_respects_gitignore_explicit_false_parses() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"file_autocomplete_respects_gitignore":false}"#).unwrap();
+
+        assert!(!settings.file_autocomplete_respects_gitignore);
+    }
+
+    #[test]
+    fn file_autocomplete_respects_gitignore_effective_config_preserves_setting() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"file_autocomplete_respects_gitignore":false}"#,
+        )
+        .unwrap();
+
+        let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+
+        assert!(!config.file_autocomplete_respects_gitignore);
+    }
+
+    #[test]
+    fn file_autocomplete_respects_gitignore_provider_selection_preserves_setting() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"file_autocomplete_respects_gitignore":false}"#,
+        )
+        .unwrap();
+
+        let config = load_effective_provider_selection(paths, "openai", "gpt-test").unwrap();
+
+        assert!(!config.file_autocomplete_respects_gitignore);
+    }
+
+    #[test]
     fn settings_no_color_applies_when_env_is_absent() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _env = isolate_env();
@@ -2072,6 +2161,7 @@ mod tests {
             provider: Some("openai-codex".to_string()),
             model: Some("model".to_string()),
             no_color: false,
+            file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             api_key: Some("sk-effective-secret".to_string()),
             auth: Some(ProviderCredential::OAuth {

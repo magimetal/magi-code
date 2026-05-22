@@ -42,7 +42,7 @@ use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use std::{
     fs,
     ops::Not,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -240,11 +240,141 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
                 )
             )
         })
-        .map(|command| state::AutocompleteCandidate {
-            name: command.name.clone(),
-            description: command.description.clone(),
+        .map(|command| {
+            state::AutocompleteCandidate::slash_command(
+                command.name.clone(),
+                command.description.clone(),
+            )
         })
         .collect()
+}
+
+const MAX_FILE_AUTOCOMPLETE_CANDIDATES: usize = 2000;
+const MAX_FILE_AUTOCOMPLETE_VISITED_ENTRIES: usize = 10_000;
+
+fn tui_file_autocomplete_candidates(
+    cwd: &Path,
+    respect_gitignore: bool,
+) -> Vec<state::AutocompleteCandidate> {
+    tui_file_autocomplete_candidates_with_limits(
+        cwd,
+        respect_gitignore,
+        MAX_FILE_AUTOCOMPLETE_CANDIDATES,
+        MAX_FILE_AUTOCOMPLETE_VISITED_ENTRIES,
+    )
+}
+
+fn tui_file_autocomplete_candidates_with_limits(
+    cwd: &Path,
+    respect_gitignore: bool,
+    max_candidates: usize,
+    max_visited_entries: usize,
+) -> Vec<state::AutocompleteCandidate> {
+    if max_candidates == 0 || max_visited_entries == 0 {
+        return Vec::new();
+    }
+    let Ok(root) = cwd.canonicalize() else {
+        return Vec::new();
+    };
+    let mut paths = if respect_gitignore {
+        gitignore_respecting_file_autocomplete_paths(&root, max_candidates, max_visited_entries)
+    } else {
+        unfiltered_file_autocomplete_paths(&root, max_candidates, max_visited_entries)
+    };
+    paths.sort();
+    paths.dedup();
+    paths
+        .into_iter()
+        .map(state::AutocompleteCandidate::file_tag)
+        .collect()
+}
+
+fn unfiltered_file_autocomplete_paths(
+    root: &Path,
+    max_candidates: usize,
+    max_visited_entries: usize,
+) -> Vec<String> {
+    let mut paths = Vec::new();
+    for entry in walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .take(max_visited_entries)
+        .filter_map(Result::ok)
+    {
+        collect_file_autocomplete_path(root, entry.path(), entry.file_type().is_file(), &mut paths);
+        if paths.len() >= max_candidates {
+            break;
+        }
+    }
+    paths
+}
+
+fn gitignore_respecting_file_autocomplete_paths(
+    root: &Path,
+    max_candidates: usize,
+    max_visited_entries: usize,
+) -> Vec<String> {
+    let mut builder = ignore::WalkBuilder::new(root);
+    builder
+        .follow_links(false)
+        .hidden(false)
+        .ignore(false)
+        .git_ignore(true)
+        .require_git(false)
+        .git_global(false)
+        .git_exclude(false)
+        .sort_by_file_name(|left, right| left.cmp(right));
+
+    let mut paths = Vec::new();
+    for entry in builder
+        .build()
+        .take(max_visited_entries)
+        .filter_map(Result::ok)
+    {
+        let is_file = entry
+            .file_type()
+            .is_some_and(|file_type| file_type.is_file());
+        collect_file_autocomplete_path(root, entry.path(), is_file, &mut paths);
+        if paths.len() >= max_candidates {
+            break;
+        }
+    }
+    paths
+}
+
+fn collect_file_autocomplete_path(
+    root: &Path,
+    path: &Path,
+    is_file: bool,
+    paths: &mut Vec<String>,
+) {
+    if !is_file {
+        return;
+    }
+    let Ok(path) = path.canonicalize() else {
+        return;
+    };
+    if !path.starts_with(root) {
+        return;
+    }
+    let Ok(relative) = path.strip_prefix(root) else {
+        return;
+    };
+    let normalized = slash_normalized_relative_path(relative);
+    if !normalized.is_empty() {
+        paths.push(normalized);
+    }
+}
+
+fn slash_normalized_relative_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn send_completion(sender: &Sender<TuiEvent>, final_event: Option<TuiEvent>) {
@@ -1227,7 +1357,11 @@ impl MissionControlApp {
     fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
-        let autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
+        let mut autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
+        autocomplete_candidates.extend(tui_file_autocomplete_candidates(
+            &self.state.cwd,
+            self.config.file_autocomplete_respects_gitignore,
+        ));
         let mut state = state::MissionControlState {
             provider: self.state.auth_state.provider().to_string(),
             model: self.state.model.clone(),
@@ -2498,6 +2632,7 @@ mod tests {
                     provider: Some("openai".to_string()),
                     model: Some("test-model".to_string()),
                     no_color: false,
+                    file_autocomplete_respects_gitignore: true,
                     custom_providers: std::collections::BTreeMap::new(),
                     api_key: None,
                     auth: None,
@@ -4110,6 +4245,7 @@ mod tests {
                     provider: Some("openai".to_string()),
                     model: Some("test-model".to_string()),
                     no_color: false,
+                    file_autocomplete_respects_gitignore: true,
                     custom_providers: std::collections::BTreeMap::new(),
                     api_key: None,
                     auth: None,
@@ -4175,6 +4311,124 @@ mod tests {
         assert!(names.contains(&"login"));
         assert!(names.contains(&"sessions"));
         assert!(names.contains(&"system-prompt"));
+        assert!(candidates
+            .iter()
+            .all(|candidate| candidate.kind == state::AutocompleteKind::SlashCommand));
+    }
+
+    #[test]
+    fn tui_file_autocomplete_candidates_are_relative_slash_normalized_regular_files() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("src/nested")).unwrap();
+        fs::write(temp.path().join("README.md"), "readme").unwrap();
+        fs::write(temp.path().join("src/nested/main.rs"), "fn main() {}").unwrap();
+        fs::create_dir(temp.path().join("empty-dir")).unwrap();
+
+        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
+        let names = candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, vec!["README.md", "src/nested/main.rs"]);
+        assert!(candidates
+            .iter()
+            .all(|candidate| candidate.kind == state::AutocompleteKind::FileTag));
+    }
+
+    #[test]
+    fn tui_file_autocomplete_candidates_stop_at_visited_entry_limit() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("00-first")).unwrap();
+        fs::create_dir_all(temp.path().join("01-second")).unwrap();
+        fs::create_dir_all(temp.path().join("zz-late")).unwrap();
+        fs::write(temp.path().join("zz-late/target.rs"), "late").unwrap();
+
+        let candidates = tui_file_autocomplete_candidates_with_limits(temp.path(), true, 10, 3);
+
+        assert!(
+            candidates.is_empty(),
+            "late file should not be reached after the root plus first two sorted entries: {candidates:?}"
+        );
+    }
+
+    #[test]
+    fn tui_file_autocomplete_candidates_do_not_follow_symlinked_files() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("real.txt"), "real").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(temp.path().join("real.txt"), temp.path().join("link.txt"))
+            .unwrap();
+
+        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
+        let names = candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(names.contains(&"real.txt"));
+        #[cfg(unix)]
+        assert!(!names.contains(&"link.txt"));
+    }
+
+    #[test]
+    fn tui_file_autocomplete_candidates_respect_gitignore_by_default_policy() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("target")).unwrap();
+        fs::write(
+            temp.path().join(".gitignore"),
+            "target/\n*.log\n!important.log\n",
+        )
+        .unwrap();
+        fs::write(temp.path().join("target/generated.rs"), "generated").unwrap();
+        fs::write(temp.path().join("debug.log"), "debug").unwrap();
+        fs::write(temp.path().join("important.log"), "important").unwrap();
+        fs::write(temp.path().join("keep.rs"), "keep").unwrap();
+
+        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
+        let names = candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(names.contains(&".gitignore"));
+        assert!(names.contains(&"keep.rs"));
+        assert!(names.contains(&"important.log"));
+        assert!(!names.contains(&"debug.log"));
+        assert!(!names.contains(&"target/generated.rs"));
+    }
+
+    #[test]
+    fn tui_file_autocomplete_candidates_can_include_gitignored_files() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("target")).unwrap();
+        fs::write(temp.path().join(".gitignore"), "target/\n*.log\n").unwrap();
+        fs::write(temp.path().join("target/generated.rs"), "generated").unwrap();
+        fs::write(temp.path().join("debug.log"), "debug").unwrap();
+
+        let candidates = tui_file_autocomplete_candidates(temp.path(), false);
+        let names = candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(names.contains(&"debug.log"));
+        assert!(names.contains(&"target/generated.rs"));
+    }
+
+    #[test]
+    fn tui_file_autocomplete_candidates_keep_dotfiles_when_not_ignored() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join(".github/workflows")).unwrap();
+        fs::write(temp.path().join(".github/workflows/ci.yml"), "ci").unwrap();
+
+        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
+        let names = candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(names.contains(&".github/workflows/ci.yml"));
     }
 
     #[test]

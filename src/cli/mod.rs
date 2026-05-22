@@ -826,6 +826,7 @@ mod tests {
             provider: Some(OPENAI_CODEX_PROVIDER.to_string()),
             model: None,
             no_color: false,
+            file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             api_key: None,
             auth: None,

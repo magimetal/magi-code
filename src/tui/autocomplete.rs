@@ -1,9 +1,47 @@
 use super::prompt;
 
+const MAX_AUTOCOMPLETE_MATCHES: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutocompleteKind {
+    SlashCommand,
+    FileTag,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AutocompleteCandidate {
     pub(crate) name: String,
     pub(crate) description: String,
+    pub(crate) kind: AutocompleteKind,
+}
+
+impl AutocompleteCandidate {
+    pub(crate) fn slash_command(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            kind: AutocompleteKind::SlashCommand,
+        }
+    }
+
+    pub(crate) fn file_tag(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            description: "file".to_string(),
+            kind: AutocompleteKind::FileTag,
+        }
+    }
+
+    pub(crate) fn insertion(&self) -> String {
+        match self.kind {
+            AutocompleteKind::SlashCommand => format!("/{}", self.name),
+            AutocompleteKind::FileTag => format!("@{}", self.name),
+        }
+    }
+
+    pub(crate) fn display(&self) -> String {
+        self.insertion()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,40 +78,109 @@ pub(crate) fn recompute(
     dismissed_token: &Option<String>,
     candidates: &[AutocompleteCandidate],
 ) {
-    let Some((token_start, token_end)) = active_slash_token_range(input, cursor) else {
+    let Some(active) = active_token_range(input, cursor) else {
         *autocomplete = None;
         return;
     };
-    let token = input[token_start..token_end].to_string();
+    let token = input[active.start..active.end].to_string();
     if dismissed_token.as_deref() == Some(token.as_str()) {
         *autocomplete = None;
         return;
     }
-    let prefix = &token[1..];
+    let query = &token[1..];
     let previous_name = autocomplete
         .as_ref()
         .and_then(|autocomplete| autocomplete.candidates.get(autocomplete.selected))
-        .map(|candidate| candidate.name.as_str());
-    let matches: Vec<_> = candidates
-        .iter()
-        .filter(|candidate| candidate.name.starts_with(prefix))
-        .cloned()
-        .collect();
+        .map(|candidate| (candidate.kind, candidate.name.as_str()));
+    let matches = match active.kind {
+        AutocompleteKind::SlashCommand => slash_matches(query, candidates),
+        AutocompleteKind::FileTag => file_matches(query, candidates),
+    };
     if matches.is_empty() {
         *autocomplete = None;
         return;
     }
     let selected = previous_name
-        .and_then(|name| matches.iter().position(|candidate| candidate.name == name))
+        .and_then(|(kind, name)| {
+            matches
+                .iter()
+                .position(|candidate| candidate.kind == kind && candidate.name == name)
+        })
         .unwrap_or(0)
         .min(matches.len().saturating_sub(1));
     *autocomplete = Some(AutocompleteState {
         candidates: matches,
         selected,
-        token_start,
-        token_end,
+        token_start: active.start,
+        token_end: active.end,
         token,
     });
+}
+
+fn slash_matches(query: &str, candidates: &[AutocompleteCandidate]) -> Vec<AutocompleteCandidate> {
+    candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.kind == AutocompleteKind::SlashCommand && candidate.name.starts_with(query)
+        })
+        .take(MAX_AUTOCOMPLETE_MATCHES)
+        .cloned()
+        .collect()
+}
+
+fn file_matches(query: &str, candidates: &[AutocompleteCandidate]) -> Vec<AutocompleteCandidate> {
+    let query = query.to_ascii_lowercase();
+    let mut scored: Vec<_> = candidates
+        .iter()
+        .filter(|candidate| candidate.kind == AutocompleteKind::FileTag)
+        .filter_map(|candidate| {
+            fuzzy_score(&query, &candidate.name).map(|score| (score, candidate.clone()))
+        })
+        .collect();
+    scored.sort_by(|(left_score, left), (right_score, right)| {
+        left_score
+            .cmp(right_score)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    scored
+        .into_iter()
+        .take(MAX_AUTOCOMPLETE_MATCHES)
+        .map(|(_, candidate)| candidate)
+        .collect()
+}
+
+fn fuzzy_score(query: &str, candidate: &str) -> Option<usize> {
+    if query.is_empty() {
+        return Some(0);
+    }
+    let candidate = candidate.to_ascii_lowercase();
+    if candidate.starts_with(query) {
+        return Some(candidate.len().saturating_sub(query.len()));
+    }
+    if let Some(index) = candidate.rfind('/') {
+        let basename = &candidate[index + 1..];
+        if basename.starts_with(query) {
+            return Some(100 + basename.len().saturating_sub(query.len()));
+        }
+    }
+    if let Some(index) = candidate.find(query) {
+        return Some(200 + index + candidate.len().saturating_sub(query.len()));
+    }
+
+    let mut score = 500usize;
+    let mut last_match: Option<usize> = None;
+    let mut search_from = 0usize;
+    for query_ch in query.chars() {
+        let haystack = &candidate[search_from..];
+        let (offset, _) = haystack
+            .char_indices()
+            .find(|(_, candidate_ch)| *candidate_ch == query_ch)?;
+        let index = search_from + offset;
+        score = score.saturating_add(index.saturating_sub(last_match.unwrap_or(index)));
+        last_match = Some(index);
+        search_from = index + query_ch.len_utf8();
+    }
+    Some(score + candidate.len())
 }
 
 pub(crate) fn dismiss_for_current_token(
@@ -122,7 +229,11 @@ pub(crate) fn accept(
     else {
         return false;
     };
-    let replacement = format!("/{}", candidate.name);
+    let mut replacement = candidate.insertion();
+    let token_at_end = autocomplete_state.token_end == edit.input.len();
+    if candidate.kind == AutocompleteKind::FileTag && token_at_end {
+        replacement.push(' ');
+    }
     edit.input.replace_range(
         autocomplete_state.token_start..autocomplete_state.token_end,
         &replacement,
@@ -141,6 +252,28 @@ pub(crate) fn accept(
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActiveToken {
+    start: usize,
+    end: usize,
+    kind: AutocompleteKind,
+}
+
+fn active_token_range(input: &str, cursor: usize) -> Option<ActiveToken> {
+    if let Some((start, end)) = active_slash_token_range(input, cursor) {
+        return Some(ActiveToken {
+            start,
+            end,
+            kind: AutocompleteKind::SlashCommand,
+        });
+    }
+    active_file_token_range(input, cursor).map(|(start, end)| ActiveToken {
+        start,
+        end,
+        kind: AutocompleteKind::FileTag,
+    })
+}
+
 fn active_slash_token_range(input: &str, cursor: usize) -> Option<(usize, usize)> {
     if !input.starts_with('/') {
         return None;
@@ -155,4 +288,31 @@ fn active_slash_token_range(input: &str, cursor: usize) -> Option<(usize, usize)
     } else {
         None
     }
+}
+
+fn active_file_token_range(input: &str, cursor: usize) -> Option<(usize, usize)> {
+    let cursor = prompt::clamp_char_boundary(input, cursor);
+    let start = input[..cursor]
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| !is_file_token_terminator(*ch))
+        .find_map(|(index, ch)| (ch == '@').then_some(index))?;
+    let end = input[start..]
+        .char_indices()
+        .skip(1)
+        .find_map(|(offset, ch)| is_file_token_terminator(ch).then_some(start + offset))
+        .unwrap_or(input.len());
+    if cursor <= end {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+fn is_file_token_terminator(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | ':'
+        )
 }

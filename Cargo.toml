@@ -36,6 +36,7 @@ syntect = "5.2"
 thiserror = "1.0"
 unicode-width = "0.2"
 uuid = { version = "1.8", features = ["v4", "serde"] }
+ignore = "0.4"
 walkdir = "2.5"
 
 [dev-dependencies]

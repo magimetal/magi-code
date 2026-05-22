@@ -299,6 +299,7 @@ mod primary_agent_tests {
             provider: Some(provider.to_string()),
             model: Some(model.to_string()),
             no_color: false,
+            file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
             api_key: None,
             auth: Some(ProviderCredential::OAuth {

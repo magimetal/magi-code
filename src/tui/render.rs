@@ -1988,14 +1988,8 @@ mod tests {
             ..Default::default()
         };
         state.recompute_autocomplete(&[
-            crate::tui::state::AutocompleteCandidate {
-                name: "new".to_string(),
-                description: "start a new session".to_string(),
-            },
-            crate::tui::state::AutocompleteCandidate {
-                name: "quit".to_string(),
-                description: "exit magi-code".to_string(),
-            },
+            crate::tui::state::AutocompleteCandidate::slash_command("new", "start a new session"),
+            crate::tui::state::AutocompleteCandidate::slash_command("quit", "exit magi-code"),
         ]);
         state
     }
@@ -2467,14 +2461,8 @@ mod tests {
             ..Default::default()
         };
         state.recompute_autocomplete(&[
-            crate::tui::state::AutocompleteCandidate {
-                name: "new".to_string(),
-                description: "start a new session".to_string(),
-            },
-            crate::tui::state::AutocompleteCandidate {
-                name: "quit".to_string(),
-                description: "exit magi-code".to_string(),
-            },
+            crate::tui::state::AutocompleteCandidate::slash_command("new", "start a new session"),
+            crate::tui::state::AutocompleteCandidate::slash_command("quit", "exit magi-code"),
         ]);
         let backend = TestBackend::new(80, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();

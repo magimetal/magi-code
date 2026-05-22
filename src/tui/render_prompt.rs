@@ -261,7 +261,7 @@ pub(super) fn draw_autocomplete(
                     .bg(MATRIX_GREEN.panel_alt)
             };
             Line::from(vec![
-                Span::styled(format!("/{:<12}", candidate.name), name_style),
+                Span::styled(format!("{:<13}", candidate.display()), name_style),
                 Span::styled(candidate.description.clone(), description_style),
                 Span::styled(" ", base),
             ])
@@ -269,7 +269,16 @@ pub(super) fn draw_autocomplete(
         .collect();
 
     frame.render_widget(Clear, area);
-    let block = overlay_block("Slash commands");
+    let title = if autocomplete
+        .candidates
+        .first()
+        .is_some_and(|candidate| candidate.kind == crate::tui::state::AutocompleteKind::FileTag)
+    {
+        "File tags"
+    } else {
+        "Slash commands"
+    };
+    let block = overlay_block(title);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = render_overlay_fill_horizontal(frame, inner);
