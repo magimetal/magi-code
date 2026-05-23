@@ -1,4 +1,24 @@
-use super::{CustomProviderConfig, Settings};
+use serde::{Deserialize, Serialize};
+
+use super::Settings;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomProviderConfig {
+    pub label: String,
+    pub base_url: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_env_var",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub api_key_env_var: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomProviderRegistration {
+    pub id: String,
+    pub config: CustomProviderConfig,
+}
 
 pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::Result<()> {
     for (id, custom) in &settings.custom_providers {
@@ -140,4 +160,19 @@ pub fn make_custom_provider_config(
         base_url: normalize_custom_provider_base_url(base_url)?,
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
     })
+}
+
+fn deserialize_optional_env_var<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }))
 }

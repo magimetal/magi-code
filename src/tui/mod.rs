@@ -1,10 +1,13 @@
 mod activity;
 mod autocomplete;
+mod autocomplete_sources;
 mod clipboard;
 mod events;
 mod input;
 mod keybindings;
 mod layout;
+mod mouse;
+mod primary_agent_startup;
 mod prompt;
 mod render;
 mod render_activity;
@@ -12,37 +15,48 @@ mod render_header;
 mod render_prompt;
 mod render_transcript;
 mod selection;
+mod session_commands;
+mod session_history;
 pub(crate) mod state;
 mod terminal;
 mod theme;
 mod toast;
 mod transcript;
 
+use self::{
+    autocomplete_sources::{
+        refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
+        tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
+    },
+    mouse::{apply_copy_request, handle_mouse_event},
+    primary_agent_startup::{
+        record_primary_agent_startup_diagnostics, resolve_persisted_primary_agent_selection,
+    },
+    session_commands::{
+        apply_footer_context, execute_new_session_command, execute_switch_session_command,
+        session_picker_rows,
+    },
+};
 use crate::{
     agent_runner::{
         append_primary_agent_to_main_prompt, new_parent_agent_with_subagent_profiles,
         run_provider_once_streaming, ProviderRunOptions,
     },
-    commands::{BuiltInCommand, CommandKind, CommandRegistry},
+    commands::{BuiltInCommand, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,
-    output::{
-        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
-        OutputEvent,
-    },
-    providers::ToolCall,
-    sessions::{record_session_event, Session, SessionEvent, SessionManager},
-    shell::{handle_builtin, ShellState},
+    output::{ActivityEvent, ActivitySender, OutputEvent},
+    sessions::{record_session_event, Session, SessionManager},
+    shell::ShellState,
     skills::{filter_enabled_skills, SkillDiscovery},
-    tools::ToolResult,
     update_check::UpdateCheckResult,
 };
 use anyhow::Result;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+#[cfg(test)]
+use std::fs;
 use std::{
-    fs,
-    ops::Not,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -68,7 +82,10 @@ pub(crate) enum TuiEvent {
     Output(OutputEvent),
     Activity(ActivityEvent),
     Error(String),
-    ModelCatalog(Result<crate::model_catalog::CatalogForUi, String>),
+    ModelCatalog {
+        result: Result<crate::model_catalog::CatalogForUi, String>,
+        visible_rows: usize,
+    },
     LoginInstructions(crate::login::LoginInstructions),
     LoginFinished {
         provider_id: String,
@@ -146,9 +163,12 @@ fn drain_tui_events(
                 state.record_error_transcript(&error);
                 state.status = error;
             }
-            TuiEvent::ModelCatalog(result) => match result {
+            TuiEvent::ModelCatalog {
+                result,
+                visible_rows,
+            } => match result {
                 Ok(catalog) => {
-                    state.open_model_picker(catalog.entries, catalog.notice, 10);
+                    state.open_model_picker(catalog.entries, catalog.notice, visible_rows);
                     state.status = if catalog.stale {
                         "model catalog loaded from stale cache".to_string()
                     } else {
@@ -221,176 +241,32 @@ fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
     result
 }
 
-fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::AutocompleteCandidate> {
-    commands
-        .list()
-        .into_iter()
-        .filter(|command| {
-            matches!(
-                command.kind,
-                CommandKind::BuiltIn(
-                    BuiltInCommand::Login
-                        | BuiltInCommand::Logout
-                        | BuiltInCommand::New
-                        | BuiltInCommand::Model
-                        | BuiltInCommand::SystemPrompt
-                        | BuiltInCommand::Skills
-                        | BuiltInCommand::Sessions
-                        | BuiltInCommand::Quit
-                )
-            )
-        })
-        .map(|command| {
-            state::AutocompleteCandidate::slash_command(
-                command.name.clone(),
-                command.description.clone(),
-            )
-        })
-        .collect()
+fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> usize {
+    list_area
+        .map(|area| area.height.max(1) as usize)
+        .unwrap_or(input::DEFAULT_PICKER_VISIBLE_ROWS as usize)
 }
 
-fn tui_skill_autocomplete_candidates(skills: &SkillDiscovery) -> Vec<state::AutocompleteCandidate> {
-    skills
-        .skills
-        .keys()
-        .map(|name| state::AutocompleteCandidate::skill_tag(name.clone()))
-        .collect()
+fn picker_viewport(list_area: Option<ratatui::layout::Rect>) -> Option<input::PickerViewport> {
+    list_area.map(|area| input::PickerViewport {
+        visible_rows: area.height.max(1),
+    })
 }
 
-fn refresh_skill_autocomplete_candidates(
-    candidates: &mut Vec<state::AutocompleteCandidate>,
-    skills: &SkillDiscovery,
-) {
-    candidates.retain(|candidate| candidate.kind != state::AutocompleteKind::SkillTag);
-    candidates.extend(tui_skill_autocomplete_candidates(skills));
+fn session_picker_visible_rows(terminal_area: ratatui::layout::Rect) -> usize {
+    picker_visible_rows(render::sessions_modal_list_area(terminal_area))
 }
 
-const MAX_FILE_AUTOCOMPLETE_CANDIDATES: usize = 2000;
-const MAX_FILE_AUTOCOMPLETE_VISITED_ENTRIES: usize = 10_000;
-
-fn tui_file_autocomplete_candidates(
-    cwd: &Path,
-    respect_gitignore: bool,
-) -> Vec<state::AutocompleteCandidate> {
-    tui_file_autocomplete_candidates_with_limits(
-        cwd,
-        respect_gitignore,
-        MAX_FILE_AUTOCOMPLETE_CANDIDATES,
-        MAX_FILE_AUTOCOMPLETE_VISITED_ENTRIES,
-    )
+fn skills_modal_visible_rows(terminal_area: ratatui::layout::Rect) -> usize {
+    picker_visible_rows(render::skills_modal_list_area(terminal_area))
 }
 
-fn tui_file_autocomplete_candidates_with_limits(
-    cwd: &Path,
-    respect_gitignore: bool,
-    max_candidates: usize,
-    max_visited_entries: usize,
-) -> Vec<state::AutocompleteCandidate> {
-    if max_candidates == 0 || max_visited_entries == 0 {
-        return Vec::new();
-    }
-    let Ok(root) = cwd.canonicalize() else {
-        return Vec::new();
-    };
-    let mut paths = if respect_gitignore {
-        gitignore_respecting_file_autocomplete_paths(&root, max_candidates, max_visited_entries)
-    } else {
-        unfiltered_file_autocomplete_paths(&root, max_candidates, max_visited_entries)
-    };
-    paths.sort();
-    paths.dedup();
-    paths
-        .into_iter()
-        .map(state::AutocompleteCandidate::file_tag)
-        .collect()
+fn model_picker_visible_rows(terminal_area: ratatui::layout::Rect, has_notice: bool) -> usize {
+    picker_visible_rows(render::model_picker_list_area(terminal_area, has_notice))
 }
 
-fn unfiltered_file_autocomplete_paths(
-    root: &Path,
-    max_candidates: usize,
-    max_visited_entries: usize,
-) -> Vec<String> {
-    let mut paths = Vec::new();
-    for entry in walkdir::WalkDir::new(root)
-        .follow_links(false)
-        .sort_by_file_name()
-        .into_iter()
-        .take(max_visited_entries)
-        .filter_map(Result::ok)
-    {
-        collect_file_autocomplete_path(root, entry.path(), entry.file_type().is_file(), &mut paths);
-        if paths.len() >= max_candidates {
-            break;
-        }
-    }
-    paths
-}
-
-fn gitignore_respecting_file_autocomplete_paths(
-    root: &Path,
-    max_candidates: usize,
-    max_visited_entries: usize,
-) -> Vec<String> {
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder
-        .follow_links(false)
-        .hidden(false)
-        .ignore(false)
-        .git_ignore(true)
-        .require_git(false)
-        .git_global(false)
-        .git_exclude(false)
-        .sort_by_file_name(|left, right| left.cmp(right));
-
-    let mut paths = Vec::new();
-    for entry in builder
-        .build()
-        .take(max_visited_entries)
-        .filter_map(Result::ok)
-    {
-        let is_file = entry
-            .file_type()
-            .is_some_and(|file_type| file_type.is_file());
-        collect_file_autocomplete_path(root, entry.path(), is_file, &mut paths);
-        if paths.len() >= max_candidates {
-            break;
-        }
-    }
-    paths
-}
-
-fn collect_file_autocomplete_path(
-    root: &Path,
-    path: &Path,
-    is_file: bool,
-    paths: &mut Vec<String>,
-) {
-    if !is_file {
-        return;
-    }
-    let Ok(path) = path.canonicalize() else {
-        return;
-    };
-    if !path.starts_with(root) {
-        return;
-    }
-    let Ok(relative) = path.strip_prefix(root) else {
-        return;
-    };
-    let normalized = slash_normalized_relative_path(relative);
-    if !normalized.is_empty() {
-        paths.push(normalized);
-    }
-}
-
-fn slash_normalized_relative_path(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
+fn auth_picker_visible_rows(terminal_area: ratatui::layout::Rect, has_notice: bool) -> usize {
+    picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
 }
 
 fn send_completion(sender: &Sender<TuiEvent>, final_event: Option<TuiEvent>) {
@@ -553,615 +429,6 @@ fn next_activity_namespace() -> String {
     format!("run-{run_id}/")
 }
 
-fn session_picker_rows(
-    manager: &SessionManager,
-    active_session_id: Option<&str>,
-) -> anyhow::Result<Vec<state::SessionPickerRow>> {
-    let mut sessions = manager.list()?;
-    sessions.reverse();
-    Ok(sessions
-        .into_iter()
-        .map(|session| {
-            let id = session.id().to_string();
-            state::SessionPickerRow {
-                label: session_title_label(&session),
-                is_current: active_session_id == Some(id.as_str()),
-                id,
-            }
-        })
-        .collect())
-}
-
-fn execute_switch_session_command(
-    shell_state: &mut ShellState,
-    ui_state: &mut state::MissionControlState,
-    session_id: &str,
-    receiver: &Receiver<TuiEvent>,
-) -> anyhow::Result<String> {
-    let sessions = shell_state.session_manager.list()?;
-    if !sessions
-        .iter()
-        .any(|session| session.id() == session_id && session.path().exists())
-    {
-        anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
-    }
-    if shell_state.active_session_id() == Some(session_id) {
-        ui_state.close_session_picker();
-        return Ok(format!(
-            "session unchanged: {}",
-            short_session_id(session_id)
-        ));
-    }
-    let session = shell_state.session_manager.open(session_id)?;
-    let events = session.read_events()?;
-    let _ = drain_stale_tui_events(receiver);
-    shell_state.current_session = Some(session);
-    ui_state.reset_for_new_session();
-    hydrate_session_history(ui_state, &events);
-    apply_footer_context(
-        ui_state,
-        shell_state.current_session.as_ref(),
-        &shell_state.cwd,
-    );
-    Ok(format!(
-        "switched session: {}",
-        short_session_id(session_id)
-    ))
-}
-
-fn hydrate_session_history(ui_state: &mut state::MissionControlState, events: &[SessionEvent]) {
-    let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
-    let mut pending_assistant_text = String::new();
-    let mut flushed_assistant_text = String::new();
-
-    for event in events {
-        match event.event_type.as_str() {
-            "user_input" => {
-                flush_pending_assistant_history(
-                    ui_state,
-                    &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
-                );
-                flushed_assistant_text.clear();
-                if let Some(text) = event
-                    .payload
-                    .get("text")
-                    .and_then(serde_json::Value::as_str)
-                {
-                    ui_state.apply_output_event(&OutputEvent::UserPrompt {
-                        text: text.to_string(),
-                    });
-                }
-            }
-            "assistant_chunk" => {
-                if let Some(text) = event
-                    .payload
-                    .get("text")
-                    .and_then(serde_json::Value::as_str)
-                {
-                    pending_assistant_text.push_str(text);
-                }
-            }
-            "assistant_output" => {
-                let text = event
-                    .payload
-                    .get("text")
-                    .and_then(serde_json::Value::as_str)
-                    .map(|full_text| {
-                        full_text
-                            .strip_prefix(&flushed_assistant_text)
-                            .unwrap_or(full_text)
-                            .to_string()
-                    })
-                    .unwrap_or_else(|| pending_assistant_text.clone());
-                pending_assistant_text.clear();
-                if !text.is_empty() {
-                    flushed_assistant_text.push_str(&text);
-                    ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
-                }
-            }
-            "tool_call" => {
-                flush_pending_assistant_history(
-                    ui_state,
-                    &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
-                );
-                let Some(call) = session_event_tool_call(event) else {
-                    continue;
-                };
-                if !call.id.trim().is_empty() {
-                    tool_calls.insert(call.id.clone(), call.clone());
-                }
-                ui_state.apply_activity_event(ActivityEvent::Started {
-                    id: ActivityId::new(history_tool_activity_id(&call)),
-                    parent_id: None,
-                    kind: ActivityKind::Tool,
-                    status: ActivityStatus::Running,
-                    metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
-                });
-            }
-            "tool_result" => {
-                flush_pending_assistant_history(
-                    ui_state,
-                    &mut pending_assistant_text,
-                    &mut flushed_assistant_text,
-                );
-                let Some((call, result)) = session_event_tool_result(event, &tool_calls) else {
-                    continue;
-                };
-                let summary = crate::output::tool_display_summary(&call, &result);
-                ui_state.apply_output_event(&OutputEvent::ToolResult {
-                    call: Box::new(call),
-                    result: Box::new(result),
-                    summary: Box::new(summary),
-                });
-            }
-            _ => {}
-        }
-    }
-    flush_pending_assistant_history(
-        ui_state,
-        &mut pending_assistant_text,
-        &mut flushed_assistant_text,
-    );
-    ui_state.finish_assistant_streaming();
-}
-
-fn flush_pending_assistant_history(
-    ui_state: &mut state::MissionControlState,
-    pending_assistant_text: &mut String,
-    flushed_assistant_text: &mut String,
-) {
-    if !pending_assistant_text.is_empty() {
-        let text = std::mem::take(pending_assistant_text);
-        flushed_assistant_text.push_str(&text);
-        ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
-    }
-}
-
-fn session_event_tool_call(event: &SessionEvent) -> Option<ToolCall> {
-    Some(ToolCall {
-        id: event.payload.get("id")?.as_str()?.to_string(),
-        name: event.payload.get("name")?.as_str()?.to_string(),
-        arguments: event
-            .payload
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({})),
-    })
-}
-
-fn session_event_tool_result(
-    event: &SessionEvent,
-    tool_calls: &std::collections::HashMap<String, ToolCall>,
-) -> Option<(ToolCall, ToolResult)> {
-    let result: ToolResult = serde_json::from_value(event.payload.get("result")?.clone()).ok()?;
-    let call_id = event
-        .payload
-        .get("call_id")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    let call = tool_calls
-        .get(call_id)
-        .cloned()
-        .unwrap_or_else(|| ToolCall {
-            id: call_id.to_string(),
-            name: result.tool_name.clone(),
-            arguments: serde_json::json!({}),
-        });
-    Some((call, result))
-}
-
-fn history_tool_activity_id(call: &ToolCall) -> String {
-    if call.id.trim().is_empty() {
-        format!("history/tool-{}", call.name)
-    } else {
-        call.id.clone()
-    }
-}
-
-fn execute_new_session_command(
-    shell_state: &mut ShellState,
-    ui_state: &mut state::MissionControlState,
-) -> anyhow::Result<String> {
-    let status = handle_builtin(BuiltInCommand::New, None, shell_state)?;
-    ui_state.reset_for_new_session();
-    apply_footer_context(
-        ui_state,
-        shell_state.current_session.as_ref(),
-        &shell_state.cwd,
-    );
-    Ok(status)
-}
-
-fn apply_footer_context(
-    ui_state: &mut state::MissionControlState,
-    session: Option<&Session>,
-    cwd: &Path,
-) {
-    ui_state.footer_session_id = session.map(|session| session.id().to_string());
-    ui_state.footer_session = session
-        .map(session_title_label)
-        .unwrap_or_else(|| "<disabled>".to_string());
-    ui_state.footer_cwd = cwd.display().to_string();
-    ui_state.footer_git_branch = current_git_branch(cwd);
-}
-
-fn session_title_label(session: &Session) -> String {
-    match crate::sessions::latest_session_title(session)
-        .ok()
-        .flatten()
-    {
-        Some(title) => format!("{}  [{}]", title, short_session_id(session.id())),
-        None => short_session_id(session.id()),
-    }
-}
-
-fn short_session_id(session_id: &str) -> String {
-    let char_count = session_id.chars().count();
-    if char_count <= 8 {
-        return session_id.to_string();
-    }
-    let prefix: String = session_id.chars().take(4).collect();
-    let suffix: String = session_id
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("{prefix}...{suffix}")
-}
-
-fn current_git_branch(cwd: &Path) -> Option<String> {
-    let git_dir = find_git_dir(cwd)?;
-    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
-    let head = head.trim();
-    if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
-        return Some(branch.to_string());
-    }
-    None
-}
-
-fn find_git_dir(cwd: &Path) -> Option<PathBuf> {
-    for dir in cwd.ancestors() {
-        let dot_git = dir.join(".git");
-        if dot_git.is_dir() {
-            return Some(dot_git);
-        }
-        if dot_git.is_file() {
-            let contents = fs::read_to_string(&dot_git).ok()?;
-            if let Some(path) = contents.trim().strip_prefix("gitdir: ") {
-                let git_dir = PathBuf::from(path);
-                return Some(if git_dir.is_absolute() {
-                    git_dir
-                } else {
-                    dir.join(git_dir)
-                });
-            }
-        }
-    }
-    None
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-struct MouseHandlingResult {
-    changed: bool,
-    copy: Option<String>,
-}
-
-impl MouseHandlingResult {
-    fn changed(changed: bool) -> Self {
-        Self {
-            changed,
-            copy: None,
-        }
-    }
-
-    fn copy(text: String) -> Self {
-        Self {
-            changed: true,
-            copy: Some(text),
-        }
-    }
-}
-
-impl Not for MouseHandlingResult {
-    type Output = bool;
-
-    fn not(self) -> Self::Output {
-        !self.changed && self.copy.is_none()
-    }
-}
-
-fn handle_mouse_event(
-    mouse: crossterm::event::MouseEvent,
-    terminal_area: ratatui::layout::Rect,
-    state: &mut state::MissionControlState,
-) -> MouseHandlingResult {
-    use crossterm::event::{MouseButton, MouseEventKind};
-
-    if state.session_picker_visible() {
-        let changed = matches!(
-            mouse.kind,
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-        ) && render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
-            point_in_rect(mouse.column, mouse.row, area)
-                && match mouse.kind {
-                    MouseEventKind::ScrollUp => state.session_picker_up(area.height as usize),
-                    MouseEventKind::ScrollDown => state.session_picker_down(area.height as usize),
-                    _ => false,
-                }
-        });
-        return MouseHandlingResult::changed(changed);
-    }
-
-    if state.skills_modal_visible() {
-        return MouseHandlingResult::changed(false);
-    }
-
-    if state.system_prompt_modal_visible()
-        && matches!(
-            mouse.kind,
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-        )
-    {
-        let changed = render::system_prompt_text_area(terminal_area).is_some_and(|area| {
-            point_in_rect(mouse.column, mouse.row, area)
-                && match mouse.kind {
-                    MouseEventKind::ScrollUp => state.scroll_system_prompt_up_by(
-                        state::MOUSE_WHEEL_SCROLL_ROWS,
-                        area.height.max(1),
-                        area.width.max(1),
-                    ),
-                    MouseEventKind::ScrollDown => state.scroll_system_prompt_down_by(
-                        state::MOUSE_WHEEL_SCROLL_ROWS,
-                        area.height.max(1),
-                        area.width.max(1),
-                    ),
-                    _ => false,
-                }
-        });
-        return MouseHandlingResult::changed(changed);
-    }
-
-    let layout = render::layout_for(terminal_area, state);
-    let pane = layout.pane_at(mouse.column, mouse.row);
-
-    match (pane, mouse.kind) {
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                    state.scroll_transcript_mouse_up(text_area.height, text_area.width.max(1))
-                },
-            ))
-        }
-        (Some(render::TuiPane::Transcript), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Transcript, area);
-                    state.scroll_transcript_mouse_down(text_area.height, text_area.width.max(1))
-                },
-            ))
-        }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(
-                layout
-                    .pane_area(render::TuiPane::ActivityTree)
-                    .is_some_and(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                        state.scroll_activity_tree_mouse_up(text_area.height)
-                    }),
-            )
-        }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(
-                layout
-                    .pane_area(render::TuiPane::ActivityTree)
-                    .is_some_and(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                        state.scroll_activity_tree_mouse_down(text_area.height)
-                    }),
-            )
-        }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::ActivityTree)
-            .and_then(|area| {
-                text_cell(mouse.column, mouse.row, render::TuiPane::ActivityTree, area)
-            })
-            .map(|(row, _, text_area)| {
-                let selection_changed = state.clear_selection();
-                let focus_changed = state.focus_input;
-                state.focus_input = false;
-                let activity_changed = state.click_activity_tree_row(row, text_area.height.max(1));
-                MouseHandlingResult::changed(selection_changed || focus_changed || activity_changed)
-            })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    state.scroll_detail_mouse_up(text_area.height, text_area.width.max(1))
-                },
-            ))
-        }
-        (Some(render::TuiPane::Detail), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Detail).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    state.scroll_detail_mouse_down(text_area.height, text_area.width.max(1))
-                },
-            ))
-        }
-        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollUp) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                    state.scroll_prompt_up_by(
-                        state::MOUSE_WHEEL_SCROLL_ROWS,
-                        text_area.height.max(1),
-                        text_area.width.max(1),
-                    )
-                },
-            ))
-        }
-        (Some(render::TuiPane::Prompt), MouseEventKind::ScrollDown) => {
-            MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Prompt).is_some_and(
-                |area| {
-                    let text_area =
-                        render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                    state.scroll_prompt_down_by(
-                        state::MOUSE_WHEEL_SCROLL_ROWS,
-                        text_area.height.max(1),
-                        text_area.width.max(1),
-                    )
-                },
-            ))
-        }
-        (Some(render::TuiPane::Help), MouseEventKind::ScrollUp) => MouseHandlingResult::changed(
-            layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
-                let help_text = input::help_text();
-                state.scroll_help_mouse_up(
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                    &help_text,
-                )
-            }),
-        ),
-        (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => MouseHandlingResult::changed(
-            layout.pane_area(render::TuiPane::Help).is_some_and(|area| {
-                let text_area = render::content_text_area_for_pane(render::TuiPane::Help, area);
-                let help_text = input::help_text();
-                state.scroll_help_mouse_down(
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                    &help_text,
-                )
-            }),
-        ),
-        (Some(render::TuiPane::Prompt), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Prompt)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
-            .map(|(row, col, text_area)| {
-                let pos = state.prompt_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                );
-                state.start_selection(render::TuiPane::Prompt, pos);
-                MouseHandlingResult::changed(true)
-            })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Transcript)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
-            .and_then(|(row, col, text_area)| {
-                state.transcript_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                )
-            })
-            .map(|pos| {
-                state.start_selection(render::TuiPane::Transcript, pos);
-                MouseHandlingResult::changed(true)
-            })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Prompt)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
-            .map(|(row, col, text_area)| {
-                let pos = state.prompt_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                );
-                MouseHandlingResult::changed(state.update_selection(render::TuiPane::Prompt, pos))
-            })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Transcript), MouseEventKind::Drag(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::Transcript)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
-            .and_then(|(row, col, text_area)| {
-                state.transcript_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                )
-            })
-            .map(|pos| {
-                MouseHandlingResult::changed(
-                    state.update_selection(render::TuiPane::Transcript, pos),
-                )
-            })
-            .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
-        (Some(render::TuiPane::Prompt), MouseEventKind::Up(MouseButton::Left)) => {
-            let copy = state.finish_selection(render::TuiPane::Prompt);
-            if let Some(text) = copy {
-                MouseHandlingResult::copy(text)
-            } else if let Some(area) = layout
-                .pane_area(render::TuiPane::Prompt)
-                .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Prompt, area))
-            {
-                let (row, col, text_area) = area;
-                let pos = state.prompt_text_position_for_cell(
-                    row,
-                    col,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                );
-                state.move_prompt_cursor_to(
-                    pos.byte,
-                    text_area.height.max(1),
-                    text_area.width.max(1),
-                );
-                MouseHandlingResult::changed(true)
-            } else {
-                MouseHandlingResult::changed(false)
-            }
-        }
-        (Some(render::TuiPane::Transcript), MouseEventKind::Up(MouseButton::Left)) => state
-            .finish_selection(render::TuiPane::Transcript)
-            .map(MouseHandlingResult::copy)
-            .unwrap_or_else(|| MouseHandlingResult::changed(false)),
-        (_, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left)) => {
-            MouseHandlingResult::changed(state.clear_selection())
-        }
-        _ => MouseHandlingResult::changed(false),
-    }
-}
-
-fn apply_copy_request(
-    text: &str,
-    state: &mut state::MissionControlState,
-    clipboard: &mut impl clipboard::ClipboardWriter,
-    now: Instant,
-) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    if clipboard.copy(text).is_ok() {
-        state.show_copy_success_toast(now);
-    } else {
-        state.show_copy_failure_toast(now);
-    }
-    true
-}
-
 fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let mut command = {
@@ -1197,130 +464,6 @@ fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
             let _ = child.wait();
         });
         Ok(())
-    }
-}
-
-fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
-    column >= area.x
-        && row >= area.y
-        && column < area.x.saturating_add(area.width)
-        && row < area.y.saturating_add(area.height)
-}
-
-fn text_cell(
-    column: u16,
-    row: u16,
-    pane: render::TuiPane,
-    pane_area: ratatui::layout::Rect,
-) -> Option<(u16, u16, ratatui::layout::Rect)> {
-    let text_area = render::content_text_area_for_pane(pane, pane_area);
-    if column < text_area.x
-        || row < text_area.y
-        || column >= text_area.x.saturating_add(text_area.width)
-        || row >= text_area.y.saturating_add(text_area.height)
-    {
-        return None;
-    }
-    Some((row - text_area.y, column - text_area.x, text_area))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PersistedPrimaryAgentResolution {
-    selected_id: Option<String>,
-    diagnostics: Vec<crate::primary_agents::PrimaryAgentProfileDiagnostic>,
-}
-
-fn resolve_persisted_primary_agent_selection(
-    selected_id: Option<&str>,
-    profiles: &std::collections::BTreeMap<String, crate::primary_agents::PrimaryAgentProfile>,
-) -> PersistedPrimaryAgentResolution {
-    let Some(selected_id) = selected_id else {
-        return PersistedPrimaryAgentResolution {
-            selected_id: None,
-            diagnostics: Vec::new(),
-        };
-    };
-    match crate::primary_agents::validate_primary_agent_id(selected_id) {
-        Ok(id) if profiles.contains_key(&id) => PersistedPrimaryAgentResolution {
-            selected_id: Some(id),
-            diagnostics: Vec::new(),
-        },
-        Ok(id) => PersistedPrimaryAgentResolution {
-            selected_id: None,
-            diagnostics: vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
-                id: Some(id),
-                path: None,
-                message: "stored primary agent selection is unavailable; using None".to_string(),
-            }],
-        },
-        Err(error) => PersistedPrimaryAgentResolution {
-            selected_id: None,
-            diagnostics: vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
-                id: Some(sanitized_primary_agent_diagnostic_text(selected_id)),
-                path: None,
-                message: format!("stored primary agent selection is invalid; using None: {error}"),
-            }],
-        },
-    }
-}
-
-fn record_primary_agent_startup_diagnostics(
-    state: &mut state::MissionControlState,
-    diagnostics: &[crate::primary_agents::PrimaryAgentProfileDiagnostic],
-) {
-    if diagnostics.is_empty() {
-        return;
-    }
-    let summary = format!(
-        "{} primary agent profile diagnostic(s); invalid profiles skipped",
-        diagnostics.len()
-    );
-    state.status = summary.clone();
-    state.record_error_transcript(&summary);
-    for diagnostic in diagnostics.iter().take(5) {
-        state.record_error_transcript(&format!(
-            "primary agent profile skipped: profile={} reason={}",
-            sanitized_primary_agent_diagnostic_label(diagnostic),
-            sanitized_primary_agent_diagnostic_text(&diagnostic.message)
-        ));
-    }
-    if diagnostics.len() > 5 {
-        state.record_error_transcript(&format!(
-            "{} additional primary agent profile diagnostic(s) omitted",
-            diagnostics.len() - 5
-        ));
-    }
-}
-
-fn sanitized_primary_agent_diagnostic_label(
-    diagnostic: &crate::primary_agents::PrimaryAgentProfileDiagnostic,
-) -> String {
-    let label = diagnostic
-        .path
-        .as_ref()
-        .and_then(|path| path.file_name())
-        .and_then(|name| name.to_str())
-        .or(diagnostic.id.as_deref())
-        .unwrap_or("<unknown>");
-    sanitized_primary_agent_diagnostic_text(label)
-}
-
-fn sanitized_primary_agent_diagnostic_text(text: &str) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = one_line.to_ascii_lowercase();
-    let looks_secret = lower.contains("secret")
-        || lower.contains("token")
-        || lower.contains("password")
-        || lower.contains("apikey")
-        || lower.contains("api_key")
-        || lower.contains("openai")
-        || one_line.starts_with("sk-");
-    if looks_secret {
-        "<redacted>".to_string()
-    } else if one_line.chars().count() > 160 {
-        format!("{}…", one_line.chars().take(160).collect::<String>())
-    } else {
-        one_line
     }
 }
 
@@ -1498,18 +641,22 @@ impl MissionControlApp {
                                 wrap_width: area.width.max(1),
                             }
                         });
+                    let login_picker_viewport = state.login_picker.as_ref().and_then(|picker| {
+                        picker_viewport(render::auth_picker_list_area(
+                            last_area,
+                            picker.notice.is_some(),
+                        ))
+                    });
+                    let model_picker_viewport = state.model_picker.as_ref().and_then(|picker| {
+                        picker_viewport(render::model_picker_list_area(
+                            last_area,
+                            picker.notice.is_some(),
+                        ))
+                    });
                     let sessions_modal_viewport =
-                        render::sessions_modal_list_area(last_area).map(|area| {
-                            input::SessionsModalViewport {
-                                visible_rows: area.height.max(1),
-                            }
-                        });
+                        picker_viewport(render::sessions_modal_list_area(last_area));
                     let skills_modal_viewport =
-                        render::skills_modal_list_area(last_area).map(|area| {
-                            input::SkillsModalViewport {
-                                visible_rows: area.height.max(1),
-                            }
-                        });
+                        picker_viewport(render::skills_modal_list_area(last_area));
                     match input::handle_key_with_all_viewports(
                         key,
                         &mut state,
@@ -1517,13 +664,15 @@ impl MissionControlApp {
                             prompt: prompt_viewport,
                             transcript: transcript_viewport,
                             system_prompt: system_prompt_viewport,
+                            login_picker: login_picker_viewport,
+                            model_picker: model_picker_viewport,
                             sessions_modal: sessions_modal_viewport,
                             skills_modal: skills_modal_viewport,
                         },
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
-                            self.submit(prompt, &mut state, &receiver)
+                            self.submit(prompt, &mut state, &receiver, last_area)
                         }
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
@@ -1673,7 +822,11 @@ impl MissionControlApp {
         Ok(())
     }
 
-    fn open_skills_modal(&mut self, ui_state: &mut state::MissionControlState) {
+    fn open_skills_modal(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
         let disabled = match crate::config::disabled_skill_names(&self.config.paths) {
             Ok(disabled) => disabled,
             Err(error) => {
@@ -1690,14 +843,18 @@ impl MissionControlApp {
                 enabled: !disabled.contains(name),
             })
             .collect();
-        ui_state.open_skills_modal(rows, 10);
+        ui_state.open_skills_modal(rows, skills_modal_visible_rows(terminal_area));
         ui_state.status = "showing skills".to_string();
     }
 
-    fn open_sessions_modal(&mut self, ui_state: &mut state::MissionControlState) {
+    fn open_sessions_modal(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
         match session_picker_rows(&self.state.session_manager, self.state.active_session_id()) {
             Ok(rows) => {
-                ui_state.open_session_picker(rows, 10);
+                ui_state.open_session_picker(rows, session_picker_visible_rows(terminal_area));
                 ui_state.status = "select session".to_string();
             }
             Err(error) => {
@@ -1828,6 +985,7 @@ impl MissionControlApp {
         prompt: String,
         ui_state: &mut state::MissionControlState,
         receiver: &Receiver<TuiEvent>,
+        terminal_area: ratatui::layout::Rect,
     ) {
         if self
             .worker
@@ -1851,7 +1009,7 @@ impl MissionControlApp {
                 return;
             }
             TuiSubmitCommand::Login(None) => {
-                self.open_login_picker(ui_state);
+                self.open_login_picker(ui_state, terminal_area);
                 return;
             }
             TuiSubmitCommand::Logout(Some(provider_id)) => {
@@ -1859,7 +1017,7 @@ impl MissionControlApp {
                 return;
             }
             TuiSubmitCommand::Logout(None) => {
-                self.open_logout_picker(ui_state);
+                self.open_logout_picker(ui_state, terminal_area);
                 return;
             }
             TuiSubmitCommand::Model(Some(model_id)) => {
@@ -1867,11 +1025,11 @@ impl MissionControlApp {
                 return;
             }
             TuiSubmitCommand::Model(None) => {
-                self.open_model_picker(ui_state);
+                self.open_model_picker(ui_state, terminal_area);
                 return;
             }
             TuiSubmitCommand::Skills => {
-                self.open_skills_modal(ui_state);
+                self.open_skills_modal(ui_state, terminal_area);
                 return;
             }
             TuiSubmitCommand::Sessions(Some(_)) => {
@@ -1879,7 +1037,7 @@ impl MissionControlApp {
                 return;
             }
             TuiSubmitCommand::Sessions(None) => {
-                self.open_sessions_modal(ui_state);
+                self.open_sessions_modal(ui_state, terminal_area);
                 return;
             }
             TuiSubmitCommand::SystemPrompt => {
@@ -2105,7 +1263,11 @@ impl MissionControlApp {
         });
     }
 
-    fn open_login_picker(&mut self, ui_state: &mut state::MissionControlState) {
+    fn open_login_picker(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
         let entries = crate::login::providers()
             .into_iter()
             .map(|provider| state::LoginProviderEntry {
@@ -2117,11 +1279,19 @@ impl MissionControlApp {
                     .to_string(),
             })
             .collect();
-        ui_state.open_login_picker(entries, None, 10);
+        ui_state.open_login_picker(
+            entries,
+            None,
+            auth_picker_visible_rows(terminal_area, false),
+        );
         ui_state.status = "select login provider".to_string();
     }
 
-    fn open_logout_picker(&mut self, ui_state: &mut state::MissionControlState) {
+    fn open_logout_picker(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
         let entries_result: anyhow::Result<Vec<_>> = crate::login::providers()
             .into_iter()
             .map(|provider| {
@@ -2147,7 +1317,11 @@ impl MissionControlApp {
                         }
                     }));
                 }
-                ui_state.open_logout_picker(entries, None, 10);
+                ui_state.open_logout_picker(
+                    entries,
+                    None,
+                    auth_picker_visible_rows(terminal_area, false),
+                );
                 ui_state.status = "select logout provider".to_string();
             }
             Err(error) => {
@@ -2545,7 +1719,11 @@ impl MissionControlApp {
         }
     }
 
-    fn open_model_picker(&mut self, ui_state: &mut state::MissionControlState) {
+    fn open_model_picker(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
         ui_state.status = "loading model catalogs…".to_string();
         let paths = self.config.paths.clone();
         let sender = self.events.clone();
@@ -2559,12 +1737,19 @@ impl MissionControlApp {
             } else {
                 Some(agg.notices.join("; "))
             };
+            let visible_rows = model_picker_visible_rows(terminal_area, notice.is_some());
             let result = Ok(crate::model_catalog::CatalogForUi {
                 entries: agg.entries,
                 stale: false,
                 notice,
             });
-            let _ = send_critical(&sender, TuiEvent::ModelCatalog(result));
+            let _ = send_critical(
+                &sender,
+                TuiEvent::ModelCatalog {
+                    result,
+                    visible_rows,
+                },
+            );
         });
     }
 }
@@ -2573,121 +1758,41 @@ impl MissionControlApp {
 mod tests {
     use super::*;
 
-    #[test]
-    fn skill_autocomplete_candidates_use_enabled_skill_discovery_and_refresh_in_place() {
-        let mut enabled = SkillDiscovery::default();
-        enabled.skills.insert(
-            "rust-dev".to_string(),
-            crate::skills::Skill {
-                name: "rust-dev".to_string(),
-                path: PathBuf::from("/tmp/rust-dev/SKILL.md"),
-                frontmatter: Default::default(),
-                body: String::new(),
-            },
-        );
-        let mut candidates = vec![
-            state::AutocompleteCandidate::slash_command("skills", "manage skills"),
-            state::AutocompleteCandidate::file_tag("src/lib.rs"),
-            state::AutocompleteCandidate::skill_tag("disabled-skill"),
-        ];
-
-        refresh_skill_autocomplete_candidates(&mut candidates, &enabled);
-
-        assert!(candidates.iter().any(|candidate| {
-            candidate.kind == state::AutocompleteKind::SlashCommand && candidate.name == "skills"
-        }));
-        assert!(candidates.iter().any(|candidate| {
-            candidate.kind == state::AutocompleteKind::FileTag && candidate.name == "src/lib.rs"
-        }));
-        assert!(!candidates
-            .iter()
-            .any(|candidate| candidate.name == "disabled-skill"));
-        assert!(candidates.iter().any(|candidate| {
-            candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "rust-dev"
-        }));
+    fn test_area() -> ratatui::layout::Rect {
+        ratatui::layout::Rect::new(0, 0, 100, 30)
     }
 
     #[test]
-    fn primary_agent_startup_diagnostics_include_sanitized_actionable_details() {
-        let mut state = state::MissionControlState::default();
-        let diagnostics = vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
-            id: Some("bad".to_string()),
-            path: Some(PathBuf::from("bad.md")),
-            message:
-                "skipping primary agent profile: frontmatter field 'name' must be a YAML string"
-                    .to_string(),
-        }];
+    fn model_catalog_event_opens_picker_with_captured_viewport_rows() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5".to_string(),
+            ..Default::default()
+        };
+        sender
+            .send(TuiEvent::ModelCatalog {
+                result: Ok(crate::model_catalog::CatalogForUi {
+                    entries: (0..6)
+                        .map(|index| {
+                            crate::model_catalog::ModelCatalogEntry::new_codex(&format!(
+                                "gpt-{index}"
+                            ))
+                        })
+                        .collect(),
+                    stale: false,
+                    notice: None,
+                }),
+                visible_rows: 2,
+            })
+            .unwrap();
 
-        record_primary_agent_startup_diagnostics(&mut state, &diagnostics);
+        let result = drain_tui_events(&receiver, &mut ui_state);
 
-        let transcript = state.transcript_visual_text();
-        assert_eq!(
-            state.status,
-            "1 primary agent profile diagnostic(s); invalid profiles skipped"
-        );
-        assert!(transcript.contains("profile=bad.md"), "{transcript}");
-        assert!(
-            transcript.contains("frontmatter field 'name' must be a YAML string"),
-            "{transcript}"
-        );
-    }
-
-    #[test]
-    fn primary_agent_startup_diagnostics_redact_secret_like_details() {
-        let mut state = state::MissionControlState::default();
-        let diagnostics = vec![crate::primary_agents::PrimaryAgentProfileDiagnostic {
-            id: Some("OPENAI_TOKEN".to_string()),
-            path: Some(PathBuf::from("sk-secret.md")),
-            message: "sk-secret body text must not leak".to_string(),
-        }];
-
-        record_primary_agent_startup_diagnostics(&mut state, &diagnostics);
-
-        let transcript = state.transcript_visual_text();
-        assert!(transcript.contains("profile=<redacted>"), "{transcript}");
-        assert!(transcript.contains("reason=<redacted>"), "{transcript}");
-        assert!(!transcript.contains("sk-secret"), "{transcript}");
-        assert!(!transcript.contains("body text"), "{transcript}");
-    }
-
-    fn profile(id: &str, name: &str, prompt: &str) -> crate::primary_agents::PrimaryAgentProfile {
-        crate::primary_agents::PrimaryAgentProfile {
-            id: id.to_string(),
-            name: name.to_string(),
-            description: String::new(),
-            path: PathBuf::from(format!("{id}.md")),
-            prompt: prompt.to_string(),
-        }
-    }
-
-    #[test]
-    fn persisted_primary_agent_resolution_accepts_absent_and_valid_ids() {
-        let mut profiles = std::collections::BTreeMap::new();
-        profiles.insert("tars".to_string(), profile("tars", "TARS", "body"));
-
-        let absent = resolve_persisted_primary_agent_selection(None, &profiles);
-        assert_eq!(absent.selected_id, None);
-        assert!(absent.diagnostics.is_empty());
-
-        let valid = resolve_persisted_primary_agent_selection(Some("tars"), &profiles);
-        assert_eq!(valid.selected_id.as_deref(), Some("tars"));
-        assert!(valid.diagnostics.is_empty());
-    }
-
-    #[test]
-    fn persisted_primary_agent_resolution_warns_for_malformed_or_unknown_ids() {
-        let profiles = std::collections::BTreeMap::new();
-
-        let malformed = resolve_persisted_primary_agent_selection(Some("bad/token"), &profiles);
-        assert_eq!(malformed.selected_id, None);
-        assert_eq!(malformed.diagnostics.len(), 1);
-        assert!(malformed.diagnostics[0].message.contains("invalid"));
-        assert!(!malformed.diagnostics[0].message.contains("prompt body"));
-
-        let unknown = resolve_persisted_primary_agent_selection(Some("missing"), &profiles);
-        assert_eq!(unknown.selected_id, None);
-        assert_eq!(unknown.diagnostics.len(), 1);
-        assert!(unknown.diagnostics[0].message.contains("unavailable"));
+        assert!(result.changed);
+        let picker = ui_state.model_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 5);
+        assert_eq!(picker.scroll, 4);
     }
 
     fn test_paths(root: &std::path::Path) -> crate::config::McPaths {
@@ -3015,7 +2120,7 @@ mod tests {
             ..Default::default()
         };
 
-        app.submit("hello".to_string(), &mut ui_state, &receiver);
+        app.submit("hello".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(!ui_state.provider_ready);
         assert!(matches!(
@@ -3105,7 +2210,7 @@ mod tests {
             app.active_run = true;
             let mut ui_state = state::MissionControlState::default();
 
-            app.submit(prompt.to_string(), &mut ui_state, &receiver);
+            app.submit(prompt.to_string(), &mut ui_state, &receiver, test_area());
 
             assert!(matches!(
                 receiver.try_recv().unwrap(),
@@ -3125,14 +2230,19 @@ mod tests {
         app.active_run = true;
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/system-prompt".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/system-prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(ui_state.system_prompt_modal_visible());
         assert!(app.active_run);
         assert!(app.worker.is_none());
         assert!(receiver.try_recv().is_err());
 
-        app.submit("/quit".to_string(), &mut ui_state, &receiver);
+        app.submit("/quit".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(app.active_run);
         assert!(app.worker.is_none());
@@ -3163,7 +2273,12 @@ mod tests {
             ..Default::default()
         };
 
-        app.submit("/system-prompt".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/system-prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         let modal = ui_state.system_prompt_modal.as_ref().unwrap();
         assert!(!modal.content.trim().is_empty());
@@ -3219,44 +2334,6 @@ mod tests {
     }
 
     #[test]
-    fn execute_new_session_command_switches_session_and_resets_ui() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut shell_state = ShellState::new(
-            SessionManager::new(temp.path().join("sessions")),
-            None,
-            temp.path().to_path_buf(),
-            "test-model".to_string(),
-            crate::config::AuthState::Missing {
-                provider: "openai".to_string(),
-            },
-        );
-        let mut ui_state = state::MissionControlState {
-            help_scroll: 7,
-            ..Default::default()
-        };
-        ui_state.apply_output_event(&OutputEvent::UserPrompt {
-            text: "old".to_string(),
-        });
-        ui_state.apply_activity_event(ActivityEvent::Started {
-            id: crate::output::ActivityId::new("old-tool"),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("old tool"),
-        });
-
-        let status = execute_new_session_command(&mut shell_state, &mut ui_state).unwrap();
-
-        let session_id = shell_state.active_session_id().unwrap();
-        assert!(status.starts_with("new session: "));
-        assert!(status.ends_with(session_id));
-        assert!(ui_state.transcript.is_empty());
-        assert_eq!(ui_state.selected_activity_text(), "No activity selected.");
-        assert!(ui_state.nodes.is_empty());
-        assert_eq!(ui_state.help_scroll, 0);
-    }
-
-    #[test]
     fn submit_new_rejects_while_provider_run_active() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -3264,7 +2341,7 @@ mod tests {
         app.active_run = true;
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/new".to_string(), &mut ui_state, &receiver);
+        app.submit("/new".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(app.state.current_session.is_none());
         assert!(matches!(
@@ -3310,7 +2387,12 @@ mod tests {
         sender.send(TuiEvent::Done).unwrap();
         sender.send(TuiEvent::RunFinished).unwrap();
 
-        app.submit("  /new  ".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "  /new  ".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
         let status = ui_state.status.clone();
         let drain_after_submit = drain_tui_events(&receiver, &mut ui_state);
 
@@ -3336,7 +2418,12 @@ mod tests {
             text: "old".to_string(),
         });
 
-        app.submit("/new extra".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/new extra".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(ui_state.status.starts_with("new session: "));
         assert!(ui_state.transcript.is_empty());
@@ -3356,7 +2443,12 @@ mod tests {
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/quit extra".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/quit extra".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(app.worker.is_none());
         assert!(!app.active_run);
@@ -3372,7 +2464,12 @@ mod tests {
         let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/model gpt-next".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/model gpt-next".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(matches!(
             receiver.try_recv().unwrap(),
@@ -3409,7 +2506,7 @@ mod tests {
             ..Default::default()
         };
 
-        app.submit("/model".to_string(), &mut ui_state, &receiver);
+        app.submit("/model".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(ui_state.status.contains("loading model catalogs"));
         assert!(ui_state.model_picker.is_none());
@@ -3697,7 +2794,12 @@ mod tests {
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/skill:review".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/skill:review".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(matches!(
             receiver.try_recv().unwrap(),
@@ -3706,583 +2808,6 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
         assert!(!app.active_run);
-    }
-
-    #[test]
-    fn system_prompt_modal_mouse_wheel_scrolls_content_and_blocks_fallthrough() {
-        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-        let mut state = state::MissionControlState::default();
-        for line in 0..30 {
-            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-                text: format!("transcript line {line}"),
-            });
-        }
-        state.apply_activity_event(crate::output::ActivityEvent::Started {
-            id: crate::output::ActivityId::new("tool-1"),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("long detail"),
-        });
-        state.apply_activity_event(crate::output::ActivityEvent::Delta {
-            id: crate::output::ActivityId::new("tool-1"),
-            preview: (0..20)
-                .map(|line| format!("detail line {line}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        });
-        state.input = "x".repeat(1000);
-        state.open_system_prompt_modal(
-            (0..40)
-                .map(|line| format!("system prompt line {line}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-        let modal_content = render::system_prompt_text_area(area).unwrap();
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: modal_content.x + modal_content.width / 2,
-                row: modal_content.y + modal_content.height / 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(
-            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
-            state::MOUSE_WHEEL_SCROLL_ROWS
-        );
-        assert_eq!(state.transcript_scroll, 0);
-        assert_eq!(state.prompt_scroll, 0);
-        assert_eq!(state.activity_scroll, 0);
-        assert_eq!(state.detail_scroll, 0);
-        assert_eq!(state.help_scroll, 0);
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: modal_content.x + modal_content.width / 2,
-                row: modal_content.y + modal_content.height / 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(
-            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
-            0
-        );
-
-        let before = (
-            state.transcript_scroll,
-            state.prompt_scroll,
-            state.activity_scroll,
-            state.detail_scroll,
-            state.help_scroll,
-            state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
-        );
-        assert!(!handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 1,
-                row: 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(
-            before,
-            (
-                state.transcript_scroll,
-                state.prompt_scroll,
-                state.activity_scroll,
-                state.detail_scroll,
-                state.help_scroll,
-                state.system_prompt_render_scroll(modal_content.height, modal_content.width.max(1)),
-            )
-        );
-    }
-
-    #[test]
-    fn mouse_wheel_scrolls_hovered_scrollable_pane() {
-        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-        let mut state = state::MissionControlState::default();
-        for line in 0..30 {
-            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-                text: format!("line {line}"),
-            });
-        }
-        state.apply_activity_event(crate::output::ActivityEvent::Started {
-            id: crate::output::ActivityId::new("tool-1"),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("long detail"),
-        });
-        state.apply_activity_event(crate::output::ActivityEvent::Delta {
-            id: crate::output::ActivityId::new("tool-1"),
-            preview: (0..20)
-                .map(|line| format!("detail line {line}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        });
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 61,
-                row: 18,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.detail_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: 61,
-                row: 18,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.detail_scroll, 0);
-        assert!(!handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: 61,
-                row: 18,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-
-        for index in 0..20 {
-            state.apply_activity_event(crate::output::ActivityEvent::Started {
-                id: crate::output::ActivityId::new(format!("tree-{index}")),
-                parent_id: None,
-                kind: crate::output::ActivityKind::Tool,
-                status: crate::output::ActivityStatus::Running,
-                metadata: crate::output::ActivityMetadata::new(format!("tree item {index}")),
-            });
-        }
-        state.selected = 0;
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 61,
-                row: 4,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.activity_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
-        assert_eq!(state.selected, usize::from(state::MOUSE_WHEEL_SCROLL_ROWS));
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: 61,
-                row: 4,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.activity_scroll, 0);
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: 1,
-                row: 4,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.transcript_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 1,
-                row: 4,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.transcript_scroll, 0);
-        assert!(!handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 1,
-                row: 4,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-
-        state.input = "x".repeat(1000);
-        state.prompt_cursor = 0;
-        let layout = render::layout_for(area, &state);
-        let prompt = layout.pane_area(render::TuiPane::Prompt).unwrap();
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: prompt.x + 1,
-                row: prompt.y + 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.prompt_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
-        assert_eq!(state.prompt_cursor, 0);
-        assert_eq!(state.detail_scroll, 0);
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: prompt.x + 1,
-                row: prompt.y + 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.prompt_scroll, 0);
-
-        state.show_help = true;
-        let help = render::layout_for(area, &state)
-            .pane_area(render::TuiPane::Help)
-            .unwrap();
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: help.x + help.width / 2,
-                row: help.y + help.height / 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.help_scroll, state::MOUSE_WHEEL_SCROLL_ROWS);
-        assert_eq!(state.transcript_scroll, 0);
-        assert_eq!(state.activity_scroll, 0);
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: help.x + help.width / 2,
-                row: help.y + help.height / 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.help_scroll, 0);
-
-        assert!(!handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 99,
-                row: 29,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-    }
-
-    #[test]
-    fn mouse_activity_tree_click_selects_and_second_click_toggles() {
-        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-        let mut state = state::MissionControlState {
-            focus_input: true,
-            ..Default::default()
-        };
-        let parent = crate::output::ActivityId::new("parent");
-        let child = crate::output::ActivityId::new("child");
-        let sibling = crate::output::ActivityId::new("sibling");
-        state.apply_activity_event(crate::output::ActivityEvent::Started {
-            id: parent.clone(),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("parent item"),
-        });
-        state.apply_activity_event(crate::output::ActivityEvent::Started {
-            id: child,
-            parent_id: Some(parent.clone()),
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("child item"),
-        });
-        state.apply_activity_event(crate::output::ActivityEvent::Started {
-            id: sibling.clone(),
-            parent_id: None,
-            kind: crate::output::ActivityKind::Tool,
-            status: crate::output::ActivityStatus::Running,
-            metadata: crate::output::ActivityMetadata::new("sibling item"),
-        });
-
-        let tree = render::layout_for(area, &state)
-            .pane_area(render::TuiPane::ActivityTree)
-            .unwrap();
-        let text = render::content_text_area_for_pane(render::TuiPane::ActivityTree, tree);
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x,
-                row: text.y + 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert!(!state.focus_input);
-        assert_eq!(state.selected_activity_id(), Some(sibling.clone()));
-        assert!(state.expanded.contains(&parent));
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.selected_activity_id(), Some(parent.clone()));
-        assert!(state.expanded.contains(&parent));
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.selected_activity_id(), Some(parent.clone()));
-        assert!(!state.expanded.contains(&parent));
-
-        assert!(handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        ));
-        assert_eq!(state.selected_activity_id(), Some(parent.clone()));
-        assert!(state.expanded.contains(&parent));
-    }
-
-    #[test]
-    fn mouse_prompt_drag_returns_copy_and_up_without_down_does_not() {
-        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-        let mut state = state::MissionControlState {
-            input: "hello world".to_string(),
-            focus_input: true,
-            ..Default::default()
-        };
-        let prompt = render::layout_for(area, &state)
-            .pane_area(render::TuiPane::Prompt)
-            .unwrap();
-        let text = render::content_text_area_for_pane(render::TuiPane::Prompt, prompt);
-
-        let no_down = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-                column: text.x + 1,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        assert_eq!(no_down.copy, None);
-        assert_eq!(state.prompt_cursor, 1);
-
-        handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-                column: text.x + 6,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        let copied = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-                column: text.x + 6,
-                row: text.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        assert_eq!(copied.copy.as_deref(), Some("hello"));
-        assert!(state.selection.is_none());
-    }
-
-    struct FakeClipboard {
-        result: anyhow::Result<()>,
-        calls: usize,
-    }
-
-    impl clipboard::ClipboardWriter for FakeClipboard {
-        fn copy(&mut self, _text: &str) -> anyhow::Result<()> {
-            self.calls += 1;
-            self.result
-                .as_ref()
-                .map(|_| ())
-                .map_err(|error| anyhow::anyhow!(error.to_string()))
-        }
-    }
-
-    #[test]
-    fn copy_request_updates_toast_for_success_failure_and_empty() {
-        let now = Instant::now();
-        let mut state = state::MissionControlState::default();
-        let mut ok = FakeClipboard {
-            result: Ok(()),
-            calls: 0,
-        };
-        assert!(apply_copy_request("text", &mut state, &mut ok, now));
-        assert_eq!(ok.calls, 1);
-        assert_eq!(state.toast.as_ref().unwrap().message, "Copied to clipboard");
-
-        let mut failed = FakeClipboard {
-            result: Err(anyhow::anyhow!("no clipboard")),
-            calls: 0,
-        };
-        assert!(apply_copy_request("text", &mut state, &mut failed, now));
-        assert_eq!(failed.calls, 1);
-        assert_eq!(
-            state.toast.as_ref().unwrap().message,
-            "Clipboard copy failed"
-        );
-
-        assert!(!apply_copy_request("", &mut state, &mut failed, now));
-        assert_eq!(failed.calls, 1);
-    }
-
-    #[test]
-    fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
-        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-        let mut state = state::MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-            text: "abcdef ghij".to_string(),
-        });
-        let transcript = render::layout_for(area, &state)
-            .pane_area(render::TuiPane::Transcript)
-            .unwrap();
-        let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
-
-        handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x + 2,
-                row: text.y + 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-                column: text.x + 8,
-                row: text.y + 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        let copied = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-                column: text.x + 8,
-                row: text.y + 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        assert_eq!(copied.copy.as_deref(), Some("abcdef"));
-    }
-
-    #[test]
-    fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
-        let area = ratatui::layout::Rect::new(0, 0, 32, 40);
-        let mut state = state::MissionControlState {
-            transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()],
-            ..Default::default()
-        };
-        let transcript = render::layout_for(area, &state)
-            .pane_area(render::TuiPane::Transcript)
-            .unwrap();
-        let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
-        handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: text.x + 2,
-                row: text.y + 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Drag(crossterm::event::MouseButton::Left),
-                column: text.x + 4,
-                row: text.y + 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        let copied = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
-                column: text.x + 4,
-                row: text.y + 2,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-
-        assert_eq!(copied.copy.as_deref(), Some("alpha beta supe"));
     }
 
     #[test]
@@ -4376,153 +2901,6 @@ mod tests {
     }
 
     #[test]
-    fn tui_autocomplete_includes_supported_commands() {
-        let registry = CommandRegistry::mvp();
-
-        let candidates = tui_autocomplete_candidates(&registry);
-        let names = candidates
-            .iter()
-            .map(|candidate| candidate.name.as_str())
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            names,
-            vec![
-                "login",
-                "logout",
-                "model",
-                "new",
-                "quit",
-                "sessions",
-                "skills",
-                "system-prompt"
-            ]
-        );
-        assert!(names.contains(&"model"));
-        assert!(names.contains(&"login"));
-        assert!(names.contains(&"sessions"));
-        assert!(names.contains(&"system-prompt"));
-        assert!(candidates
-            .iter()
-            .all(|candidate| candidate.kind == state::AutocompleteKind::SlashCommand));
-    }
-
-    #[test]
-    fn tui_file_autocomplete_candidates_are_relative_slash_normalized_regular_files() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::create_dir_all(temp.path().join("src/nested")).unwrap();
-        fs::write(temp.path().join("README.md"), "readme").unwrap();
-        fs::write(temp.path().join("src/nested/main.rs"), "fn main() {}").unwrap();
-        fs::create_dir(temp.path().join("empty-dir")).unwrap();
-
-        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
-        let names = candidates
-            .iter()
-            .map(|candidate| candidate.name.as_str())
-            .collect::<Vec<_>>();
-
-        assert_eq!(names, vec!["README.md", "src/nested/main.rs"]);
-        assert!(candidates
-            .iter()
-            .all(|candidate| candidate.kind == state::AutocompleteKind::FileTag));
-    }
-
-    #[test]
-    fn tui_file_autocomplete_candidates_stop_at_visited_entry_limit() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::create_dir_all(temp.path().join("00-first")).unwrap();
-        fs::create_dir_all(temp.path().join("01-second")).unwrap();
-        fs::create_dir_all(temp.path().join("zz-late")).unwrap();
-        fs::write(temp.path().join("zz-late/target.rs"), "late").unwrap();
-
-        let candidates = tui_file_autocomplete_candidates_with_limits(temp.path(), true, 10, 3);
-
-        assert!(
-            candidates.is_empty(),
-            "late file should not be reached after the root plus first two sorted entries: {candidates:?}"
-        );
-    }
-
-    #[test]
-    fn tui_file_autocomplete_candidates_do_not_follow_symlinked_files() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::write(temp.path().join("real.txt"), "real").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(temp.path().join("real.txt"), temp.path().join("link.txt"))
-            .unwrap();
-
-        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
-        let names = candidates
-            .iter()
-            .map(|candidate| candidate.name.as_str())
-            .collect::<Vec<_>>();
-
-        assert!(names.contains(&"real.txt"));
-        #[cfg(unix)]
-        assert!(!names.contains(&"link.txt"));
-    }
-
-    #[test]
-    fn tui_file_autocomplete_candidates_respect_gitignore_by_default_policy() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::create_dir_all(temp.path().join("target")).unwrap();
-        fs::write(
-            temp.path().join(".gitignore"),
-            "target/\n*.log\n!important.log\n",
-        )
-        .unwrap();
-        fs::write(temp.path().join("target/generated.rs"), "generated").unwrap();
-        fs::write(temp.path().join("debug.log"), "debug").unwrap();
-        fs::write(temp.path().join("important.log"), "important").unwrap();
-        fs::write(temp.path().join("keep.rs"), "keep").unwrap();
-
-        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
-        let names = candidates
-            .iter()
-            .map(|candidate| candidate.name.as_str())
-            .collect::<Vec<_>>();
-
-        assert!(names.contains(&".gitignore"));
-        assert!(names.contains(&"keep.rs"));
-        assert!(names.contains(&"important.log"));
-        assert!(!names.contains(&"debug.log"));
-        assert!(!names.contains(&"target/generated.rs"));
-    }
-
-    #[test]
-    fn tui_file_autocomplete_candidates_can_include_gitignored_files() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::create_dir_all(temp.path().join("target")).unwrap();
-        fs::write(temp.path().join(".gitignore"), "target/\n*.log\n").unwrap();
-        fs::write(temp.path().join("target/generated.rs"), "generated").unwrap();
-        fs::write(temp.path().join("debug.log"), "debug").unwrap();
-
-        let candidates = tui_file_autocomplete_candidates(temp.path(), false);
-        let names = candidates
-            .iter()
-            .map(|candidate| candidate.name.as_str())
-            .collect::<Vec<_>>();
-
-        assert!(names.contains(&"debug.log"));
-        assert!(names.contains(&"target/generated.rs"));
-    }
-
-    #[test]
-    fn tui_file_autocomplete_candidates_keep_dotfiles_when_not_ignored() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::create_dir_all(temp.path().join(".github/workflows")).unwrap();
-        fs::write(temp.path().join(".github/workflows/ci.yml"), "ci").unwrap();
-
-        let candidates = tui_file_autocomplete_candidates(temp.path(), true);
-        let names = candidates
-            .iter()
-            .map(|candidate| candidate.name.as_str())
-            .collect::<Vec<_>>();
-
-        assert!(names.contains(&".github/workflows/ci.yml"));
-    }
-
-    #[test]
     fn logout_custom_provider_opens_confirmation_and_removes_metadata() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(4);
@@ -4575,7 +2953,12 @@ mod tests {
         crate::config::write_auth(&app.config.paths, &auth).unwrap();
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/logout openai-codex".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/logout openai-codex".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(ui_state.logout_confirmation.is_some());
         assert!(app.worker.is_none());
@@ -4623,7 +3006,7 @@ mod tests {
                 status: "configured".to_string(),
             }],
             None,
-            10,
+            input::DEFAULT_PICKER_VISIBLE_ROWS as usize,
         );
 
         let action = input::handle_key(
@@ -4654,7 +3037,12 @@ mod tests {
         let mut app = ready_codex_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/logout bad-provider".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/logout bad-provider".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(app.worker.is_none());
         assert!(!app.active_run);
@@ -4668,7 +3056,12 @@ mod tests {
             .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
 
         std::fs::write(&app.config.paths.auth_file, b"not json").unwrap();
-        app.submit("/logout openai-codex".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/logout openai-codex".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(app.worker.is_none());
         assert!(!app.active_run);
@@ -4694,7 +3087,12 @@ mod tests {
         std::fs::set_permissions(&app.config.paths.auth_file, permissions).unwrap();
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/logout openai-codex".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/logout openai-codex".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(app.worker.is_none());
         assert!(!app.active_run);
@@ -4716,7 +3114,7 @@ mod tests {
         };
 
         app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
-        app.submit("hello".to_string(), &mut ui_state, &receiver);
+        app.submit("hello".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(app.worker.is_none());
         assert!(!app.active_run);
@@ -4743,7 +3141,7 @@ mod tests {
         };
 
         app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
-        app.open_model_picker(&mut ui_state);
+        app.open_model_picker(&mut ui_state, test_area());
 
         assert!(ui_state.model_picker.is_none());
         assert!(ui_state.status.contains("loading model catalogs"));
@@ -4882,7 +3280,7 @@ mod tests {
         app.skills.skills.insert("review".to_string(), skill);
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/skills".to_string(), &mut ui_state, &receiver);
+        app.submit("/skills".to_string(), &mut ui_state, &receiver, test_area());
         assert!(ui_state.skills_modal_visible());
         assert!(ui_state.skills_modal.as_ref().unwrap().rows[0].enabled);
 
@@ -4894,50 +3292,8 @@ mod tests {
         );
 
         let mut fresh_state = state::MissionControlState::default();
-        app.open_skills_modal(&mut fresh_state);
+        app.open_skills_modal(&mut fresh_state, test_area());
         assert!(!fresh_state.skills_modal.as_ref().unwrap().rows[0].enabled);
-    }
-
-    #[test]
-    fn session_picker_rows_are_newest_first_and_mark_active() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let old = manager.open("old-session").unwrap();
-        let new = manager.open("new-session").unwrap();
-        let mut old_event = crate::sessions::SessionEvent::new(
-            "diagnostic",
-            old.id().to_string(),
-            temp.path().to_path_buf(),
-            serde_json::json!({}),
-        );
-        old_event.timestamp =
-            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 1, 0, 0, 0).unwrap();
-        old.append(&old_event).unwrap();
-        let mut new_event = crate::sessions::SessionEvent::new(
-            "diagnostic",
-            new.id().to_string(),
-            temp.path().to_path_buf(),
-            serde_json::json!({}),
-        );
-        new_event.timestamp =
-            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2024, 1, 2, 0, 0, 0).unwrap();
-        new.append(&new_event).unwrap();
-
-        let rows = session_picker_rows(&manager, Some(old.id())).unwrap();
-
-        assert_eq!(
-            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
-            vec!["new-session", "old-session"]
-        );
-        assert!(!rows[0].is_current);
-        assert!(rows[1].is_current);
-    }
-
-    #[test]
-    fn session_picker_rows_empty_when_no_sessions() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        assert!(session_picker_rows(&manager, None).unwrap().is_empty());
     }
 
     #[test]
@@ -4957,7 +3313,12 @@ mod tests {
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
 
-        app.submit("/sessions".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/sessions".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert!(ui_state.session_picker_visible());
         assert_eq!(ui_state.session_picker.as_ref().unwrap().rows.len(), 1);
@@ -4972,7 +3333,12 @@ mod tests {
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut app = test_app(&temp, sender);
         let mut ui_state = state::MissionControlState::default();
-        app.submit("/sessions extra".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/sessions extra".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
         assert_eq!(ui_state.status, "usage: /sessions");
         assert!(!ui_state.session_picker_visible());
         assert!(app.worker.is_none());
@@ -4987,322 +3353,16 @@ mod tests {
         let mut app = test_app(&temp, sender);
         app.active_run = true;
         let mut ui_state = state::MissionControlState::default();
-        app.submit("/sessions".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "/sessions".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
         assert!(matches!(
             receiver.try_recv().unwrap(),
             TuiEvent::Error(message) if message == "cannot switch sessions while a prompt is running"
         ));
-    }
-
-    #[test]
-    fn hydrate_session_history_preserves_assistant_turn_with_repeated_prefix() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let session_id = "prefix-session";
-        let events = vec![
-            crate::sessions::SessionEvent::new(
-                "user_input",
-                session_id.to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text":"first prompt"}),
-            ),
-            crate::sessions::SessionEvent::new(
-                "assistant_output",
-                session_id.to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text":"shared prefix"}),
-            ),
-            crate::sessions::SessionEvent::new(
-                "user_input",
-                session_id.to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text":"second prompt"}),
-            ),
-            crate::sessions::SessionEvent::new(
-                "assistant_output",
-                session_id.to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text":"shared prefix and new content"}),
-            ),
-        ];
-        let mut ui_state = state::MissionControlState::default();
-
-        hydrate_session_history(&mut ui_state, &events);
-
-        assert_eq!(
-            ui_state.transcript,
-            vec![
-                "you: first prompt".to_string(),
-                "assistant: shared prefix".to_string(),
-                "you: second prompt".to_string(),
-                "assistant: shared prefix and new content".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn hydrate_session_history_tool_result_detail_uses_formatted_failure_output() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let session_id = "tool-session";
-        let events = vec![
-            crate::sessions::SessionEvent::new(
-                "tool_call",
-                session_id.to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"id":"call_bash","name":"bash","arguments":{"command":"false","timeout":5}}),
-            ),
-            crate::sessions::SessionEvent::new(
-                "tool_result",
-                session_id.to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"call_id":"call_bash","result":{"tool_name":"bash","success":false,"content":"stderr: boom","metadata":{"exit_code":1}}}),
-            ),
-        ];
-        let mut ui_state = state::MissionControlState::default();
-
-        hydrate_session_history(&mut ui_state, &events);
-
-        let detail = ui_state.selected_activity_text();
-        assert!(detail.contains("--- TOOL START: bash ---"));
-        assert!(detail.contains("STATUS: failure"));
-        assert!(detail.contains("COMMAND: false"));
-        assert!(detail.contains("OUTPUT:\nstderr: boom"));
-        assert!(detail.contains("--- TOOL END: bash ---"));
-    }
-
-    #[test]
-    fn selecting_session_switches_current_session_and_hydrates_display() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let active = manager.open("active-session").unwrap();
-        let target = manager.open("target-session").unwrap();
-        active
-            .append(&crate::sessions::SessionEvent::new(
-                "diagnostic",
-                active.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({}),
-            ))
-            .unwrap();
-        target
-            .append(&crate::sessions::SessionEvent::new(
-                "user_input",
-                target.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text":"target prompt"}),
-            ))
-            .unwrap();
-        target
-            .append(&crate::sessions::SessionEvent::new(
-                "assistant_output",
-                target.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"text":"target answer"}),
-            ))
-            .unwrap();
-        target
-            .append(&crate::sessions::SessionEvent::new(
-                "tool_call",
-                target.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"id":"call_1","name":"read","arguments":{"path":"file.txt"}}),
-            ))
-            .unwrap();
-        target
-            .append(&crate::sessions::SessionEvent::new(
-                "tool_result",
-                target.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file body","metadata":{"bytes":9}}}),
-            ))
-            .unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(8);
-        let mut app = test_app_with_active_session(&temp, sender.clone(), Some(active.clone()));
-        let mut ui_state = state::MissionControlState {
-            transcript: vec!["old".into()],
-            ..Default::default()
-        };
-        sender
-            .send(TuiEvent::Output(OutputEvent::UserPrompt {
-                text: "queued".into(),
-            }))
-            .unwrap();
-
-        let status =
-            execute_switch_session_command(&mut app.state, &mut ui_state, target.id(), &receiver)
-                .unwrap();
-
-        assert_eq!(app.state.active_session_id(), Some(target.id()));
-        assert!(status.contains("switched session"));
-        assert_eq!(
-            ui_state.transcript,
-            vec![
-                "you: target prompt".to_string(),
-                "assistant: target answer".to_string(),
-                "tool: ✓ read file.txt · 1 line".to_string(),
-            ]
-        );
-        assert_eq!(ui_state.visible_nodes().len(), 1);
-        assert_eq!(ui_state.visible_nodes()[0].1.as_str(), "call_1");
-        assert!(ui_state.selected_activity_text().contains("file body"));
-        assert_eq!(
-            drain_tui_events(&receiver, &mut ui_state),
-            DrainResult::default()
-        );
-    }
-
-    #[test]
-    fn selecting_deleted_session_reports_error_and_preserves_active_state() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let active = manager.open("active-session").unwrap();
-        active
-            .append(&crate::sessions::SessionEvent::new(
-                "diagnostic",
-                active.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({}),
-            ))
-            .unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app_with_active_session(&temp, sender, Some(active.clone()));
-        let mut ui_state = state::MissionControlState {
-            transcript: vec!["keep".into()],
-            ..Default::default()
-        };
-        let error = execute_switch_session_command(
-            &mut app.state,
-            &mut ui_state,
-            "deleted-session",
-            &receiver,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("session no longer exists"));
-        assert_eq!(app.state.active_session_id(), Some(active.id()));
-        assert_eq!(ui_state.transcript, vec!["keep".to_string()]);
-    }
-
-    #[test]
-    fn selecting_active_session_closes_modal_without_mutating_history() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = SessionManager::new(temp.path().join("sessions"));
-        let active = manager.open("active-session").unwrap();
-        active
-            .append(&crate::sessions::SessionEvent::new(
-                "diagnostic",
-                active.id().to_string(),
-                temp.path().to_path_buf(),
-                serde_json::json!({}),
-            ))
-            .unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app_with_active_session(&temp, sender, Some(active.clone()));
-        let mut ui_state = state::MissionControlState::default();
-        ui_state.open_session_picker(
-            vec![state::SessionPickerRow {
-                id: active.id().into(),
-                label: active.id().into(),
-                is_current: true,
-            }],
-            1,
-        );
-        let before = active.read_events().unwrap().len();
-        let status =
-            execute_switch_session_command(&mut app.state, &mut ui_state, active.id(), &receiver)
-                .unwrap();
-        assert!(status.contains("session unchanged"));
-        assert!(!ui_state.session_picker_visible());
-        assert_eq!(active.read_events().unwrap().len(), before);
-    }
-
-    #[test]
-    fn session_picker_mouse_wheel_scrolls_list_and_blocks_fallthrough() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
-        state.open_session_picker(
-            (0..4)
-                .map(|index| state::SessionPickerRow {
-                    id: format!("session-{index}"),
-                    label: format!("session-{index}"),
-                    is_current: false,
-                })
-                .collect(),
-            2,
-        );
-        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-        let list = render::sessions_modal_list_area(area).unwrap();
-        let result = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: list.x,
-                row: list.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        assert!(result.changed);
-        assert_eq!(state.session_picker.as_ref().unwrap().selected, 1);
-        assert_eq!(state.transcript_scroll, 0);
-    }
-
-    #[test]
-    fn session_picker_mouse_wheel_at_bounds_is_bounded() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
-        state.activity_scroll = 4;
-        state.detail_scroll = 5;
-        state.help_scroll = 6;
-        state.open_session_picker(
-            (0..3)
-                .map(|index| state::SessionPickerRow {
-                    id: format!("session-{index}"),
-                    label: format!("session-{index}"),
-                    is_current: false,
-                })
-                .collect(),
-            2,
-        );
-        let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-        let list = render::sessions_modal_list_area(area).unwrap();
-
-        let at_top = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollUp,
-                column: list.x,
-                row: list.y,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            area,
-            &mut state,
-        );
-        assert!(!at_top.changed);
-        assert_eq!(state.session_picker.as_ref().unwrap().selected, 0);
-        assert_eq!(state.session_picker.as_ref().unwrap().scroll, 0);
-        assert_eq!(state.transcript_scroll, 0);
-        assert_eq!(state.activity_scroll, 4);
-        assert_eq!(state.detail_scroll, 5);
-        assert_eq!(state.help_scroll, 6);
-
-        for _ in 0..4 {
-            let _ = handle_mouse_event(
-                crossterm::event::MouseEvent {
-                    kind: crossterm::event::MouseEventKind::ScrollDown,
-                    column: list.x,
-                    row: list.y,
-                    modifiers: crossterm::event::KeyModifiers::NONE,
-                },
-                area,
-                &mut state,
-            );
-        }
-        let picker = state.session_picker.as_ref().unwrap();
-        assert_eq!(picker.selected, 2);
-        assert_eq!(picker.scroll, 0);
-        assert_eq!(state.transcript_scroll, 0);
-        assert_eq!(state.activity_scroll, 4);
-        assert_eq!(state.detail_scroll, 5);
-        assert_eq!(state.help_scroll, 6);
     }
 
     #[test]
@@ -5382,7 +3442,12 @@ mod tests {
 
         execute_switch_session_command(&mut app.state, &mut ui_state, target.id(), &receiver)
             .unwrap();
-        app.submit("next prompt".to_string(), &mut ui_state, &receiver);
+        app.submit(
+            "next prompt".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
 
         assert_eq!(app.state.active_session_id(), Some(target.id()));
         assert_eq!(active.read_events().unwrap().len(), active_before);
@@ -5390,30 +3455,5 @@ mod tests {
         assert_eq!(target_events.len(), target_before + 1);
         assert_eq!(target_events.last().unwrap().session_id, target.id());
         assert_eq!(target_events.last().unwrap().event_type, "diagnostic");
-    }
-
-    #[test]
-    fn skills_modal_mouse_blocks_fallthrough() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
-        state.open_skills_modal(
-            vec![state::SkillToggleRow {
-                name: "review".to_string(),
-                enabled: true,
-            }],
-            10,
-        );
-        let result = handle_mouse_event(
-            crossterm::event::MouseEvent {
-                kind: crossterm::event::MouseEventKind::ScrollDown,
-                column: 1,
-                row: 1,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            },
-            ratatui::layout::Rect::new(0, 0, 80, 24),
-            &mut state,
-        );
-        assert!(!result.changed);
-        assert_eq!(state.transcript_scroll, 0);
     }
 }

@@ -1,0 +1,77 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContextUsageState {
+    pub(crate) current_tokens: usize,
+    pub(crate) max_tokens: usize,
+}
+
+pub(super) fn transcript_tool_row(
+    call: &crate::providers::ToolCall,
+    summary: &crate::output::ToolDisplaySummary,
+) -> String {
+    let mut parts = vec![format!(
+        "{} {}",
+        summary.unicode_mark,
+        transcript_tool_label(call, summary)
+    )];
+    parts.extend(transcript_tool_metadata(summary).into_iter().take(4));
+    parts.join(" · ")
+}
+
+fn transcript_tool_label(
+    call: &crate::providers::ToolCall,
+    summary: &crate::output::ToolDisplaySummary,
+) -> String {
+    let tool_name = if call.name.trim().is_empty() {
+        summary.tool_name.as_str()
+    } else {
+        call.name.as_str()
+    };
+
+    match tool_name {
+        "bash" | "shell" => tool_name.to_string(),
+        _ => summary.label.clone(),
+    }
+}
+
+pub(super) fn transcript_tool_metadata(summary: &crate::output::ToolDisplaySummary) -> Vec<String> {
+    summary
+        .metadata
+        .iter()
+        .filter(|(key, _)| !(key == "tasks" && transcript_label_has_task_count(&summary.label)))
+        .filter_map(|(key, value)| transcript_tool_metadata_part(key, value))
+        .collect()
+}
+
+fn transcript_label_has_task_count(label: &str) -> bool {
+    label.split('·').any(|part| {
+        let part = part.trim();
+        part.strip_suffix(" tasks")
+            .or_else(|| part.strip_suffix(" task"))
+            .is_some_and(|count| count.trim().parse::<usize>().is_ok())
+    })
+}
+
+fn transcript_count_label(value: &str, singular: &str, plural: &str) -> String {
+    let unit = if value == "1" { singular } else { plural };
+    format!("{value} {unit}")
+}
+
+pub(super) fn is_transient_status_error(message: &str) -> bool {
+    matches!(message.trim(), "running prompt…" | "running prompt...")
+}
+
+pub(super) fn transcript_tool_metadata_part(key: &str, value: &str) -> Option<String> {
+    match key {
+        "exit_code" => Some(format!("exit {value}")),
+        "output_lines" => Some(transcript_count_label(value, "line", "lines")),
+        "edit_count" => Some(transcript_count_label(value, "edit", "edits")),
+        "matches_returned" => Some(transcript_count_label(value, "match", "matches")),
+        "bytes" => Some(format!("{value} bytes")),
+        "tasks" => Some(transcript_count_label(value, "task", "tasks")),
+        "completed" => Some(format!("{value} completed")),
+        "failed" => Some(format!("{value} failed")),
+        "identities" => Some(format!("identities {value}")),
+        "timed_out" if value == "true" => Some("timed out".to_string()),
+        _ => None,
+    }
+}

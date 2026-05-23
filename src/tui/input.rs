@@ -50,24 +50,11 @@ impl SystemPromptViewport {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SessionsModalViewport {
+pub(crate) struct PickerViewport {
     pub(crate) visible_rows: u16,
 }
 
-impl SessionsModalViewport {
-    fn safe(self) -> Self {
-        Self {
-            visible_rows: self.visible_rows.max(1),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SkillsModalViewport {
-    pub(crate) visible_rows: u16,
-}
-
-impl SkillsModalViewport {
+impl PickerViewport {
     fn safe(self) -> Self {
         Self {
             visible_rows: self.visible_rows.max(1),
@@ -90,9 +77,10 @@ const DEFAULT_SYSTEM_PROMPT_VIEWPORT: SystemPromptViewport = SystemPromptViewpor
     wrap_width: 80,
 };
 
-const DEFAULT_SESSIONS_MODAL_VIEWPORT: SessionsModalViewport =
-    SessionsModalViewport { visible_rows: 10 };
-const DEFAULT_SKILLS_MODAL_VIEWPORT: SkillsModalViewport = SkillsModalViewport { visible_rows: 10 };
+pub(crate) const DEFAULT_PICKER_VISIBLE_ROWS: u16 = 10;
+const DEFAULT_PICKER_VIEWPORT: PickerViewport = PickerViewport {
+    visible_rows: DEFAULT_PICKER_VISIBLE_ROWS,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InputAction {
@@ -145,8 +133,10 @@ pub(crate) struct KeyViewports {
     pub(crate) prompt: Option<PromptViewport>,
     pub(crate) transcript: Option<TranscriptViewport>,
     pub(crate) system_prompt: Option<SystemPromptViewport>,
-    pub(crate) sessions_modal: Option<SessionsModalViewport>,
-    pub(crate) skills_modal: Option<SkillsModalViewport>,
+    pub(crate) login_picker: Option<PickerViewport>,
+    pub(crate) model_picker: Option<PickerViewport>,
+    pub(crate) sessions_modal: Option<PickerViewport>,
+    pub(crate) skills_modal: Option<PickerViewport>,
 }
 
 pub(crate) fn handle_key_with_all_viewports(
@@ -244,13 +234,21 @@ fn handle_key_inner(
         .system_prompt
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
         .safe();
+    let login_picker_viewport = viewports
+        .login_picker
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .safe();
+    let model_picker_viewport = viewports
+        .model_picker
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .safe();
     let sessions_modal_viewport = viewports
         .sessions_modal
-        .unwrap_or(DEFAULT_SESSIONS_MODAL_VIEWPORT)
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
     let skills_modal_viewport = viewports
         .skills_modal
-        .unwrap_or(DEFAULT_SKILLS_MODAL_VIEWPORT)
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
 
     if state.session_picker_visible() {
@@ -432,11 +430,11 @@ fn handle_key_inner(
     if state.login_picker.is_some() {
         match (key.code, key.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => {
-                state.login_picker_up(10);
+                state.login_picker_up(login_picker_viewport.visible_rows as usize);
                 return InputAction::None;
             }
             (KeyCode::Down, KeyModifiers::NONE) => {
-                state.login_picker_down(10);
+                state.login_picker_down(login_picker_viewport.visible_rows as usize);
                 return InputAction::None;
             }
             (KeyCode::Enter, KeyModifiers::NONE) => {
@@ -462,11 +460,11 @@ fn handle_key_inner(
     if state.model_picker.is_some() {
         match (key.code, key.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => {
-                state.model_picker_up(10);
+                state.model_picker_up(model_picker_viewport.visible_rows as usize);
                 return InputAction::None;
             }
             (KeyCode::Down, KeyModifiers::NONE) => {
-                state.model_picker_down(10);
+                state.model_picker_down(model_picker_viewport.visible_rows as usize);
                 return InputAction::None;
             }
             (KeyCode::Enter, KeyModifiers::NONE) => {
@@ -1866,7 +1864,7 @@ mod tests {
                 status: "configured".to_string(),
             }],
             None,
-            10,
+            DEFAULT_PICKER_VISIBLE_ROWS as usize,
         );
 
         let action = handle_key(key(KeyCode::Esc), &mut state);
@@ -1886,7 +1884,7 @@ mod tests {
                 status: "configured".to_string(),
             })
             .collect::<Vec<_>>();
-        state.open_logout_picker(entries, None, 10);
+        state.open_logout_picker(entries, None, DEFAULT_PICKER_VISIBLE_ROWS as usize);
 
         for _ in 0..11 {
             assert!(matches!(
@@ -1911,6 +1909,74 @@ mod tests {
             matches!(action, InputAction::SelectLogoutProvider(provider) if provider == "provider-10")
         );
         assert!(state.login_picker.is_none());
+    }
+
+    #[test]
+    fn login_picker_uses_actual_viewport_to_keep_selection_visible() {
+        let mut state = MissionControlState::default();
+        let entries = (0..6)
+            .map(|index| super::super::state::LoginProviderEntry {
+                id: format!("provider-{index}"),
+                label: format!("Provider {index}"),
+                description: "test provider".to_string(),
+                status: "available".to_string(),
+            })
+            .collect::<Vec<_>>();
+        state.open_login_picker(entries, None, 2);
+
+        for _ in 0..3 {
+            assert!(matches!(
+                handle_key_with_all_viewports(
+                    key(KeyCode::Down),
+                    &mut state,
+                    KeyViewports {
+                        login_picker: Some(PickerViewport { visible_rows: 2 }),
+                        ..KeyViewports::default()
+                    },
+                    &[]
+                ),
+                InputAction::None
+            ));
+        }
+
+        let picker = state.login_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 3);
+        assert!(picker.selected >= picker.scroll);
+        assert!(picker.selected < picker.scroll + 2);
+    }
+
+    #[test]
+    fn logout_picker_uses_actual_viewport_to_keep_selection_visible() {
+        let mut state = MissionControlState::default();
+        let entries = (0..6)
+            .map(|index| super::super::state::LoginProviderEntry {
+                id: format!("provider-{index}"),
+                label: format!("Provider {index}"),
+                description: "test provider".to_string(),
+                status: "configured".to_string(),
+            })
+            .collect::<Vec<_>>();
+        state.open_logout_picker(entries, None, 2);
+
+        for _ in 0..3 {
+            assert!(matches!(
+                handle_key_with_all_viewports(
+                    key(KeyCode::Down),
+                    &mut state,
+                    KeyViewports {
+                        login_picker: Some(PickerViewport { visible_rows: 2 }),
+                        ..KeyViewports::default()
+                    },
+                    &[]
+                ),
+                InputAction::None
+            ));
+        }
+
+        let picker = state.login_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 3);
+        assert!(picker.selected >= picker.scroll);
+        assert!(picker.selected < picker.scroll + 2);
     }
 
     #[test]
@@ -2303,6 +2369,44 @@ mod tests {
     }
 
     #[test]
+    fn model_picker_uses_actual_viewport_to_keep_selection_visible() {
+        let mut state = MissionControlState {
+            provider: "openai-codex".to_string(),
+            model: "gpt-0".to_string(),
+            ..Default::default()
+        };
+        state.open_model_picker(
+            (0..6)
+                .map(|index| {
+                    crate::model_catalog::ModelCatalogEntry::new_codex(&format!("gpt-{index}"))
+                })
+                .collect(),
+            None,
+            2,
+        );
+
+        for _ in 0..3 {
+            assert!(matches!(
+                handle_key_with_all_viewports(
+                    key(KeyCode::Down),
+                    &mut state,
+                    KeyViewports {
+                        model_picker: Some(PickerViewport { visible_rows: 2 }),
+                        ..KeyViewports::default()
+                    },
+                    &[]
+                ),
+                InputAction::None
+            ));
+        }
+
+        let picker = state.model_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 3);
+        assert!(picker.selected >= picker.scroll);
+        assert!(picker.selected < picker.scroll + 2);
+    }
+
+    #[test]
     fn session_picker_keys_take_priority_over_prompt_and_autocomplete() {
         let mut state = MissionControlState::default();
         state.input = "keep".to_string();
@@ -2387,7 +2491,7 @@ mod tests {
                     enabled: true,
                 },
             ],
-            10,
+            DEFAULT_PICKER_VISIBLE_ROWS as usize,
         );
         assert!(matches!(
             handle_key(key(KeyCode::Down), &mut state),
@@ -2429,7 +2533,7 @@ mod tests {
                     key(KeyCode::Down),
                     &mut state,
                     KeyViewports {
-                        skills_modal: Some(SkillsModalViewport { visible_rows: 2 }),
+                        skills_modal: Some(PickerViewport { visible_rows: 2 }),
                         ..KeyViewports::default()
                     },
                     &[]

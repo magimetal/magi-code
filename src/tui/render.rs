@@ -130,10 +130,24 @@ fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
 }
 
 pub(crate) fn sessions_modal_list_area(area: Rect) -> Option<Rect> {
-    modal_list_area(area, "Sessions")
+    picker_modal_list_area(area, "Sessions", 1)
 }
 
-fn modal_list_area(area: Rect, title: &'static str) -> Option<Rect> {
+pub(crate) fn skills_modal_list_area(area: Rect) -> Option<Rect> {
+    picker_modal_list_area(area, "Skills", 1)
+}
+
+pub(crate) fn model_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
+    let header_rows = 1 + u16::from(has_notice);
+    picker_modal_list_area(area, "Model Picker", header_rows)
+}
+
+pub(crate) fn auth_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
+    let header_rows = 1 + u16::from(has_notice);
+    picker_modal_list_area(area, "Login Providers", header_rows)
+}
+
+fn picker_modal_list_area(area: Rect, title: &'static str, header_rows: u16) -> Option<Rect> {
     if area.width < 12 || area.height < 5 {
         return None;
     }
@@ -158,7 +172,7 @@ fn modal_list_area(area: Rect, title: &'static str) -> Option<Rect> {
     if text_area.height == 0 {
         return None;
     }
-    let list_y = text_area.y.saturating_add(1);
+    let list_y = text_area.y.saturating_add(header_rows);
     let list_height = text_area
         .y
         .saturating_add(text_area.height)
@@ -244,40 +258,6 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
         Rect::new(text_area.x, list_y, text_area.width, list_height),
         &mut list_state,
     );
-}
-
-pub(crate) fn skills_modal_list_area(area: Rect) -> Option<Rect> {
-    if area.width < 12 || area.height < 5 {
-        return None;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    let block = overlay_block("Skills");
-    let inner = block.inner(modal);
-    let text_area = overlay_text_area(inner);
-    if text_area.height == 0 {
-        return None;
-    }
-    let list_y = text_area.y.saturating_add(1);
-    let list_height = text_area
-        .y
-        .saturating_add(text_area.height)
-        .saturating_sub(list_y);
-    (list_height > 0).then_some(Rect::new(text_area.x, list_y, text_area.width, list_height))
 }
 
 fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -934,6 +914,8 @@ mod tests {
     };
     use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
 
+    const TEST_PICKER_VISIBLE_ROWS: usize = crate::tui::input::DEFAULT_PICKER_VISIBLE_ROWS as usize;
+
     #[test]
     fn render_has_header_transcript_tree_detail_prompt_and_help() {
         let mut state = MissionControlState {
@@ -1031,7 +1013,7 @@ mod tests {
                     is_current: false,
                 },
             ],
-            10,
+            TEST_PICKER_VISIBLE_ROWS,
         );
         state.session_picker.as_mut().unwrap().selected = 1;
         let backend = TestBackend::new(80, 20);
@@ -1054,7 +1036,7 @@ mod tests {
     #[test]
     fn sessions_modal_empty_state_and_small_terminal_do_not_panic() {
         let mut state = MissionControlState::default();
-        state.open_session_picker(Vec::new(), 10);
+        state.open_session_picker(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
         let backend = TestBackend::new(80, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -1082,7 +1064,7 @@ mod tests {
                 label: "safe-session".into(),
                 is_current: false,
             }],
-            10,
+            TEST_PICKER_VISIBLE_ROWS,
         );
         let backend = TestBackend::new(80, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -1111,7 +1093,7 @@ mod tests {
                     enabled: false,
                 },
             ],
-            10,
+            TEST_PICKER_VISIBLE_ROWS,
         );
         state.skills_modal.as_mut().unwrap().selected = 1;
         let backend = TestBackend::new(80, 20);
@@ -1132,7 +1114,7 @@ mod tests {
         assert!(rendered.contains("Up/Down move"), "{rendered}");
         assert!(rendered.contains("> [ ] disabled-skill"), "{rendered}");
 
-        state.open_skills_modal(Vec::new(), 10);
+        state.open_skills_modal(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let rendered = terminal
             .backend()
@@ -1153,7 +1135,7 @@ mod tests {
                     name: "tiny-skill".to_string(),
                     enabled: true,
                 }],
-                10,
+                TEST_PICKER_VISIBLE_ROWS,
             );
             let backend = TestBackend::new(width, height);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();

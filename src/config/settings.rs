@@ -1,0 +1,268 @@
+use crate::{persistence::atomic_write, thinking::ThinkingLevel};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+use super::{
+    custom_provider_config::validate_custom_provider_id, CustomProviderConfig, HookSettings,
+    McPaths,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Settings {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub no_color: Option<bool>,
+    #[serde(
+        default = "default_file_autocomplete_respects_gitignore",
+        skip_serializing_if = "is_true"
+    )]
+    pub file_autocomplete_respects_gitignore: bool,
+    pub context: Option<crate::context::ContextBudget>,
+    #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
+    pub session_titles: SessionTitleSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::tools::ToolSettings::is_default"
+    )]
+    pub tools: crate::tools::ToolSettings,
+    #[serde(default, skip_serializing_if = "HookSettings::is_default")]
+    pub hooks: HookSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_primary_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_skills: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            provider: None,
+            model: None,
+            no_color: None,
+            file_autocomplete_respects_gitignore: true,
+            context: None,
+            session_titles: SessionTitleSettings::default(),
+            tools: crate::tools::ToolSettings::default(),
+            hooks: HookSettings::default(),
+            custom_providers: BTreeMap::new(),
+            thinking_level: None,
+            selected_primary_agent: None,
+            disabled_skills: Vec::new(),
+        }
+    }
+}
+
+fn default_file_autocomplete_respects_gitignore() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionTitleSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionTitleConfig {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+}
+
+impl SessionTitleSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn eligible_config(&self) -> Result<Option<SessionTitleConfig>, String> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        let provider = self
+            .provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "session_titles.enabled is true but session_titles.provider is missing or blank; set an explicit title provider or disable session_titles".to_string())?;
+        let model = self
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "session_titles.enabled is true but session_titles.model is missing or blank; set an explicit title model or disable session_titles".to_string())?;
+        Ok(Some(SessionTitleConfig {
+            provider: provider.to_string(),
+            model: model.to_string(),
+        }))
+    }
+}
+
+pub fn upsert_custom_provider(
+    paths: &McPaths,
+    id: &str,
+    config: CustomProviderConfig,
+) -> anyhow::Result<()> {
+    let id = validate_custom_provider_id(id)?;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.custom_providers.insert(id, config);
+    })
+}
+
+pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool> {
+    let id = validate_custom_provider_id(id)?;
+    let mut removed = false;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        removed = settings.custom_providers.remove(&id).is_some();
+    })?;
+    Ok(removed)
+}
+
+fn normalized_disabled_skill_names(settings: &Settings) -> BTreeSet<String> {
+    settings
+        .disabled_skills
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+pub fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
+    Ok(normalized_disabled_skill_names(&read_settings(paths)?))
+}
+
+pub fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
+    Ok(read_settings(paths)?.selected_primary_agent)
+}
+
+pub fn set_thinking_level(paths: &McPaths, level: ThinkingLevel) -> anyhow::Result<ThinkingLevel> {
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.thinking_level = Some(level);
+    })?;
+    Ok(level)
+}
+
+pub fn set_selected_primary_agent(
+    paths: &McPaths,
+    selected: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let selected = selected
+        .map(crate::primary_agents::validate_primary_agent_id)
+        .transpose()?;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.selected_primary_agent = selected.clone();
+    })?;
+    Ok(selected)
+}
+
+pub fn set_skill_disabled(
+    paths: &McPaths,
+    skill_name: &str,
+    disabled: bool,
+) -> anyhow::Result<BTreeSet<String>> {
+    let skill_name = skill_name.trim();
+    if skill_name.is_empty() {
+        anyhow::bail!("skill name must be non-empty");
+    }
+    let mut effective = BTreeSet::new();
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        effective = normalized_disabled_skill_names(settings);
+        if disabled {
+            effective.insert(skill_name.to_string());
+        } else {
+            effective.remove(skill_name);
+        }
+        settings.disabled_skills = effective.iter().cloned().collect();
+    })?;
+    Ok(effective)
+}
+
+pub fn update_settings_preserving_unknown_top_level_fields(
+    paths: &McPaths,
+    mutate: impl FnOnce(&mut Settings),
+) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    let original = fs::read_to_string(&paths.settings_file).unwrap_or_else(|_| "{}".to_string());
+    let mut raw: serde_json::Value = serde_json::from_str(&original)?;
+    if !raw.is_object() {
+        raw = serde_json::json!({});
+    }
+    let mut settings: Settings = serde_json::from_value(raw.clone())?;
+    mutate(&mut settings);
+    let custom = serde_json::to_value(&settings.custom_providers)?;
+    let session_titles = serde_json::to_value(&settings.session_titles)?;
+    let hooks = serde_json::to_value(&settings.hooks)?;
+    let thinking_level = serde_json::to_value(settings.thinking_level)?;
+    let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
+    let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
+    let object = raw.as_object_mut().expect("settings raw object");
+    if settings.custom_providers.is_empty() {
+        object.remove("custom_providers");
+    } else {
+        object.insert("custom_providers".to_string(), custom);
+    }
+    if settings.session_titles.is_default() {
+        object.remove("session_titles");
+    } else {
+        object.insert("session_titles".to_string(), session_titles);
+    }
+    if settings.hooks.is_default() {
+        object.remove("hooks");
+    } else {
+        object.insert("hooks".to_string(), hooks);
+    }
+    if settings.thinking_level.is_some() {
+        object.insert("thinking_level".to_string(), thinking_level);
+    } else {
+        object.remove("thinking_level");
+    }
+    if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
+        object.insert("selected_primary_agent".to_string(), selected_primary_agent);
+    }
+    if settings.disabled_skills.is_empty() {
+        object.remove("disabled_skills");
+    } else {
+        object.insert("disabled_skills".to_string(), disabled_skills);
+    }
+    atomic_write(
+        &paths.settings_file,
+        serde_json::to_string_pretty(&raw)?.as_bytes(),
+    )?;
+    Ok(())
+}
+
+pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
+    read_json_if_exists(&paths.settings_file).map(|settings| settings.unwrap_or_default())
+}
+
+pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    atomic_write(
+        &paths.settings_file,
+        serde_json::to_string_pretty(settings)?.as_bytes(),
+    )?;
+    Ok(())
+}
+
+fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(path)?;
+    Ok(Some(serde_json::from_str(&text)?))
+}

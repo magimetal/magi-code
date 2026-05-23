@@ -1,0 +1,300 @@
+use crate::persistence::atomic_write_with_permissions;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, env, fmt, fs, path::Path};
+
+use super::{CustomProviderConfig, McPaths};
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Auth {
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(flatten)]
+    pub providers: BTreeMap<String, AuthProviderRecord>,
+}
+
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Auth")
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("providers", &self.providers)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type")]
+pub enum AuthProviderRecord {
+    #[serde(rename = "api_key")]
+    ApiKey { key: String },
+    #[serde(rename = "oauth")]
+    OAuth {
+        access: String,
+        #[serde(default)]
+        refresh: Option<String>,
+        #[serde(default)]
+        expires: Option<i64>,
+        #[serde(default, rename = "accountId")]
+        account_id: Option<String>,
+    },
+}
+
+impl fmt::Debug for AuthProviderRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ApiKey { .. } => f
+                .debug_struct("ApiKey")
+                .field("key", &"<redacted>")
+                .finish(),
+            Self::OAuth {
+                refresh, expires, ..
+            } => f
+                .debug_struct("OAuth")
+                .field("access", &"<redacted>")
+                .field("refresh", &refresh.as_ref().map(|_| "<redacted>"))
+                .field("expires", expires)
+                .field("account_id", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum ProviderCredential {
+    ApiKey {
+        key: String,
+    },
+    OAuth {
+        access: String,
+        account_id: Option<String>,
+    },
+    NoAuth,
+}
+
+impl fmt::Debug for ProviderCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ApiKey { .. } => f
+                .debug_struct("ApiKey")
+                .field("key", &"<redacted>")
+                .finish(),
+            Self::OAuth { account_id, .. } => f
+                .debug_struct("OAuth")
+                .field("access", &"<redacted>")
+                .field("account_id", &account_id.as_ref().map(|_| "<redacted>"))
+                .finish(),
+            Self::NoAuth => f.debug_struct("NoAuth").finish(),
+        }
+    }
+}
+
+impl ProviderCredential {
+    pub fn is_configured(&self) -> bool {
+        match self {
+            Self::ApiKey { key } => !key.is_empty(),
+            Self::OAuth { access, .. } => !access.is_empty(),
+            Self::NoAuth => true,
+        }
+    }
+
+    pub fn is_supported_for_provider(&self, provider: &str) -> bool {
+        matches!(
+            (provider, self),
+            (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
+        )
+    }
+}
+
+fn is_auth_ready_for_provider(provider: &str, credential: &ProviderCredential) -> bool {
+    credential.is_configured() && credential.is_supported_for_provider(provider)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum AuthState {
+    Ready {
+        provider: String,
+        credential: ProviderCredential,
+    },
+    Missing {
+        provider: String,
+    },
+}
+
+impl fmt::Debug for AuthState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ready {
+                provider,
+                credential,
+            } => f
+                .debug_struct("Ready")
+                .field("provider", provider)
+                .field("credential", credential)
+                .finish(),
+            Self::Missing { provider } => f
+                .debug_struct("Missing")
+                .field("provider", provider)
+                .finish(),
+        }
+    }
+}
+
+impl AuthState {
+    pub fn for_provider(provider: impl Into<String>, auth: Option<&ProviderCredential>) -> Self {
+        Self::for_provider_with_custom(provider, auth, &BTreeMap::new())
+    }
+
+    pub fn for_provider_with_custom(
+        provider: impl Into<String>,
+        auth: Option<&ProviderCredential>,
+        custom_providers: &BTreeMap<String, CustomProviderConfig>,
+    ) -> Self {
+        let provider = provider.into();
+        match auth {
+            Some(credential)
+                if (is_auth_ready_for_provider(&provider, credential)
+                    || (custom_providers.contains_key(&provider)
+                        && matches!(
+                            credential,
+                            ProviderCredential::ApiKey { .. } | ProviderCredential::NoAuth
+                        )
+                        && credential.is_configured())) =>
+            {
+                Self::Ready {
+                    provider,
+                    credential: credential.clone(),
+                }
+            }
+            _ => Self::Missing { provider },
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    pub fn provider(&self) -> &str {
+        match self {
+            Self::Ready { provider, .. } | Self::Missing { provider } => provider,
+        }
+    }
+
+    pub fn credential(&self) -> Option<&ProviderCredential> {
+        match self {
+            Self::Ready { credential, .. } => Some(credential),
+            Self::Missing { .. } => None,
+        }
+    }
+}
+
+pub fn resolve_provider_credential(
+    provider: &str,
+    auth: &Auth,
+    cli_api_key: Option<String>,
+    custom_providers: &BTreeMap<String, CustomProviderConfig>,
+) -> anyhow::Result<Option<ProviderCredential>> {
+    if let Some(custom) = custom_providers.get(provider) {
+        return Ok(match &custom.api_key_env_var {
+            Some(env_var) => env::var(env_var)
+                .ok()
+                .filter(|key| !key.is_empty())
+                .map(|key| ProviderCredential::ApiKey { key }),
+            None => Some(ProviderCredential::NoAuth),
+        });
+    }
+    if provider != crate::providers::OPENAI_CODEX_PROVIDER {
+        if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
+            return Ok(Some(ProviderCredential::ApiKey { key }));
+        }
+        if let Ok(key) = env::var("MC_API_KEY") {
+            if !key.is_empty() {
+                return Ok(Some(ProviderCredential::ApiKey { key }));
+            }
+        }
+    }
+    if provider == "openai" {
+        return Ok(None);
+    }
+    if let Some(record) = auth.providers.get(provider) {
+        return Ok(Some(match record {
+            AuthProviderRecord::ApiKey { key } => ProviderCredential::ApiKey { key: key.clone() },
+            AuthProviderRecord::OAuth {
+                access, account_id, ..
+            } => ProviderCredential::OAuth {
+                access: access.clone(),
+                account_id: account_id.clone(),
+            },
+        }));
+    }
+    Ok(None)
+}
+
+pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
+    validate_auth_file_before_read(&paths.auth_file)?;
+    read_json_if_exists(&paths.auth_file).map(|auth| auth.unwrap_or_default())
+}
+
+fn validate_auth_file_before_read(path: &Path) -> anyhow::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.file_type().is_symlink() {
+            anyhow::bail!(
+                "auth.json must be a regular private file; symlinked auth files are not allowed"
+            );
+        }
+        if metadata.permissions().mode() & 0o077 != 0 {
+            anyhow::bail!("auth.json permissions must be private/owner-only (0600 or stricter)");
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+    }
+    Ok(())
+}
+
+pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    atomic_write_with_permissions(
+        &paths.auth_file,
+        serde_json::to_string_pretty(auth)?.as_bytes(),
+        Some(0o600),
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogoutAuthRemoval {
+    pub provider_id: String,
+    pub removed: bool,
+    pub auth: Auth,
+}
+
+pub fn remove_provider_auth(
+    paths: &McPaths,
+    provider_id: &str,
+) -> anyhow::Result<LogoutAuthRemoval> {
+    let mut auth = read_auth(paths)?;
+    let removed = auth.providers.remove(provider_id).is_some();
+    if removed {
+        write_auth(paths, &auth)?;
+    }
+    Ok(LogoutAuthRemoval {
+        provider_id: provider_id.to_string(),
+        removed,
+        auth,
+    })
+}
+
+fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(path)?;
+    Ok(Some(serde_json::from_str(&text)?))
+}

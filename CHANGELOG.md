@@ -15,12 +15,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Refactored Mission Control picker viewport handling, TUI helper/state modules, config responsibilities, and agent turn-loop state into focused internal modules while preserving CLI/TUI/provider behavior.
 - Replaced active request-path `keep_recent_tokens` session-history truncation with full-request context-window preflight failure, so over-window sessions fail locally with a clear no-history-omitted diagnostic instead of silently dropping older turns.
 - Updated context-cache material to use deterministic ordered conversation input so unchanged replay prefixes stay stable as new turns append.
 - Deduplicated Mission Control footer/prompt-border status by keeping provider/model/thinking context in the prompt border instead of repeating it in the footer.
 
 ### Documentation
 
+- Documented the phased `src/` maintainability refactor scope, guardrails, verification gates, and final hygiene audit plan.
 - Documented full-history session replay, no silent truncation or summarization, over-window remediation, completed PRD-0041, ADR-0023 alignment, and focused replay/provider/cache/legacy tests.
 
 ## [0.13.0] - 2026-05-23

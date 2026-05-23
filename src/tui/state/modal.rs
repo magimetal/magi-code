@@ -1,0 +1,601 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginProviderEntry {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) description: String,
+    pub(crate) status: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthPickerMode {
+    Login,
+    Logout,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoginPickerState {
+    pub(crate) entries: Vec<LoginProviderEntry>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+    pub(crate) notice: Option<String>,
+    pub(crate) mode: AuthPickerMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActiveLoginState {
+    pub(crate) provider_id: String,
+    pub(crate) instructions: String,
+    pub(crate) url: String,
+    pub(crate) fallback_input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LogoutConfirmationState {
+    pub(crate) provider_id: String,
+    pub(crate) label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CustomProviderSetupStep {
+    Label,
+    BaseUrl,
+    ApiKeyEnvVar,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CustomProviderSetupState {
+    pub(crate) step: CustomProviderSetupStep,
+    pub(crate) label: String,
+    pub(crate) provider_id: Option<String>,
+    pub(crate) base_url: String,
+    pub(crate) api_key_env_var: String,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CustomProviderReplacementConfirmationState {
+    pub(crate) provider_id: String,
+    pub(crate) existing_label: String,
+    pub(crate) label: String,
+    pub(crate) base_url: String,
+    pub(crate) api_key_env_var: Option<String>,
+}
+
+fn clamp_picker_window(
+    item_count: usize,
+    selected: &mut usize,
+    scroll: &mut usize,
+    visible_rows: usize,
+) {
+    if item_count == 0 {
+        *selected = 0;
+        *scroll = 0;
+        return;
+    }
+    *selected = (*selected).min(item_count - 1);
+    let visible_rows = visible_rows.max(1);
+    if *selected < *scroll {
+        *scroll = *selected;
+    }
+    let bottom = (*scroll).saturating_add(visible_rows);
+    if *selected >= bottom {
+        *scroll = (*selected).saturating_add(1).saturating_sub(visible_rows);
+    }
+    *scroll = (*scroll).min(item_count.saturating_sub(visible_rows));
+}
+
+impl LoginPickerState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.entries.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelPickerState {
+    pub(crate) entries: Vec<crate::model_catalog::ModelCatalogEntry>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+    pub(crate) current_model_id: String,
+    pub(crate) notice: Option<String>,
+}
+
+impl ModelPickerState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.entries.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionPickerRow {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) is_current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionPickerState {
+    pub(crate) rows: Vec<SessionPickerRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+}
+
+impl SessionPickerState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkillToggleRow {
+    pub(crate) name: String,
+    pub(crate) enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkillsModalState {
+    pub(crate) rows: Vec<SkillToggleRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+}
+
+impl SkillsModalState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SystemPromptModalState {
+    pub(crate) content: String,
+    pub(crate) scroll: u16,
+}
+
+use super::MissionControlState;
+use crate::tui::transcript;
+
+impl MissionControlState {
+    pub(crate) fn open_session_picker(&mut self, rows: Vec<SessionPickerRow>, visible_rows: usize) {
+        let mut picker = SessionPickerState {
+            rows,
+            selected: 0,
+            scroll: 0,
+        };
+        picker.clamp(visible_rows);
+        self.session_picker = Some(picker);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_session_picker(&mut self) -> bool {
+        self.session_picker.take().is_some()
+    }
+
+    pub(crate) fn session_picker_visible(&self) -> bool {
+        self.session_picker.is_some()
+    }
+
+    pub(crate) fn session_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.session_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        picker.selected = picker.selected.saturating_sub(1);
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn session_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.session_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        if !picker.rows.is_empty() {
+            picker.selected = picker.selected.saturating_add(1).min(picker.rows.len() - 1);
+        }
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn selected_session_id(&self) -> Option<String> {
+        self.session_picker
+            .as_ref()
+            .and_then(|picker| picker.rows.get(picker.selected))
+            .map(|row| row.id.clone())
+    }
+
+    pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible_rows: usize) {
+        let mut modal = SkillsModalState {
+            rows,
+            selected: 0,
+            scroll: 0,
+        };
+        modal.clamp(visible_rows);
+        self.skills_modal = Some(modal);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_skills_modal(&mut self) -> bool {
+        self.skills_modal.take().is_some()
+    }
+
+    pub(crate) fn skills_modal_visible(&self) -> bool {
+        self.skills_modal.is_some()
+    }
+
+    pub(crate) fn skills_modal_up(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.skills_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        modal.selected = modal.selected.saturating_sub(1);
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn skills_modal_down(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.skills_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        if !modal.rows.is_empty() {
+            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        }
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn toggle_selected_skill(&mut self) -> Option<(String, bool)> {
+        let modal = self.skills_modal.as_mut()?;
+        let row = modal.rows.get_mut(modal.selected)?;
+        row.enabled = !row.enabled;
+        Some((row.name.clone(), row.enabled))
+    }
+
+    pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
+        if let Some(modal) = &mut self.skills_modal {
+            if let Some(row) = modal.rows.iter_mut().find(|row| row.name == name) {
+                row.enabled = enabled;
+            }
+        }
+    }
+
+    pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
+        self.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_system_prompt_modal(&mut self) -> bool {
+        self.system_prompt_modal.take().is_some()
+    }
+
+    pub(crate) fn system_prompt_modal_visible(&self) -> bool {
+        self.system_prompt_modal.is_some()
+    }
+
+    pub(crate) fn scroll_system_prompt_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
+        let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.system_prompt_modal {
+            modal.scroll = modal.scroll.saturating_sub(rows).min(overflow);
+        }
+        self.system_prompt_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn scroll_system_prompt_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
+        let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
+        if let Some(modal) = &mut self.system_prompt_modal {
+            modal.scroll = modal.scroll.saturating_add(rows).min(overflow);
+        }
+        self.system_prompt_render_scroll(visible_rows, wrap_width) != before
+    }
+
+    pub(crate) fn system_prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        self.system_prompt_modal
+            .as_ref()
+            .map(|modal| {
+                modal
+                    .scroll
+                    .min(self.system_prompt_scroll_overflow(visible_rows, wrap_width))
+            })
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn system_prompt_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        let Some(modal) = &self.system_prompt_modal else {
+            return 0;
+        };
+        transcript::usize_to_u16_saturating(
+            transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))
+                .saturating_sub(visible_rows.max(1) as usize),
+        )
+    }
+
+    pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {
+        self.logout_confirmation = Some(LogoutConfirmationState { provider_id, label });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_logout_confirmation(&mut self) -> bool {
+        self.logout_confirmation.take().is_some()
+    }
+
+    pub(crate) fn open_custom_provider_replacement_confirmation(
+        &mut self,
+        provider_id: String,
+        existing_label: String,
+        label: String,
+        base_url: String,
+        api_key_env_var: Option<String>,
+    ) {
+        self.custom_provider_replacement_confirmation =
+            Some(CustomProviderReplacementConfirmationState {
+                provider_id,
+                existing_label,
+                label,
+                base_url,
+                api_key_env_var,
+            });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_custom_provider_replacement_confirmation(&mut self) -> bool {
+        self.custom_provider_replacement_confirmation
+            .take()
+            .is_some()
+    }
+
+    pub(crate) fn start_custom_provider_setup(&mut self) {
+        self.custom_provider_setup = Some(CustomProviderSetupState {
+            step: CustomProviderSetupStep::Label,
+            label: String::new(),
+            provider_id: None,
+            base_url: String::new(),
+            api_key_env_var: String::new(),
+            error: None,
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn clear_custom_provider_setup(&mut self) {
+        self.custom_provider_setup = None;
+    }
+
+    pub(crate) fn custom_provider_setup_input_mut(&mut self) -> Option<&mut String> {
+        let setup = self.custom_provider_setup.as_mut()?;
+        Some(match setup.step {
+            CustomProviderSetupStep::Label => &mut setup.label,
+            CustomProviderSetupStep::BaseUrl => &mut setup.base_url,
+            CustomProviderSetupStep::ApiKeyEnvVar => &mut setup.api_key_env_var,
+        })
+    }
+
+    pub(crate) fn insert_custom_provider_setup_char(&mut self, ch: char) {
+        if let Some(input) = self.custom_provider_setup_input_mut() {
+            input.push(ch);
+        }
+        if let Some(setup) = &mut self.custom_provider_setup {
+            setup.error = None;
+            if setup.step == CustomProviderSetupStep::Label {
+                setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
+            }
+        }
+    }
+
+    pub(crate) fn backspace_custom_provider_setup(&mut self) {
+        if let Some(input) = self.custom_provider_setup_input_mut() {
+            input.pop();
+        }
+        if let Some(setup) = &mut self.custom_provider_setup {
+            setup.error = None;
+            if setup.step == CustomProviderSetupStep::Label {
+                setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
+            }
+        }
+    }
+
+    pub(crate) fn set_custom_provider_setup_error(&mut self, error: impl Into<String>) {
+        if let Some(setup) = &mut self.custom_provider_setup {
+            setup.error = Some(error.into());
+        }
+    }
+
+    pub(crate) fn start_active_login(&mut self, provider_id: String) {
+        self.active_login = Some(ActiveLoginState {
+            provider_id,
+            instructions: "Starting login…".to_string(),
+            url: String::new(),
+            fallback_input: String::new(),
+        });
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn set_login_instructions(&mut self, url: String, instructions: String) {
+        if let Some(login) = &mut self.active_login {
+            login.url = url;
+            login.instructions = instructions;
+            login.fallback_input.clear();
+        }
+    }
+
+    pub(crate) fn clear_active_login(&mut self) {
+        if let Some(login) = &mut self.active_login {
+            login.fallback_input.clear();
+        }
+        self.active_login = None;
+    }
+
+    pub(crate) fn insert_login_fallback_char(&mut self, ch: char) {
+        if let Some(login) = &mut self.active_login {
+            login.fallback_input.push(ch);
+        }
+    }
+
+    pub(crate) fn backspace_login_fallback(&mut self) {
+        if let Some(login) = &mut self.active_login {
+            login.fallback_input.pop();
+        }
+    }
+
+    pub(crate) fn take_login_fallback_input(&mut self) -> Option<String> {
+        let login = self.active_login.as_mut()?;
+        if login.fallback_input.trim().is_empty() {
+            return None;
+        }
+        Some(std::mem::take(&mut login.fallback_input))
+    }
+    pub(crate) fn open_login_picker(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) {
+        self.open_auth_picker(entries, notice, visible_rows, AuthPickerMode::Login);
+    }
+
+    pub(crate) fn open_logout_picker(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) {
+        self.open_auth_picker(entries, notice, visible_rows, AuthPickerMode::Logout);
+    }
+
+    fn open_auth_picker(
+        &mut self,
+        entries: Vec<LoginProviderEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+        mode: AuthPickerMode,
+    ) {
+        let mut picker = LoginPickerState {
+            entries,
+            selected: 0,
+            scroll: 0,
+            notice,
+            mode,
+        };
+        picker.clamp(visible_rows);
+        self.login_picker = Some(picker);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_login_picker(&mut self) -> bool {
+        self.login_picker.take().is_some()
+    }
+
+    pub(crate) fn login_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.login_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        picker.selected = picker.selected.saturating_sub(1);
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn login_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.login_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        if !picker.entries.is_empty() {
+            picker.selected = (picker.selected + 1).min(picker.entries.len() - 1);
+        }
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn selected_login_provider_id(&self) -> Option<String> {
+        self.login_picker
+            .as_ref()
+            .and_then(|picker| picker.entries.get(picker.selected))
+            .map(|entry| entry.id.clone())
+    }
+
+    pub(crate) fn open_model_picker(
+        &mut self,
+        entries: Vec<crate::model_catalog::ModelCatalogEntry>,
+        notice: Option<String>,
+        visible_rows: usize,
+    ) {
+        let current_model_id = format!("{}/{}", self.provider, self.model);
+        let selected = entries
+            .iter()
+            .position(|entry| entry.id == current_model_id)
+            .unwrap_or(0);
+        let mut picker = ModelPickerState {
+            entries,
+            selected,
+            scroll: 0,
+            current_model_id,
+            notice,
+        };
+        picker.clamp(visible_rows);
+        self.model_picker = Some(picker);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_model_picker(&mut self) -> bool {
+        self.model_picker.take().is_some()
+    }
+
+    pub(crate) fn model_picker_up(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.model_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        picker.selected = picker.selected.saturating_sub(1);
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn model_picker_down(&mut self, visible_rows: usize) -> bool {
+        let Some(picker) = &mut self.model_picker else {
+            return false;
+        };
+        let before = (picker.selected, picker.scroll);
+        if !picker.entries.is_empty() {
+            picker.selected = (picker.selected + 1).min(picker.entries.len() - 1);
+        }
+        picker.clamp(visible_rows);
+        before != (picker.selected, picker.scroll)
+    }
+
+    pub(crate) fn selected_model_picker_id(&self) -> Option<String> {
+        self.model_picker
+            .as_ref()
+            .and_then(|picker| picker.entries.get(picker.selected))
+            .map(|entry| entry.id.clone())
+    }
+}

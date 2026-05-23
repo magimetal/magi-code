@@ -1,12 +1,12 @@
 mod prompt;
 mod tool_continuation;
+mod turn_state;
 mod util;
 
 use self::{
     prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
-    tool_continuation::{
-        activity_id_for_call, function_call_item, tool_activity_metadata, ToolCallFingerprint,
-    },
+    tool_continuation::{activity_id_for_call, tool_activity_metadata},
+    turn_state::AgentTurnState,
     util::{
         estimate_provider_request_input_tokens, normalize_agent_identifier, safe_error_message,
         AssistantChunkBatch, AssistantOnlySink,
@@ -34,10 +34,7 @@ use crate::{
     tools::{ToolResult, ToolResultDisplay, ToolRuntime},
 };
 use serde_json::json;
-use std::{
-    collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(crate) use crate::cancellation::is_run_canceled;
 
@@ -312,21 +309,15 @@ impl AgentSession {
         }
 
         let mut output = AgentRunOutput::default();
-        let mut current_assistant_segment = String::new();
-        let mut current_assistant_replay_pending = String::new();
         // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
         let mut assistant_chunk_batch = AssistantChunkBatch::new(run.session, run.cwd);
-        let mut current_turn_items = Vec::new();
-        let mut current_request_tool_results = Vec::new();
-        let mut seen_tool_calls = HashSet::new();
-        let mut seen_tool_call_ids: HashMap<String, ToolCallFingerprint> = HashMap::new();
-        let mut iteration = 0;
+        let mut turn_state = AgentTurnState::default();
         loop {
             cancellation.check()?;
             let mut request_conversation = base_conversation.clone();
-            request_conversation.extend(current_turn_items.clone());
+            request_conversation.extend(turn_state.request_items());
             let mut request = self.request_from_conversation(request_conversation);
-            request.tool_results = current_request_tool_results.clone();
+            request.tool_results = turn_state.request_tool_results();
             self.ensure_request_context_fits(&request)?;
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ContextUsage {
@@ -342,8 +333,7 @@ impl AgentSession {
                 match event {
                     ProviderEvent::TextDelta(delta) => {
                         output.text.push_str(&delta);
-                        current_assistant_segment.push_str(&delta);
-                        current_assistant_replay_pending.push_str(&delta);
+                        turn_state.push_assistant_delta(&delta);
                         assistant_chunk_batch.push(&delta);
                         if let Some(sink) = run.output_sink.as_deref_mut() {
                             if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
@@ -373,18 +363,14 @@ impl AgentSession {
                         tool_calls.push(call);
                     }
                     ProviderEvent::ResponseItem(item) => {
-                        flush_pending_assistant_replay(
-                            &mut current_turn_items,
-                            &mut current_assistant_replay_pending,
-                        );
+                        turn_state.push_response_item(item.clone());
                         assistant_chunk_batch.flush();
                         try_record_session_event(
                             run.session,
                             run.cwd,
                             "provider_response_item",
-                            json!({"item": item.clone()}),
+                            json!({"item": item}),
                         );
-                        current_turn_items.push(ProviderConversationItem::ResponseItem(item));
                     }
                     ProviderEvent::Done => {}
                 }
@@ -401,7 +387,7 @@ impl AgentSession {
                 assistant_chunk_batch.flush();
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
-                        text: current_assistant_segment.clone(),
+                        text: turn_state.assistant_segment().to_string(),
                     })?;
                 }
                 try_record_session_event(
@@ -413,15 +399,12 @@ impl AgentSession {
                 break;
             }
 
-            if !current_assistant_segment.is_empty() {
-                flush_pending_assistant_replay(
-                    &mut current_turn_items,
-                    &mut current_assistant_replay_pending,
-                );
+            if !turn_state.assistant_segment().is_empty() {
+                turn_state.prepare_tool_turn();
                 assistant_chunk_batch.flush();
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
-                        text: current_assistant_segment.clone(),
+                        text: turn_state.assistant_segment().to_string(),
                     })?;
                 }
             }
@@ -429,54 +412,19 @@ impl AgentSession {
             let mut next_request_tool_results = Vec::new();
             for (tool_index, call) in tool_calls.into_iter().enumerate() {
                 cancellation.check()?;
-                let fingerprint = ToolCallFingerprint::from(&call);
-                if !call.id.trim().is_empty() {
-                    if let Some(existing) = seen_tool_call_ids.get(&call.id) {
-                        if existing != &fingerprint {
-                            anyhow::bail!("conflicting duplicate tool call id: {}", call.id);
-                        }
-                    } else {
-                        seen_tool_call_ids.insert(call.id.clone(), fingerprint.clone());
-                    }
-                }
-                if !seen_tool_calls.insert(fingerprint) {
-                    anyhow::bail!("duplicate tool call suppressed");
-                }
+                turn_state.register_tool_call(&call)?;
                 append_tool_call_event(run.session, run.cwd, &call);
-                if !has_function_call_item_in_conversation(&current_turn_items, &call.id) {
-                    current_turn_items.push(ProviderConversationItem::ResponseItem(
-                        function_call_item(&call),
-                    ));
-                }
-                let activity_id = activity_id_for_call(iteration, tool_index, &call);
-                let mut display_call = call.clone();
-                if display_call.id.trim().is_empty() {
-                    display_call.id = activity_id.as_str().to_string();
-                }
-                let parent_activity_id = run
-                    .output_sink
-                    .as_deref()
-                    .and_then(AgentOutputSink::current_parent_activity_id);
-                let activity_sender = run
-                    .output_sink
-                    .as_deref()
-                    .and_then(AgentOutputSink::activity_sender);
-                let metadata = tool_activity_metadata(&call, None);
-                if let Some(sink) = run.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::ToolStarted {
-                        call: Box::new(display_call.clone()),
-                        label: crate::output::tool_display_label(&call),
-                    })?;
-                    sink.activity_event(ActivityEvent::Started {
-                        id: activity_id.clone(),
-                        parent_id: parent_activity_id.clone(),
-                        kind: ActivityKind::Tool,
-                        status: ActivityStatus::Running,
-                        metadata,
-                    })?;
-                }
-                let dispatch_context =
-                    ToolDispatchContext::new(Some(activity_id.clone()), activity_sender.clone());
+                turn_state.append_function_call_if_missing(&call);
+                let activity = emit_tool_started(
+                    &mut run.output_sink,
+                    turn_state.iteration(),
+                    tool_index,
+                    &call,
+                )?;
+                let dispatch_context = ToolDispatchContext::new(
+                    Some(activity.activity_id.clone()),
+                    activity.activity_sender.clone(),
+                );
                 let (provider_result, tool_result, after_hook_failure, hook_diagnostics) =
                     execute_tool_call(
                         run.tools,
@@ -493,26 +441,19 @@ impl AgentSession {
                     &hook_diagnostics,
                 )?;
                 let summary = tool_display_summary(&call, &tool_result);
-                if let Some(sink) = run.output_sink.as_deref_mut() {
-                    sink.activity_event(ActivityEvent::Finished {
-                        id: activity_id,
-                        status: if tool_result.success {
-                            ActivityStatus::Success
-                        } else {
-                            ActivityStatus::Failed
-                        },
-                        metadata: Some(tool_activity_metadata(&call, Some(&tool_result))),
-                    })?;
-                }
-                current_turn_items.push(ProviderConversationItem::ToolResult(
-                    provider_result.clone(),
-                ));
+                emit_tool_finished(
+                    &mut run.output_sink,
+                    activity.activity_id,
+                    &call,
+                    &tool_result,
+                )?;
+                turn_state.append_tool_result(provider_result.clone());
                 next_request_tool_results.push(provider_result);
                 output.tool_results.push(tool_result.clone());
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(summary),
-                        call: Box::new(display_call),
+                        call: Box::new(activity.display_call),
                         result: Box::new(tool_result.clone()),
                     })?;
                 }
@@ -521,10 +462,7 @@ impl AgentSession {
                     anyhow::bail!(diagnostic.sanitized_message());
                 }
             }
-            current_request_tool_results = next_request_tool_results;
-            current_assistant_segment.clear();
-            current_assistant_replay_pending.clear();
-            iteration += 1;
+            turn_state.finish_tool_iteration(next_request_tool_results);
             cancellation.check()?;
         }
         Ok(output)
@@ -616,6 +554,70 @@ impl AgentSession {
         }
         try_record_session_event(session, cwd, "context_cache", payload);
     }
+}
+
+struct StartedToolActivity {
+    activity_id: ActivityId,
+    activity_sender: Option<ActivitySender>,
+    display_call: ToolCall,
+}
+
+fn emit_tool_started(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    iteration: usize,
+    tool_index: usize,
+    call: &ToolCall,
+) -> anyhow::Result<StartedToolActivity> {
+    let activity_id = activity_id_for_call(iteration, tool_index, call);
+    let mut display_call = call.clone();
+    if display_call.id.trim().is_empty() {
+        display_call.id = activity_id.as_str().to_string();
+    }
+    let parent_activity_id = output_sink
+        .as_deref()
+        .and_then(AgentOutputSink::current_parent_activity_id);
+    let activity_sender = output_sink
+        .as_deref()
+        .and_then(AgentOutputSink::activity_sender);
+    let metadata = tool_activity_metadata(call, None);
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::ToolStarted {
+            call: Box::new(display_call.clone()),
+            label: crate::output::tool_display_label(call),
+        })?;
+        sink.activity_event(ActivityEvent::Started {
+            id: activity_id.clone(),
+            parent_id: parent_activity_id,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata,
+        })?;
+    }
+    Ok(StartedToolActivity {
+        activity_id,
+        activity_sender,
+        display_call,
+    })
+}
+
+fn emit_tool_finished(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    activity_id: ActivityId,
+    call: &ToolCall,
+    result: &ToolResult,
+) -> anyhow::Result<()> {
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.activity_event(ActivityEvent::Finished {
+            id: activity_id,
+            status: if result.success {
+                ActivityStatus::Success
+            } else {
+                ActivityStatus::Failed
+            },
+            metadata: Some(tool_activity_metadata(call, Some(result))),
+        })?;
+    }
+    Ok(())
 }
 
 fn execute_tool_call(
@@ -738,32 +740,6 @@ fn emit_hook_diagnostics(
         }
     }
     Ok(())
-}
-
-fn flush_pending_assistant_replay(
-    items: &mut Vec<ProviderConversationItem>,
-    pending_assistant: &mut String,
-) {
-    if pending_assistant.is_empty() {
-        return;
-    }
-    let text = std::mem::take(pending_assistant);
-    items.push(ProviderConversationItem::Message(ChatMessage::assistant(
-        text,
-    )));
-}
-
-fn has_function_call_item_in_conversation(
-    items: &[ProviderConversationItem],
-    call_id: &str,
-) -> bool {
-    items.iter().any(|item| match item {
-        ProviderConversationItem::ResponseItem(value) => {
-            value.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
-                && value.get("call_id").and_then(serde_json::Value::as_str) == Some(call_id)
-        }
-        _ => false,
-    })
 }
 
 fn append_tool_call_event(session: Option<&Session>, cwd: &Path, call: &ToolCall) {
