@@ -3,7 +3,7 @@ use crate::{
         pending_tool_display_summary, tool_display_label, tool_display_summary, ActivityId,
         ActivityMetadata,
     },
-    providers::{ProviderToolResult, ToolCall},
+    providers::ToolCall,
     tools::ToolResult,
 };
 use serde_json::json;
@@ -25,13 +25,6 @@ impl From<&ToolCall> for ToolCallFingerprint {
     }
 }
 
-pub(super) fn has_function_call_item(items: &[serde_json::Value], call_id: &str) -> bool {
-    items.iter().any(|item| {
-        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
-            && item.get("call_id").and_then(serde_json::Value::as_str) == Some(call_id)
-    })
-}
-
 pub(super) fn function_call_item(call: &ToolCall) -> serde_json::Value {
     json!({
         "type": "function_call",
@@ -39,14 +32,6 @@ pub(super) fn function_call_item(call: &ToolCall) -> serde_json::Value {
         "name": call.name.clone(),
         "arguments": arguments_json_text(&call.arguments),
         "status": "completed",
-    })
-}
-
-pub(super) fn function_call_output_item(result: &ProviderToolResult) -> serde_json::Value {
-    json!({
-        "type": "function_call_output",
-        "call_id": result.call_id.clone(),
-        "output": result.output.clone(),
     })
 }
 

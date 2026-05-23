@@ -6,7 +6,8 @@ mod transport;
 
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub use request::{
-    ChatMessage, MessageRole, ProviderRequest, ProviderSelection, ProviderToolResult,
+    ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
+    ProviderToolResult,
 };
 pub use stream::{ProviderEvent, ToolCall, Usage};
 pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};

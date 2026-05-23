@@ -1,7 +1,7 @@
 use super::{AgentOutputSink, AssistantTextSink};
 use crate::{
     context::{estimate_messages_tokens, estimate_text_tokens},
-    providers::ProviderRequest,
+    providers::{ProviderConversationItem, ProviderRequest},
     sessions::{try_record_session_event, Session},
 };
 use serde_json::json;
@@ -39,25 +39,30 @@ pub(super) fn safe_error_message(error: &anyhow::Error) -> String {
 }
 
 pub(super) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
-    let message_tokens = estimate_messages_tokens(&request.messages);
-    let response_item_tokens: usize = request
-        .response_items
+    request
+        .conversation_items()
         .iter()
-        .map(|item| estimate_text_tokens(&item.to_string()) + 4)
-        .sum();
-    let tool_result_tokens: usize = request
-        .tool_results
-        .iter()
-        .map(|result| {
+        .map(estimate_conversation_item_tokens)
+        .sum()
+}
+
+fn estimate_conversation_item_tokens(item: &ProviderConversationItem) -> usize {
+    match item {
+        ProviderConversationItem::Message(message) => {
+            estimate_messages_tokens(std::slice::from_ref(message))
+        }
+        ProviderConversationItem::ResponseItem(item) => estimate_text_tokens(&item.to_string()) + 4,
+        ProviderConversationItem::ToolResult(result) => {
             estimate_text_tokens(&result.call_id)
                 + estimate_text_tokens(&result.tool_name)
                 + estimate_text_tokens(&result.output)
                 + 4
-        })
-        .sum();
-    message_tokens
-        .saturating_add(response_item_tokens)
-        .saturating_add(tool_result_tokens)
+        }
+        ProviderConversationItem::LegacyReplayNote {
+            event_type,
+            content,
+        } => estimate_text_tokens(event_type) + estimate_text_tokens(content) + 4,
+    }
 }
 
 const ASSISTANT_CHUNK_BATCH_BYTES: usize = 4 * 1024;

@@ -2,8 +2,8 @@ use crate::{
     model_catalog::ModelCatalogEntry,
     providers::{
         error::retryable_provider_error, stream::StreamParser, ChatMessage, HttpRequest,
-        HttpTransport, MessageRole, ProviderEvent, ProviderRequest, ProviderToolResult,
-        CODEX_MODELS_URL, CODEX_RESPONSES_URL,
+        HttpTransport, MessageRole, ProviderConversationItem, ProviderEvent, ProviderRequest,
+        ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
     },
     tools::mvp_tool_definitions_json,
 };
@@ -455,12 +455,10 @@ pub(crate) fn openai_compatible_chat_completions_body(
     model: &str,
     request: &ProviderRequest,
 ) -> Value {
-    let mut messages = request
-        .messages
-        .iter()
-        .map(chat_completion_message_json)
-        .collect::<Vec<_>>();
-    append_chat_response_items_and_tool_results(&mut messages, request);
+    let mut messages = Vec::new();
+    for item in request.conversation_items() {
+        append_conversation_item_as_chat_message(&mut messages, item);
+    }
     let mut body = json!({
         "model": model,
         "stream": request.stream,
@@ -471,6 +469,32 @@ pub(crate) fn openai_compatible_chat_completions_body(
         body["tool_choice"] = json!("auto");
     }
     body
+}
+
+fn append_conversation_item_as_chat_message(
+    messages: &mut Vec<Value>,
+    item: &ProviderConversationItem,
+) {
+    match item {
+        ProviderConversationItem::Message(message) => {
+            messages.push(chat_completion_message_json(message))
+        }
+        ProviderConversationItem::ResponseItem(item) => append_chat_response_item(messages, item),
+        ProviderConversationItem::ToolResult(result) => {
+            if !has_chat_tool_result(messages, &result.call_id) {
+                messages.push(chat_tool_result_message(result));
+            }
+        }
+        ProviderConversationItem::LegacyReplayNote {
+            event_type,
+            content,
+        } => {
+            messages.push(json!({
+                "role": "user",
+                "content": ProviderConversationItem::legacy_note_text(event_type, content),
+            }));
+        }
+    }
 }
 
 fn chat_completion_message_json(message: &ChatMessage) -> Value {
@@ -498,21 +522,6 @@ fn chat_completion_tools_json() -> Value {
         })
         .collect::<Vec<_>>();
     Value::Array(tools)
-}
-
-fn append_chat_response_items_and_tool_results(
-    messages: &mut Vec<Value>,
-    request: &ProviderRequest,
-) {
-    for item in &request.response_items {
-        append_chat_response_item(messages, item);
-    }
-    for result in &request.tool_results {
-        if has_chat_tool_result(messages, &result.call_id) {
-            continue;
-        }
-        messages.push(chat_tool_result_message(result));
-    }
 }
 
 fn append_chat_response_item(messages: &mut Vec<Value>, item: &Value) {
@@ -645,19 +654,20 @@ fn has_chat_tool_result(messages: &[Value], call_id: &str) -> bool {
 
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
     let instructions = request
-        .messages
+        .conversation_items()
         .iter()
-        .filter(|message| message.role == MessageRole::System)
-        .map(|message| message.content.as_str())
+        .filter_map(|item| match item {
+            ProviderConversationItem::Message(message) if message.role == MessageRole::System => {
+                Some(message.content.as_str())
+            }
+            _ => None,
+        })
         .collect::<Vec<_>>()
         .join("\n\n");
-    let mut input = request
-        .messages
-        .iter()
-        .filter(|message| message.role != MessageRole::System)
-        .map(message_json)
-        .collect::<Vec<_>>();
-    append_response_items_and_tool_results(&mut input, request);
+    let mut input = Vec::new();
+    for item in request.conversation_items() {
+        append_conversation_item_as_response_input(&mut input, item);
+    }
     let mut body = json!({
         "model": model,
         "store": false,
@@ -676,22 +686,48 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
     body
 }
 
+fn append_conversation_item_as_response_input(
+    input: &mut Vec<Value>,
+    item: &ProviderConversationItem,
+) {
+    match item {
+        ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
+            input.push(message_json(message));
+        }
+        ProviderConversationItem::Message(_) => {}
+        ProviderConversationItem::ResponseItem(item) => {
+            if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+                let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                    return;
+                };
+                if has_function_call_output(input, call_id) {
+                    return;
+                }
+            }
+            input.push(item.clone());
+        }
+        ProviderConversationItem::ToolResult(result) => {
+            if !has_function_call_output(input, &result.call_id) {
+                input.push(provider_tool_result_item(result));
+            }
+        }
+        ProviderConversationItem::LegacyReplayNote {
+            event_type,
+            content,
+        } => {
+            input.push(json!({
+                "role": "user",
+                "content": ProviderConversationItem::legacy_note_text(event_type, content),
+            }));
+        }
+    }
+}
+
 fn message_json(message: &ChatMessage) -> Value {
     json!({
         "role": message.role.as_api_str(),
         "content": message.content,
     })
-}
-
-fn append_response_items_and_tool_results(input: &mut Vec<Value>, request: &ProviderRequest) {
-    input.extend(request.response_items.iter().cloned());
-    let missing_tool_results = request
-        .tool_results
-        .iter()
-        .filter(|result| !has_function_call_output(input, &result.call_id))
-        .map(provider_tool_result_item)
-        .collect::<Vec<_>>();
-    input.extend(missing_tool_results);
 }
 
 fn provider_tool_result_item(result: &ProviderToolResult) -> Value {
@@ -863,6 +899,80 @@ mod tests {
             .with_thinking_level(crate::thinking::ThinkingLevel::High);
         let body = openai_compatible_chat_completions_body("gpt-5", &request);
         assert!(body.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn chat_ordered_conversation_replay_preserves_tool_boundaries() {
+        let request = ProviderRequest::from_conversation(
+            "model-a",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::system("sys")),
+                ProviderConversationItem::Message(ChatMessage::user("old")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": {"path":"a.txt"},
+                    "status": "completed"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_1".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "file contents".to_string(),
+                }),
+                ProviderConversationItem::Message(ChatMessage::assistant("done")),
+                ProviderConversationItem::Message(ChatMessage::user("current")),
+            ],
+        );
+
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[2]["role"], "assistant");
+        assert_eq!(messages[2]["tool_calls"][0]["id"], "call_1");
+        assert_eq!(messages[3]["role"], "tool");
+        assert_eq!(messages[3]["tool_call_id"], "call_1");
+        assert_eq!(messages[4]["role"], "assistant");
+        assert_eq!(messages[5]["content"], "current");
+    }
+
+    #[test]
+    fn codex_ordered_conversation_replay_preserves_tool_boundaries() {
+        let request = ProviderRequest::from_conversation(
+            "gpt-5",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::system("sys")),
+                ProviderConversationItem::Message(ChatMessage::user("old")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": "{\"path\":\"a.txt\"}",
+                    "status": "completed"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_1".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "file contents".to_string(),
+                }),
+                ProviderConversationItem::Message(ChatMessage::assistant("done")),
+                ProviderConversationItem::Message(ChatMessage::user("current")),
+            ],
+        );
+
+        let body = codex_responses_body("gpt-5", &request);
+        assert_eq!(body["instructions"], "sys");
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[0]["role"], "user");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[1]["call_id"], "call_1");
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(input[2]["call_id"], "call_1");
+        assert_eq!(input[3]["role"], "assistant");
+        assert_eq!(input[4]["content"], "current");
     }
 
     #[test]

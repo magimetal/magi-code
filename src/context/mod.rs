@@ -1,10 +1,11 @@
 use crate::{
     persistence::atomic_write,
+    providers::{ProviderConversationItem, ProviderToolResult},
     sessions::{Session, SessionEvent},
     ChatMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -99,7 +100,10 @@ impl FileFingerprint {
 pub struct ContextCacheEntry {
     pub key: String,
     pub token_estimate: usize,
+    #[serde(default)]
     pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub input_material: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,25 +123,36 @@ impl ContextCache {
         messages: &[ChatMessage],
         files: &[FileFingerprint],
     ) -> String {
-        let mut data = String::new();
-        data.push_str(provider);
-        data.push('\0');
-        data.push_str(model);
-        data.push('\0');
-        data.push_str(system_prompt);
-        for message in messages {
-            data.push('\0');
-            data.push_str(&format!("{:?}:{}", message.role, message.content));
-        }
+        let items = messages
+            .iter()
+            .cloned()
+            .map(ProviderConversationItem::Message)
+            .collect::<Vec<_>>();
+        Self::key_for_conversation(provider, model, system_prompt, &items, files)
+    }
+
+    pub fn key_for_conversation(
+        provider: &str,
+        model: &str,
+        system_prompt: &str,
+        conversation_items: &[ProviderConversationItem],
+        files: &[FileFingerprint],
+    ) -> String {
+        let mut data =
+            conversation_cache_material(provider, model, system_prompt, conversation_items);
         for file in files {
-            data.push('\0');
-            data.push_str(&format!(
-                "{}:{}:{}:{}",
-                file.path.display(),
-                file.len,
-                file.modified_nanos,
-                file.content_hash
-            ));
+            push_material_field(&mut data, "file.path", &file.path.display().to_string());
+            push_material_field(&mut data, "file.len", &file.len.to_string());
+            push_material_field(
+                &mut data,
+                "file.modified_nanos",
+                &file.modified_nanos.to_string(),
+            );
+            push_material_field(
+                &mut data,
+                "file.content_hash",
+                &file.content_hash.to_string(),
+            );
         }
         let digest = Sha256::digest(data.as_bytes());
         format!("{digest:x}")
@@ -195,6 +210,246 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     normalized
 }
 
+pub fn conversation_cache_material(
+    provider: &str,
+    model: &str,
+    system_prompt: &str,
+    conversation_items: &[ProviderConversationItem],
+) -> String {
+    let mut data = String::new();
+    push_material_field(&mut data, "provider", provider);
+    push_material_field(&mut data, "model", model);
+    push_material_field(&mut data, "system_prompt", system_prompt);
+    for item in conversation_items {
+        match item {
+            ProviderConversationItem::Message(message) => {
+                push_material_field(&mut data, "item", "message");
+                push_material_field(&mut data, "role", message.role.as_api_str());
+                push_material_field(&mut data, "content", &message.content);
+            }
+            ProviderConversationItem::ResponseItem(value) => {
+                push_material_field(&mut data, "item", "response_item");
+                push_material_field(&mut data, "value", &canonical_json(value));
+            }
+            ProviderConversationItem::ToolResult(result) => {
+                push_material_field(&mut data, "item", "tool_result");
+                push_material_field(&mut data, "call_id", &result.call_id);
+                push_material_field(&mut data, "tool_name", &result.tool_name);
+                push_material_field(&mut data, "success", &result.success.to_string());
+                push_material_field(&mut data, "output", &result.output);
+            }
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => {
+                push_material_field(&mut data, "item", "legacy_replay_note");
+                push_material_field(&mut data, "event_type", event_type);
+                push_material_field(&mut data, "content", content);
+            }
+        }
+    }
+    data
+}
+
+fn push_material_field(data: &mut String, key: &str, value: &str) {
+    data.push_str(key);
+    data.push('=');
+    data.push_str(&value.len().to_string());
+    data.push(':');
+    data.push_str(value);
+    data.push('\n');
+}
+
+fn canonical_json(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConversationReplay {
+    pub items: Vec<ProviderConversationItem>,
+    pub legacy_lossy_events: Vec<String>,
+}
+
+pub(crate) fn build_conversation_replay(
+    session: Option<&Session>,
+) -> anyhow::Result<ConversationReplay> {
+    let Some(session) = session else {
+        return Ok(ConversationReplay {
+            items: Vec::new(),
+            legacy_lossy_events: Vec::new(),
+        });
+    };
+    let mut builder = ConversationReplayBuilder::default();
+    for event in session.read_events()? {
+        builder.push_event(&event);
+    }
+    builder.flush_assistant_chunks();
+    Ok(ConversationReplay {
+        items: builder.items,
+        legacy_lossy_events: builder.legacy_lossy_events,
+    })
+}
+
+#[derive(Default)]
+struct ConversationReplayBuilder {
+    items: Vec<ProviderConversationItem>,
+    legacy_lossy_events: Vec<String>,
+    pending_assistant: String,
+    assistant_chunks_in_current_response: bool,
+    exact_provider_call_ids: std::collections::HashSet<String>,
+}
+
+impl ConversationReplayBuilder {
+    fn push_event(&mut self, event: &SessionEvent) {
+        match event.event_type.as_str() {
+            "assistant_chunk" => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    self.pending_assistant.push_str(text);
+                    self.assistant_chunks_in_current_response = true;
+                } else {
+                    self.push_legacy_note(event);
+                }
+            }
+            "assistant_output" if !self.assistant_chunks_in_current_response => {
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    self.push_message(ChatMessage::assistant(text));
+                } else {
+                    self.push_legacy_note(event);
+                }
+            }
+            "assistant_output" => {}
+            "user_input" => {
+                self.flush_assistant_chunks();
+                self.assistant_chunks_in_current_response = false;
+                if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                    self.push_message(ChatMessage::user(text));
+                } else {
+                    self.push_legacy_note(event);
+                }
+            }
+            "provider_response_item" => {
+                self.flush_assistant_chunks();
+                if let Some(item) = event.payload.get("item").cloned() {
+                    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                        if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
+                            self.exact_provider_call_ids.insert(call_id.to_string());
+                        }
+                    }
+                    self.items
+                        .push(ProviderConversationItem::ResponseItem(item));
+                } else {
+                    self.push_legacy_note(event);
+                }
+            }
+            "tool_call" => {
+                self.flush_assistant_chunks();
+                self.push_tool_call(event);
+            }
+            "tool_result" => {
+                self.flush_assistant_chunks();
+                self.push_tool_result(event);
+            }
+            _ if is_local_only_session_event(event) => {}
+            _ => {
+                self.flush_assistant_chunks();
+                self.push_legacy_note(event);
+            }
+        }
+    }
+
+    fn push_message(&mut self, message: ChatMessage) {
+        self.items.push(ProviderConversationItem::Message(message));
+    }
+
+    fn flush_assistant_chunks(&mut self) {
+        if self.pending_assistant.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.pending_assistant);
+        self.push_message(ChatMessage::assistant(text));
+    }
+
+    fn push_tool_call(&mut self, event: &SessionEvent) {
+        let Some(call_id) = event.payload.get("id").and_then(Value::as_str) else {
+            self.push_legacy_note(event);
+            return;
+        };
+        if call_id.trim().is_empty() || self.exact_provider_call_ids.contains(call_id) {
+            return;
+        }
+        let Some(name) = event.payload.get("name").and_then(Value::as_str) else {
+            self.push_legacy_note(event);
+            return;
+        };
+        let arguments = event
+            .payload
+            .get("arguments")
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.exact_provider_call_ids.insert(call_id.to_string());
+        self.items
+            .push(ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": call_id,
+                "name": name,
+                "arguments": arguments_json_text(&arguments),
+                "status": "completed",
+            })));
+    }
+
+    fn push_tool_result(&mut self, event: &SessionEvent) {
+        let Some(call_id) = event.payload.get("call_id").and_then(Value::as_str) else {
+            self.push_legacy_note(event);
+            return;
+        };
+        if call_id.trim().is_empty() {
+            self.push_legacy_note(event);
+            return;
+        }
+        let result = &event.payload["result"];
+        let output = result
+            .get("content")
+            .and_then(Value::as_str)
+            .or_else(|| result.get("output").and_then(Value::as_str));
+        let Some(output) = output else {
+            self.push_legacy_note(event);
+            return;
+        };
+        let tool_name = result
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        let success = result
+            .get("success")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.items
+            .push(ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: call_id.to_string(),
+                tool_name,
+                success,
+                output: output.to_string(),
+            }));
+    }
+
+    fn push_legacy_note(&mut self, event: &SessionEvent) {
+        let content = event_line(event);
+        self.legacy_lossy_events.push(event.event_type.clone());
+        self.items.push(ProviderConversationItem::LegacyReplayNote {
+            event_type: event.event_type.clone(),
+            content,
+        });
+    }
+}
+
+fn arguments_json_text(arguments: &Value) -> String {
+    match arguments {
+        Value::String(text) => text.clone(),
+        value => value.to_string(),
+    }
+}
+
 pub fn recent_events_context(
     session: &Session,
     keep_recent_tokens: usize,
@@ -221,22 +476,15 @@ pub fn recent_events_context(
     Ok(selected.join("\n"))
 }
 
-pub fn session_context_block(
-    session: Option<&Session>,
-    budget: &ContextBudget,
-) -> anyhow::Result<String> {
-    let Some(session) = session else {
-        return Ok(String::new());
-    };
-    let recent = recent_events_context(session, budget.keep_recent_tokens)?;
-    if recent.trim().is_empty() {
-        return Ok(String::new());
-    }
-    Ok(format!("Recent session events:\n{recent}\n"))
+fn is_provider_visible_session_event(event: &SessionEvent) -> bool {
+    !is_local_only_session_event(event)
 }
 
-fn is_provider_visible_session_event(event: &SessionEvent) -> bool {
-    !matches!(event.event_type.as_str(), "hook_diagnostic")
+fn is_local_only_session_event(event: &SessionEvent) -> bool {
+    matches!(
+        event.event_type.as_str(),
+        "hook_diagnostic" | "context_cache" | "session_title" | "diagnostic"
+    )
 }
 
 fn event_line(event: &SessionEvent) -> String {
@@ -314,6 +562,7 @@ mod tests {
             key: key.to_string(),
             token_estimate: 3,
             messages: vec![ChatMessage::user("hi")],
+            input_material: String::new(),
         };
         assert!(cache.read(key).unwrap().is_none());
         cache.write(&entry).unwrap();
@@ -338,6 +587,7 @@ mod tests {
             key: key.clone(),
             token_estimate: 1,
             messages: vec![ChatMessage::user("hi")],
+            input_material: String::new(),
         };
         cache.write(&entry).unwrap();
         assert_eq!(cache.read(&key).unwrap(), Some(entry));
@@ -364,6 +614,235 @@ mod tests {
         ] {
             assert!(cache.read(key).is_err(), "accepted {key}");
         }
+    }
+
+    #[test]
+    fn full_conversation_replay_reads_all_provider_visible_events_in_order() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let call_item = json!({
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "read",
+            "arguments": "{\"path\":\"a.txt\"}",
+            "status": "completed"
+        });
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"old request"})),
+            ("assistant_chunk", json!({"text":"I'll read."})),
+            ("assistant_output", json!({"text":"I'll read."})),
+            ("provider_response_item", json!({"item": call_item.clone()})),
+            (
+                "tool_call",
+                json!({"id":"call_1","name":"read","arguments":{"path":"a.txt"}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
+            ),
+            ("assistant_chunk", json!({"text":"Found it."})),
+            ("assistant_output", json!({"text":"I'll read.Found it."})),
+            ("user_input", json!({"text":"next request"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        assert_eq!(replay.legacy_lossy_events, Vec::<String>::new());
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "old request"
+        ));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant && message.content == "I'll read."
+        ));
+        assert_eq!(
+            replay.items[2],
+            ProviderConversationItem::ResponseItem(call_item)
+        );
+        assert!(matches!(
+            &replay.items[3],
+            ProviderConversationItem::ToolResult(result)
+                if result.call_id == "call_1" && result.output == "file contents"
+        ));
+        assert!(matches!(
+            &replay.items[4],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant && message.content == "Found it."
+        ));
+        assert!(matches!(
+            &replay.items[5],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "next request"
+        ));
+    }
+
+    #[test]
+    fn full_conversation_replay_excludes_local_only_session_events() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for event_type in [
+            "hook_diagnostic",
+            "context_cache",
+            "session_title",
+            "diagnostic",
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({"message":"LOCAL_ONLY_MARKER"}),
+                ))
+                .unwrap();
+        }
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"visible"}),
+            ))
+            .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = conversation_cache_material("p", "m", "sys", &replay.items);
+        assert!(material.contains("visible"));
+        assert!(!material.contains("LOCAL_ONLY_MARKER"));
+    }
+
+    #[test]
+    fn legacy_text_only_session_replays_best_effort() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"hello"})),
+            ("assistant_output", json!({"text":"hi there"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        assert_eq!(replay.legacy_lossy_events, Vec::<String>::new());
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "hello"
+        ));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant && message.content == "hi there"
+        ));
+    }
+
+    #[test]
+    fn legacy_lossy_tool_event_is_marked_not_exact() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"result":{"tool_name":"read","success":true,"content":"orphan"}}),
+            ))
+            .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        assert_eq!(replay.legacy_lossy_events, vec!["tool_result"]);
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::LegacyReplayNote { event_type, content }
+                if event_type == "tool_result" && content.contains("orphan")
+        ));
+    }
+
+    #[test]
+    fn unknown_provider_visible_legacy_event_becomes_replay_note() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "context_compaction",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"summary":"old compacted facts"}),
+            ))
+            .unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"new request"}),
+            ))
+            .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+
+        assert_eq!(replay.legacy_lossy_events, vec!["context_compaction"]);
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::LegacyReplayNote { event_type, content }
+                if event_type == "context_compaction" && content.contains("old compacted facts")
+        ));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "new request"
+        ));
+    }
+
+    #[test]
+    fn context_cache_key_uses_ordered_conversation_material() {
+        let first = vec![
+            ProviderConversationItem::Message(ChatMessage::user("one")),
+            ProviderConversationItem::Message(ChatMessage::assistant("two")),
+        ];
+        let reversed = vec![
+            ProviderConversationItem::Message(ChatMessage::assistant("two")),
+            ProviderConversationItem::Message(ChatMessage::user("one")),
+        ];
+        assert_ne!(
+            ContextCache::key_for_conversation("p", "m", "sys", &first, &[]),
+            ContextCache::key_for_conversation("p", "m", "sys", &reversed, &[])
+        );
+    }
+
+    #[test]
+    fn context_cache_material_has_stable_prefix_when_history_appends() {
+        let prefix_items = vec![ProviderConversationItem::Message(ChatMessage::user("one"))];
+        let mut appended_items = prefix_items.clone();
+        appended_items.push(ProviderConversationItem::Message(ChatMessage::assistant(
+            "two",
+        )));
+        let prefix = conversation_cache_material("p", "m", "sys", &prefix_items);
+        let appended = conversation_cache_material("p", "m", "sys", &appended_items);
+        assert!(appended.starts_with(&prefix));
+        assert_ne!(prefix, appended);
     }
 
     #[test]
@@ -411,13 +890,14 @@ mod tests {
 
         let recent =
             recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
-        let block = session_context_block(Some(&session), &ContextBudget::default()).unwrap();
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let replay_material = conversation_cache_material("p", "m", "sys", &replay.items);
         let persisted = session.read_events().unwrap();
 
         assert!(persisted
             .iter()
             .any(|event| event.event_type == "hook_diagnostic"));
-        for provider_context in [recent, block] {
+        for provider_context in [recent, replay_material] {
             assert!(provider_context.contains("provider-visible continuity"));
             assert!(!provider_context.contains(marker));
             assert!(!provider_context.contains("hook_diagnostic"));
@@ -448,10 +928,11 @@ mod tests {
             ))
             .unwrap();
 
-        let block = session_context_block(Some(&session), &ContextBudget::default()).unwrap();
+        let recent =
+            recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
 
-        assert!(!block.contains(&old_heading));
-        assert!(block.contains(&old_type));
-        assert!(block.contains("newer line"));
+        assert!(!recent.contains(&old_heading));
+        assert!(recent.contains(&old_type));
+        assert!(recent.contains("newer line"));
     }
 }

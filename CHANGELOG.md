@@ -8,12 +8,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added full structured conversation history replay for sessions, rebuilding prior provider-visible user, assistant, tool-call, and tool-result records in chronological order before the current prompt instead of flattening continuity into a recent text block (PRD-0041; ADR-0023).
+- Added durable provider response-item persistence and ordered replay serialization for OpenAI Codex Responses and OpenAI-compatible chat completions, including explicit legacy replay notes when older session events cannot be reconstructed exactly.
 - Added PRD-0040 thinking-level control with non-secret `thinking_level` settings for `default`, `low`, `medium`, and `high`, provider-safe OpenAI Codex `reasoning.effort` serialization for supported models, and omission of unsupported/default reasoning fields.
 - Added Mission Control Thinking display in the prompt border with the `(alt-t)` hint and `Alt-T` cycling for supported model levels.
 
 ### Changed
 
+- Replaced active request-path `keep_recent_tokens` session-history truncation with full-request context-window preflight failure, so over-window sessions fail locally with a clear no-history-omitted diagnostic instead of silently dropping older turns.
+- Updated context-cache material to use deterministic ordered conversation input so unchanged replay prefixes stay stable as new turns append.
 - Deduplicated Mission Control footer/prompt-border status by keeping provider/model/thinking context in the prompt border instead of repeating it in the footer.
+
+### Documentation
+
+- Documented full-history session replay, no silent truncation or summarization, over-window remediation, completed PRD-0041, ADR-0023 alignment, and focused replay/provider/cache/legacy tests.
 
 ## [0.13.0] - 2026-05-23
 

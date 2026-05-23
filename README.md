@@ -298,6 +298,7 @@ Notes:
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
+- `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
@@ -510,11 +511,15 @@ Default context budget:
 | `context.enabled` | `true` |
 | `context.max_tokens` | `128000` |
 | `context.reserve_tokens` | `16384` |
-| `context.keep_recent_tokens` | `20000` |
+| `context.keep_recent_tokens` | `20000` (legacy; not used for active provider replay) |
 
-If assembled context exceeds budget, the request fails with an actionable diagnostic rather than silently truncating or reducing context.
+Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, session titles, and context-cache events is excluded.
 
-Reusable context segments may be cached under `~/.mc/cache`. Cache keys are SHA-256 hex digests that include provider, model, system prompt, and assembled message context; cache entries invalidate when keyed inputs change.
+No session history is silently summarized, recent-sliced, or truncated for provider requests. If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Current remediation: start a new session; explicit compaction is future work.
+
+`context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
+
+Reusable context diagnostics may be cached under `~/.mc/cache`. Cache keys are SHA-256 hex digests over provider, model, stable system prompt, ordered structured conversation input, and file fingerprints when present. These are local diagnostics only; provider-side cache hits are opportunistic and not promised.
 
 OpenAI Codex model catalogs are cached under `~/.mc/cache/model-catalog/openai-codex.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses.
 
