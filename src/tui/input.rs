@@ -102,6 +102,7 @@ pub(crate) enum InputAction {
     SelectSession(String),
     SetSkillEnabled { name: String, enabled: bool },
     PrimaryAgentSelectionChanged(Option<String>),
+    ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
     SelectLoginProvider(String),
     SelectLogoutProvider(String),
     SubmitLoginFallback(String),
@@ -635,6 +636,13 @@ fn apply_action(
             if after != before {
                 return InputAction::PrimaryAgentSelectionChanged(after);
             }
+        }
+        TuiAction::CycleThinkingLevel => {
+            if let Some(next) = state.next_thinking_level() {
+                state.refresh_thinking_levels(next);
+                return InputAction::ThinkingLevelSelectionChanged(next);
+            }
+            state.status = "thinking level is not configurable for this model".to_string();
         }
         TuiAction::ToggleHelp => {
             state.show_help = !state.show_help;
@@ -1906,6 +1914,122 @@ mod tests {
     }
 
     #[test]
+    fn alt_t_cycles_thinking_without_editing_prompt_or_conflicting_with_plain_t_or_shift_tab() {
+        let mut state = MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5".to_string(),
+            input: "draft".to_string(),
+            prompt_cursor: "draft".len(),
+            focus_input: true,
+            ..Default::default()
+        };
+        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Default);
+
+        assert_eq!(
+            handle_key(key(KeyCode::Char('t')), &mut state),
+            InputAction::None
+        );
+        assert_eq!(state.input, "draftt");
+        assert_eq!(
+            state.thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+        assert_eq!(
+            state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('T'), KeyModifiers::SHIFT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert_eq!(state.input, "drafttT");
+        assert_eq!(
+            state.thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+        assert_eq!(
+            state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
+        );
+        assert_eq!(state.input, "drafttT");
+        assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
+        assert_eq!(
+            state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Low
+        );
+
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::CycleThinkingLevel)
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(
+                    KeyCode::Char('T'),
+                    KeyModifiers::CONTROL | KeyModifiers::SHIFT
+                ),
+                KeyContext::Prompt
+            ),
+            None
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::Char('T'), KeyModifiers::SHIFT),
+                KeyContext::Prompt
+            ),
+            None
+        );
+        assert_eq!(
+            action_for_key(
+                modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::CyclePrimaryAgent)
+        );
+    }
+
+    #[test]
+    fn alt_t_on_unsupported_model_reports_bounded_diagnostic() {
+        let mut state = MissionControlState {
+            provider: "local-ai".to_string(),
+            model: "gpt-5".to_string(),
+            input: "draft".to_string(),
+            focus_input: true,
+            ..Default::default()
+        };
+        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert_eq!(state.input, "draft");
+        assert_eq!(
+            state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+        assert!(state.status.contains("not configurable"));
+    }
+
+    #[test]
     fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
         let help = help_text();
         for binding in default_keybindings() {
@@ -1934,6 +2058,8 @@ mod tests {
         assert!(help.contains("/logout openai-codex removes local auth"));
         assert!(help.contains("/new starts a fresh session"));
         assert!(help.contains("/quit exits"));
+        assert!(help.contains("Alt-T cycles thinking level"));
+        assert!(!help.contains("Ctrl-Shift-T"));
         assert!(!help.contains("future work in TUI mode"));
     }
 

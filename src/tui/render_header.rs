@@ -100,6 +100,39 @@ mod tests {
             .collect()
     }
 
+    fn render_status_text(state: MissionControlState) -> String {
+        let backend = TestBackend::new(100, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_status(frame, Rect::new(0, 0, 100, 1), &state))
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    }
+
+    #[test]
+    fn status_omits_provider_model_and_thinking_level() {
+        let mut state = MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-5".to_string(),
+            footer_session: "session".to_string(),
+            footer_cwd: "/repo".to_string(),
+            ..Default::default()
+        };
+        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Medium);
+        let text = render_status_text(state);
+        assert!(text.contains("Sess: session"), "{text}");
+        assert!(text.contains("/repo"), "{text}");
+        assert!(!text.contains("Model:"), "{text}");
+        assert!(!text.contains("openai-codex/gpt-5"), "{text}");
+        assert!(!text.contains("Thinking:"), "{text}");
+    }
+
     #[test]
     fn header_renders_version_and_prompt_focus() {
         let text = render_header_text(true);

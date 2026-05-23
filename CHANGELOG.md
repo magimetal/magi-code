@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added PRD-0040 thinking-level control with non-secret `thinking_level` settings for `default`, `low`, `medium`, and `high`, provider-safe OpenAI Codex `reasoning.effort` serialization for supported models, and omission of unsupported/default reasoning fields.
+- Added Mission Control Thinking display in the prompt border with the `(alt-t)` hint and `Alt-T` cycling for supported model levels.
+
+### Changed
+
+- Deduplicated Mission Control footer/prompt-border status by keeping provider/model/thinking context in the prompt border instead of repeating it in the footer.
+
 ## [0.13.0] - 2026-05-23
 
 ### Added

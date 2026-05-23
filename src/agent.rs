@@ -92,6 +92,7 @@ pub struct AgentSession {
     model: String,
     system_prompt: String,
     context_budget: ContextBudget,
+    thinking_level: crate::thinking::ThinkingLevel,
     context_cache_dir: Option<PathBuf>,
 }
 
@@ -162,6 +163,7 @@ impl AgentSession {
                 }
             },
             context_budget: ContextBudget::default(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
             context_cache_dir: None,
         })
     }
@@ -192,6 +194,14 @@ impl AgentSession {
 
     pub fn with_context_cache_dir(mut self, cache_dir: PathBuf) -> Self {
         self.context_cache_dir = Some(cache_dir);
+        self
+    }
+
+    pub(crate) fn with_thinking_level(
+        mut self,
+        thinking_level: crate::thinking::ThinkingLevel,
+    ) -> Self {
+        self.thinking_level = thinking_level;
         self
     }
 
@@ -312,6 +322,7 @@ impl AgentSession {
         loop {
             cancellation.check()?;
             let request = ProviderRequest::new(self.model.clone(), messages.clone())
+                .with_thinking_level(self.thinking_level)
                 .with_response_items(conversation_items.clone())
                 .with_tool_results(continuation_results.clone());
             if let Some(sink) = run.output_sink.as_deref_mut() {
@@ -1254,6 +1265,29 @@ mod tests {
 
         assert!(error.contains("after_tool"));
         assert_eq!(provider.requests().len(), 1);
+    }
+
+    #[test]
+    fn thinking_level_is_attached_to_initial_and_continuation_requests() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![read_call("call_1"), ProviderEvent::Done],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("gpt-5", &[], &SkillDiscovery::default())
+            .with_thinking_level(crate::thinking::ThinkingLevel::High);
+
+        agent
+            .run_print_with_tools(&provider, "read file", Some(&tools), None, temp.path())
+            .unwrap();
+
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests
+            .iter()
+            .all(|request| request.thinking_level == crate::thinking::ThinkingLevel::High));
     }
 
     #[test]

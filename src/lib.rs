@@ -20,6 +20,7 @@ pub mod sessions;
 mod shell;
 pub mod skills;
 mod subagents;
+mod thinking;
 mod tool_display;
 mod tools;
 mod tui;
@@ -32,10 +33,13 @@ mod update_check;
 //   `tests/foundation.rs` for compile-time import coverage of this compatibility surface.
 // - `ChatMessage`, `MessageRole`, and `Usage` are re-exported provider data types used by
 //   the public context helpers.
+// - `ThinkingLevel` is exposed because it is part of the public `config::Settings` and
+//   `config::EffectiveConfig` field types.
 // Provider, agent, shell, subagent, TUI, rendering, and tool runtime internals stay private
 // to the crate; binaries reach them through `run_from_env()`.
 
 pub use providers::{ChatMessage, MessageRole, Usage};
+pub use thinking::ThinkingLevel;
 
 use anyhow::Result;
 use clap::Parser;

@@ -160,6 +160,11 @@ pub(crate) fn run_provider_once_streaming(
         selected_custom_provider,
     );
     let model = selection.model.clone();
+    let thinking_level = crate::thinking::resolve_thinking_level(
+        &selection.provider,
+        &selection.model,
+        config.thinking_level,
+    );
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
     let agent = AgentSession::new_with_prompt_dir(
@@ -169,6 +174,7 @@ pub(crate) fn run_provider_once_streaming(
         skills,
     )?
     .with_provider_id(selection.provider.clone())
+    .with_thinking_level(thinking_level)
     .with_context_budget(context_budget.clone())
     .with_context_cache_dir(config.paths.cache.clone());
     let parent_agent_for_provider = new_parent_agent_with_subagent_profiles(
@@ -179,6 +185,7 @@ pub(crate) fn run_provider_once_streaming(
         &subagent_profile_discovery,
     )?
     .with_provider_id(selection.provider.clone())
+    .with_thinking_level(thinking_level)
     .with_context_budget(context_budget)
     .with_context_cache_dir(config.paths.cache.clone());
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
@@ -301,6 +308,7 @@ mod primary_agent_tests {
             no_color: false,
             file_autocomplete_respects_gitignore: true,
             custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
             api_key: None,
             auth: Some(ProviderCredential::OAuth {
                 access: "test-token".to_string(),

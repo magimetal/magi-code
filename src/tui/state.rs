@@ -469,6 +469,9 @@ pub(crate) struct MissionControlState {
     pub(crate) provider: String,
     pub(crate) model: String,
     pub(crate) provider_ready: bool,
+    pub(crate) thinking_level: crate::thinking::ThinkingLevel,
+    pub(crate) effective_thinking_level: crate::thinking::ThinkingLevel,
+    pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) running_prompt: Option<RunningPromptState>,
     pub(crate) show_help: bool,
     pub(crate) autocomplete: Option<AutocompleteState>,
@@ -490,6 +493,22 @@ pub(crate) struct MissionControlState {
 }
 
 impl MissionControlState {
+    pub(crate) fn refresh_thinking_levels(&mut self, selected: crate::thinking::ThinkingLevel) {
+        self.thinking_level = selected;
+        self.thinking_levels =
+            crate::thinking::available_thinking_levels(&self.provider, &self.model);
+        self.effective_thinking_level =
+            crate::thinking::resolve_thinking_level(&self.provider, &self.model, selected);
+    }
+
+    pub(crate) fn next_thinking_level(&self) -> Option<crate::thinking::ThinkingLevel> {
+        crate::thinking::next_thinking_level(&self.provider, &self.model, self.thinking_level)
+    }
+
+    pub(crate) fn thinking_label(&self) -> &'static str {
+        self.effective_thinking_level.label()
+    }
+
     pub(crate) fn focus_activity_layout(&mut self) {
         self.layout_mode = TuiLayoutMode::ActivityFocused;
     }

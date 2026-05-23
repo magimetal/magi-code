@@ -828,6 +828,7 @@ mod tests {
             no_color: false,
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
             api_key: None,
             auth: None,
             paths: McPaths::from_root(temp.path().join("mc")),

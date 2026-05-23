@@ -178,12 +178,16 @@ fn prompt_metadata_title(state: &MissionControlState) -> String {
     let model = state.model.trim();
     if provider.is_empty() && model.is_empty() {
         String::new()
-    } else if provider.is_empty() {
-        model.to_string()
-    } else if model.is_empty() {
-        provider.to_string()
     } else {
-        format!("{provider} · {model}")
+        let mut parts = Vec::new();
+        if !provider.is_empty() {
+            parts.push(provider.to_string());
+        }
+        if !model.is_empty() {
+            parts.push(model.to_string());
+        }
+        parts.push(format!("Thinking: {} (alt-t)", state.thinking_label()));
+        parts.join(" · ")
     }
 }
 

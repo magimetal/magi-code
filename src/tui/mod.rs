@@ -1383,10 +1383,12 @@ impl MissionControlApp {
             provider: self.state.auth_state.provider().to_string(),
             model: self.state.model.clone(),
             provider_ready: self.state.auth_state.is_ready(),
+            thinking_level: self.config.thinking_level,
             focus_input: true,
             prompt_cursor_visible: true,
             ..Default::default()
         };
+        state.refresh_thinking_levels(self.config.thinking_level);
         let primary_agent_discovery = crate::primary_agents::discover_primary_agent_profiles(
             &self.config.paths.primary_agents,
         );
@@ -1549,6 +1551,9 @@ impl MissionControlApp {
                                 selected_id.as_deref(),
                                 &mut state,
                             );
+                        }
+                        input::InputAction::ThinkingLevelSelectionChanged(level) => {
+                            self.persist_thinking_level(level, &mut state);
                         }
                         input::InputAction::SelectLoginProvider(provider_id) => {
                             self.start_login(&provider_id, &mut state);
@@ -1719,6 +1724,32 @@ impl MissionControlApp {
             Err(error) => {
                 ui_state.set_skill_row_enabled(name, !enabled);
                 ui_state.status = format!("failed to save skill setting: {error}");
+            }
+        }
+    }
+
+    fn persist_thinking_level(
+        &mut self,
+        level: crate::thinking::ThinkingLevel,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        if self.active_run || self.worker.is_some() {
+            ui_state.refresh_thinking_levels(self.config.thinking_level);
+            ui_state.status = "cannot change thinking while a prompt is running".to_string();
+            return;
+        }
+        match crate::config::set_thinking_level(&self.config.paths, level) {
+            Ok(level) => {
+                self.config.thinking_level = level;
+                if let Some(config) = &mut self.state.config {
+                    config.thinking_level = level;
+                }
+                ui_state.refresh_thinking_levels(level);
+                ui_state.status = format!("thinking level selected: {}", ui_state.thinking_label());
+            }
+            Err(error) => {
+                ui_state.refresh_thinking_levels(self.config.thinking_level);
+                ui_state.status = format!("failed to save thinking level: {error}");
             }
         }
     }
@@ -1959,6 +1990,7 @@ impl MissionControlApp {
             .clone()
             .unwrap_or_else(|| self.config.clone());
         run_config.model = Some(self.state.model.clone());
+        run_config.thinking_level = ui_state.thinking_level;
         let auth_state =
             match crate::login::refreshed_auth_state(&run_config.paths, &self.state.auth_state) {
                 Ok(auth_state) => auth_state,
@@ -2479,10 +2511,12 @@ impl MissionControlApp {
                     self.config.auth = refreshed.auth.clone();
                     self.config.api_key = refreshed.api_key.clone();
                     self.config.custom_providers = refreshed.custom_providers.clone();
+                    self.config.thinking_level = refreshed.thinking_level;
                 }
                 ui_state.provider = provider.clone();
                 ui_state.provider_ready = self.state.auth_state.is_ready();
                 ui_state.model = model.clone();
+                ui_state.refresh_thinking_levels(self.config.thinking_level);
                 let context_window = crate::model_catalog::cached_model_context_window(
                     &self.config.paths,
                     &provider,
@@ -2689,6 +2723,7 @@ mod tests {
                     no_color: false,
                     file_autocomplete_respects_gitignore: true,
                     custom_providers: std::collections::BTreeMap::new(),
+                    thinking_level: crate::thinking::ThinkingLevel::Default,
                     api_key: None,
                     auth: None,
                     paths: test_paths(temp.path()),
@@ -4302,6 +4337,7 @@ mod tests {
                     no_color: false,
                     file_autocomplete_respects_gitignore: true,
                     custom_providers: std::collections::BTreeMap::new(),
+                    thinking_level: crate::thinking::ThinkingLevel::Default,
                     api_key: None,
                     auth: None,
                     paths,

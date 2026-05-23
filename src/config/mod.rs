@@ -1,6 +1,9 @@
 mod custom_provider_config;
 
-use crate::persistence::{atomic_write, atomic_write_with_permissions};
+use crate::{
+    persistence::{atomic_write, atomic_write_with_permissions},
+    thinking::ThinkingLevel,
+};
 use custom_provider_config::validate_custom_provider_settings;
 pub use custom_provider_config::{
     derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
@@ -89,6 +92,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_primary_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_skills: Vec<String>,
@@ -106,6 +111,7 @@ impl Default for Settings {
             tools: crate::tools::ToolSettings::default(),
             hooks: HookSettings::default(),
             custom_providers: BTreeMap::new(),
+            thinking_level: None,
             selected_primary_agent: None,
             disabled_skills: Vec::new(),
         }
@@ -631,6 +637,7 @@ pub struct EffectiveConfig {
     pub no_color: bool,
     pub file_autocomplete_respects_gitignore: bool,
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    pub thinking_level: ThinkingLevel,
     /// Deprecated compatibility surface. Present only when resolved auth is an API key.
     pub api_key: Option<String>,
     pub auth: Option<ProviderCredential>,
@@ -650,6 +657,7 @@ impl fmt::Debug for EffectiveConfig {
             .field("custom_providers", &self.custom_providers)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("auth", &self.auth)
+            .field("thinking_level", &self.thinking_level)
             .field("paths", &self.paths)
             .finish()
     }
@@ -690,6 +698,7 @@ impl EffectiveConfig {
             no_color,
             file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
             custom_providers: settings.custom_providers,
+            thinking_level: settings.thinking_level.unwrap_or_default(),
             api_key,
             auth,
             paths,
@@ -748,6 +757,7 @@ pub fn load_effective_provider_selection(
         no_color: resolve_no_color(&settings),
         file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
         custom_providers: settings.custom_providers,
+        thinking_level: settings.thinking_level.unwrap_or_default(),
         api_key,
         auth,
         paths,
@@ -903,6 +913,13 @@ pub fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>>
     Ok(read_settings(paths)?.selected_primary_agent)
 }
 
+pub fn set_thinking_level(paths: &McPaths, level: ThinkingLevel) -> anyhow::Result<ThinkingLevel> {
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.thinking_level = Some(level);
+    })?;
+    Ok(level)
+}
+
 pub fn set_selected_primary_agent(
     paths: &McPaths,
     selected: Option<&str>,
@@ -953,6 +970,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
+    let thinking_level = serde_json::to_value(settings.thinking_level)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
     let object = raw.as_object_mut().expect("settings raw object");
@@ -970,6 +988,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("hooks");
     } else {
         object.insert("hooks".to_string(), hooks);
+    }
+    if settings.thinking_level.is_some() {
+        object.insert("thinking_level".to_string(), thinking_level);
+    } else {
+        object.remove("thinking_level");
     }
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
@@ -1334,6 +1357,43 @@ mod tests {
             explicit_override.hooks.after_tool[0].failure_policy,
             Some(HookFailurePolicy::Warn)
         );
+    }
+
+    #[test]
+    fn thinking_level_settings_default_valid_invalid_and_persistence() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.thinking_level, None);
+
+        let valid: Settings = serde_json::from_str(r#"{"thinking_level":"high"}"#).unwrap();
+        assert_eq!(valid.thinking_level, Some(ThinkingLevel::High));
+        assert!(serde_json::to_string(&valid)
+            .unwrap()
+            .contains("thinking_level"));
+
+        let error = serde_json::from_str::<Settings>(r#"{"thinking_level":"maximum"}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("expected one of"), "{error}");
+
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"provider":"openai-codex","future_setting":{"keep":true},"auth":{"access":"do-not-copy"}}"#,
+        )
+        .unwrap();
+
+        set_thinking_level(&paths, ThinkingLevel::Medium).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["thinking_level"], "medium");
+        assert_eq!(value["future_setting"]["keep"], true);
+        assert_eq!(value["auth"]["access"], "do-not-copy");
+        assert!(!value.to_string().contains("sk-secret"));
+
+        let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
+        assert_eq!(config.thinking_level, ThinkingLevel::Medium);
     }
 
     #[test]
@@ -2163,6 +2223,7 @@ mod tests {
             no_color: false,
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
             api_key: Some("sk-effective-secret".to_string()),
             auth: Some(ProviderCredential::OAuth {
                 access: "effective-access-secret".to_string(),

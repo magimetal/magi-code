@@ -1334,18 +1334,20 @@ mod tests {
     }
 
     #[test]
-    fn render_prompt_shows_provider_and_model_on_bottom_right_border() {
-        let state = MissionControlState {
+    fn render_prompt_shows_provider_model_and_thinking_on_bottom_right_border() {
+        let mut state = MissionControlState {
             provider: "openai-codex".to_string(),
             model: "gpt-5.5".to_string(),
             provider_ready: true,
             ..Default::default()
         };
+        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
         let backend = TestBackend::new(100, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
-        let metadata = find_text(buffer, "openai-codex · gpt-5.5").unwrap();
+        let metadata =
+            find_text(buffer, "openai-codex · gpt-5.5 · Thinking: High (alt-t)").unwrap();
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
         assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
@@ -1396,7 +1398,8 @@ mod tests {
         assert!(rendered.contains("Remove local auth for OpenAI Codex (openai-codex)?"));
         assert!(rendered.contains("Enter: remove local auth"));
         assert!(rendered.contains("Esc: cancel"));
-        assert!(rendered.contains("openai-codex · gpt-5.5"));
+        assert!(rendered.contains("openai-codex · gpt-5.5 · Thinking:"));
+        assert!(rendered.contains("(alt-t)"));
     }
 
     #[test]

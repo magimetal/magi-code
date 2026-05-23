@@ -231,6 +231,7 @@ Configuration precedence:
 {
   "provider": "openai-codex",
   "model": "gpt-5.5",
+  "thinking_level": "default",
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
   "session_titles": {
@@ -292,6 +293,7 @@ Configuration precedence:
 
 Notes:
 
+- `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. In v1, explicit reasoning effort is sent only for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`). Unsupported models and custom providers safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
@@ -348,6 +350,7 @@ Example advisory hook configuration:
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
+| Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
 For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:
@@ -463,7 +466,7 @@ Unknown slash commands return a clear error and are recorded as diagnostics when
 
 `magi-code --tui` launches the opt-in Mission Control interface. It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print`.
 
-Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The header displays the running package version as `MAGI-CODE vX.Y.Z` before the focus indicator. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, it shows a non-modal update notice with this command form:
+Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The prompt border displays the active provider/model and current effective `Thinking` level; the footer omits provider/model/thinking duplication. The header displays the running package version as `MAGI-CODE vX.Y.Z` before the focus indicator. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, it shows a non-modal update notice with this command form:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
@@ -483,6 +486,7 @@ Useful controls:
 | `Ctrl-D` | Exit. |
 | `Tab` | Toggle prompt/activity focus. |
 | `Shift-Tab` | Cycle primary-agent selection (`None`, then discovered profiles). |
+| `Alt-T` | Cycle the active model's thinking level and persist it. Unsupported providers/models show a diagnostic and keep provider defaults. |
 | `Ctrl-T` | Focus the activity tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |

@@ -1,6 +1,7 @@
 use crate::{
     config::{ConfigError, EffectiveConfig},
     providers::{DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER},
+    thinking::ThinkingLevel,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -91,6 +92,7 @@ pub struct ProviderRequest {
     pub tool_results: Vec<ProviderToolResult>,
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
+    pub thinking_level: ThinkingLevel,
 }
 
 impl ProviderRequest {
@@ -102,6 +104,7 @@ impl ProviderRequest {
             tool_results: Vec::new(),
             stream: true,
             tool_mode: ProviderToolMode::Enabled,
+            thinking_level: ThinkingLevel::Default,
         }
     }
 
@@ -113,6 +116,7 @@ impl ProviderRequest {
             tool_results: Vec::new(),
             stream: true,
             tool_mode: ProviderToolMode::Disabled,
+            thinking_level: ThinkingLevel::Default,
         }
     }
 
@@ -127,6 +131,11 @@ impl ProviderRequest {
 
     pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
         self.tool_results = tool_results;
+        self
+    }
+
+    pub fn with_thinking_level(mut self, thinking_level: ThinkingLevel) -> Self {
+        self.thinking_level = thinking_level;
         self
     }
 }
@@ -154,6 +163,7 @@ mod tests {
             no_color: false,
             file_autocomplete_respects_gitignore: true,
             custom_providers,
+            thinking_level: crate::thinking::ThinkingLevel::Default,
             api_key: None,
             auth: Some(ProviderCredential::NoAuth),
             paths: McPaths::from_root(temp.path().join("mc")),
@@ -177,6 +187,7 @@ mod tests {
             no_color: false,
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
             api_key: Some("not-for-codex".to_string()),
             auth: Some(ProviderCredential::ApiKey {
                 key: "not-for-codex".to_string(),

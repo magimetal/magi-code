@@ -5,7 +5,7 @@ use magi_code::{
     instructions::{discover_agents, InstructionSourceKind},
     sessions::{validate_session_id, SessionManager},
     skills::{discover_skills, SkillRoots},
-    ChatMessage, MessageRole, Usage,
+    ChatMessage, MessageRole, ThinkingLevel, Usage,
 };
 
 #[test]
@@ -34,9 +34,11 @@ fn documented_public_modules_remain_importable_for_compatibility() {
 
     let settings = Settings {
         context: Some(ContextBudget::default()),
+        thinking_level: Some(ThinkingLevel::Low),
         ..Settings::default()
     };
     assert!(settings.context.unwrap().enabled);
+    assert_eq!(settings.thinking_level, Some(ThinkingLevel::Low));
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));
     let _overrides = CliConfigOverrides::default();

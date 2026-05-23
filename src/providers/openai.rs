@@ -672,7 +672,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(true);
     }
-    insert_default_reasoning(&mut body, model);
+    insert_reasoning(&mut body, model, request.thinking_level);
     body
 }
 
@@ -709,14 +709,13 @@ fn has_function_call_output(input: &[Value], call_id: &str) -> bool {
     })
 }
 
-fn insert_default_reasoning(body: &mut Value, model: &str) {
-    if supports_reasoning_effort(model) {
-        body["reasoning"] = json!({"effort": "medium"});
+fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinking::ThinkingLevel) {
+    if crate::thinking::supports_explicit_reasoning(crate::providers::OPENAI_CODEX_PROVIDER, model)
+    {
+        if let Some(effort) = thinking_level.explicit_effort() {
+            body["reasoning"] = json!({"effort": effort});
+        }
     }
-}
-
-fn supports_reasoning_effort(model: &str) -> bool {
-    model.starts_with("gpt-5") || model.starts_with('o')
 }
 
 #[cfg(test)]
@@ -830,6 +829,40 @@ mod tests {
         assert!(codex_body.get("tools").is_some());
         assert_eq!(codex_body["tool_choice"], "auto");
         assert_eq!(codex_body["parallel_tool_calls"], true);
+    }
+
+    #[test]
+    fn codex_reasoning_effort_serializes_only_for_supported_explicit_levels() {
+        for (level, expected) in [
+            (crate::thinking::ThinkingLevel::Low, "low"),
+            (crate::thinking::ThinkingLevel::Medium, "medium"),
+            (crate::thinking::ThinkingLevel::High, "high"),
+        ] {
+            let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
+                .with_thinking_level(level);
+            let body = codex_responses_body("gpt-5", &request);
+            assert_eq!(body["reasoning"]["effort"], expected);
+        }
+
+        let default = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
+            .with_thinking_level(crate::thinking::ThinkingLevel::Default);
+        assert!(codex_responses_body("gpt-5", &default)
+            .get("reasoning")
+            .is_none());
+
+        let unsupported = ProviderRequest::new("gpt-4.1", vec![ChatMessage::user("think")])
+            .with_thinking_level(crate::thinking::ThinkingLevel::High);
+        assert!(codex_responses_body("gpt-4.1", &unsupported)
+            .get("reasoning")
+            .is_none());
+    }
+
+    #[test]
+    fn custom_provider_bodies_omit_reasoning_even_when_request_has_thinking_level() {
+        let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
+            .with_thinking_level(crate::thinking::ThinkingLevel::High);
+        let body = openai_compatible_chat_completions_body("gpt-5", &request);
+        assert!(body.get("reasoning").is_none());
     }
 
     #[test]
