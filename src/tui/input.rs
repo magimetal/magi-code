@@ -1929,6 +1929,7 @@ mod tests {
         assert!(help.contains("Mouse: wheel follows the hovered scrollable pane"));
         assert!(help.contains("System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll."));
         assert!(help.contains("@ anywhere tags cwd files with fuzzy matching"));
+        assert!(help.contains("$ anywhere tags enabled skills with fuzzy matching"));
         assert!(help.contains("/login openai-codex authenticates"));
         assert!(help.contains("/logout openai-codex removes local auth"));
         assert!(help.contains("/new starts a fresh session"));
@@ -2099,6 +2100,43 @@ mod tests {
 
         assert_eq!(state.input, "check @src/tui/input.rs ");
         assert!(state.focus_input);
+    }
+
+    #[test]
+    fn skill_autocomplete_accepts_active_dollar_token_anywhere_without_submitting() {
+        let candidates = vec![AutocompleteCandidate::skill_tag("rust-dev")];
+        let mut state = MissionControlState {
+            input: "please use $rust".to_string(),
+            prompt_cursor: "please use $rust".len(),
+            focus_input: true,
+            ..Default::default()
+        };
+        state.recompute_autocomplete(&candidates);
+        assert!(state.autocomplete_visible());
+
+        assert!(matches!(
+            handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &candidates),
+            InputAction::None
+        ));
+
+        assert_eq!(state.input, "please use $rust-dev ");
+        assert!(state.focus_input);
+    }
+
+    #[test]
+    fn submitted_skill_tags_remain_literal_prompt_text() {
+        let mut state = MissionControlState {
+            input: "please use $rust-dev".to_string(),
+            prompt_cursor: "please use $rust-dev".len(),
+            focus_input: true,
+            ..Default::default()
+        };
+
+        match handle_key_with_viewport(key(KeyCode::Enter), &mut state, None, &[]) {
+            InputAction::Submit(prompt) => assert_eq!(prompt, "please use $rust-dev"),
+            other => panic!("expected submit, got {other:?}"),
+        }
+        assert!(state.autocomplete.is_none());
     }
 
     #[test]

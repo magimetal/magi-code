@@ -982,6 +982,40 @@ mod tests {
     }
 
     #[test]
+    fn render_skill_autocomplete_popup_title_and_rows() {
+        let mut state = MissionControlState {
+            focus_input: true,
+            input: "$ru".to_string(),
+            prompt_cursor: 3,
+            ..Default::default()
+        };
+        state.autocomplete = Some(crate::tui::state::AutocompleteState {
+            candidates: vec![crate::tui::state::AutocompleteCandidate::skill_tag(
+                "rust-dev",
+            )],
+            selected: 0,
+            token_start: 0,
+            token_end: 3,
+            token: "$ru".to_string(),
+        });
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Skill tags"), "{rendered}");
+        assert!(rendered.contains("$rust-dev"), "{rendered}");
+        assert!(rendered.contains("skill"), "{rendered}");
+    }
+
+    #[test]
     fn sessions_modal_renders_title_help_current_marker_and_selection() {
         let mut state = MissionControlState::default();
         state.open_session_picker(

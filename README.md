@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.12.0" src="https://img.shields.io/badge/version-0.12.0-blue">
+  <img alt="Version 0.13.0" src="https://img.shields.io/badge/version-0.13.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -471,7 +471,7 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --
 
 The update check is Mission Control-only, ignores prereleases and `main`, does not use provider credentials or API keys, and network/rate-limit/malformed-response failures are non-fatal and may be silent. `magi-code --update` remains a separate explicit user action that runs the authenticated SSH Cargo install path documented above.
 
-`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Completed successful `edit` activities show a readable applied unified-diff-style preview in the Selected Activity Detail pane only. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`. Typing `@` anywhere in the prompt opens fuzzy file-tag suggestions for regular files under the active working directory; accepted suggestions insert slash-normalized relative tags such as `@src/lib.rs`.
+`write` and `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Completed successful `edit` activities show a readable applied unified-diff-style preview in the Selected Activity Detail pane only. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`. Typing `@` anywhere in the prompt opens fuzzy file-tag suggestions for regular files under the active working directory; accepted suggestions insert slash-normalized relative tags such as `@src/lib.rs`. Typing `$` anywhere in the prompt opens fuzzy skill-tag suggestions for enabled discovered skills; accepted suggestions insert literal tags such as `$rust-dev`. Skill tags are prompt text only: they do not auto-load skills or add provider/session metadata.
 
 Useful controls:
 
@@ -487,7 +487,7 @@ Useful controls:
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `F1` | Toggle help. |
-| `Up` / `Down` | Navigate prompt suggestions, model/session/skill/provider modals, or activity selection depending on focus. Prompt suggestions include slash commands at the first character and `@filename` file tags anywhere in the prompt. File-tag autocomplete is cwd-scoped, bounded, includes non-ignored dotfiles, and respects `.gitignore` by default; set `"file_autocomplete_respects_gitignore": false` in `settings.json` to include ignored files. |
+| `Up` / `Down` | Navigate prompt suggestions, model/session/skill/provider modals, or activity selection depending on focus. Prompt suggestions include slash commands at the first character, `@filename` file tags anywhere in the prompt, and `$skill-name` enabled skill tags anywhere in the prompt. File-tag autocomplete is cwd-scoped, bounded, includes non-ignored dotfiles, and respects `.gitignore` by default; set `"file_autocomplete_respects_gitignore": false` in `settings.json` to include ignored files. Skill-tag autocomplete uses the current enabled-skill set from `/skills` and inserts literal prompt text only. |
 | `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` instead requests cancellation of that active prompt and does not submit editor text. |
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
 
@@ -547,7 +547,7 @@ Skills are discovered from these roots:
 - active-working-directory `.agents/skills/<skill-name>/SKILL.md`
 - `~/.agents/skills/<skill-name>/SKILL.md`
 
-Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
+Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
 
 ## Tools and safety model
 

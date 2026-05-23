@@ -249,6 +249,22 @@ fn tui_autocomplete_candidates(commands: &CommandRegistry) -> Vec<state::Autocom
         .collect()
 }
 
+fn tui_skill_autocomplete_candidates(skills: &SkillDiscovery) -> Vec<state::AutocompleteCandidate> {
+    skills
+        .skills
+        .keys()
+        .map(|name| state::AutocompleteCandidate::skill_tag(name.clone()))
+        .collect()
+}
+
+fn refresh_skill_autocomplete_candidates(
+    candidates: &mut Vec<state::AutocompleteCandidate>,
+    skills: &SkillDiscovery,
+) {
+    candidates.retain(|candidate| candidate.kind != state::AutocompleteKind::SkillTag);
+    candidates.extend(tui_skill_autocomplete_candidates(skills));
+}
+
 const MAX_FILE_AUTOCOMPLETE_CANDIDATES: usize = 2000;
 const MAX_FILE_AUTOCOMPLETE_VISITED_ENTRIES: usize = 10_000;
 
@@ -1362,6 +1378,7 @@ impl MissionControlApp {
             &self.state.cwd,
             self.config.file_autocomplete_respects_gitignore,
         ));
+        autocomplete_candidates.extend(tui_skill_autocomplete_candidates(&self.skills));
         let mut state = state::MissionControlState {
             provider: self.state.auth_state.provider().to_string(),
             model: self.state.model.clone(),
@@ -1522,6 +1539,10 @@ impl MissionControlApp {
                         }
                         input::InputAction::SetSkillEnabled { name, enabled } => {
                             self.set_skill_enabled(&name, enabled, &mut state);
+                            refresh_skill_autocomplete_candidates(
+                                &mut autocomplete_candidates,
+                                &self.skills,
+                            );
                         }
                         input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                             self.persist_primary_agent_selection(
@@ -2517,6 +2538,40 @@ impl MissionControlApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_autocomplete_candidates_use_enabled_skill_discovery_and_refresh_in_place() {
+        let mut enabled = SkillDiscovery::default();
+        enabled.skills.insert(
+            "rust-dev".to_string(),
+            crate::skills::Skill {
+                name: "rust-dev".to_string(),
+                path: PathBuf::from("/tmp/rust-dev/SKILL.md"),
+                frontmatter: Default::default(),
+                body: String::new(),
+            },
+        );
+        let mut candidates = vec![
+            state::AutocompleteCandidate::slash_command("skills", "manage skills"),
+            state::AutocompleteCandidate::file_tag("src/lib.rs"),
+            state::AutocompleteCandidate::skill_tag("disabled-skill"),
+        ];
+
+        refresh_skill_autocomplete_candidates(&mut candidates, &enabled);
+
+        assert!(candidates.iter().any(|candidate| {
+            candidate.kind == state::AutocompleteKind::SlashCommand && candidate.name == "skills"
+        }));
+        assert!(candidates.iter().any(|candidate| {
+            candidate.kind == state::AutocompleteKind::FileTag && candidate.name == "src/lib.rs"
+        }));
+        assert!(!candidates
+            .iter()
+            .any(|candidate| candidate.name == "disabled-skill"));
+        assert!(candidates.iter().any(|candidate| {
+            candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "rust-dev"
+        }));
+    }
 
     #[test]
     fn primary_agent_startup_diagnostics_include_sanitized_actionable_details() {

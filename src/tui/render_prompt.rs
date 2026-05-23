@@ -269,14 +269,14 @@ pub(super) fn draw_autocomplete(
         .collect();
 
     frame.render_widget(Clear, area);
-    let title = if autocomplete
+    let title = match autocomplete
         .candidates
         .first()
-        .is_some_and(|candidate| candidate.kind == crate::tui::state::AutocompleteKind::FileTag)
+        .map(|candidate| candidate.kind)
     {
-        "File tags"
-    } else {
-        "Slash commands"
+        Some(crate::tui::state::AutocompleteKind::FileTag) => "File tags",
+        Some(crate::tui::state::AutocompleteKind::SkillTag) => "Skill tags",
+        _ => "Slash commands",
     };
     let block = overlay_block(title);
     let inner = block.inner(area);

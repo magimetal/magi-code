@@ -332,7 +332,7 @@ pub(super) fn help_text() -> String {
         "Focus: Ctrl-T activity tree; Esc focuses prompt and closes help; Tab toggles focus; Shift-Tab cycles primary agent selection.".to_string(),
         "Layout: Ctrl-Shift-Right uses activity-focused columns; Ctrl-Shift-Left restores transcript-focused columns. Alt-Right/Alt-Left remain secondary aliases where terminals deliver them.".to_string(),
         "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
-        "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; Up/Down navigate; Tab/Enter accept; Esc dismiss.".to_string(),
+        "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; Up/Down navigate; Tab/Enter accept; Esc dismiss.".to_string(),
         "System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll.".to_string(),
         "TUI slash commands: /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
         "Mouse: wheel follows the hovered scrollable pane; click activity items to select, click selected parents to expand/collapse.".to_string(),

@@ -6,6 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-05-23
+
+### Added
+
+- Added Mission Control fuzzy `$skillname` skill-tag autocomplete anywhere in prompts, using enabled discovered skills and the shared autocomplete popup/navigation flow while keeping accepted tags as literal prompt text.
+
+### Changed
+
+- Refreshed Mission Control autocomplete candidate rebuilding after `/skills` enable/disable changes so skill-tag suggestions reflect current enabled-skill state.
+
+### Documentation
+
+- Documented `$skillname` autocomplete behavior, controls, enabled-skill filtering, plain-text tag semantics, and completed PRD-0039.
+
 ## [0.12.0] - 2026-05-22
 
 ### Added
