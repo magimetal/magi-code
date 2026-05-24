@@ -2,22 +2,22 @@
 # src/tui KNOWLEDGE BASE
 
 ## OVERVIEW
-Opt-in Mission Control ratatui layer. Displays transcript, activity tree/detail, prompt editor, autocomplete, model/login/logout/skills/sessions/system-prompt UI, status, Matrix theme, and rendered Markdown/code without owning provider/session semantics.
+Opt-in Mission Control ratatui layer. Displays transcript, activity tree/detail, prompt editor, slash/file/skill autocomplete, model/login/logout/skills/sessions/system-prompt UI, primary-agent selection, thinking level, status, Matrix theme, and rendered Markdown/code without owning provider/session semantics.
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
 | App lifecycle | `mod.rs`, `terminal.rs` | `run_tui`, worker thread, terminal guard cleanup. |
-| Display state | `state.rs` | Reducer for transcript/activity/prompt/modals/toasts; display-only. |
-| Input/keymap | `input.rs`, `keybindings.rs`, `prompt.rs`, `selection.rs`, `clipboard.rs` | Prompt editing, mouse selection/copy, navigation. |
+| Display state | `state.rs`, `activity.rs`, `transcript.rs` | Reducer state is display-only. |
+| Input/keymap | `input.rs`, `keybindings.rs`, `prompt.rs`, `selection.rs`, `clipboard.rs`, `mouse.rs` | Prompt editing, selection/copy, navigation, cancellation. |
 | Rendering | `render.rs`, `render_*`, `layout.rs`, `theme.rs`, `toast.rs` | Pane geometry, status/help text, Matrix style. |
-| Events/backpressure | `events.rs`, `mod.rs` | Critical events use timeout; high-volume deltas may drop. |
-| Autocomplete/modals | `autocomplete.rs`, `state.rs`, `render.rs` | Slash suggestions, login/logout/model/skills/sessions/system-prompt state. |
-| Markdown/code | `../rendering/`, `render_activity.rs`, `render_transcript.rs` | Shared terminal renderer; no TUI-only semantics. |
+| Events/backpressure | `events.rs`, `event_delivery.rs`, `mod.rs` | Critical events use timeout; high-volume deltas may drop. |
+| Autocomplete/modals | `autocomplete*.rs`, `session_commands.rs`, `session_history.rs`, `primary_agent_startup.rs` | Slash, model, auth, skills, sessions, file tags, skill tags, primary agents. |
+| Markdown/code | `../rendering/`, `render_activity.rs`, `render_transcript.rs` | Shared renderer; no TUI-only semantics. |
 
 ## CONVENTIONS
 - `MissionControlState` fields are display-only; never serialize into JSONL or provider messages.
-- Critical events: user prompt, assistant final, tool lifecycle/result, errors, `Done`, model/login/logout/skills/session results, and run-finished status must not be lossy.
+- Critical events: user prompt, assistant final, tool lifecycle/result, errors, `Done`, model/login/logout/skills/session/system-prompt results, and run-finished status must not be lossy.
 - Preview deltas may drop; final events must reconstruct readable state.
 - Keep provider work on existing blocking worker/thread/channel path.
 - Status text is operational UI contract: terse and truthful.

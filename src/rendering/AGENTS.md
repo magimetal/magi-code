@@ -5,7 +5,7 @@
 # src/rendering KNOWLEDGE BASE
 
 ## OVERVIEW
-Presentation-only terminal renderer. Converts Markdown, code, diffs, and plain text into deterministic `DisplayLine`/`DisplaySpan` data for CLI/TUI consumers.
+Presentation-only terminal renderer. Converts Markdown, fenced code, diffs, and plain text into deterministic `DisplayLine`/`DisplaySpan` data for CLI/TUI consumers.
 
 ## WHERE TO LOOK
 | Need | Start Here | Contract |
@@ -13,7 +13,7 @@ Presentation-only terminal renderer. Converts Markdown, code, diffs, and plain t
 | Public rendering seam | `mod.rs` | `RenderInputKind`, `DisplayLine`, `DisplaySpan`, `DisplayRole`, `render`. |
 | Markdown | `markup.rs` | Pulldown projection, fenced code, unclosed fence fallback. |
 | Syntax highlighting | `highlight.rs` | Syntect-backed bounded highlighting with plain fallback. |
-| Diff display | `diff.rs` | Added/removed/context line classification. |
+| Diff display | `diff.rs` | Added/removed/context line classification for tool/activity previews. |
 | TUI consumers | `../tui/render_activity.rs`, `../tui/render_transcript.rs` | Display only; no runtime ownership. |
 
 ## CONVENTIONS
@@ -22,6 +22,7 @@ Presentation-only terminal renderer. Converts Markdown, code, diffs, and plain t
 - Preserve role semantics; callers rely on `DisplayRole` for theme and diff coloring.
 - User-visible rendering changes need matching tests and README updates when documented behavior changes.
 - Keep plain-text projection stable for tests and non-TUI consumers.
+- Redaction must happen before rendered text becomes user-visible metadata or transcript output.
 
 ## ANTI-PATTERNS
 - Do not mutate session/provider/tool state from rendering code.
