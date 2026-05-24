@@ -1,5 +1,5 @@
 use crate::{
-    config::{read_settings, write_settings, AuthState, McPaths, ProviderCredential},
+    config::{read_settings, set_selected_model, AuthState, McPaths, ProviderCredential},
     persistence::atomic_write,
     providers::{self, OpenAiCodexProvider, ReqwestHttpTransport},
 };
@@ -25,6 +25,10 @@ pub struct ModelId {
 impl ModelId {
     pub fn parse(input: &str) -> Result<Self, ModelIdError> {
         let (provider, model) = input.split_once('/').ok_or(ModelIdError::MissingSlash)?;
+        Self::from_parts(provider, model)
+    }
+
+    pub fn from_parts(provider: &str, model: &str) -> Result<Self, ModelIdError> {
         if provider.is_empty() {
             return Err(ModelIdError::EmptyProvider);
         }
@@ -84,11 +88,15 @@ pub struct ModelCatalogEntry {
 }
 
 impl ModelCatalogEntry {
-    pub fn new_codex(model: impl Into<String>) -> Self {
+    pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        let provider = provider.into();
         let model = model.into();
+        let id = ModelId::from_parts(&provider, &model)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|_| format!("{provider}/{model}"));
         Self {
-            id: format!("{}/{}", providers::OPENAI_CODEX_PROVIDER, model),
-            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+            id,
+            provider,
             model,
             display_name: None,
             description: None,
@@ -98,6 +106,10 @@ impl ModelCatalogEntry {
             output_cost: None,
             modalities: None,
         }
+    }
+
+    pub fn new_codex(model: impl Into<String>) -> Self {
+        Self::new(providers::OPENAI_CODEX_PROVIDER, model)
     }
 }
 
@@ -414,10 +426,7 @@ fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatal
 }
 
 pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> anyhow::Result<()> {
-    let mut settings = read_settings(paths)?;
-    settings.provider = Some(provider.to_string());
-    settings.model = Some(model.to_string());
-    write_settings(paths, &settings)
+    set_selected_model(paths, provider, model)
 }
 
 pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str) -> Option<usize> {
@@ -525,8 +534,9 @@ fn read_catalog_cache(paths: &McPaths, provider: &str) -> Option<CachedCatalog> 
     }
     if cache.entries.iter().any(|entry| {
         entry.provider != provider
-            || entry.model.is_empty()
-            || entry.id != format!("{}/{}", provider, entry.model)
+            || ModelId::from_parts(provider, &entry.model)
+                .map(|model_id| entry.id != model_id.to_string())
+                .unwrap_or(true)
     }) {
         return None;
     }
@@ -632,6 +642,10 @@ mod tests {
         assert_eq!(foundry.provider(), "foundry");
         assert_eq!(foundry.model(), "minimaxai/minimax-m2.7");
         assert_eq!(foundry.to_string(), "foundry/minimaxai/minimax-m2.7");
+        let from_parts = ModelId::from_parts("foundry", "minimaxai/minimax-m2.7").unwrap();
+        assert_eq!(from_parts, foundry);
+        let entry = ModelCatalogEntry::new("foundry", "minimaxai/minimax-m2.7");
+        assert_eq!(entry.id, "foundry/minimaxai/minimax-m2.7");
     }
 
     #[test]
@@ -733,6 +747,37 @@ mod tests {
         );
         assert_eq!(saved.model.as_deref(), Some("gpt-next"));
         assert_eq!(saved.no_color, Some(true));
+    }
+
+    #[test]
+    fn model_catalog_switch_preserves_unknown_top_level_settings_fields() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"provider":"openai-codex","future_setting":{"keep":true},"model":"old-model"}"#,
+        )
+        .unwrap();
+        write_catalog_cache(
+            &paths,
+            providers::OPENAI_CODEX_PROVIDER,
+            &[ModelCatalogEntry::new_codex("gpt-next")],
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+
+        let (model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+
+        assert_eq!(model, "gpt-next");
+        assert!(notice.is_none());
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["provider"], providers::OPENAI_CODEX_PROVIDER);
+        assert_eq!(value["model"], "gpt-next");
+        assert_eq!(value["future_setting"]["keep"], true);
     }
 
     #[test]

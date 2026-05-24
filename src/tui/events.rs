@@ -1,4 +1,4 @@
-use super::{send_best_effort, send_critical, TuiEvent};
+use super::{event_delivery::send_tui_event, TuiEvent};
 use crate::{
     agent::AgentOutputSink,
     output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},
@@ -118,40 +118,12 @@ impl AgentOutputSink for TuiOutputSink {
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
         let event = namespace_output_event(event, &self.activity_namespace);
-        match event {
-            // PRD-0005 delivery policy: high-volume streaming deltas are
-            // best-effort, while reconciliation and lifecycle/result events are
-            // critical so final readable state cannot disappear silently.
-            OutputEvent::AssistantDelta { .. } => {
-                send_best_effort(&self.sender, TuiEvent::Output(event));
-                Ok(())
-            }
-            OutputEvent::SessionHeader { .. }
-            | OutputEvent::UserPrompt { .. }
-            | OutputEvent::ContextUsage { .. }
-            | OutputEvent::AssistantComplete { .. }
-            | OutputEvent::Diagnostic { .. }
-            | OutputEvent::HookDiagnostic { .. }
-            | OutputEvent::ToolStarted { .. }
-            | OutputEvent::ToolResult { .. } => {
-                send_critical(&self.sender, TuiEvent::Output(event))
-            }
-        }
+        send_tui_event(&self.sender, TuiEvent::Output(event))
     }
 
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
         let event = namespace_activity_event(event, &self.activity_namespace);
-        match event {
-            ActivityEvent::Delta { .. } => {
-                send_best_effort(&self.sender, TuiEvent::Activity(event));
-                Ok(())
-            }
-            ActivityEvent::Started { .. }
-            | ActivityEvent::FinalPreview { .. }
-            | ActivityEvent::Finished { .. } => {
-                send_critical(&self.sender, TuiEvent::Activity(event))
-            }
-        }
+        send_tui_event(&self.sender, TuiEvent::Activity(event))
     }
 
     fn activity_sender(&self) -> Option<ActivitySender> {

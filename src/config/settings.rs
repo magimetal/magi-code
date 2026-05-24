@@ -192,6 +192,27 @@ pub fn set_skill_disabled(
     Ok(effective)
 }
 
+pub(crate) fn set_selected_model(
+    paths: &McPaths,
+    provider: &str,
+    model: &str,
+) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
+    let original = fs::read_to_string(&paths.settings_file).unwrap_or_else(|_| "{}".to_string());
+    let mut raw: serde_json::Value = serde_json::from_str(&original)?;
+    serde_json::from_value::<Settings>(raw.clone())?;
+    let object = raw
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("settings.json must contain a JSON object"))?;
+    object.insert("provider".to_string(), serde_json::json!(provider));
+    object.insert("model".to_string(), serde_json::json!(model));
+    atomic_write(
+        &paths.settings_file,
+        serde_json::to_string_pretty(&raw)?.as_bytes(),
+    )?;
+    Ok(())
+}
+
 pub fn update_settings_preserving_unknown_top_level_fields(
     paths: &McPaths,
     mutate: impl FnOnce(&mut Settings),

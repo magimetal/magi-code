@@ -10,6 +10,7 @@ use std::{
 mod args;
 mod bash;
 mod capability;
+pub(crate) mod contract;
 mod fs;
 mod grep;
 pub(crate) mod process;
@@ -1068,6 +1069,51 @@ mod tests {
         assert!(bash_description.contains("Unix"));
         assert!(bash_description.contains("PowerShell"));
         assert!(bash_description.contains("not an OS sandbox"));
+    }
+
+    #[test]
+    fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
+        assert_eq!(
+            MVP_TOOL_CAPABILITIES
+                .iter()
+                .map(|tool| tool.canonical_name())
+                .collect::<Vec<_>>(),
+            vec![
+                contract::tool_name::READ,
+                contract::tool_name::BASH,
+                contract::tool_name::EDIT,
+                contract::tool_name::WRITE,
+                contract::tool_name::FFGREP,
+                contract::tool_name::SKILL,
+                contract::tool_name::PARALLEL_SUBAGENTS,
+            ]
+        );
+        assert_eq!(
+            ToolCapability::Bash.aliases(),
+            contract::BASH_DISPATCH_ALIASES
+        );
+        assert_eq!(
+            contract::BASH_COMMAND_ARG_KEYS,
+            [contract::arg_key::COMMAND, contract::arg_key::CMD]
+        );
+
+        let definitions = mvp_tool_definitions_json();
+        let bash = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == contract::tool_name::BASH)
+            .unwrap();
+        assert!(bash["parameters"]["properties"]
+            .get(contract::arg_key::COMMAND)
+            .is_some());
+        assert!(bash["parameters"]["properties"]
+            .get(contract::arg_key::CMD)
+            .is_none());
+        assert_eq!(
+            ToolCapability::from_dispatch_name(contract::BASH_DISPATCH_ALIASES[0]),
+            Some(ToolCapability::Bash)
+        );
     }
 
     #[test]

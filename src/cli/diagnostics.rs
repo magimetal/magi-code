@@ -1,4 +1,4 @@
-use crate::sessions::{record_session_event, Session};
+use crate::sessions::{record_session_event, Session, SessionEventKind};
 use anyhow::Result;
 use serde_json::json;
 use std::path::Path;
@@ -7,7 +7,7 @@ pub(super) fn record_error(session: Option<&Session>, cwd: &Path, message: &str)
     record_session_event(
         session,
         cwd,
-        "diagnostic",
+        SessionEventKind::Diagnostic,
         json!({"level":"error", "message": message}),
     )
 }

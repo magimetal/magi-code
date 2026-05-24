@@ -2,6 +2,7 @@ mod activity;
 mod autocomplete;
 mod autocomplete_sources;
 mod clipboard;
+mod event_delivery;
 mod events;
 mod input;
 mod keybindings;
@@ -28,6 +29,7 @@ use self::{
         refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
         tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
     },
+    event_delivery::send_tui_event,
     mouse::{apply_copy_request, handle_mouse_event},
     primary_agent_startup::{
         record_primary_agent_startup_diagnostics, resolve_persisted_primary_agent_selection,
@@ -46,13 +48,13 @@ use crate::{
     config::EffectiveConfig,
     instructions::InstructionFile,
     output::{ActivityEvent, ActivitySender, OutputEvent},
-    sessions::{record_session_event, Session, SessionManager},
+    sessions::{record_session_event, Session, SessionEventKind, SessionManager},
     shell::ShellState,
     skills::{filter_enabled_skills, SkillDiscovery},
     update_check::UpdateCheckResult,
 };
 use anyhow::Result;
-use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+use crossbeam_channel::{bounded, Receiver, Sender};
 #[cfg(test)]
 use std::fs;
 use std::{
@@ -128,11 +130,11 @@ pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyho
 }
 
 pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
-    // PRD-0005: high-volume assistant/tool preview deltas are allowed to drop
-    // under pressure. Critical final events reconcile readable state.
+    // PRD-0005: high-volume assistant/tool preview deltas and startup notices
+    // are allowed to drop under pressure. Critical final events reconcile state.
     match sender.try_send(event) {
-        Ok(()) | Err(TrySendError::Full(_)) => {}
-        Err(TrySendError::Disconnected(_)) => {}
+        Ok(()) | Err(crossbeam_channel::TrySendError::Full(_)) => {}
+        Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
     }
 }
 
@@ -287,7 +289,9 @@ where
     thread::spawn(move || {
         let result = check_fn();
         if matches!(result, UpdateCheckResult::Available(_)) {
-            send_best_effort(&sender, TuiEvent::UpdateCheck(result));
+            if let Err(error) = send_tui_event(&sender, TuiEvent::UpdateCheck(result)) {
+                let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+            }
         }
     })
 }
@@ -1093,7 +1097,7 @@ impl MissionControlApp {
                 let _ = record_session_event(
                     self.state.current_session.as_ref(),
                     &self.state.cwd,
-                    "diagnostic",
+                    SessionEventKind::Diagnostic,
                     serde_json::json!({"level":"error", "message": message}),
                 );
                 let _ = send_critical(&self.events, TuiEvent::Error(message));
@@ -1128,17 +1132,8 @@ impl MissionControlApp {
             let activity_namespace = activity_namespace.clone();
             move |event| {
                 let event = events::namespace_activity_event(event, &activity_namespace);
-                match event {
-                    ActivityEvent::Delta { .. } => {
-                        send_best_effort(&sender, TuiEvent::Activity(event))
-                    }
-                    ActivityEvent::Started { .. }
-                    | ActivityEvent::FinalPreview { .. }
-                    | ActivityEvent::Finished { .. } => {
-                        if let Err(error) = send_critical(&sender, TuiEvent::Activity(event)) {
-                            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-                        }
-                    }
+                if let Err(error) = send_tui_event(&sender, TuiEvent::Activity(event)) {
+                    let _ = sender.try_send(TuiEvent::Error(error.to_string()));
                 }
             }
         });
@@ -1176,7 +1171,7 @@ impl MissionControlApp {
             let _ = record_session_event(
                 session.as_ref(),
                 &cwd,
-                "diagnostic",
+                SessionEventKind::Diagnostic,
                 serde_json::json!({"level":"error", "message": message}),
             );
             let _ = send_critical(&sender, TuiEvent::Error(message));
@@ -1249,7 +1244,7 @@ impl MissionControlApp {
                     let _ = record_session_event(
                         session.as_ref(),
                         &cwd,
-                        "diagnostic",
+                        SessionEventKind::Diagnostic,
                         serde_json::json!({"level":"error", "message": error.to_string()}),
                     );
                     send_completion(&sender, Some(TuiEvent::Error(error.to_string())));
@@ -1711,7 +1706,7 @@ impl MissionControlApp {
                 let _ = record_session_event(
                     self.state.current_session.as_ref(),
                     &self.state.cwd,
-                    "diagnostic",
+                    SessionEventKind::Diagnostic,
                     serde_json::json!({"level":"error", "message": error}),
                 );
                 let _ = send_critical(&self.events, TuiEvent::Error(error));

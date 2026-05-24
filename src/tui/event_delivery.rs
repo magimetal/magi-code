@@ -1,0 +1,119 @@
+use super::{send_best_effort, send_critical, TuiEvent};
+use crate::output::{ActivityEvent, OutputEvent};
+use crossbeam_channel::Sender;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EventDelivery {
+    Critical,
+    BestEffort,
+}
+
+pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
+    match event {
+        // Streaming deltas can flood bounded TUI channels; final reconciliation
+        // events remain critical so readable state is recoverable.
+        OutputEvent::AssistantDelta { .. } => EventDelivery::BestEffort,
+        OutputEvent::SessionHeader { .. }
+        | OutputEvent::UserPrompt { .. }
+        | OutputEvent::ContextUsage { .. }
+        | OutputEvent::AssistantComplete { .. }
+        | OutputEvent::Diagnostic { .. }
+        | OutputEvent::HookDiagnostic { .. }
+        | OutputEvent::ToolStarted { .. }
+        | OutputEvent::ToolResult { .. } => EventDelivery::Critical,
+    }
+}
+
+pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
+    match event {
+        // Tool/subagent previews may drop under pressure; lifecycle and final
+        // previews are required to reconcile activity tree state.
+        ActivityEvent::Delta { .. } => EventDelivery::BestEffort,
+        ActivityEvent::Started { .. }
+        | ActivityEvent::FinalPreview { .. }
+        | ActivityEvent::Finished { .. } => EventDelivery::Critical,
+    }
+}
+
+pub(super) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
+    match event {
+        TuiEvent::Output(event) => output_event_delivery(event),
+        TuiEvent::Activity(event) => activity_event_delivery(event),
+        TuiEvent::UpdateCheck(_) => EventDelivery::BestEffort,
+        TuiEvent::Error(_)
+        | TuiEvent::ModelCatalog { .. }
+        | TuiEvent::LoginInstructions(_)
+        | TuiEvent::LoginFinished { .. }
+        | TuiEvent::Done
+        | TuiEvent::RunCanceled { .. }
+        | TuiEvent::RunFinished
+        | TuiEvent::SessionTitleUpdated { .. } => EventDelivery::Critical,
+    }
+}
+
+pub(super) fn send_tui_event(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
+    match tui_event_delivery(&event) {
+        EventDelivery::Critical => send_critical(sender, event),
+        EventDelivery::BestEffort => {
+            send_best_effort(sender, event);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::{ActivityId, ActivityMetadata, ActivityStatus};
+
+    #[test]
+    fn output_delivery_marks_only_assistant_delta_best_effort() {
+        assert_eq!(
+            output_event_delivery(&OutputEvent::AssistantDelta { text: "x".into() }),
+            EventDelivery::BestEffort
+        );
+        assert_eq!(
+            output_event_delivery(&OutputEvent::AssistantComplete { text: "x".into() }),
+            EventDelivery::Critical
+        );
+        assert_eq!(
+            output_event_delivery(&OutputEvent::UserPrompt { text: "x".into() }),
+            EventDelivery::Critical
+        );
+    }
+
+    #[test]
+    fn activity_delivery_keeps_final_preview_critical() {
+        assert_eq!(
+            activity_event_delivery(&ActivityEvent::Delta {
+                id: ActivityId::new("tool-1"),
+                preview: "preview".into(),
+            }),
+            EventDelivery::BestEffort
+        );
+        assert_eq!(
+            activity_event_delivery(&ActivityEvent::FinalPreview {
+                id: ActivityId::new("tool-1"),
+                preview: "final".into(),
+                metadata: Some(ActivityMetadata::new("tool")),
+                status: Some(ActivityStatus::Success),
+            }),
+            EventDelivery::Critical
+        );
+    }
+
+    #[test]
+    fn tui_delivery_keeps_completion_and_errors_critical() {
+        assert_eq!(
+            tui_event_delivery(&TuiEvent::UpdateCheck(
+                crate::update_check::UpdateCheckResult::UpToDate
+            )),
+            EventDelivery::BestEffort
+        );
+        assert_eq!(tui_event_delivery(&TuiEvent::Done), EventDelivery::Critical);
+        assert_eq!(
+            tui_event_delivery(&TuiEvent::Error("boom".into())),
+            EventDelivery::Critical
+        );
+    }
+}

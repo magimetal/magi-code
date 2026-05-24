@@ -1,6 +1,10 @@
-use super::args::{
-    BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
-    FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+use super::{
+    args::{
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
+        FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
+        FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+    },
+    contract::{arg_key, tool_name, BASH_DISPATCH_ALIASES},
 };
 use serde_json::{json, Value};
 
@@ -28,19 +32,19 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 7] = [
 impl ToolCapability {
     pub fn canonical_name(self) -> &'static str {
         match self {
-            Self::Read => "read",
-            Self::Bash => "bash",
-            Self::Edit => "edit",
-            Self::Write => "write",
-            Self::Ffgrep => "ffgrep",
-            Self::Skill => "skill",
-            Self::ParallelSubagents => "parallel_subagents",
+            Self::Read => tool_name::READ,
+            Self::Bash => tool_name::BASH,
+            Self::Edit => tool_name::EDIT,
+            Self::Write => tool_name::WRITE,
+            Self::Ffgrep => tool_name::FFGREP,
+            Self::Skill => tool_name::SKILL,
+            Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
         }
     }
 
     pub fn aliases(self) -> &'static [&'static str] {
         match self {
-            Self::Bash => &["shell"],
+            Self::Bash => BASH_DISPATCH_ALIASES,
             _ => &[],
         }
     }
@@ -69,11 +73,11 @@ impl ToolCapability {
             Self::Read => json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string"},
-                    "offset": {"type": "integer", "minimum": 1},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES}
+                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::OFFSET): {"type": "integer", "minimum": 1},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES}
                 },
-                "required": ["path"],
+                "required": [arg_key::PATH],
                 "additionalProperties": false,
                 "x-maxBytes": FILE_READ_MAX_BYTES,
                 "x-maxLines": FILE_READ_MAX_LINES
@@ -81,10 +85,10 @@ impl ToolCapability {
             Self::Bash => json!({
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string"},
-                    "timeout": {"type": "integer", "minimum": 1, "maximum": 300}
+                    (arg_key::COMMAND): {"type": "string"},
+                    (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": 300}
                 },
-                "required": ["command"],
+                "required": [arg_key::COMMAND],
                 "additionalProperties": false,
                 "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,
@@ -93,8 +97,8 @@ impl ToolCapability {
             Self::Edit => json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string"},
-                    "edits": {
+                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::EDITS): {
                         "type": "array",
                         "minItems": 1,
                         "maxItems": FILE_EDIT_MAX_COUNT,
@@ -109,7 +113,7 @@ impl ToolCapability {
                         }
                     }
                 },
-                "required": ["path", "edits"],
+                "required": [arg_key::PATH, arg_key::EDITS],
                 "additionalProperties": false,
                 "x-targetMaxBytes": FILE_EDIT_TARGET_MAX_BYTES,
                 "x-editTextMaxBytes": FILE_EDIT_TEXT_MAX_BYTES,
@@ -118,37 +122,37 @@ impl ToolCapability {
             Self::Write => json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string"},
-                    "content": {"type": "string", "maxLength": FILE_WRITE_MAX_BYTES}
+                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::CONTENT): {"type": "string", "maxLength": FILE_WRITE_MAX_BYTES}
                 },
-                "required": ["path", "content"],
+                "required": [arg_key::PATH, arg_key::CONTENT],
                 "additionalProperties": false
             }),
             Self::Ffgrep => json!({
                 "type": "object",
                 "properties": {
-                    "pattern": {"type": "string"},
-                    "path": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1},
-                    "context": {"type": "integer", "minimum": 0}
+                    (arg_key::PATTERN): {"type": "string"},
+                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1},
+                    (arg_key::CONTEXT): {"type": "integer", "minimum": 0}
                 },
-                "required": ["pattern"],
+                "required": [arg_key::PATTERN],
                 "additionalProperties": false
             }),
             Self::Skill => json!({
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string"},
-                    "reference": {"type": "string"}
+                    (arg_key::NAME): {"type": "string"},
+                    (arg_key::REFERENCE): {"type": "string"}
                 },
-                "required": ["name"],
+                "required": [arg_key::NAME],
                 "additionalProperties": false,
                 "x-maxBytes": FILE_READ_MAX_BYTES
             }),
             Self::ParallelSubagents => json!({
                 "type": "object",
                 "properties": {
-                    "tasks": {
+                    (arg_key::TASKS): {
                         "type": "array",
                         "minItems": 1,
                         "maxItems": 10,
@@ -157,7 +161,7 @@ impl ToolCapability {
                             "properties": {
                                 "intent": {"type": "string"},
                                 "agent": {"type": "string", "description": "Optional display/persona label included in the delegated task prompt; does not select a discovered identity."},
-                                "identity": {"type": "string", "description": "Optional discovered subagent identity id from the system prompt metadata, e.g. frontend-dev. Omit for generic subagent behavior."},
+                                (arg_key::IDENTITY): {"type": "string", "description": "Optional discovered subagent identity id from the system prompt metadata, e.g. frontend-dev. Omit for generic subagent behavior."},
                                 "context": {"type": "string"},
                                 "cwd": {"type": "string"}
                             },
@@ -165,9 +169,9 @@ impl ToolCapability {
                             "additionalProperties": false
                         }
                     },
-                    "concurrency": {"type": "integer", "minimum": 1, "maximum": 4}
+                    (arg_key::CONCURRENCY): {"type": "integer", "minimum": 1, "maximum": 4}
                 },
-                "required": ["tasks"],
+                "required": [arg_key::TASKS],
                 "additionalProperties": false
             }),
         }

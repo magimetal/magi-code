@@ -28,7 +28,7 @@ use crate::{
         ChatMessage, Provider, ProviderConversationItem, ProviderEvent, ProviderRequest,
         ProviderToolResult, ToolCall, Usage,
     },
-    sessions::{record_session_event, try_record_session_event, Session},
+    sessions::{record_session_event, try_record_session_event, Session, SessionEventKind},
     skills::SkillDiscovery,
     tool_display::format_tool_block,
     tools::{ToolResult, ToolResultDisplay, ToolRuntime},
@@ -291,7 +291,7 @@ impl AgentSession {
         record_session_event(
             run.session,
             run.cwd,
-            "user_input",
+            SessionEventKind::UserInput,
             json!({"text": run.prompt}),
         )
         .map_err(|error| {
@@ -368,7 +368,7 @@ impl AgentSession {
                         try_record_session_event(
                             run.session,
                             run.cwd,
-                            "provider_response_item",
+                            SessionEventKind::ProviderResponseItem,
                             json!({"item": item}),
                         );
                     }
@@ -393,7 +393,7 @@ impl AgentSession {
                 try_record_session_event(
                     run.session,
                     run.cwd,
-                    "assistant_output",
+                    SessionEventKind::AssistantOutput,
                     json!({"text": output.text, "usage": output.usage}),
                 );
                 break;
@@ -552,7 +552,7 @@ impl AgentSession {
         if let Some(error) = error {
             payload["error"] = json!(error);
         }
-        try_record_session_event(session, cwd, "context_cache", payload);
+        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload);
     }
 }
 
@@ -655,7 +655,7 @@ fn execute_tool_call(
                 try_record_session_event(
                     session,
                     cwd,
-                    "tool_result",
+                    SessionEventKind::ToolResult,
                     json!({"call_id": call.id.clone(), "result": result.clone()}),
                 );
                 let provider_result = ProviderToolResult {
@@ -686,7 +686,7 @@ fn execute_tool_call(
     try_record_session_event(
         session,
         cwd,
-        "tool_result",
+        SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
     );
     let provider_result = ProviderToolResult {
@@ -722,7 +722,7 @@ fn emit_hook_diagnostics(
         try_record_session_event(
             session,
             cwd,
-            "hook_diagnostic",
+            SessionEventKind::HookDiagnostic,
             json!({
                 "phase": diagnostic.phase.as_str(),
                 "tool": diagnostic.tool_name,
@@ -746,7 +746,7 @@ fn append_tool_call_event(session: Option<&Session>, cwd: &Path, call: &ToolCall
     try_record_session_event(
         session,
         cwd,
-        "tool_call",
+        SessionEventKind::ToolCall,
         json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
     );
 }

@@ -1,7 +1,10 @@
 use crate::{
     output::{is_credential_like_key, redact_sensitive_text},
     providers::ToolCall,
-    tools::ToolResult,
+    tools::{
+        contract::{arg_key, display_label as label, metadata_key as meta, REDACTED_METADATA_KEYS},
+        ToolCapability, ToolResult,
+    },
 };
 use serde_json::Value;
 
@@ -30,14 +33,14 @@ fn format_tool_block_with_options(
         if result.success { "success" } else { "failure" }
     ));
     append_metadata_lines(&mut lines, call, result);
-    if activity_detail && result.success && call.name == "write" {
+    if activity_detail && result.success && is_tool(&call.name, ToolCapability::Write) {
         append_write_activity_detail_lines(&mut lines, &call.arguments);
     }
     lines.push("OUTPUT:".to_string());
 
     let mut block = lines.join("\n");
     block.push('\n');
-    let display_content = if tool_name == "parallel_subagents" {
+    let display_content = if is_tool(tool_name, ToolCapability::ParallelSubagents) {
         parallel_subagents_safe_output(result)
     } else {
         redact_sensitive_text(&result.content)
@@ -46,7 +49,7 @@ fn format_tool_block_with_options(
     if !display_content.ends_with('\n') {
         block.push('\n');
     }
-    if activity_detail && result.success && call.name == "edit" {
+    if activity_detail && result.success && is_tool(&call.name, ToolCapability::Edit) {
         if let Some(diff) = result.display.edit_diff.as_deref() {
             block.push_str("DIFF:\n");
             block.push_str(&redact_sensitive_text(diff));
@@ -59,112 +62,141 @@ fn format_tool_block_with_options(
     block
 }
 
+fn is_tool(name: &str, capability: ToolCapability) -> bool {
+    ToolCapability::from_dispatch_name(name) == Some(capability)
+}
+
 fn append_write_activity_detail_lines(lines: &mut Vec<String>, args: &Value) {
-    if let Some(path) = args.get("path").and_then(Value::as_str) {
+    if let Some(path) = args.get(arg_key::PATH).and_then(Value::as_str) {
         lines.push(format!("DESTINATION_FILE: {}", redact_sensitive_text(path)));
     }
-    if let Some(content) = args.get("content").and_then(Value::as_str) {
+    if let Some(content) = args.get(arg_key::CONTENT).and_then(Value::as_str) {
         lines.push("WRITTEN_DATA:".to_string());
         lines.push(redact_sensitive_text(content));
     }
 }
 
 fn parallel_subagents_safe_output(result: &ToolResult) -> String {
-    let Some(summary) = result.metadata.get("summary") else {
+    let Some(summary) = result.metadata.get(meta::SUMMARY) else {
         return "summary unavailable".to_string();
     };
-    let total = summary.get("total").and_then(Value::as_u64).unwrap_or(0);
-    let completed = summary
-        .get("completed")
+    let total = summary
+        .get(meta::TOTAL)
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let failed = summary.get("failed").and_then(Value::as_u64).unwrap_or(0);
+    let completed = summary
+        .get(meta::COMPLETED)
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let failed = summary
+        .get(meta::FAILED)
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     format!("summary: total={total} completed={completed} failed={failed}")
 }
 
 fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &ToolResult) {
-    match call.name.as_str() {
-        "read" => {
-            push_arg_string(lines, "PATH", &call.arguments, "path");
-            push_arg_or_meta_usize(lines, "OFFSET", &call.arguments, &result.metadata, "offset");
-            push_arg_or_meta_usize(lines, "LIMIT", &call.arguments, &result.metadata, "limit");
-        }
-        "bash" | "shell" => {
-            push_arg_string(lines, "COMMAND", &call.arguments, "command");
-            push_arg_string(lines, "COMMAND", &call.arguments, "cmd");
-            push_arg_or_meta_u64(
+    match ToolCapability::from_dispatch_name(&call.name) {
+        Some(ToolCapability::Read) => {
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_arg_or_meta_usize(
                 lines,
-                "TIMEOUT",
+                label::OFFSET,
                 &call.arguments,
                 &result.metadata,
-                "timeout",
+                meta::OFFSET,
             );
-            push_meta_value(lines, "EXIT_CODE", &result.metadata, "exit_code");
-            push_meta_value(lines, "TIMED_OUT", &result.metadata, "timed_out");
+            push_arg_or_meta_usize(
+                lines,
+                label::LIMIT,
+                &call.arguments,
+                &result.metadata,
+                meta::LIMIT,
+            );
         }
-        "edit" => {
-            push_arg_string(lines, "PATH", &call.arguments, "path");
+        Some(ToolCapability::Bash) => {
+            for key in crate::tools::contract::BASH_COMMAND_ARG_KEYS {
+                push_arg_string(lines, label::COMMAND, &call.arguments, key);
+            }
+            push_arg_or_meta_u64(
+                lines,
+                label::TIMEOUT,
+                &call.arguments,
+                &result.metadata,
+                arg_key::TIMEOUT,
+            );
+            push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
+            push_meta_value(lines, label::TIMED_OUT, &result.metadata, meta::TIMED_OUT);
+        }
+        Some(ToolCapability::Edit) => {
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             if let Some(count) = call
                 .arguments
-                .get("edits")
+                .get(arg_key::EDITS)
                 .and_then(Value::as_array)
                 .map(Vec::len)
             {
-                lines.push(format!("EDIT_COUNT: {count}"));
+                lines.push(format!("{}: {count}", label::EDIT_COUNT));
             } else {
-                push_meta_value(lines, "EDIT_COUNT", &result.metadata, "edits");
+                push_meta_value(lines, label::EDIT_COUNT, &result.metadata, meta::EDITS);
             }
         }
-        "write" => {
-            push_arg_string(lines, "PATH", &call.arguments, "path");
-            if let Some(content) = call.arguments.get("content").and_then(Value::as_str) {
-                lines.push(format!("CONTENT_BYTES: {}", content.len()));
+        Some(ToolCapability::Write) => {
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            if let Some(content) = call.arguments.get(arg_key::CONTENT).and_then(Value::as_str) {
+                lines.push(format!("{}: {}", label::CONTENT_BYTES, content.len()));
             } else {
-                push_meta_value(lines, "CONTENT_BYTES", &result.metadata, "bytes");
+                push_meta_value(lines, label::CONTENT_BYTES, &result.metadata, meta::BYTES);
             }
         }
-        "ffgrep" => {
-            push_arg_string(lines, "PATTERN", &call.arguments, "pattern");
-            push_arg_string(lines, "PATH", &call.arguments, "path");
-            push_arg_or_meta_usize(lines, "LIMIT", &call.arguments, &result.metadata, "limit");
+        Some(ToolCapability::Ffgrep) => {
+            push_arg_string(lines, label::PATTERN, &call.arguments, arg_key::PATTERN);
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             push_arg_or_meta_usize(
                 lines,
-                "CONTEXT",
+                label::LIMIT,
                 &call.arguments,
                 &result.metadata,
-                "context",
+                meta::LIMIT,
             );
-            push_meta_value(lines, "ENGINE", &result.metadata, "engine");
-            push_meta_value(lines, "EXIT_CODE", &result.metadata, "exit_code");
+            push_arg_or_meta_usize(
+                lines,
+                label::CONTEXT,
+                &call.arguments,
+                &result.metadata,
+                arg_key::CONTEXT,
+            );
+            push_meta_value(lines, label::ENGINE, &result.metadata, meta::ENGINE);
+            push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
         }
-        "skill" => {
-            push_arg_string(lines, "SKILL", &call.arguments, "name");
-            push_arg_string(lines, "REFERENCE", &call.arguments, "reference");
-            push_meta_value(lines, "KIND", &result.metadata, "kind");
+        Some(ToolCapability::Skill) => {
+            push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
+            push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
+            push_meta_value(lines, label::KIND, &result.metadata, meta::KIND);
         }
-        "parallel_subagents" => {
-            if let Some(tasks) = call.arguments.get("tasks").and_then(Value::as_array) {
-                lines.push(format!("TASK_COUNT: {}", tasks.len()));
+        Some(ToolCapability::ParallelSubagents) => {
+            if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
+                lines.push(format!("{}: {}", label::TASK_COUNT, tasks.len()));
                 let ids = (1..=tasks.len())
                     .map(|index| format!("g{index}"))
                     .collect::<Vec<_>>()
                     .join(", ");
                 if !ids.is_empty() {
-                    lines.push(format!("TASK_IDS: {ids}"));
+                    lines.push(format!("{}: {ids}", label::TASK_IDS));
                 }
                 if let Some(identities) = subagent_identity_list(tasks) {
-                    lines.push(format!("IDENTITIES: {identities}"));
+                    lines.push(format!("{}: {identities}", label::IDENTITIES));
                 }
             }
             push_arg_or_meta_usize(
                 lines,
-                "CONCURRENCY",
+                label::CONCURRENCY,
                 &call.arguments,
                 &result.metadata,
-                "concurrency",
+                meta::CONCURRENCY,
             );
         }
-        _ => append_safe_scalar_arguments(lines, &call.arguments),
+        None => append_safe_scalar_arguments(lines, &call.arguments),
     }
 }
 
@@ -173,7 +205,7 @@ fn subagent_identity_list(tasks: &[Value]) -> Option<String> {
         .iter()
         .enumerate()
         .filter_map(|(index, task)| {
-            task.get("identity")
+            task.get(arg_key::IDENTITY)
                 .and_then(Value::as_str)
                 .map(|identity| format!("g{}={}", index + 1, redact_sensitive_text(identity)))
         })
@@ -253,7 +285,7 @@ fn is_redacted_metadata_key(key: &str) -> bool {
         .collect::<String>();
     matches!(
         normalized.as_str(),
-        "content" | "oldtext" | "newtext" | "bearer" | "credential"
+        key if REDACTED_METADATA_KEYS.contains(&key)
     ) || is_credential_like_key(&normalized)
 }
 
@@ -395,6 +427,26 @@ mod tests {
         assert!(block.contains("EXIT_CODE: 0"));
         assert!(block.contains("TIMED_OUT: false"));
         assert!(block.contains("stdout:\nhi"));
+    }
+
+    #[test]
+    fn bash_cmd_alias_uses_contract_display_label_and_runtime_result_name() {
+        let block = format_tool_block(
+            &call("shell", json!({"cmd":"echo hi", "timeout":3})),
+            &result(
+                "bash",
+                true,
+                "stdout:\nhi\nstderr:\n",
+                json!({"exit_code":0,"timed_out":false}),
+            ),
+        );
+
+        assert!(block.contains("--- TOOL START: bash ---"));
+        assert!(block.contains("COMMAND: echo hi"));
+        assert!(block.contains("TIMEOUT: 3"));
+        assert!(block.contains("EXIT_CODE: 0"));
+        assert!(block.contains("TIMED_OUT: false"));
+        assert!(!block.contains("CMD:"), "{block}");
     }
 
     #[test]

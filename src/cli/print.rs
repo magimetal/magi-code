@@ -18,7 +18,7 @@ pub(super) fn run_print_mode(
         anyhow::bail!("print mode requires a prompt");
     }
     if !config.auth_state().is_ready() {
-        let error = crate::config::ConfigError::missing_auth(config.provider_id());
+        let error = config.missing_auth_error();
         super::diagnostics::record_error(session, cwd, &error.to_string())?;
         return Err(error.into());
     }

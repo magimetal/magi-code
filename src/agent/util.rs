@@ -2,7 +2,7 @@ use super::{AgentOutputSink, AssistantTextSink};
 use crate::{
     context::{estimate_messages_tokens, estimate_text_tokens},
     providers::{ProviderConversationItem, ProviderRequest},
-    sessions::{try_record_session_event, Session},
+    sessions::{try_record_session_event, Session, SessionEventKind},
 };
 use serde_json::json;
 use std::path::Path;
@@ -100,7 +100,7 @@ impl<'a> AssistantChunkBatch<'a> {
         try_record_session_event(
             self.session,
             self.cwd,
-            "assistant_chunk",
+            SessionEventKind::AssistantChunk,
             json!({"text": text}),
         );
     }

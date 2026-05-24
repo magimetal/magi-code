@@ -1,7 +1,7 @@
 use crate::{
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::{AuthState, EffectiveConfig},
-    sessions::{record_session_event, Session, SessionManager},
+    sessions::{record_session_event, Session, SessionEventKind, SessionManager},
 };
 use rustyline::{error::ReadlineError, Config, DefaultEditor};
 use serde_json::json;
@@ -261,7 +261,7 @@ fn append_shell_diagnostic(state: &ShellState, message: &str) -> anyhow::Result<
     record_session_event(
         state.current_session.as_ref(),
         &state.cwd,
-        "diagnostic",
+        SessionEventKind::Diagnostic,
         json!({"level":"error", "message": message}),
     )
 }

@@ -23,7 +23,7 @@ impl ProviderSelection {
             .clone()
             .unwrap_or_else(|| DEFAULT_CODEX_MODEL.to_string());
         if !config.auth_state().is_ready() {
-            return Err(ConfigError::missing_auth(&provider));
+            return Err(config.missing_auth_error());
         }
         Ok(Self { provider, model })
     }

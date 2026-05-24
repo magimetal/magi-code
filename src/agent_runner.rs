@@ -221,7 +221,7 @@ pub(crate) fn run_provider_once_streaming(
             crate::sessions::try_record_session_event(
                 options.session,
                 options.cwd,
-                "diagnostic",
+                crate::sessions::SessionEventKind::Diagnostic,
                 serde_json::json!({"level":"warning", "message": sanitized}),
             );
             if let Some(sink) = options.output_sink.as_deref_mut() {

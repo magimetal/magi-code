@@ -1,5 +1,6 @@
 use super::{
     args::{FfgrepArgs, FfgrepFallbackLimits, DEFAULT_FFGREP_FALLBACK_LIMITS},
+    contract::{metadata_key as meta, tool_name},
     process::{read_bounded_pipe, terminate_child_tree_and_wait},
     ToolResult, ToolResultDisplay, ToolRuntime,
 };
@@ -118,13 +119,13 @@ impl ToolRuntime {
         let truncated = stdout.lines().count() > returned_lines || locally_truncated;
         let intentional_local_truncation = locally_truncated && returned_lines > 0;
         Ok(Some(ToolResult {
-            tool_name: "ffgrep".to_string(),
+            tool_name: tool_name::FFGREP.to_string(),
             success: !timed_out
                 && (status.as_ref().is_some_and(|status| status.success())
                     || status.as_ref().and_then(|status| status.code()) == Some(1)
                     || intentional_local_truncation),
             content,
-            metadata: json!({"engine": "rg", "exit_code": status.as_ref().and_then(|status| status.code()), "matches_returned": returned_lines, "truncated": truncated, "timed_out": timed_out, "stderr": stderr}),
+            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr}),
             display: ToolResultDisplay::default(),
         }))
     }
@@ -207,17 +208,17 @@ impl ToolRuntime {
             }
         }
         Ok(ToolResult {
-            tool_name: "ffgrep".to_string(),
+            tool_name: tool_name::FFGREP.to_string(),
             success: !scan.timed_out,
             content: scan.matches.join("\n"),
             metadata: json!({
-                "engine": "rust",
-                "matches_returned": scan.matches.len(),
-                "truncated": scan.truncated,
-                "timed_out": scan.timed_out,
-                "files_scanned": scan.files_scanned,
-                "bytes_scanned": scan.bytes_scanned,
-                "limit_reason": scan.limit_reason,
+                (meta::ENGINE): "rust",
+                (meta::MATCHES_RETURNED): scan.matches.len(),
+                (meta::TRUNCATED): scan.truncated,
+                (meta::TIMED_OUT): scan.timed_out,
+                (meta::FILES_SCANNED): scan.files_scanned,
+                (meta::BYTES_SCANNED): scan.bytes_scanned,
+                (meta::LIMIT_REASON): scan.limit_reason,
             }),
             display: ToolResultDisplay::default(),
         })

@@ -3,6 +3,7 @@ use super::{
         EditArgs, ReadArgs, WriteArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
     },
+    contract::{metadata_key as meta, tool_name},
     ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use crate::persistence::atomic_write;
@@ -150,10 +151,10 @@ impl ToolRuntime {
             .join("\n");
         let truncated = start + limit < lines.len();
         Ok(ToolResult {
-            tool_name: "read".to_string(),
+            tool_name: tool_name::READ.to_string(),
             success: true,
             content: selected,
-            metadata: json!({"path": path, "offset": offset, "limit": limit, "truncated": truncated, "total_lines": lines.len(), "bytes": byte_len, "byte_limit": FILE_READ_MAX_BYTES, "line_limit": FILE_READ_MAX_LINES}),
+            metadata: json!({(meta::PATH): path, (meta::OFFSET): offset, (meta::LIMIT): limit, (meta::TRUNCATED): truncated, (meta::TOTAL_LINES): lines.len(), (meta::BYTES): byte_len, (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES, (meta::LINE_LIMIT): FILE_READ_MAX_LINES}),
             display: ToolResultDisplay::default(),
         })
     }
@@ -179,10 +180,10 @@ impl ToolRuntime {
         }
         atomic_write(&path, args.content.as_bytes())?;
         Ok(ToolResult {
-            tool_name: "write".to_string(),
+            tool_name: tool_name::WRITE.to_string(),
             success: true,
             content: format!("wrote {} bytes", args.content.len()),
-            metadata: json!({"path": path, "bytes": args.content.len()}),
+            metadata: json!({(meta::PATH): path, (meta::BYTES): args.content.len()}),
             display: ToolResultDisplay::default(),
         })
     }
@@ -299,10 +300,10 @@ impl ToolRuntime {
         let edit_diff = edit_unified_diff(&path, &original, &next, &applied_edits);
         atomic_write(&path, next.as_bytes())?;
         Ok(ToolResult {
-            tool_name: "edit".to_string(),
+            tool_name: tool_name::EDIT.to_string(),
             success: true,
             content: format!("applied {} edits", args.edits.len()),
-            metadata: json!({"path": path, "edits": args.edits.len()}),
+            metadata: json!({(meta::PATH): path, (meta::EDITS): args.edits.len()}),
             display: ToolResultDisplay {
                 edit_diff: Some(edit_diff),
             },

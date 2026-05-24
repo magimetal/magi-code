@@ -7,7 +7,6 @@ use crate::{
     },
     tools::mvp_tool_definitions_json,
 };
-use base64::Engine;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -74,24 +73,11 @@ impl<T> OpenAiCompatibleProvider<T> {
     }
 
     pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
-        let request = self.build_model_catalog_request();
-        let client = reqwest::blocking::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
-        let mut builder = client.get(&request.url);
-        for (name, value) in &request.headers {
-            builder = builder.header(name, value);
-        }
-        let response = builder.send()?;
-        if !response.status().is_success() {
-            anyhow::bail!(
-                "{} model discovery failed with status {}",
-                self.provider_id,
-                response.status()
-            );
-        }
-        parse_openai_compatible_model_catalog_response(&self.provider_id, &response.text()?)
+        let text = fetch_model_catalog_response_text(
+            self.build_model_catalog_request(),
+            &self.provider_id,
+        )?;
+        parse_openai_compatible_model_catalog_response(&self.provider_id, &text)
     }
 }
 
@@ -152,23 +138,9 @@ impl<T> OpenAiCodexProvider<T> {
     }
 
     pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
-        let request = self.build_model_catalog_request()?;
-        let client = reqwest::blocking::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
-        let mut builder = client.get(&request.url);
-        for (name, value) in &request.headers {
-            builder = builder.header(name, value);
-        }
-        let response = builder.send()?;
-        if !response.status().is_success() {
-            anyhow::bail!(
-                "openai-codex model discovery failed with status {}",
-                response.status()
-            );
-        }
-        parse_codex_model_catalog_response(&response.text()?)
+        let text =
+            fetch_model_catalog_response_text(self.build_model_catalog_request()?, "openai-codex")?;
+        parse_codex_model_catalog_response(&text)
     }
 
     fn codex_account_id(&self) -> anyhow::Result<String> {
@@ -288,6 +260,28 @@ fn package_user_agent() -> String {
     format!("magi-code/{}", env!("CARGO_PKG_VERSION"))
 }
 
+fn fetch_model_catalog_response_text(
+    request: HttpRequest,
+    provider_id: &str,
+) -> anyhow::Result<String> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?;
+    let mut builder = client.get(&request.url);
+    for (name, value) in &request.headers {
+        builder = builder.header(name, value);
+    }
+    let response = builder.send()?;
+    if !response.status().is_success() {
+        anyhow::bail!(
+            "{provider_id} model discovery failed with status {}",
+            response.status()
+        );
+    }
+    Ok(response.text()?)
+}
+
 fn sse_json_headers(token: Option<&str>) -> BTreeMap<String, String> {
     let mut headers = BTreeMap::from([
         ("accept".to_string(), "text/event-stream".to_string()),
@@ -350,18 +344,7 @@ pub(crate) fn parse_openai_compatible_model_catalog_response(
         else {
             continue;
         };
-        entries.push(ModelCatalogEntry {
-            provider: provider_id.to_string(),
-            model: model.to_string(),
-            id: format!("{provider_id}/{model}"),
-            display_name: None,
-            description: None,
-            context_window: None,
-            max_context_window: None,
-            input_cost: None,
-            output_cost: None,
-            modalities: None,
-        });
+        entries.push(ModelCatalogEntry::new(provider_id, model));
     }
     if entries.is_empty() {
         anyhow::bail!("{provider_id} model discovery returned no usable models");
@@ -431,24 +414,7 @@ fn is_hidden_visibility(visibility: &str) -> bool {
 }
 
 pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> {
-    let payload = access_token
-        .split('.')
-        .nth(1)
-        .ok_or_else(|| anyhow::anyhow!("Codex access token is not a JWT"))?;
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?;
-    let value: Value = serde_json::from_slice(&decoded)?;
-    value
-        .get("https://api.openai.com/auth.chatgpt_account_id")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            value
-                .get("https://api.openai.com/auth")
-                .and_then(|auth| auth.get("chatgpt_account_id"))
-                .and_then(Value::as_str)
-        })
-        .filter(|id| !id.is_empty())
-        .map(ToString::to_string)
-        .ok_or_else(|| anyhow::anyhow!("Codex access token is missing ChatGPT account id claim"))
+    crate::config::extract_chatgpt_account_id_from_jwt(access_token)
 }
 
 pub(crate) fn openai_compatible_chat_completions_body(

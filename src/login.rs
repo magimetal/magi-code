@@ -574,12 +574,12 @@ fn normalize_token_response(response: TokenResponse) -> anyhow::Result<Normalize
     let account_id = response
         .account_id_camel
         .or(response.account_id)
-        .or_else(|| extract_account_id_from_jwt(&access))
+        .or_else(|| config::extract_oauth_account_id_from_jwt(&access))
         .or_else(|| {
             response
                 .id_token
                 .as_deref()
-                .and_then(extract_account_id_from_jwt)
+                .and_then(config::extract_oauth_account_id_from_jwt)
         })
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow::anyhow!("OAuth token response missing ChatGPT account id"))?;
@@ -591,30 +591,6 @@ fn normalize_token_response(response: TokenResponse) -> anyhow::Result<Normalize
             .map(|seconds| Utc::now().timestamp() + seconds),
         account_id,
     })
-}
-
-fn extract_account_id_from_jwt(token: &str) -> Option<String> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload)
-        .ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value
-        .get("https://api.openai.com/auth.chatgpt_account_id")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            value
-                .get("https://api.openai.com/auth")
-                .and_then(|auth| auth.get("chatgpt_account_id"))
-                .and_then(serde_json::Value::as_str)
-        })
-        .or_else(|| {
-            value
-                .get("chatgpt_account_id")
-                .and_then(serde_json::Value::as_str)
-        })
-        .or_else(|| value.get("accountId").and_then(serde_json::Value::as_str))
-        .map(str::to_string)
 }
 
 pub(crate) fn redact_oauth_text(text: &str) -> String {

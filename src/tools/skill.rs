@@ -1,5 +1,8 @@
 use super::{
-    args::SkillArgs, args::FILE_READ_MAX_BYTES, ToolResult, ToolResultDisplay, ToolRuntime,
+    args::SkillArgs,
+    args::FILE_READ_MAX_BYTES,
+    contract::{metadata_key as meta, tool_name},
+    ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use serde_json::json;
 use std::{
@@ -122,15 +125,15 @@ fn load_skill_file(
         .map_err(|error| anyhow::anyhow!("{kind} target must be UTF-8 text: {error}"))?;
     let bytes = text.len();
     Ok(ToolResult {
-        tool_name: "skill".to_string(),
+        tool_name: tool_name::SKILL.to_string(),
         success: true,
         content: text,
         metadata: json!({
-            "skill": skill_name,
-            "kind": kind,
-            "reference": reference,
-            "bytes": bytes,
-            "byte_limit": FILE_READ_MAX_BYTES,
+            (meta::SKILL): skill_name,
+            (meta::KIND): kind,
+            (meta::REFERENCE): reference,
+            (meta::BYTES): bytes,
+            (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES,
         }),
         display: ToolResultDisplay::default(),
     })

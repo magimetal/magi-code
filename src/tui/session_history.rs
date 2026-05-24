@@ -4,7 +4,7 @@ use crate::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
     },
     providers::ToolCall,
-    sessions::SessionEvent,
+    sessions::{SessionEvent, SessionEventKind},
     tools::ToolResult,
 };
 
@@ -17,8 +17,8 @@ pub(crate) fn hydrate_session_history(
     let mut flushed_assistant_text = String::new();
 
     for event in events {
-        match event.event_type.as_str() {
-            "user_input" => {
+        match event.kind() {
+            Some(SessionEventKind::UserInput) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
@@ -35,7 +35,7 @@ pub(crate) fn hydrate_session_history(
                     });
                 }
             }
-            "assistant_chunk" => {
+            Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event
                     .payload
                     .get("text")
@@ -44,7 +44,7 @@ pub(crate) fn hydrate_session_history(
                     pending_assistant_text.push_str(text);
                 }
             }
-            "assistant_output" => {
+            Some(SessionEventKind::AssistantOutput) => {
                 let text = event
                     .payload
                     .get("text")
@@ -62,7 +62,7 @@ pub(crate) fn hydrate_session_history(
                     ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
                 }
             }
-            "tool_call" => {
+            Some(SessionEventKind::ToolCall) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
@@ -82,7 +82,7 @@ pub(crate) fn hydrate_session_history(
                     metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
                 });
             }
-            "tool_result" => {
+            Some(SessionEventKind::ToolResult) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,

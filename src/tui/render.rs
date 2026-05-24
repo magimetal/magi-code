@@ -40,32 +40,104 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     draw_toast(frame, frame.area(), state);
 }
 
-pub(crate) fn system_prompt_text_area(area: Rect) -> Option<Rect> {
-    if area.width < 12 || area.height < 5 {
+#[derive(Debug, Clone, Copy)]
+struct ModalSpec {
+    min_width: u16,
+    min_height: u16,
+    width_ratio: (u16, u16),
+    height: ModalHeight,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ModalHeight {
+    Ratio(u16, u16),
+    Fixed(u16),
+}
+
+const SYSTEM_PROMPT_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 5,
+    width_ratio: (9, 10),
+    height: ModalHeight::Ratio(4, 5),
+};
+const PICKER_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 5,
+    width_ratio: (4, 5),
+    height: ModalHeight::Ratio(3, 5),
+};
+const CONFIRMATION_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 5,
+    width_ratio: (3, 5),
+    height: ModalHeight::Fixed(7),
+};
+const CUSTOM_PROVIDER_REPLACEMENT_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 5,
+    width_ratio: (3, 5),
+    height: ModalHeight::Fixed(8),
+};
+const CUSTOM_PROVIDER_SETUP_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 7,
+    width_ratio: (4, 5),
+    height: ModalHeight::Fixed(14),
+};
+const ACTIVE_LOGIN_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 7,
+    width_ratio: (9, 10),
+    height: ModalHeight::Ratio(2, 3),
+};
+
+fn modal_rect(area: Rect, spec: ModalSpec) -> Option<Rect> {
+    if area.width < spec.min_width || area.height < spec.min_height {
         return None;
     }
     let width = area
         .width
-        .saturating_mul(9)
-        .saturating_div(10)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
+        .saturating_mul(spec.width_ratio.0)
+        .saturating_div(spec.width_ratio.1)
+        .clamp(spec.min_width, area.width);
+    let height = match spec.height {
+        ModalHeight::Ratio(numerator, denominator) => area
+            .height
+            .saturating_mul(numerator)
+            .saturating_div(denominator)
+            .clamp(spec.min_height, area.height),
+        ModalHeight::Fixed(height) => height.min(area.height).max(spec.min_height),
+    };
+    Some(Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
         width,
         height,
-    );
-    let block = overlay_block("Current System Prompt");
+    ))
+}
+
+fn modal_text_area(area: Rect, title: &'static str, spec: ModalSpec) -> Option<Rect> {
+    let modal = modal_rect(area, spec)?;
+    let block = overlay_block(title);
+    Some(overlay_text_area(block.inner(modal)))
+}
+
+fn draw_modal_panel(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    title: &'static str,
+    spec: ModalSpec,
+) -> Option<Rect> {
+    let modal = modal_rect(area, spec)?;
+    frame.render_widget(Clear, modal);
+    let block = overlay_block(title);
     let inner = block.inner(modal);
-    let text_area = inner.inner(Margin {
-        vertical: 1,
-        horizontal: 1,
-    });
+    frame.render_widget(block, modal);
+    Some(render_overlay_fill(frame, inner))
+}
+
+pub(crate) fn system_prompt_text_area(area: Rect) -> Option<Rect> {
+    let text_area = modal_text_area(area, "Current System Prompt", SYSTEM_PROMPT_MODAL)?;
     (text_area.height > 1).then_some(Rect::new(
         text_area.x,
         text_area.y.saturating_add(1),
@@ -78,30 +150,11 @@ fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
     let Some(modal_state) = &state.system_prompt_modal else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
+    let Some(text_area) =
+        draw_modal_panel(frame, area, "Current System Prompt", SYSTEM_PROMPT_MODAL)
+    else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(9)
-        .saturating_div(10)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Current System Prompt");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     if text_area.height == 0 {
         return;
     }
@@ -148,27 +201,7 @@ pub(crate) fn auth_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect
 }
 
 fn picker_modal_list_area(area: Rect, title: &'static str, header_rows: u16) -> Option<Rect> {
-    if area.width < 12 || area.height < 5 {
-        return None;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    let block = overlay_block(title);
-    let text_area = overlay_text_area(block.inner(modal));
+    let text_area = modal_text_area(area, title, PICKER_MODAL)?;
     if text_area.height == 0 {
         return None;
     }
@@ -184,30 +217,9 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
     let Some(picker) = &state.session_picker else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
+    let Some(text_area) = draw_modal_panel(frame, area, "Sessions", PICKER_MODAL) else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Sessions");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     if text_area.height == 0 {
         return;
     }
@@ -264,30 +276,9 @@ fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let Some(modal_state) = &state.skills_modal else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
+    let Some(text_area) = draw_modal_panel(frame, area, "Skills", PICKER_MODAL) else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Skills");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     if text_area.height == 0 {
         return;
     }
@@ -337,30 +328,9 @@ fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let Some(picker) = &state.model_picker else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
+    let Some(text_area) = draw_modal_panel(frame, area, "Model Picker", PICKER_MODAL) else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Model Picker");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     if text_area.height == 0 {
         return;
     }
@@ -423,35 +393,14 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let Some(picker) = &state.login_picker else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
-        return;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(5, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
     let title = if picker.mode == crate::tui::state::AuthPickerMode::Logout {
         "Logout Providers"
     } else {
         "Login Providers"
     };
-    let block = overlay_block(title);
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    let Some(text_area) = draw_modal_panel(frame, area, title, PICKER_MODAL) else {
+        return;
+    };
     if text_area.height == 0 {
         return;
     }
@@ -509,26 +458,10 @@ fn draw_logout_confirmation(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
     let Some(confirmation) = &state.logout_confirmation else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
+    let Some(text_area) = draw_modal_panel(frame, area, "Confirm Logout", CONFIRMATION_MODAL)
+    else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = 7.min(area.height).max(5);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Confirm Logout");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     let text = format!(
         "Remove local auth for {} ({})?\n\nEnter: remove local auth   Esc: cancel",
         confirmation.label, confirmation.provider_id
@@ -549,26 +482,14 @@ fn draw_custom_provider_replacement_confirmation(
     let Some(confirmation) = &state.custom_provider_replacement_confirmation else {
         return;
     };
-    if area.width < 12 || area.height < 5 {
+    let Some(text_area) = draw_modal_panel(
+        frame,
+        area,
+        "Replace Custom Provider",
+        CUSTOM_PROVIDER_REPLACEMENT_MODAL,
+    ) else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(3)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = 8.min(area.height).max(5);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Replace Custom Provider");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     let text = format!(
         "Replace {} ({}) with new metadata?\n\nNew label: {}\nNew base URL: {}\nAPI key: {}\n\nEnter: replace   Esc: cancel",
         confirmation.existing_label,
@@ -592,26 +513,14 @@ fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &Mission
     let Some(setup) = &state.custom_provider_setup else {
         return;
     };
-    if area.width < 12 || area.height < 7 {
+    let Some(text_area) = draw_modal_panel(
+        frame,
+        area,
+        "Set up custom provider",
+        CUSTOM_PROVIDER_SETUP_MODAL,
+    ) else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(4)
-        .saturating_div(5)
-        .clamp(12, area.width);
-    let height = 14.min(area.height).max(7);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("Set up custom provider");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     if text_area.height == 0 {
         return;
     }
@@ -683,30 +592,10 @@ fn draw_active_login(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
     let Some(login) = &state.active_login else {
         return;
     };
-    if area.width < 12 || area.height < 7 {
+    let Some(text_area) = draw_modal_panel(frame, area, "OpenAI Codex Login", ACTIVE_LOGIN_MODAL)
+    else {
         return;
-    }
-    let width = area
-        .width
-        .saturating_mul(9)
-        .saturating_div(10)
-        .clamp(12, area.width);
-    let height = area
-        .height
-        .saturating_mul(2)
-        .saturating_div(3)
-        .clamp(7, area.height);
-    let modal = Rect::new(
-        area.x + area.width.saturating_sub(width) / 2,
-        area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, modal);
-    let block = overlay_block("OpenAI Codex Login");
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    let text_area = render_overlay_fill(frame, inner);
+    };
     if text_area.height == 0 {
         return;
     }
@@ -915,6 +804,26 @@ mod tests {
     use ratatui::{backend::TestBackend, buffer::Buffer, style::Modifier};
 
     const TEST_PICKER_VISIBLE_ROWS: usize = crate::tui::input::DEFAULT_PICKER_VISIBLE_ROWS as usize;
+
+    #[test]
+    fn modal_helpers_preserve_existing_centered_geometry() {
+        let area = Rect::new(0, 0, 100, 30);
+
+        assert_eq!(
+            modal_rect(area, SYSTEM_PROMPT_MODAL),
+            Some(Rect::new(5, 3, 90, 24))
+        );
+        assert_eq!(system_prompt_text_area(area), Some(Rect::new(7, 6, 86, 19)));
+        assert_eq!(
+            sessions_modal_list_area(area),
+            Some(Rect::new(12, 9, 76, 13))
+        );
+        assert_eq!(
+            model_picker_list_area(area, true),
+            Some(Rect::new(12, 10, 76, 12))
+        );
+        assert_eq!(modal_rect(Rect::new(0, 0, 10, 4), PICKER_MODAL), None);
+    }
 
     #[test]
     fn render_has_header_transcript_tree_detail_prompt_and_help() {

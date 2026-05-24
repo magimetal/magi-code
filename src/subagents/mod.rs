@@ -9,7 +9,10 @@ use crate::{
     providers::Provider,
     sessions::SessionManager,
     tool_display::format_tool_block,
-    tools::{ToolResult, ToolResultDisplay, ToolRuntime},
+    tools::{
+        contract::{metadata_key as meta, tool_name},
+        ToolResult, ToolResultDisplay, ToolRuntime,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -133,14 +136,14 @@ pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) 
         .and_then(|args| run_parallel_subagents(args, config))
     {
         Ok(output) => ToolResult {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
             success: output.summary.failed == 0,
             content: serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string()),
-            metadata: json!({"summary": output.summary}),
+            metadata: json!({(meta::SUMMARY): output.summary}),
             display: ToolResultDisplay::default(),
         },
         Err(error) => ToolResult {
-            tool_name: "parallel_subagents".to_string(),
+            tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
             success: false,
             content: error.to_string(),
             metadata: json!({}),

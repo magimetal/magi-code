@@ -1,5 +1,6 @@
 use super::{
     args::{BashArgs, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES},
+    contract::{metadata_key as meta, tool_name},
     process::{read_bounded_pipe, terminate_child_tree_and_wait},
     ToolResult, ToolResultDisplay, ToolRuntime,
 };
@@ -162,13 +163,13 @@ impl ToolRuntime {
             ));
         }
         Ok(ToolResult {
-            tool_name: "bash".to_string(),
+            tool_name: tool_name::BASH.to_string(),
             success: status.as_ref().is_some_and(|status| status.success())
                 && !timed_out
                 && !stdout_truncated
                 && !stderr_truncated,
             content,
-            metadata: json!({"exit_code": exit_code, "timed_out": timed_out, "stdout": stdout, "stderr": stderr, "stdout_truncated": stdout_truncated, "stderr_truncated": stderr_truncated, "stdout_limit_bytes": BASH_STDOUT_MAX_BYTES, "stderr_limit_bytes": BASH_STDERR_MAX_BYTES}),
+            metadata: json!({(meta::EXIT_CODE): exit_code, (meta::TIMED_OUT): timed_out, (meta::STDOUT): stdout, (meta::STDERR): stderr, (meta::STDOUT_TRUNCATED): stdout_truncated, (meta::STDERR_TRUNCATED): stderr_truncated, (meta::STDOUT_LIMIT_BYTES): BASH_STDOUT_MAX_BYTES, (meta::STDERR_LIMIT_BYTES): BASH_STDERR_MAX_BYTES}),
             display: ToolResultDisplay::default(),
         })
     }

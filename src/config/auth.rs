@@ -1,5 +1,7 @@
 use crate::persistence::atomic_write_with_permissions;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, env, fmt, fs, path::Path};
 
 use super::{CustomProviderConfig, McPaths};
@@ -226,6 +228,44 @@ pub fn resolve_provider_credential(
         }));
     }
     Ok(None)
+}
+
+pub(crate) fn extract_chatgpt_account_id_from_jwt(access_token: &str) -> anyhow::Result<String> {
+    let value = jwt_payload_json(access_token)?;
+    standard_chatgpt_account_id_claim(&value)
+        .filter(|id| !id.is_empty())
+        .map(ToString::to_string)
+        .ok_or_else(|| anyhow::anyhow!("Codex access token is missing ChatGPT account id claim"))
+}
+
+pub(crate) fn extract_oauth_account_id_from_jwt(access_token: &str) -> Option<String> {
+    let value = jwt_payload_json(access_token).ok()?;
+    standard_chatgpt_account_id_claim(&value)
+        .or_else(|| value.get("chatgpt_account_id").and_then(Value::as_str))
+        .or_else(|| value.get("accountId").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .map(ToString::to_string)
+}
+
+fn jwt_payload_json(access_token: &str) -> anyhow::Result<Value> {
+    let payload = access_token
+        .split('.')
+        .nth(1)
+        .ok_or_else(|| anyhow::anyhow!("Codex access token is not a JWT"))?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?;
+    Ok(serde_json::from_slice(&decoded)?)
+}
+
+fn standard_chatgpt_account_id_claim(value: &Value) -> Option<&str> {
+    value
+        .get("https://api.openai.com/auth.chatgpt_account_id")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            value
+                .get("https://api.openai.com/auth")
+                .and_then(|auth| auth.get("chatgpt_account_id"))
+                .and_then(Value::as_str)
+        })
 }
 
 pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {

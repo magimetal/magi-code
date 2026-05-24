@@ -11,6 +11,66 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum SessionEventKind {
+    UserInput,
+    AssistantChunk,
+    AssistantOutput,
+    ProviderResponseItem,
+    ToolCall,
+    ToolResult,
+    HookDiagnostic,
+    ContextCache,
+    SessionTitle,
+    Diagnostic,
+}
+
+impl SessionEventKind {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::UserInput => "user_input",
+            Self::AssistantChunk => "assistant_chunk",
+            Self::AssistantOutput => "assistant_output",
+            Self::ProviderResponseItem => "provider_response_item",
+            Self::ToolCall => "tool_call",
+            Self::ToolResult => "tool_result",
+            Self::HookDiagnostic => "hook_diagnostic",
+            Self::ContextCache => "context_cache",
+            Self::SessionTitle => "session_title",
+            Self::Diagnostic => "diagnostic",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "user_input" => Some(Self::UserInput),
+            "assistant_chunk" => Some(Self::AssistantChunk),
+            "assistant_output" => Some(Self::AssistantOutput),
+            "provider_response_item" => Some(Self::ProviderResponseItem),
+            "tool_call" => Some(Self::ToolCall),
+            "tool_result" => Some(Self::ToolResult),
+            "hook_diagnostic" => Some(Self::HookDiagnostic),
+            "context_cache" => Some(Self::ContextCache),
+            "session_title" => Some(Self::SessionTitle),
+            "diagnostic" => Some(Self::Diagnostic),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn is_local_only(self) -> bool {
+        matches!(
+            self,
+            Self::HookDiagnostic | Self::ContextCache | Self::SessionTitle | Self::Diagnostic
+        )
+    }
+}
+
+impl AsRef<str> for SessionEventKind {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionEvent {
     pub event_type: String,
@@ -34,6 +94,19 @@ impl SessionEvent {
             cwd,
             payload,
         }
+    }
+
+    pub(crate) fn new_kind(
+        kind: SessionEventKind,
+        session_id: String,
+        cwd: PathBuf,
+        payload: Value,
+    ) -> Self {
+        Self::new(kind.as_str(), session_id, cwd, payload)
+    }
+
+    pub(crate) fn kind(&self) -> Option<SessionEventKind> {
+        SessionEventKind::parse(&self.event_type)
     }
 }
 
@@ -107,7 +180,7 @@ fn session_from_entry(path: PathBuf) -> Option<(String, PathBuf)> {
     Some((id, path))
 }
 
-pub const SESSION_TITLE_EVENT: &str = "session_title";
+pub const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
 
 /// Append a session event for paths where persistence is part of user-visible behavior.
 ///
@@ -116,12 +189,12 @@ pub const SESSION_TITLE_EVENT: &str = "session_title";
 pub fn record_session_event(
     session: Option<&Session>,
     cwd: &Path,
-    event_type: &str,
+    event_type: impl AsRef<str>,
     payload: Value,
 ) -> anyhow::Result<()> {
     if let Some(session) = session {
         session.append(&SessionEvent::new(
-            event_type,
+            event_type.as_ref(),
             session.id().to_string(),
             cwd.to_path_buf(),
             payload,
@@ -137,7 +210,7 @@ pub fn record_session_event(
 pub fn try_record_session_event(
     session: Option<&Session>,
     cwd: &Path,
-    event_type: &str,
+    event_type: impl AsRef<str>,
     payload: Value,
 ) {
     let _ = record_session_event(session, cwd, event_type, payload);
@@ -186,8 +259,8 @@ pub fn record_session_title(
     let Some(title) = sanitize_session_title(title) else {
         anyhow::bail!("session title is empty after sanitization");
     };
-    session.append(&SessionEvent::new(
-        SESSION_TITLE_EVENT,
+    session.append(&SessionEvent::new_kind(
+        SessionEventKind::SessionTitle,
         session.id().to_string(),
         cwd.to_path_buf(),
         serde_json::json!({"title": title, "provider": provider, "model": model}),
@@ -197,7 +270,7 @@ pub fn record_session_title(
 pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
     let mut latest = None;
     for event in session.read_events()? {
-        if event.event_type == SESSION_TITLE_EVENT {
+        if event.kind() == Some(SessionEventKind::SessionTitle) {
             if let Some(title) = event.payload.get("title").and_then(Value::as_str) {
                 if let Some(title) = sanitize_session_title(title) {
                     latest = Some(title);
@@ -212,7 +285,7 @@ pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
     Ok(session
         .read_events()?
         .into_iter()
-        .filter(|event| event.event_type == "user_input")
+        .filter(|event| event.kind() == Some(SessionEventKind::UserInput))
         .count())
 }
 
@@ -495,6 +568,44 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "user_input");
         assert_eq!(events[0].payload["text"], "hello");
+    }
+
+    #[test]
+    fn session_event_kind_preserves_jsonl_event_type_strings() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let event = SessionEvent::new_kind(
+            SessionEventKind::UserInput,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+
+        let serialized = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            serialized["event_type"],
+            SessionEventKind::UserInput.as_str()
+        );
+        assert!(serialized.get("kind").is_none());
+        assert_eq!(event.kind(), Some(SessionEventKind::UserInput));
+    }
+
+    #[test]
+    fn session_event_kind_tolerates_unknown_legacy_event_type() {
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new(
+            "legacy_future_event",
+            "legacy-session".to_string(),
+            temp.path().to_path_buf(),
+            json!({"value":1}),
+        );
+        let line = serde_json::to_string(&event).unwrap();
+        let parsed: SessionEvent = serde_json::from_str(&line).unwrap();
+
+        assert_eq!(parsed.event_type, "legacy_future_event");
+        assert_eq!(parsed.kind(), None);
+        assert_eq!(parsed.payload["value"], 1);
     }
 
     #[test]

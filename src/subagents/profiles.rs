@@ -118,7 +118,10 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
         .and_then(|stem| stem.to_str())
         .ok_or_else(|| anyhow::anyhow!("profile filename stem must be valid UTF-8"))?;
     let id = validate_subagent_identity_id(id)?;
-    let metadata = fs::metadata(path)?;
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() {
+        anyhow::bail!("profile path must be a regular file, not a symlink");
+    }
     if !metadata.is_file() {
         anyhow::bail!("profile path must be a regular file");
     }
@@ -421,6 +424,49 @@ mod tests {
             "{message}"
         );
         assert!(!message.contains("ssssssss"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_profile_file_is_rejected_before_prompt_read() {
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("target.md");
+        fs::write(
+            &target,
+            "---\nname: Target\ndescription: Linked profile\n---\nSECRET PROMPT BODY\n",
+        )
+        .unwrap();
+        let linked = temp.path().join("linked.md");
+        std::os::unix::fs::symlink(&target, &linked).unwrap();
+
+        let error = load_subagent_profile(&linked).unwrap_err().to_string();
+
+        assert!(error.contains("symlink"), "{error}");
+        assert!(!error.contains("SECRET PROMPT BODY"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_rejects_symlinked_profile_with_redacted_diagnostic() {
+        let temp = TempDir::new().unwrap();
+        let profiles = temp.path().join("profiles");
+        fs::create_dir(&profiles).unwrap();
+        let target = temp.path().join("target.md");
+        fs::write(
+            &target,
+            "---\nname: Target\ndescription: Linked profile\n---\nSECRET PROMPT BODY\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, profiles.join("linked.md")).unwrap();
+
+        let discovery = discover_subagent_profiles(&profiles);
+
+        assert!(discovery.profiles.is_empty(), "{:?}", discovery.profiles);
+        assert_eq!(discovery.diagnostics.len(), 1);
+        assert_eq!(discovery.diagnostics[0].id.as_deref(), Some("linked"));
+        let message = &discovery.diagnostics[0].message;
+        assert!(message.contains("symlink"), "{message}");
+        assert!(!message.contains("SECRET PROMPT BODY"), "{message}");
     }
 
     #[test]

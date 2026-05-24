@@ -1,4 +1,11 @@
-use crate::{providers::ToolCall, tool_display::format_tool_block, tools::ToolResult};
+use crate::{
+    providers::ToolCall,
+    tool_display::format_tool_block,
+    tools::{
+        contract::{arg_key, metadata_key as meta, summary_metadata_label as summary_label},
+        ToolCapability, ToolResult,
+    },
+};
 use regex::Regex;
 use serde_json::Value;
 use std::{
@@ -627,7 +634,10 @@ impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
 }
 
 pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDisplaySummary> {
-    if !matches!(call.name.as_str(), "write" | "edit") {
+    if !matches!(
+        ToolCapability::from_dispatch_name(&call.name),
+        Some(ToolCapability::Write | ToolCapability::Edit)
+    ) {
         return None;
     }
     let status = ToolStatus::Running;
@@ -690,46 +700,48 @@ pub(crate) fn tool_display_label(call: &ToolCall) -> String {
 }
 
 fn tool_label(call: &ToolCall) -> String {
-    match call.name.as_str() {
-        "bash" | "shell" => string_arg(&call.arguments, "command")
-            .or_else(|| string_arg(&call.arguments, "cmd"))
+    match ToolCapability::from_dispatch_name(&call.name) {
+        Some(ToolCapability::Bash) => string_arg(&call.arguments, arg_key::COMMAND)
+            .or_else(|| string_arg(&call.arguments, arg_key::CMD))
             .map(|command| format!("{} {command}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        "edit" | "write" | "read" => string_arg(&call.arguments, "path")
-            .map(|path| format!("{} {path}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
-        "ffgrep" => string_arg(&call.arguments, "pattern")
+        Some(ToolCapability::Edit | ToolCapability::Write | ToolCapability::Read) => {
+            string_arg(&call.arguments, arg_key::PATH)
+                .map(|path| format!("{} {path}", call.name))
+                .unwrap_or_else(|| call.name.clone())
+        }
+        Some(ToolCapability::Ffgrep) => string_arg(&call.arguments, arg_key::PATTERN)
             .map(|pattern| format!("{} {pattern}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        "skill" => string_arg(&call.arguments, "name")
+        Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::NAME)
             .map(|name| format!("{} {name}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        "parallel_subagents" => call
+        Some(ToolCapability::ParallelSubagents) => call
             .arguments
-            .get("tasks")
+            .get(arg_key::TASKS)
             .and_then(Value::as_array)
             .map(|tasks| format!("parallel_subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
-        _ => call.name.clone(),
+        None => call.name.clone(),
     }
 }
 
 fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
     let mut metadata = Vec::new();
-    match call.name.as_str() {
-        "write" => {
-            if let Some(content) = call.arguments.get("content").and_then(Value::as_str) {
-                metadata.push(("bytes".to_string(), content.len().to_string()));
+    match ToolCapability::from_dispatch_name(&call.name) {
+        Some(ToolCapability::Write) => {
+            if let Some(content) = call.arguments.get(arg_key::CONTENT).and_then(Value::as_str) {
+                metadata.push((summary_label::BYTES.to_string(), content.len().to_string()));
             }
         }
-        "edit" => {
+        Some(ToolCapability::Edit) => {
             if let Some(count) = call
                 .arguments
-                .get("edits")
+                .get(arg_key::EDITS)
                 .and_then(Value::as_array)
                 .map(Vec::len)
             {
-                metadata.push(("edit_count".to_string(), count.to_string()));
+                metadata.push((summary_label::EDIT_COUNT.to_string(), count.to_string()));
             }
         }
         _ => {}
@@ -739,112 +751,137 @@ fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
 
 fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> {
     let mut metadata = Vec::new();
-    match call.name.as_str() {
-        "bash" | "shell" => {
+    match ToolCapability::from_dispatch_name(&call.name) {
+        Some(ToolCapability::Bash) => {
             push_arg_or_meta(
                 &mut metadata,
-                "timeout",
+                summary_label::TIMEOUT,
                 &call.arguments,
                 &result.metadata,
-                "timeout",
-            );
-            push_meta(&mut metadata, "exit_code", &result.metadata, "exit_code");
-            push_meta(&mut metadata, "timed_out", &result.metadata, "timed_out");
-            metadata.push((
-                "output_lines".to_string(),
-                line_count(&result.content).to_string(),
-            ));
-        }
-        "edit" => {
-            if let Some(count) = call
-                .arguments
-                .get("edits")
-                .and_then(Value::as_array)
-                .map(Vec::len)
-            {
-                metadata.push(("edit_count".to_string(), count.to_string()));
-            } else {
-                push_meta(&mut metadata, "edit_count", &result.metadata, "edits");
-            }
-        }
-        "write" => {
-            push_meta(&mut metadata, "bytes", &result.metadata, "bytes");
-        }
-        "read" => {
-            push_arg_or_meta(
-                &mut metadata,
-                "offset",
-                &call.arguments,
-                &result.metadata,
-                "offset",
-            );
-            push_arg_or_meta(
-                &mut metadata,
-                "limit",
-                &call.arguments,
-                &result.metadata,
-                "limit",
-            );
-            metadata.push((
-                "output_lines".to_string(),
-                line_count(&result.content).to_string(),
-            ));
-        }
-        "ffgrep" => {
-            push_arg_or_meta(
-                &mut metadata,
-                "path",
-                &call.arguments,
-                &result.metadata,
-                "path",
-            );
-            push_arg_or_meta(
-                &mut metadata,
-                "limit",
-                &call.arguments,
-                &result.metadata,
-                "limit",
+                arg_key::TIMEOUT,
             );
             push_meta(
                 &mut metadata,
-                "matches_returned",
+                summary_label::EXIT_CODE,
                 &result.metadata,
-                "matches_returned",
+                meta::EXIT_CODE,
             );
-            push_meta(&mut metadata, "exit_code", &result.metadata, "exit_code");
+            push_meta(
+                &mut metadata,
+                summary_label::TIMED_OUT,
+                &result.metadata,
+                meta::TIMED_OUT,
+            );
             metadata.push((
-                "output_lines".to_string(),
+                summary_label::OUTPUT_LINES.to_string(),
                 line_count(&result.content).to_string(),
             ));
         }
-        "parallel_subagents" => {
-            if let Some(tasks) = call.arguments.get("tasks").and_then(Value::as_array) {
-                metadata.push(("tasks".to_string(), tasks.len().to_string()));
+        Some(ToolCapability::Edit) => {
+            if let Some(count) = call
+                .arguments
+                .get(arg_key::EDITS)
+                .and_then(Value::as_array)
+                .map(Vec::len)
+            {
+                metadata.push((summary_label::EDIT_COUNT.to_string(), count.to_string()));
+            } else {
+                push_meta(
+                    &mut metadata,
+                    summary_label::EDIT_COUNT,
+                    &result.metadata,
+                    meta::EDITS,
+                );
+            }
+        }
+        Some(ToolCapability::Write) => {
+            push_meta(
+                &mut metadata,
+                summary_label::BYTES,
+                &result.metadata,
+                meta::BYTES,
+            );
+        }
+        Some(ToolCapability::Read) => {
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::OFFSET,
+                &call.arguments,
+                &result.metadata,
+                meta::OFFSET,
+            );
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::LIMIT,
+                &call.arguments,
+                &result.metadata,
+                meta::LIMIT,
+            );
+            metadata.push((
+                summary_label::OUTPUT_LINES.to_string(),
+                line_count(&result.content).to_string(),
+            ));
+        }
+        Some(ToolCapability::Ffgrep) => {
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::PATH,
+                &call.arguments,
+                &result.metadata,
+                meta::PATH,
+            );
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::LIMIT,
+                &call.arguments,
+                &result.metadata,
+                meta::LIMIT,
+            );
+            push_meta(
+                &mut metadata,
+                summary_label::MATCHES_RETURNED,
+                &result.metadata,
+                meta::MATCHES_RETURNED,
+            );
+            push_meta(
+                &mut metadata,
+                summary_label::EXIT_CODE,
+                &result.metadata,
+                meta::EXIT_CODE,
+            );
+            metadata.push((
+                summary_label::OUTPUT_LINES.to_string(),
+                line_count(&result.content).to_string(),
+            ));
+        }
+        Some(ToolCapability::ParallelSubagents) => {
+            if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
+                metadata.push((summary_label::TASKS.to_string(), tasks.len().to_string()));
                 if let Some(identities) = subagent_identity_metadata(tasks) {
-                    metadata.push(("identities".to_string(), identities));
+                    metadata.push((summary_label::IDENTITIES.to_string(), identities));
                 }
             }
-            if let Some(summary) = result.metadata.get("summary") {
-                for key in ["total", "completed", "failed"] {
+            if let Some(summary) = result.metadata.get(meta::SUMMARY) {
+                for key in [meta::TOTAL, meta::COMPLETED, meta::FAILED] {
                     if let Some(value) = scalar_value(summary.get(key)) {
                         metadata.push((key.to_string(), value));
                     }
                 }
             }
         }
-        _ => {}
+        Some(ToolCapability::Skill) | None => {}
     }
     metadata
 }
 
 fn display_metadata_key(key: &str) -> String {
     match key {
-        "exit_code" => "exit".to_string(),
-        "output_lines" => "lines".to_string(),
-        "edit_count" => "edits".to_string(),
-        "timed_out" => "timed_out".to_string(),
-        "matches_returned" => "matches".to_string(),
-        "identities" => "identities".to_string(),
+        summary_label::EXIT_CODE => "exit".to_string(),
+        summary_label::OUTPUT_LINES => "lines".to_string(),
+        summary_label::EDIT_COUNT => "edits".to_string(),
+        summary_label::TIMED_OUT => "timed_out".to_string(),
+        summary_label::MATCHES_RETURNED => "matches".to_string(),
+        summary_label::IDENTITIES => "identities".to_string(),
         other => other.replace('_', " "),
     }
 }
@@ -854,7 +891,7 @@ fn subagent_identity_metadata(tasks: &[Value]) -> Option<String> {
         .iter()
         .enumerate()
         .filter_map(|(index, task)| {
-            task.get("identity")
+            task.get(arg_key::IDENTITY)
                 .and_then(Value::as_str)
                 .map(|identity| format!("g{}={identity}", index + 1))
         })

@@ -1,0 +1,107 @@
+pub(crate) mod arg_key {
+    pub(crate) const PATH: &str = "path";
+    pub(crate) const OFFSET: &str = "offset";
+    pub(crate) const LIMIT: &str = "limit";
+    pub(crate) const COMMAND: &str = "command";
+    pub(crate) const CMD: &str = "cmd";
+    pub(crate) const TIMEOUT: &str = "timeout";
+    pub(crate) const EDITS: &str = "edits";
+    pub(crate) const CONTENT: &str = "content";
+    pub(crate) const PATTERN: &str = "pattern";
+    pub(crate) const CONTEXT: &str = "context";
+    pub(crate) const NAME: &str = "name";
+    pub(crate) const REFERENCE: &str = "reference";
+    pub(crate) const TASKS: &str = "tasks";
+    pub(crate) const IDENTITY: &str = "identity";
+    pub(crate) const CONCURRENCY: &str = "concurrency";
+}
+
+pub(crate) mod display_label {
+    pub(crate) const PATH: &str = "PATH";
+    pub(crate) const OFFSET: &str = "OFFSET";
+    pub(crate) const LIMIT: &str = "LIMIT";
+    pub(crate) const COMMAND: &str = "COMMAND";
+    pub(crate) const TIMEOUT: &str = "TIMEOUT";
+    pub(crate) const EXIT_CODE: &str = "EXIT_CODE";
+    pub(crate) const TIMED_OUT: &str = "TIMED_OUT";
+    pub(crate) const EDIT_COUNT: &str = "EDIT_COUNT";
+    pub(crate) const CONTENT_BYTES: &str = "CONTENT_BYTES";
+    pub(crate) const PATTERN: &str = "PATTERN";
+    pub(crate) const CONTEXT: &str = "CONTEXT";
+    pub(crate) const ENGINE: &str = "ENGINE";
+    pub(crate) const SKILL: &str = "SKILL";
+    pub(crate) const REFERENCE: &str = "REFERENCE";
+    pub(crate) const KIND: &str = "KIND";
+    pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
+    pub(crate) const TASK_IDS: &str = "TASK_IDS";
+    pub(crate) const IDENTITIES: &str = "IDENTITIES";
+    pub(crate) const CONCURRENCY: &str = "CONCURRENCY";
+}
+
+pub(crate) mod metadata_key {
+    pub(crate) const PATH: &str = "path";
+    pub(crate) const OFFSET: &str = "offset";
+    pub(crate) const LIMIT: &str = "limit";
+    pub(crate) const TRUNCATED: &str = "truncated";
+    pub(crate) const TOTAL_LINES: &str = "total_lines";
+    pub(crate) const BYTES: &str = "bytes";
+    pub(crate) const BYTE_LIMIT: &str = "byte_limit";
+    pub(crate) const LINE_LIMIT: &str = "line_limit";
+    pub(crate) const EDITS: &str = "edits";
+    pub(crate) const EXIT_CODE: &str = "exit_code";
+    pub(crate) const TIMED_OUT: &str = "timed_out";
+    pub(crate) const STDOUT: &str = "stdout";
+    pub(crate) const STDERR: &str = "stderr";
+    pub(crate) const STDOUT_TRUNCATED: &str = "stdout_truncated";
+    pub(crate) const STDERR_TRUNCATED: &str = "stderr_truncated";
+    pub(crate) const STDOUT_LIMIT_BYTES: &str = "stdout_limit_bytes";
+    pub(crate) const STDERR_LIMIT_BYTES: &str = "stderr_limit_bytes";
+    pub(crate) const ENGINE: &str = "engine";
+    pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
+    pub(crate) const FILES_SCANNED: &str = "files_scanned";
+    pub(crate) const BYTES_SCANNED: &str = "bytes_scanned";
+    pub(crate) const LIMIT_REASON: &str = "limit_reason";
+    pub(crate) const SKILL: &str = "skill";
+    pub(crate) const KIND: &str = "kind";
+    pub(crate) const REFERENCE: &str = "reference";
+    pub(crate) const SUMMARY: &str = "summary";
+    pub(crate) const TOTAL: &str = "total";
+    pub(crate) const COMPLETED: &str = "completed";
+    pub(crate) const FAILED: &str = "failed";
+    pub(crate) const CONCURRENCY: &str = "concurrency";
+}
+
+pub(crate) mod summary_metadata_label {
+    pub(crate) const BYTES: &str = "bytes";
+    pub(crate) const EDIT_COUNT: &str = "edit_count";
+    pub(crate) const EXIT_CODE: &str = "exit_code";
+    pub(crate) const IDENTITIES: &str = "identities";
+    pub(crate) const LIMIT: &str = "limit";
+    pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
+    pub(crate) const OFFSET: &str = "offset";
+    pub(crate) const OUTPUT_LINES: &str = "output_lines";
+    pub(crate) const PATH: &str = "path";
+    pub(crate) const TASKS: &str = "tasks";
+    pub(crate) const TIMED_OUT: &str = "timed_out";
+    pub(crate) const TIMEOUT: &str = "timeout";
+}
+
+pub(crate) mod tool_name {
+    pub(crate) const READ: &str = "read";
+    pub(crate) const BASH: &str = "bash";
+    pub(crate) const EDIT: &str = "edit";
+    pub(crate) const WRITE: &str = "write";
+    pub(crate) const FFGREP: &str = "ffgrep";
+    pub(crate) const SKILL: &str = "skill";
+    pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
+}
+
+pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];
+pub(crate) const BASH_COMMAND_ARG_KEYS: &[&str] = &[arg_key::COMMAND, arg_key::CMD];
+pub(crate) const REDACTED_METADATA_KEYS: &[&str] = &[
+    arg_key::CONTENT,
+    "oldtext",
+    "newtext",
+    "bearer",
+    "credential",
+];

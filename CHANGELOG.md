@@ -15,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Completed the phased `src/` maintainability cleanup by hardening subagent profile file loading, centralizing session/tool contract metadata, unifying auth/model helper seams, and extracting Mission Control event/modal delivery helpers while preserving runtime behavior.
 - Refactored Mission Control picker viewport handling, TUI helper/state modules, config responsibilities, and agent turn-loop state into focused internal modules while preserving CLI/TUI/provider behavior.
 - Replaced active request-path `keep_recent_tokens` session-history truncation with full-request context-window preflight failure, so over-window sessions fail locally with a clear no-history-omitted diagnostic instead of silently dropping older turns.
 - Updated context-cache material to use deterministic ordered conversation input so unchanged replay prefixes stay stable as new turns append.

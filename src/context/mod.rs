@@ -1,7 +1,7 @@
 use crate::{
     persistence::atomic_write,
     providers::{ProviderConversationItem, ProviderToolResult},
-    sessions::{Session, SessionEvent},
+    sessions::{Session, SessionEvent, SessionEventKind},
     ChatMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -301,8 +301,8 @@ struct ConversationReplayBuilder {
 
 impl ConversationReplayBuilder {
     fn push_event(&mut self, event: &SessionEvent) {
-        match event.event_type.as_str() {
-            "assistant_chunk" => {
+        match event.kind() {
+            Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
                     self.pending_assistant.push_str(text);
                     self.assistant_chunks_in_current_response = true;
@@ -310,15 +310,17 @@ impl ConversationReplayBuilder {
                     self.push_legacy_note(event);
                 }
             }
-            "assistant_output" if !self.assistant_chunks_in_current_response => {
+            Some(SessionEventKind::AssistantOutput)
+                if !self.assistant_chunks_in_current_response =>
+            {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
                     self.push_message(ChatMessage::assistant(text));
                 } else {
                     self.push_legacy_note(event);
                 }
             }
-            "assistant_output" => {}
-            "user_input" => {
+            Some(SessionEventKind::AssistantOutput) => {}
+            Some(SessionEventKind::UserInput) => {
                 self.flush_assistant_chunks();
                 self.assistant_chunks_in_current_response = false;
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
@@ -327,7 +329,7 @@ impl ConversationReplayBuilder {
                     self.push_legacy_note(event);
                 }
             }
-            "provider_response_item" => {
+            Some(SessionEventKind::ProviderResponseItem) => {
                 self.flush_assistant_chunks();
                 if let Some(item) = event.payload.get("item").cloned() {
                     if item.get("type").and_then(Value::as_str) == Some("function_call") {
@@ -341,11 +343,11 @@ impl ConversationReplayBuilder {
                     self.push_legacy_note(event);
                 }
             }
-            "tool_call" => {
+            Some(SessionEventKind::ToolCall) => {
                 self.flush_assistant_chunks();
                 self.push_tool_call(event);
             }
-            "tool_result" => {
+            Some(SessionEventKind::ToolResult) => {
                 self.flush_assistant_chunks();
                 self.push_tool_result(event);
             }
@@ -481,10 +483,7 @@ fn is_provider_visible_session_event(event: &SessionEvent) -> bool {
 }
 
 fn is_local_only_session_event(event: &SessionEvent) -> bool {
-    matches!(
-        event.event_type.as_str(),
-        "hook_diagnostic" | "context_cache" | "session_title" | "diagnostic"
-    )
+    event.kind().is_some_and(SessionEventKind::is_local_only)
 }
 
 fn event_line(event: &SessionEvent) -> String {

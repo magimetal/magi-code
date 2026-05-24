@@ -8,6 +8,7 @@ use crate::thinking::ThinkingLevel;
 use custom_provider_config::validate_custom_provider_settings;
 use std::{collections::BTreeMap, env, fmt};
 
+pub(crate) use auth::{extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt};
 pub use auth::{
     read_auth, remove_provider_auth, resolve_provider_credential, write_auth, Auth,
     AuthProviderRecord, AuthState, LogoutAuthRemoval, ProviderCredential,
@@ -19,6 +20,7 @@ pub use custom_provider_config::{
 };
 pub use hooks::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings};
 pub use paths::McPaths;
+pub(crate) use settings::set_selected_model;
 pub(crate) use settings::SessionTitleConfig;
 pub use settings::{
     disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
@@ -132,7 +134,11 @@ impl EffectiveConfig {
         self.auth_state()
             .credential()
             .cloned()
-            .ok_or_else(|| missing_auth_error(self.provider_id()))
+            .ok_or_else(|| self.missing_auth_error())
+    }
+
+    pub(crate) fn missing_auth_error(&self) -> ConfigError {
+        ConfigError::missing_auth_for_custom_providers(self.provider_id(), &self.custom_providers)
     }
 
     pub fn provider_id(&self) -> &str {
@@ -169,18 +175,22 @@ pub fn load_effective_provider_selection(
 }
 
 impl ConfigError {
+    #[cfg(test)]
     pub(crate) fn missing_auth(provider: &str) -> Self {
-        missing_auth_error(provider)
+        missing_auth_error(provider, None)
+    }
+
+    pub(crate) fn missing_auth_for_custom_providers(
+        provider: &str,
+        custom_providers: &BTreeMap<String, CustomProviderConfig>,
+    ) -> Self {
+        missing_auth_error(provider, custom_providers.get(provider))
     }
 }
 
-fn missing_auth_error(provider: &str) -> ConfigError {
-    let custom = McPaths::resolve()
-        .ok()
-        .and_then(|paths| read_settings(&paths).ok())
-        .and_then(|settings| settings.custom_providers.get(provider).cloned());
+fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> ConfigError {
     let message = if let Some(custom) = custom {
-        match custom.api_key_env_var {
+        match &custom.api_key_env_var {
             Some(env_var) => format!(
                 "missing auth: custom provider '{provider}' is configured but environment variable {env_var} is missing or empty"
             ),
@@ -1290,6 +1300,81 @@ mod tests {
             }),
         )
         .is_ready());
+    }
+
+    fn fake_account_jwt(payload_json: &str) -> String {
+        use base64::Engine;
+        let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#);
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload_json);
+        format!("{header}.{payload}.")
+    }
+
+    #[test]
+    fn jwt_account_id_helpers_share_claim_parsing_without_secret_leakage() {
+        let standard = fake_account_jwt(
+            r#"{"https://api.openai.com/auth.chatgpt_account_id":"acct_standard"}"#,
+        );
+        let nested = fake_account_jwt(
+            r#"{"https://api.openai.com/auth":{"chatgpt_account_id":"acct_nested"}}"#,
+        );
+        let login_alias = fake_account_jwt(r#"{"accountId":"acct_login"}"#);
+        let missing = fake_account_jwt(r#"{"sub":"user"}"#);
+
+        assert_eq!(
+            extract_chatgpt_account_id_from_jwt(&standard).unwrap(),
+            "acct_standard"
+        );
+        assert_eq!(
+            extract_chatgpt_account_id_from_jwt(&nested).unwrap(),
+            "acct_nested"
+        );
+        assert_eq!(
+            extract_oauth_account_id_from_jwt(&login_alias).as_deref(),
+            Some("acct_login")
+        );
+        let error = extract_chatgpt_account_id_from_jwt(&missing)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("missing ChatGPT account id claim"),
+            "{error}"
+        );
+        assert!(!error.contains("acct_"));
+    }
+
+    #[test]
+    fn missing_auth_diagnostic_uses_loaded_custom_provider_without_global_settings() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let global_root = temp.path().join("global-mc-home");
+        fs::create_dir_all(&global_root).unwrap();
+        fs::write(&global_root.join("settings.json"), r#"{}"#).unwrap();
+        env::set_var("MC_HOME", &global_root);
+
+        let config = EffectiveConfig {
+            provider: Some("local-ai".to_string()),
+            model: Some("model-a".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::from([(
+                "local-ai".to_string(),
+                CustomProviderConfig {
+                    label: "Local AI".to_string(),
+                    base_url: "http://localhost:8080/v1".to_string(),
+                    api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
+                },
+            )]),
+            thinking_level: ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths: McPaths::from_root(temp.path().join("local-config")),
+        };
+
+        let error = config.require_auth().unwrap_err().to_string();
+
+        assert!(error.contains("custom provider 'local-ai'"), "{error}");
+        assert!(error.contains("LOCAL_AI_REQUIRED_KEY"), "{error}");
     }
 
     #[test]
