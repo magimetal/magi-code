@@ -208,7 +208,7 @@ fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> 
             ),
         }
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
-        "missing auth: missing OAuth auth for provider 'openai-codex'; run /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
+        "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
     } else {
         format!("missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json")
     };
@@ -683,6 +683,68 @@ mod tests {
         );
         assert!(validate_optional_env_var_name("sk-secret-looking").is_err());
         assert!(validate_optional_env_var_name("lowercase").is_err());
+    }
+
+    #[test]
+    fn custom_provider_settings_reject_invalid_ids() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"Bad_ID":{"label":"Bad","base_url":"https://provider.test/v1"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'Bad_ID'"), "{error}");
+        assert!(error.contains("provider id"), "{error}");
+    }
+
+    #[test]
+    fn custom_provider_settings_reject_secret_like_env_var() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","api_key_env_var":"sk-secret-looking"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("api_key_env_var"), "{error}");
+        assert!(!error.contains("sk-secret-looking"), "{error}");
+    }
+
+    #[test]
+    fn custom_provider_settings_reject_endpoint_urls() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1/responses"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("endpoint URL"), "{error}");
+        assert!(!error.contains("provider.test"), "{error}");
     }
 
     #[test]
@@ -1309,6 +1371,39 @@ mod tests {
             }),
         )
         .is_ready());
+    }
+
+    #[test]
+    fn effective_config_expired_codex_without_refresh_is_not_ready() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(
+            &paths.auth_file,
+            &format!(
+                r#"{{"openai-codex":{{"type":"oauth","access":"expired-access","expires":{},"accountId":"acct"}}}}"#,
+                chrono::Utc::now().timestamp() - 60
+            ),
+        );
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+
+        assert!(!config.auth_state().is_ready());
+        assert!(config
+            .require_auth()
+            .unwrap_err()
+            .to_string()
+            .contains("re-login"));
     }
 
     fn fake_account_jwt(payload_json: &str) -> String {

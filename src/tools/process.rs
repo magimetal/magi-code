@@ -13,9 +13,31 @@ const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(200);
 
-pub(crate) fn terminate_child_tree_and_wait(
-    child: &mut Child,
-) -> anyhow::Result<Option<ExitStatus>> {
+#[derive(Debug, Clone)]
+pub(crate) struct CleanupOutcome {
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) cleanup_warning: Option<String>,
+}
+
+impl CleanupOutcome {
+    pub(crate) fn completed(status: Option<ExitStatus>) -> Self {
+        Self {
+            status,
+            cleanup_warning: None,
+        }
+    }
+
+    fn new(status: Option<ExitStatus>, warnings: Vec<&'static str>) -> Self {
+        let cleanup_warning = (!warnings.is_empty())
+            .then(|| format!("process cleanup incomplete: {}", warnings.join("; ")));
+        Self {
+            status,
+            cleanup_warning,
+        }
+    }
+}
+
+pub(crate) fn terminate_child_tree_and_wait(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     #[cfg(unix)]
     {
         terminate_unix_process_group(child)
@@ -27,26 +49,33 @@ pub(crate) fn terminate_child_tree_and_wait(
 }
 
 #[cfg(unix)]
-fn terminate_unix_process_group(child: &mut Child) -> anyhow::Result<Option<ExitStatus>> {
+fn terminate_unix_process_group(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     let pgid = child.id();
+    let mut warnings = Vec::new();
     let mut observed_status = child.try_wait()?;
 
     match signal_process_group("-TERM", pgid) {
-        SignalResult::NoSuchProcess => return Ok(observed_status),
-        SignalResult::Signaled | SignalResult::Failed => {}
+        SignalResult::NoSuchProcess => return Ok(CleanupOutcome::new(observed_status, warnings)),
+        SignalResult::Signaled => {}
+        SignalResult::Failed => warnings.push("TERM signal command failed"),
     }
 
-    if poll_process_group_exit(child, pgid, TERM_GRACE, &mut observed_status)? {
-        return Ok(observed_status);
+    if poll_process_group_exit(child, pgid, TERM_GRACE, &mut observed_status, &mut warnings)? {
+        return Ok(CleanupOutcome::new(observed_status, warnings));
     }
 
     match signal_process_group("-KILL", pgid) {
-        SignalResult::NoSuchProcess => return Ok(observed_status),
-        SignalResult::Signaled | SignalResult::Failed => {}
+        SignalResult::NoSuchProcess => return Ok(CleanupOutcome::new(observed_status, warnings)),
+        SignalResult::Signaled => {}
+        SignalResult::Failed => warnings.push("KILL signal command failed"),
     }
 
-    let _ = poll_process_group_exit(child, pgid, KILL_GRACE, &mut observed_status)?;
-    Ok(observed_status)
+    let exited =
+        poll_process_group_exit(child, pgid, KILL_GRACE, &mut observed_status, &mut warnings)?;
+    if !exited {
+        warnings.push("process group still present after cleanup grace period");
+    }
+    Ok(CleanupOutcome::new(observed_status, warnings))
 }
 
 #[cfg(unix)]
@@ -55,24 +84,31 @@ fn poll_process_group_exit(
     pgid: u32,
     max_wait: Duration,
     observed_status: &mut Option<ExitStatus>,
+    warnings: &mut Vec<&'static str>,
 ) -> anyhow::Result<bool> {
     let start = Instant::now();
     while start.elapsed() < max_wait {
         if observed_status.is_none() {
             *observed_status = child.try_wait()?;
         }
-        if matches!(probe_process_group(pgid), SignalResult::NoSuchProcess) {
-            return Ok(true);
+        match probe_process_group(pgid) {
+            SignalResult::NoSuchProcess => return Ok(true),
+            SignalResult::Signaled => {}
+            SignalResult::Failed => warnings.push("process group exit probe command failed"),
         }
         thread::sleep(CLEANUP_POLL_INTERVAL);
     }
     if observed_status.is_none() {
         *observed_status = child.try_wait()?;
     }
-    Ok(matches!(
-        probe_process_group(pgid),
-        SignalResult::NoSuchProcess
-    ))
+    match probe_process_group(pgid) {
+        SignalResult::NoSuchProcess => Ok(true),
+        SignalResult::Signaled => Ok(false),
+        SignalResult::Failed => {
+            warnings.push("process group exit probe command failed");
+            Ok(false)
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -111,10 +147,13 @@ fn is_no_such_process(stderr: &[u8]) -> bool {
 }
 
 #[cfg(not(unix))]
-fn terminate_direct_child(child: &mut Child) -> anyhow::Result<Option<ExitStatus>> {
+fn terminate_direct_child(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
+    let mut warnings = Vec::new();
     let mut observed_status = child.try_wait()?;
     if observed_status.is_none() {
-        child.kill()?;
+        if let Err(_error) = child.kill() {
+            warnings.push("direct child kill command failed");
+        }
     }
     let start = Instant::now();
     while observed_status.is_none() && start.elapsed() < KILL_GRACE {
@@ -124,7 +163,10 @@ fn terminate_direct_child(child: &mut Child) -> anyhow::Result<Option<ExitStatus
         }
         thread::sleep(CLEANUP_POLL_INTERVAL);
     }
-    Ok(observed_status)
+    if observed_status.is_none() {
+        warnings.push("direct child still present after cleanup grace period");
+    }
+    Ok(CleanupOutcome::new(observed_status, warnings))
 }
 
 pub(crate) fn read_bounded_pipe(
@@ -144,16 +186,37 @@ pub(crate) fn read_bounded_pipe(
             Err(_) => break,
         }
     }
-    if bytes.len() >= max_bytes {
-        truncated.store(true, Ordering::Relaxed);
+    if bytes.len() == max_bytes {
+        let mut extra = [0u8; 1];
+        if matches!(pipe.read(&mut extra), Ok(count) if count > 0) {
+            truncated.store(true, Ordering::Relaxed);
+        }
     }
     String::from_utf8_lossy(&bytes).to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use super::terminate_child_tree_and_wait;
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_bounded_pipe_exact_limit_not_truncated() {
+        let truncated = Arc::new(AtomicBool::new(false));
+        let output = read_bounded_pipe(Cursor::new(b"1234"), 4, Arc::clone(&truncated));
+
+        assert_eq!(output, "1234");
+        assert!(!truncated.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn read_bounded_pipe_over_limit_sets_truncated() {
+        let truncated = Arc::new(AtomicBool::new(false));
+        let output = read_bounded_pipe(Cursor::new(b"12345"), 4, Arc::clone(&truncated));
+
+        assert_eq!(output, "1234");
+        assert!(truncated.load(Ordering::Relaxed));
+    }
 
     #[cfg(unix)]
     #[test]

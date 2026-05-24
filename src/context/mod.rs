@@ -1,7 +1,7 @@
 use crate::{
     persistence::atomic_write,
     providers::{ProviderConversationItem, ProviderToolResult},
-    sessions::{Session, SessionEvent, SessionEventKind},
+    sessions::{Session, SessionEvent, SessionEventKind, SessionReadDiagnostic},
     ChatMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -280,6 +280,7 @@ fn canonical_json(value: &Value) -> String {
 pub(crate) struct ConversationReplay {
     pub items: Vec<ProviderConversationItem>,
     pub legacy_lossy_events: Vec<String>,
+    pub session_read_diagnostics: Vec<SessionReadDiagnostic>,
 }
 
 pub(crate) fn build_conversation_replay(
@@ -289,16 +290,19 @@ pub(crate) fn build_conversation_replay(
         return Ok(ConversationReplay {
             items: Vec::new(),
             legacy_lossy_events: Vec::new(),
+            session_read_diagnostics: Vec::new(),
         });
     };
     let mut builder = ConversationReplayBuilder::default();
-    for event in session.read_events()? {
-        builder.push_event(&event);
+    let tolerant = session.read_events_tolerant()?;
+    for event in &tolerant.events {
+        builder.push_event(event);
     }
     builder.flush_assistant_chunks();
     Ok(ConversationReplay {
         items: builder.items,
         legacy_lossy_events: builder.legacy_lossy_events,
+        session_read_diagnostics: tolerant.diagnostics,
     })
 }
 
@@ -471,7 +475,8 @@ pub fn recent_events_context(
     let mut selected = Vec::new();
     let mut tokens = 0;
     for event in session
-        .read_recent_events(10_000, 2 * 1024 * 1024)?
+        .read_recent_events_tolerant(10_000, 2 * 1024 * 1024)?
+        .events
         .into_iter()
         .rev()
     {
@@ -866,6 +871,78 @@ mod tests {
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::User && message.content == "new request"
         ));
+    }
+
+    #[test]
+    fn conversation_replay_tolerates_truncated_session_tail() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let first = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"survives"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\n{{\"event_type\":\"assistant_output\",\"payload\":",
+                serde_json::to_string(&first).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+
+        assert_eq!(replay.session_read_diagnostics.len(), 1);
+        assert_eq!(replay.session_read_diagnostics[0].line, 2);
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "survives"
+        ));
+    }
+
+    #[test]
+    fn recent_events_context_tolerates_malformed_legacy_line() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let first = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"before"}),
+        );
+        let second = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"after"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\nlegacy damaged line\n{}\n",
+                serde_json::to_string(&first).unwrap(),
+                serde_json::to_string(&second).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let recent =
+            recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
+        let tolerant = session.read_recent_events_tolerant(10, 4096).unwrap();
+
+        assert!(recent.contains("before"));
+        assert!(recent.contains("after"));
+        assert_eq!(tolerant.diagnostics[0].line, 2);
+        assert!(!tolerant.diagnostics[0]
+            .message
+            .contains("legacy damaged line"));
     }
 
     #[test]

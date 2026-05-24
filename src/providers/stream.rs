@@ -51,9 +51,9 @@ impl StreamParser {
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
         self.event_buffer.push_str(chunk);
         let mut events = Vec::new();
-        while let Some(boundary) = self.event_buffer.find("\n\n") {
+        while let Some((boundary, boundary_len)) = next_sse_event_boundary(&self.event_buffer) {
             let raw_event = self.event_buffer[..boundary].to_string();
-            self.event_buffer.drain(..boundary + 2);
+            self.event_buffer.drain(..boundary + boundary_len);
             if let Some(data) = sse_data(&raw_event) {
                 events.extend(self.parse_data_event(&data)?);
             }
@@ -439,6 +439,13 @@ fn response_status(value: &Value) -> Option<&str> {
         })
 }
 
+fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
+    ["\r\n\r\n", "\n\r\n", "\r\n\n", "\n\n"]
+        .into_iter()
+        .filter_map(|boundary| buffer.find(boundary).map(|index| (index, boundary.len())))
+        .min_by_key(|(index, _)| *index)
+}
+
 fn sse_data(raw_event: &str) -> Option<String> {
     let data = raw_event
         .lines()
@@ -547,6 +554,47 @@ fn parse_usage(value: &Value) -> Option<Usage> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stream_parser_accepts_crlf_framed_events() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk("data: {\"delta\":\"hello\"}\r\n\r\ndata: [DONE]\r\n\r\n")
+            .unwrap();
+
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::TextDelta("hello".to_string()),
+                ProviderEvent::Done
+            ]
+        );
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
+
+    #[test]
+    fn stream_parser_accepts_mixed_line_endings() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                "data: {\"delta\":\"one\"}\n\n",
+                "data: {\"delta\":\"two\"}\r\n\r\n",
+                "data: {\"delta\":\"three\"}\n\r\n",
+                "data: [DONE]\r\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::TextDelta("one".to_string()),
+                ProviderEvent::TextDelta("two".to_string()),
+                ProviderEvent::TextDelta("three".to_string()),
+                ProviderEvent::Done
+            ]
+        );
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
 
     #[test]
     fn stream_parser_reports_malformed_json() {

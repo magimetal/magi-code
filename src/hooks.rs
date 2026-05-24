@@ -368,7 +368,7 @@ impl HookRuntime {
         let mut stdin_done = false;
         let mut stdin_error = None;
         let mut observed_status = None;
-        let status = loop {
+        let cleanup = loop {
             if !stdin_done && stdin_error.is_none() {
                 match stdin_rx.try_recv() {
                     Ok(Ok(())) => stdin_done = true,
@@ -386,7 +386,7 @@ impl HookRuntime {
                 observed_status = child.try_wait()?;
             }
             if observed_status.is_some() && stdin_done {
-                break observed_status;
+                break crate::tools::process::CleanupOutcome::completed(observed_status);
             }
             if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
             {
@@ -417,9 +417,12 @@ impl HookRuntime {
             exit_code: if timed_out {
                 None
             } else {
-                status.as_ref().and_then(|status| status.code())
+                cleanup.status.as_ref().and_then(|status| status.code())
             },
-            exited_successfully: status.as_ref().is_some_and(|status| status.success())
+            exited_successfully: cleanup
+                .status
+                .as_ref()
+                .is_some_and(|status| status.success())
                 && !timed_out,
             timed_out,
             stdout_truncated: stdout_truncated.load(Ordering::Relaxed),

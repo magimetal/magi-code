@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-05-24
+
 ### Added
 
 - Added optimization measurement harnesses for large structured replay, provider body construction, and Mission Control activity projection so performance repairs preserve unlimited tool-call and history semantics.
@@ -23,9 +25,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Updated context-cache material to use deterministic ordered conversation input so unchanged replay prefixes stay stable as new turns append.
 - Deduplicated Mission Control footer/prompt-border status by keeping provider/model/thinking context in the prompt border instead of repeating it in the footer.
 
+
+### Fixed
+
+- Hardened OpenAI Codex and OpenAI-compatible provider streaming reliability by parsing CRLF-framed SSE events promptly, preserving parser errors, and bounding non-success response body diagnostics.
+- Hardened OAuth and auth readiness handling with bounded callback reads, distinct auth-store error reporting, expired Codex credential re-login detection, and stricter custom-provider settings validation.
+- Improved session persistence resilience by flushing and syncing JSONL appends, tolerating damaged replay tails for resume/context paths, and surfacing one bounded persistence warning per run instead of silently dropping append failures.
+- Stabilized Mission Control completion reconciliation, worker joining, bounded activity previews, and large streaming transcript rendering without changing provider, session, or tool semantics.
+- Fixed tool/process and skill discovery edge cases by avoiding false truncation at exact output limits, reporting cleanup warnings, and bounding discovered SKILL.md reads.
+
 ### Documentation
 
 - Documented the optimization repair implementation plan and deferred Task 9 session metadata scan work until its persistence/session contract is reviewed, so no session metadata sidecar or session listing behavior changed.
+- Documented the remaining reliability audit repair plan and v0.14.0 release execution plan as scoped repository plan artifacts.
 - Documented the phased `src/` maintainability refactor scope, guardrails, verification gates, and final hygiene audit plan.
 - Documented full-history session replay, no silent truncation or summarization, over-window remediation, completed PRD-0041, ADR-0023 alignment, and focused replay/provider/cache/legacy tests.
 

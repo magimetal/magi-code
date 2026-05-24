@@ -287,7 +287,14 @@ impl AgentSession {
         let base_conversation = self.build_initial_conversation(run.prompt, run.session)?;
         let initial_request = self.request_from_conversation(base_conversation.clone());
         self.ensure_request_context_fits(&initial_request)?;
-        self.record_context_cache(&initial_request, run.session, run.cwd);
+        let mut session_persistence_warning_emitted = false;
+        if let Err(error) = self.record_context_cache(&initial_request, run.session, run.cwd) {
+            emit_session_persistence_warning_once(
+                &mut run.output_sink,
+                &mut session_persistence_warning_emitted,
+                &error,
+            )?;
+        }
         record_session_event(
             run.session,
             run.cwd,
@@ -339,11 +346,23 @@ impl AgentSession {
                             if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
                                 text: delta.clone(),
                             }) {
-                                assistant_chunk_batch.flush();
+                                if let Err(persistence_error) = assistant_chunk_batch.flush() {
+                                    emit_session_persistence_warning_once(
+                                        &mut run.output_sink,
+                                        &mut session_persistence_warning_emitted,
+                                        &persistence_error,
+                                    )?;
+                                }
                                 return Err(error);
                             }
                         }
-                        assistant_chunk_batch.flush_if_full();
+                        if let Err(error) = assistant_chunk_batch.flush_if_full() {
+                            emit_session_persistence_warning_once(
+                                &mut run.output_sink,
+                                &mut session_persistence_warning_emitted,
+                                &error,
+                            )?;
+                        }
                     }
                     ProviderEvent::Usage(usage) => {
                         if let Some(sink) = run.output_sink.as_deref_mut() {
@@ -351,7 +370,13 @@ impl AgentSession {
                                 current_tokens: usage_input_tokens(&usage),
                                 max_tokens: self.context_budget.max_tokens,
                             }) {
-                                assistant_chunk_batch.flush();
+                                if let Err(persistence_error) = assistant_chunk_batch.flush() {
+                                    emit_session_persistence_warning_once(
+                                        &mut run.output_sink,
+                                        &mut session_persistence_warning_emitted,
+                                        &persistence_error,
+                                    )?;
+                                }
                                 return Err(error);
                             }
                         }
@@ -359,18 +384,36 @@ impl AgentSession {
                     }
                     ProviderEvent::ToolCall(call) => {
                         // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.
-                        assistant_chunk_batch.flush();
+                        if let Err(error) = assistant_chunk_batch.flush() {
+                            emit_session_persistence_warning_once(
+                                &mut run.output_sink,
+                                &mut session_persistence_warning_emitted,
+                                &error,
+                            )?;
+                        }
                         tool_calls.push(call);
                     }
                     ProviderEvent::ResponseItem(item) => {
                         turn_state.push_response_item(item.clone());
-                        assistant_chunk_batch.flush();
-                        try_record_session_event(
+                        if let Err(error) = assistant_chunk_batch.flush() {
+                            emit_session_persistence_warning_once(
+                                &mut run.output_sink,
+                                &mut session_persistence_warning_emitted,
+                                &error,
+                            )?;
+                        }
+                        if let Err(error) = try_record_session_event(
                             run.session,
                             run.cwd,
                             SessionEventKind::ProviderResponseItem,
                             json!({"item": item}),
-                        );
+                        ) {
+                            emit_session_persistence_warning_once(
+                                &mut run.output_sink,
+                                &mut session_persistence_warning_emitted,
+                                &error,
+                            )?;
+                        }
                     }
                     ProviderEvent::Done => {}
                 }
@@ -378,30 +421,54 @@ impl AgentSession {
             });
             cancellation.check()?;
             if let Err(error) = stream_result {
-                assistant_chunk_batch.flush();
+                if let Err(persistence_error) = assistant_chunk_batch.flush() {
+                    emit_session_persistence_warning_once(
+                        &mut run.output_sink,
+                        &mut session_persistence_warning_emitted,
+                        &persistence_error,
+                    )?;
+                }
                 return Err(error);
             }
 
             if tool_calls.is_empty() {
                 cancellation.check()?;
-                assistant_chunk_batch.flush();
+                if let Err(error) = assistant_chunk_batch.flush() {
+                    emit_session_persistence_warning_once(
+                        &mut run.output_sink,
+                        &mut session_persistence_warning_emitted,
+                        &error,
+                    )?;
+                }
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: turn_state.assistant_segment().to_string(),
                     })?;
                 }
-                try_record_session_event(
+                if let Err(error) = try_record_session_event(
                     run.session,
                     run.cwd,
                     SessionEventKind::AssistantOutput,
                     json!({"text": output.text, "usage": output.usage}),
-                );
+                ) {
+                    emit_session_persistence_warning_once(
+                        &mut run.output_sink,
+                        &mut session_persistence_warning_emitted,
+                        &error,
+                    )?;
+                }
                 break;
             }
 
             if !turn_state.assistant_segment().is_empty() {
                 turn_state.prepare_tool_turn();
-                assistant_chunk_batch.flush();
+                if let Err(error) = assistant_chunk_batch.flush() {
+                    emit_session_persistence_warning_once(
+                        &mut run.output_sink,
+                        &mut session_persistence_warning_emitted,
+                        &error,
+                    )?;
+                }
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::AssistantComplete {
                         text: turn_state.assistant_segment().to_string(),
@@ -413,7 +480,13 @@ impl AgentSession {
             for (tool_index, call) in tool_calls.into_iter().enumerate() {
                 cancellation.check()?;
                 turn_state.register_tool_call(&call)?;
-                append_tool_call_event(run.session, run.cwd, &call);
+                if let Err(error) = append_tool_call_event(run.session, run.cwd, &call) {
+                    emit_session_persistence_warning_once(
+                        &mut run.output_sink,
+                        &mut session_persistence_warning_emitted,
+                        &error,
+                    )?;
+                }
                 turn_state.append_function_call_if_missing(&call);
                 let activity = emit_tool_started(
                     &mut run.output_sink,
@@ -425,40 +498,47 @@ impl AgentSession {
                     Some(activity.activity_id.clone()),
                     activity.activity_sender.clone(),
                 );
-                let (provider_result, tool_result, after_hook_failure, hook_diagnostics) =
-                    execute_tool_call(
-                        run.tools,
-                        run.hooks,
-                        run.session,
-                        run.cwd,
-                        call.clone(),
-                        dispatch_context,
+                let outcome = execute_tool_call(
+                    run.tools,
+                    run.hooks,
+                    run.session,
+                    run.cwd,
+                    call.clone(),
+                    dispatch_context,
+                )?;
+                if let Some(error) = outcome.persistence_error {
+                    emit_session_persistence_warning_once(
+                        &mut run.output_sink,
+                        &mut session_persistence_warning_emitted,
+                        &error,
                     )?;
+                }
                 emit_hook_diagnostics(
                     run.session,
                     run.cwd,
                     &mut run.output_sink,
-                    &hook_diagnostics,
+                    &mut session_persistence_warning_emitted,
+                    &outcome.hook_diagnostics,
                 )?;
-                let summary = tool_display_summary(&call, &tool_result);
+                let summary = tool_display_summary(&call, &outcome.tool_result);
                 emit_tool_finished(
                     &mut run.output_sink,
                     activity.activity_id,
                     &call,
-                    &tool_result,
+                    &outcome.tool_result,
                 )?;
-                turn_state.append_tool_result(provider_result.clone());
-                next_request_tool_results.push(provider_result);
-                output.tool_results.push(tool_result.clone());
+                turn_state.append_tool_result(outcome.provider_result.clone());
+                next_request_tool_results.push(outcome.provider_result);
+                output.tool_results.push(outcome.tool_result.clone());
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(summary),
                         call: Box::new(activity.display_call),
-                        result: Box::new(tool_result.clone()),
+                        result: Box::new(outcome.tool_result.clone()),
                     })?;
                 }
 
-                if let Some(diagnostic) = after_hook_failure {
+                if let Some(diagnostic) = outcome.after_hook_failure {
                     anyhow::bail!(diagnostic.sanitized_message());
                 }
             }
@@ -516,9 +596,9 @@ impl AgentSession {
         request: &ProviderRequest,
         session: Option<&Session>,
         cwd: &Path,
-    ) {
+    ) -> anyhow::Result<()> {
         let Some(cache_dir) = &self.context_cache_dir else {
-            return;
+            return Ok(());
         };
         let cache = ContextCache::new(cache_dir.clone());
         let input_material = conversation_cache_material(
@@ -546,8 +626,29 @@ impl AgentSession {
         if let Some(error) = error {
             payload["error"] = json!(error);
         }
-        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload);
+        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload)
     }
+}
+
+fn emit_session_persistence_warning_once(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    warning_emitted: &mut bool,
+    error: &anyhow::Error,
+) -> anyhow::Result<()> {
+    if *warning_emitted {
+        return Ok(());
+    }
+    *warning_emitted = true;
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::Diagnostic {
+            level: "warning".to_string(),
+            message: format!(
+                "session persistence failed; future resume may be incomplete: {}",
+                safe_error_message(error)
+            ),
+        })?;
+    }
+    Ok(())
 }
 
 struct StartedToolActivity {
@@ -614,6 +715,14 @@ fn emit_tool_finished(
     Ok(())
 }
 
+struct ToolExecutionOutcome {
+    provider_result: ProviderToolResult,
+    tool_result: ToolResult,
+    after_hook_failure: Option<HookDiagnostic>,
+    hook_diagnostics: Vec<HookDiagnostic>,
+    persistence_error: Option<anyhow::Error>,
+}
+
 fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
@@ -621,12 +730,7 @@ fn execute_tool_call(
     cwd: &Path,
     call: ToolCall,
     context: ToolDispatchContext,
-) -> anyhow::Result<(
-    ProviderToolResult,
-    ToolResult,
-    Option<HookDiagnostic>,
-    Vec<HookDiagnostic>,
-)> {
+) -> anyhow::Result<ToolExecutionOutcome> {
     let mut diagnostics = Vec::new();
     if let Some(hooks) = hooks {
         let outcome = hooks.run_before(&call);
@@ -646,19 +750,26 @@ fn execute_tool_call(
                     metadata: json!({"call_id": call.id.clone(), "hook_blocked": true}),
                     display: ToolResultDisplay::default(),
                 };
-                try_record_session_event(
+                let persistence_error = try_record_session_event(
                     session,
                     cwd,
                     SessionEventKind::ToolResult,
                     json!({"call_id": call.id.clone(), "result": result.clone()}),
-                );
+                )
+                .err();
                 let provider_result = ProviderToolResult {
                     call_id: call.id,
                     tool_name: result.tool_name.clone(),
                     success: false,
                     output: result.content.clone(),
                 };
-                return Ok((provider_result, result, None, diagnostics));
+                return Ok(ToolExecutionOutcome {
+                    provider_result,
+                    tool_result: result,
+                    after_hook_failure: None,
+                    hook_diagnostics: diagnostics,
+                    persistence_error,
+                });
             }
             HookAction::Fail(diagnostic) => {
                 diagnostics.push(diagnostic.clone());
@@ -677,12 +788,13 @@ fn execute_tool_call(
         },
         |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context),
     );
-    try_record_session_event(
+    let persistence_error = try_record_session_event(
         session,
         cwd,
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
-    );
+    )
+    .err();
     let provider_result = ProviderToolResult {
         call_id: call.id.clone(),
         tool_name: result.tool_name.clone(),
@@ -690,7 +802,7 @@ fn execute_tool_call(
         output: result.content.clone(),
     };
 
-    let mut after_failure = None;
+    let mut after_hook_failure = None;
     if let Some(hooks) = hooks {
         let outcome = hooks.run_after(&call, &result);
         diagnostics.extend(outcome.diagnostics);
@@ -698,22 +810,29 @@ fn execute_tool_call(
             HookAction::Continue => {}
             HookAction::Block(diagnostic) | HookAction::Fail(diagnostic) => {
                 diagnostics.push(diagnostic.clone());
-                after_failure = Some(diagnostic);
+                after_hook_failure = Some(diagnostic);
             }
         }
     }
 
-    Ok((provider_result, result, after_failure, diagnostics))
+    Ok(ToolExecutionOutcome {
+        provider_result,
+        tool_result: result,
+        after_hook_failure,
+        hook_diagnostics: diagnostics,
+        persistence_error,
+    })
 }
 
 fn emit_hook_diagnostics(
     session: Option<&Session>,
     cwd: &Path,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    warning_emitted: &mut bool,
     diagnostics: &[HookDiagnostic],
 ) -> anyhow::Result<()> {
     for diagnostic in diagnostics {
-        try_record_session_event(
+        if let Err(error) = try_record_session_event(
             session,
             cwd,
             SessionEventKind::HookDiagnostic,
@@ -726,7 +845,9 @@ fn emit_hook_diagnostics(
                 "target_ran": diagnostic.target_ran,
                 "message": diagnostic.sanitized_message(),
             }),
-        );
+        ) {
+            emit_session_persistence_warning_once(output_sink, warning_emitted, &error)?;
+        }
         if let Some(sink) = output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::HookDiagnostic {
                 diagnostic: Box::new(diagnostic.clone()),
@@ -736,13 +857,17 @@ fn emit_hook_diagnostics(
     Ok(())
 }
 
-fn append_tool_call_event(session: Option<&Session>, cwd: &Path, call: &ToolCall) {
+fn append_tool_call_event(
+    session: Option<&Session>,
+    cwd: &Path,
+    call: &ToolCall,
+) -> anyhow::Result<()> {
     try_record_session_event(
         session,
         cwd,
         SessionEventKind::ToolCall,
         json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
-    );
+    )
 }
 
 #[cfg(test)]
@@ -960,6 +1085,27 @@ mod tests {
         events: Vec<ProviderEvent>,
     }
 
+    struct SessionBreakingProvider {
+        session_path: std::path::PathBuf,
+    }
+
+    impl Provider for SessionBreakingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            let _ = request;
+            if self.session_path.exists() {
+                std::fs::remove_file(&self.session_path)?;
+            }
+            std::fs::create_dir(&self.session_path)?;
+            on_event(ProviderEvent::TextDelta("still runs".to_string()))?;
+            on_event(ProviderEvent::Done)?;
+            Ok(())
+        }
+    }
+
     impl Provider for FailingProvider {
         fn stream(
             &self,
@@ -987,6 +1133,45 @@ mod tests {
             name: "read".to_string(),
             arguments: json!({"path":"file.txt"}),
         })
+    }
+
+    #[test]
+    fn session_persistence_warning_is_emitted_once_per_run() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let provider = SessionBreakingProvider {
+            session_path: session.path().to_path_buf(),
+        };
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "prompt",
+                None,
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        assert_eq!(output.text, "still runs");
+        let warnings = sink
+            .outputs
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    OutputEvent::Diagnostic { level, message }
+                        if level == "warning"
+                            && message.contains("session persistence failed")
+                            && message.contains("future resume may be incomplete")
+                )
+            })
+            .count();
+        assert_eq!(warnings, 1);
     }
 
     #[test]

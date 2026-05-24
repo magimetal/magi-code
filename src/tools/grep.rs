@@ -1,7 +1,7 @@
 use super::{
     args::{FfgrepArgs, FfgrepFallbackLimits, DEFAULT_FFGREP_FALLBACK_LIMITS},
     contract::{metadata_key as meta, tool_name},
-    process::{read_bounded_pipe, terminate_child_tree_and_wait},
+    process::{read_bounded_pipe, terminate_child_tree_and_wait, CleanupOutcome},
     ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use regex::Regex;
@@ -95,9 +95,9 @@ impl ToolRuntime {
         let timeout = Duration::from_secs(5);
         let start = Instant::now();
         let mut timed_out = false;
-        let status = loop {
+        let cleanup = loop {
             if let Some(status) = child.try_wait()? {
-                break Some(status);
+                break CleanupOutcome::completed(Some(status));
             }
             if stdout_truncated.load(Ordering::Relaxed) {
                 // Performance-sensitive: bounded output plus termination avoids rg stalls; change only with a proven faster equivalent.
@@ -121,11 +121,14 @@ impl ToolRuntime {
         Ok(Some(ToolResult {
             tool_name: tool_name::FFGREP.to_string(),
             success: !timed_out
-                && (status.as_ref().is_some_and(|status| status.success())
-                    || status.as_ref().and_then(|status| status.code()) == Some(1)
+                && (cleanup
+                    .status
+                    .as_ref()
+                    .is_some_and(|status| status.success())
+                    || cleanup.status.as_ref().and_then(|status| status.code()) == Some(1)
                     || intentional_local_truncation),
             content,
-            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr}),
+            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, (meta::CLEANUP_WARNING): cleanup.cleanup_warning}),
             display: ToolResultDisplay::default(),
         }))
     }

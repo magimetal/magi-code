@@ -1,9 +1,11 @@
 use crate::{
     model_catalog::ModelCatalogEntry,
     providers::{
-        error::retryable_provider_error, stream::StreamParser, ChatMessage, HttpRequest,
-        HttpTransport, MessageRole, ProviderConversationItem, ProviderEvent, ProviderRequest,
-        ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
+        error::retryable_provider_error,
+        stream::StreamParser,
+        transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
+        ChatMessage, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
+        ProviderEvent, ProviderRequest, ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
     },
     tools::mvp_tool_definitions_json,
 };
@@ -206,31 +208,16 @@ fn stream_attempt<T: HttpTransport>(
 ) -> anyhow::Result<()> {
     let mut parser = StreamParser::default();
     let mut emitted_event = false;
-    let mut parse_error = None;
     let stream_result = transport.stream_json(http_request, &mut |chunk| {
-        if parse_error.is_some() {
-            return Ok(());
-        }
-        match parser.push_chunk(chunk) {
-            Ok(events) => {
-                for event in events {
-                    emitted_event = true;
-                    on_event(event)?;
-                }
-            }
-            Err(error) => parse_error = Some(error),
+        let events = parser.push_chunk(chunk)?;
+        for event in events {
+            emitted_event = true;
+            on_event(event)?;
         }
         Ok(())
     });
     if let Err(error) = stream_result {
         return if emitted_event && !crate::cancellation::is_run_canceled(&error) {
-            Err(anyhow::anyhow!(error.to_string()))
-        } else {
-            Err(error)
-        };
-    }
-    if let Some(error) = parse_error {
-        return if emitted_event {
             Err(anyhow::anyhow!(error.to_string()))
         } else {
             Err(error)
@@ -278,9 +265,11 @@ fn fetch_model_catalog_response_text(
     }
     let response = builder.send()?;
     if !response.status().is_success() {
+        let status = response.status();
+        let endpoint = sanitize_provider_error_url(&request.url);
+        let body = read_bounded_redacted_response_body(response);
         anyhow::bail!(
-            "{provider_id} model discovery failed with status {}",
-            response.status()
+            "{provider_id} model discovery failed for {endpoint} with status {status}: {body}"
         );
     }
     Ok(response.text()?)
@@ -774,6 +763,52 @@ mod tests {
         );
     }
 
+    #[derive(Debug, Clone)]
+    struct ChunkTransport {
+        chunks: Vec<&'static str>,
+        delivered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl HttpTransport for ChunkTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            for chunk in &self.chunks {
+                self.delivered
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                on_chunk(chunk)?;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stream_with_transport_returns_stream_parser_errors() {
+        let delivered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let transport = ChunkTransport {
+            chunks: vec!["data: {bad}\n\n", "data: {\"delta\":\"late\"}\n\n"],
+            delivered: std::sync::Arc::clone(&delivered),
+        };
+        let request = HttpRequest {
+            method: "POST".to_string(),
+            url: "https://provider.test/v1/chat/completions".to_string(),
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        };
+
+        let error = stream_with_transport(&transport, request, &mut |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("malformed provider SSE data JSON"),
+            "{error}"
+        );
+        assert_eq!(delivered.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn custom_no_auth_requests_omit_authorization_headers() {
         let provider = OpenAiCompatibleProvider::custom(
@@ -820,6 +855,56 @@ mod tests {
                 .headers
                 .get("authorization"),
             Some(&"Bearer runtime-key".to_string())
+        );
+    }
+
+    #[test]
+    fn model_catalog_failure_body_is_bounded() {
+        let secret = "sk-fakeKeyOnlyForRedactionCoverage123";
+        let body = format!(
+            r#"{{"error":"invalid","api_key":"{secret}","detail":"{}"}}"#,
+            "x".repeat(crate::providers::transport::PROVIDER_ERROR_BODY_MAX_BYTES + 512)
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/v1/models?api_key=query-secret#fragment",
+            listener.local_addr().unwrap().port()
+        );
+        let response_body = body.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_bytes = [0_u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut request_bytes);
+            let headers = format!(
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                response_body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, headers.as_bytes());
+            let _ = std::io::Write::write_all(&mut stream, response_body.as_bytes());
+        });
+        let request = HttpRequest {
+            method: "GET".to_string(),
+            url,
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        };
+
+        let error = fetch_model_catalog_response_text(request, "local-ai")
+            .unwrap_err()
+            .to_string();
+        handle.join().unwrap();
+
+        assert!(error.contains("local-ai model discovery failed"), "{error}");
+        assert!(error.contains("500 Internal Server Error"), "{error}");
+        assert!(error.contains("http://127.0.0.1:"), "{error}");
+        assert!(!error.contains("query-secret"), "{error}");
+        assert!(!error.contains("fragment"), "{error}");
+        assert!(!error.contains(secret), "{error}");
+        assert!(error.contains("<truncated provider error body>"), "{error}");
+        assert!(
+            error.len() < crate::providers::transport::PROVIDER_ERROR_BODY_MAX_BYTES + 1024,
+            "{}",
+            error.len()
         );
     }
 

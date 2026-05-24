@@ -4,6 +4,10 @@ use crate::output::{
     ActivityStatus,
 };
 
+pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_ACTIVITY_PREVIEW_LINES: usize = 200;
+pub(crate) const ACTIVITY_PREVIEW_TRUNCATED_MARKER: &str = "[… activity preview truncated …]";
+
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
     pub(crate) id: ActivityId,
@@ -116,7 +120,50 @@ fn redact_activity_metadata_value(key: &str, value: &str) -> String {
 }
 
 pub(super) fn append_preview(node: &mut ActivityNode, preview: &str) {
-    node.preview.push_str(&sanitize_preview(preview));
+    if node.preview_truncated {
+        return;
+    }
+    let mut combined = String::with_capacity(node.preview.len().saturating_add(preview.len()));
+    combined.push_str(&node.preview);
+    combined.push_str(&sanitize_preview(preview));
+    let (bounded, truncated) = bound_preview(&combined);
+    node.preview = bounded;
+    node.preview_truncated |= truncated;
+}
+
+fn bound_preview(text: &str) -> (String, bool) {
+    let mut truncated = false;
+    let mut by_lines = String::new();
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        if index >= MAX_ACTIVITY_PREVIEW_LINES {
+            truncated = true;
+            break;
+        }
+        by_lines.push_str(line);
+    }
+    if !truncated && text.lines().count() > MAX_ACTIVITY_PREVIEW_LINES {
+        truncated = true;
+    }
+
+    let marker = if truncated || by_lines.len() > MAX_ACTIVITY_PREVIEW_BYTES {
+        truncated = true;
+        format!("\n{ACTIVITY_PREVIEW_TRUNCATED_MARKER}")
+    } else {
+        String::new()
+    };
+    let max_text_bytes = MAX_ACTIVITY_PREVIEW_BYTES.saturating_sub(marker.len());
+    let mut out = String::new();
+    for ch in by_lines.chars() {
+        if out.len().saturating_add(ch.len_utf8()) > max_text_bytes {
+            truncated = true;
+            break;
+        }
+        out.push(ch);
+    }
+    if truncated {
+        out.push_str(&marker);
+    }
+    (out, truncated)
 }
 
 pub(super) fn final_preview_detail(tool_name: &str) -> String {

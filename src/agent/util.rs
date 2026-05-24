@@ -86,15 +86,16 @@ impl<'a> AssistantChunkBatch<'a> {
         self.text.push_str(delta);
     }
 
-    pub(super) fn flush_if_full(&mut self) {
+    pub(super) fn flush_if_full(&mut self) -> anyhow::Result<()> {
         if self.text.len() >= ASSISTANT_CHUNK_BATCH_BYTES {
-            self.flush();
+            self.flush()?;
         }
+        Ok(())
     }
 
-    pub(super) fn flush(&mut self) {
+    pub(super) fn flush(&mut self) -> anyhow::Result<()> {
         if self.text.is_empty() {
-            return;
+            return Ok(());
         }
         let text = std::mem::take(&mut self.text);
         try_record_session_event(
@@ -102,6 +103,6 @@ impl<'a> AssistantChunkBatch<'a> {
             self.cwd,
             SessionEventKind::AssistantChunk,
             json!({"text": text}),
-        );
+        )
     }
 }

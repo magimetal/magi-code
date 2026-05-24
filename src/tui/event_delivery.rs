@@ -103,6 +103,17 @@ mod tests {
     }
 
     #[test]
+    fn tui_delivery_keeps_persistence_warning_critical() {
+        assert_eq!(
+            output_event_delivery(&OutputEvent::Diagnostic {
+                level: "warning".into(),
+                message: "session persistence failed; future resume may be incomplete".into(),
+            }),
+            EventDelivery::Critical
+        );
+    }
+
+    #[test]
     fn tui_delivery_keeps_completion_and_errors_critical() {
         assert_eq!(
             tui_event_delivery(&TuiEvent::UpdateCheck(

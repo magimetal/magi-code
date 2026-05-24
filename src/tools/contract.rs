@@ -24,6 +24,7 @@ pub(crate) mod display_label {
     pub(crate) const TIMEOUT: &str = "TIMEOUT";
     pub(crate) const EXIT_CODE: &str = "EXIT_CODE";
     pub(crate) const TIMED_OUT: &str = "TIMED_OUT";
+    pub(crate) const CLEANUP_WARNING: &str = "CLEANUP_WARNING";
     pub(crate) const EDIT_COUNT: &str = "EDIT_COUNT";
     pub(crate) const CONTENT_BYTES: &str = "CONTENT_BYTES";
     pub(crate) const PATTERN: &str = "PATTERN";
@@ -56,6 +57,7 @@ pub(crate) mod metadata_key {
     pub(crate) const STDERR_TRUNCATED: &str = "stderr_truncated";
     pub(crate) const STDOUT_LIMIT_BYTES: &str = "stdout_limit_bytes";
     pub(crate) const STDERR_LIMIT_BYTES: &str = "stderr_limit_bytes";
+    pub(crate) const CLEANUP_WARNING: &str = "cleanup_warning";
     pub(crate) const ENGINE: &str = "engine";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const FILES_SCANNED: &str = "files_scanned";

@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, io::Read, sync::mpsc, sync::Mutex, thread, time
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
+const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
@@ -41,7 +43,7 @@ impl HttpTransport for ReqwestHttpTransport {
             .map_err(|error| ProviderError::transport(error.to_string()))?;
         if !response.status().is_success() {
             let status = response.status();
-            let body = redact_response_body(&response.text().unwrap_or_default());
+            let body = read_bounded_redacted_response_body(response);
             let endpoint = sanitize_provider_error_url(&request.url);
             return Err(ProviderError::http_status(
                 status.as_u16(),
@@ -160,11 +162,99 @@ fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
         .timeout(None)
 }
 
+pub(crate) fn read_bounded_redacted_response_body<R>(reader: R) -> String
+where
+    R: Read + Send + 'static,
+{
+    read_bounded_redacted_response_body_with_limit(
+        reader,
+        PROVIDER_ERROR_BODY_MAX_BYTES,
+        PROVIDER_ERROR_BODY_IDLE_TIMEOUT,
+    )
+}
+
+fn read_bounded_redacted_response_body_with_limit<R>(
+    reader: R,
+    max_bytes: usize,
+    idle_timeout: Duration,
+) -> String
+where
+    R: Read + Send + 'static,
+{
+    match read_body_prefix_with_idle_timeout(reader, max_bytes, idle_timeout) {
+        Ok((bytes, truncated)) => format_redacted_response_body(bytes, truncated),
+        Err(error) => format!(
+            "<failed to read provider error body: {}>",
+            redact_sensitive_text(&error.to_string())
+        ),
+    }
+}
+
+fn read_body_prefix_with_idle_timeout<R>(
+    mut reader: R,
+    max_bytes: usize,
+    idle_timeout: Duration,
+) -> anyhow::Result<(Vec<u8>, bool)>
+where
+    R: Read + Send + 'static,
+{
+    let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
+    thread::spawn(move || {
+        let mut buffer = [0_u8; 8192];
+        loop {
+            let message = match reader.read(&mut buffer) {
+                Ok(0) => Ok(Vec::new()),
+                Ok(read) => Ok(buffer[..read].to_vec()),
+                Err(error) => Err(error),
+            };
+            let done = matches!(&message, Ok(bytes) if bytes.is_empty()) || message.is_err();
+            if sender.send(message).is_err() || done {
+                break;
+            }
+        }
+    });
+
+    let mut body = Vec::with_capacity(max_bytes.min(8192));
+    loop {
+        match receiver.recv_timeout(idle_timeout) {
+            Ok(Ok(bytes)) if bytes.is_empty() => return Ok((body, false)),
+            Ok(Ok(bytes)) => {
+                let remaining = max_bytes.saturating_sub(body.len());
+                if bytes.len() > remaining {
+                    body.extend_from_slice(&bytes[..remaining]);
+                    return Ok((body, true));
+                }
+                body.extend_from_slice(&bytes);
+            }
+            Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(ProviderError::transport(format!(
+                    "provider error body read idle timeout after {}s",
+                    idle_timeout.as_secs()
+                ))
+                .into())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((body, false)),
+        }
+    }
+}
+
+fn format_redacted_response_body(bytes: Vec<u8>, truncated: bool) -> String {
+    let mut body = redact_response_body(&String::from_utf8_lossy(&bytes));
+    if truncated {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str("<truncated provider error body>");
+    }
+    body
+}
+
 fn redact_response_body(body: &str) -> String {
     redact_sensitive_text(body)
 }
 
-fn sanitize_provider_error_url(url: &str) -> String {
+pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
     let Ok(mut parsed) = reqwest::Url::parse(url) else {
         return redact_sensitive_text(url);
     };
@@ -178,7 +268,8 @@ fn sanitize_provider_error_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        provider_client, provider_client_builder, provider_client_is_cached, redact_response_body,
+        provider_client, provider_client_builder, provider_client_is_cached,
+        read_bounded_redacted_response_body_with_limit, redact_response_body,
         sanitize_provider_error_url, stream_reader_with_idle_timeout,
     };
     use std::{
@@ -250,6 +341,21 @@ mod tests {
         .unwrap();
 
         assert_eq!(chunks, vec!["hello ".to_string(), "☃".to_string()]);
+    }
+
+    #[test]
+    fn non_success_body_read_is_bounded_and_redacted() {
+        let secret = "sk-fakeKeyOnlyForRedactionCoverage123";
+        let body = format!("{}{}", "x".repeat(32), secret);
+        let redacted = read_bounded_redacted_response_body_with_limit(
+            std::io::Cursor::new(body.into_bytes()),
+            32,
+            Duration::from_secs(1),
+        );
+
+        assert!(redacted.contains("<truncated provider error body>"));
+        assert!(!redacted.contains(secret));
+        assert!(redacted.len() < 128, "{redacted}");
     }
 
     #[test]

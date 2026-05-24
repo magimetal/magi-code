@@ -6,10 +6,15 @@ use crate::{
     rendering::{render, DisplayLine, RenderInputKind},
     tui::{
         layout::TuiPane,
-        state::{transcript_entry_parts, MissionControlState},
+        state::{transcript_entry_parts, CachedTranscriptEntry, MissionControlState},
         theme::MATRIX_GREEN,
     },
 };
+const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES: usize = 24 * 1024;
+const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES: usize = 240;
+const STREAMING_ASSISTANT_PREVIEW_MARKER: &str =
+    "[… streaming preview truncated; final message will render fully …]";
+
 use ratatui::{
     layout::{Alignment, Rect},
     style::{Modifier, Style},
@@ -129,6 +134,66 @@ fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
 
 fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
     state.cached_transcript_lines()
+}
+
+pub(super) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
+    if state.transcript.is_empty() {
+        state.transcript_cache.borrow_mut().rendered_entries.clear();
+        return vec![Line::from(Span::styled(
+            "Transcript will appear here. Type a prompt below.",
+            MATRIX_GREEN.dim(state.focus_input),
+        ))];
+    }
+
+    let mut lines = Vec::new();
+    let mut user_turn_seen = false;
+    let active_assistant_index = state.active_assistant_transcript_index();
+    let mut cache = state.transcript_cache.borrow_mut();
+    cache
+        .rendered_entries
+        .resize_with(state.transcript.len(), || None);
+    cache.rendered_entries.truncate(state.transcript.len());
+
+    for (index, entry) in state.transcript.iter().enumerate() {
+        if index > 0 {
+            lines.push(Line::from(""));
+        }
+        if transcript_entry_kind(entry) == Some("you") {
+            if user_turn_seen {
+                lines.push(transcript_turn_separator_line(state.focus_input));
+            }
+            user_turn_seen = true;
+        }
+        let label_override = active_assistant_index
+            .filter(|active_index| *active_index == index)
+            .map(|_| "✦ Assistant …");
+        let cached = cache.rendered_entries[index]
+            .as_ref()
+            .filter(|cached| {
+                cached.entry == *entry
+                    && cached.active == state.focus_input
+                    && cached.label_override == label_override
+            })
+            .map(|cached| cached.lines.clone());
+        let entry_lines = cached.unwrap_or_else(|| {
+            let mut entry_lines = Vec::new();
+            append_transcript_entry_lines(
+                &mut entry_lines,
+                entry,
+                state.focus_input,
+                label_override,
+            );
+            cache.rendered_entries[index] = Some(CachedTranscriptEntry {
+                entry: entry.clone(),
+                active: state.focus_input,
+                label_override,
+                lines: entry_lines.clone(),
+            });
+            entry_lines
+        });
+        lines.extend(entry_lines);
+    }
+    lines
 }
 
 pub(super) fn uncached_transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
@@ -266,8 +331,9 @@ fn append_transcript_entry_lines(
         return;
     }
     if kind == "assistant" {
+        let body = streaming_assistant_render_body(body, label_override.is_some());
         lines.extend(
-            render(body, RenderInputKind::Markdown)
+            render(&body, RenderInputKind::Markdown)
                 .into_iter()
                 .map(|line| indent_display_line(line, "  ")),
         );
@@ -278,6 +344,38 @@ fn append_transcript_entry_lines(
                 .map(|line| Line::from(Span::styled(format!("  {line}"), body_style))),
         );
     }
+}
+
+fn streaming_assistant_render_body(body: &str, streaming: bool) -> std::borrow::Cow<'_, str> {
+    if !streaming
+        || (body.len() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES
+            && body.lines().count() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES)
+    {
+        return std::borrow::Cow::Borrowed(body);
+    }
+
+    let suffix = utf8_suffix(body, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES);
+    let recent = suffix
+        .lines()
+        .rev()
+        .take(STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::borrow::Cow::Owned(format!("{STREAMING_ASSISTANT_PREVIEW_MARKER}\n{recent}"))
+}
+
+fn utf8_suffix(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut start = text.len().saturating_sub(max_bytes);
+    while start < text.len() && !text.is_char_boundary(start) {
+        start = start.saturating_add(1);
+    }
+    &text[start..]
 }
 
 fn transcript_body_style(kind: &str) -> Style {
@@ -305,6 +403,42 @@ fn indent_display_line(line: DisplayLine, indent: &'static str) -> Line<'static>
 mod tests {
     use super::*;
     use ratatui::{backend::TestBackend, style::Modifier};
+
+    fn line_text(lines: &[Line<'static>]) -> String {
+        lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn streaming_large_assistant_uses_bounded_preview_until_complete() {
+        let large = format!(
+            "old-start\n{}\nrecent-end",
+            "middle line\n".repeat(STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES + 20)
+        );
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::AssistantDelta {
+            text: large.clone(),
+        });
+
+        let streaming = line_text(&uncached_transcript_lines(&state));
+        assert!(streaming.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
+        assert!(streaming.contains("recent-end"));
+        assert!(!streaming.contains("old-start"));
+
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete { text: large });
+        let complete = line_text(&uncached_transcript_lines(&state));
+        assert!(!complete.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
+        assert!(complete.contains("old-start"));
+        assert!(complete.contains("recent-end"));
+    }
 
     #[test]
     fn transcript_title_shows_running_prompt_without_cancel_hint() {

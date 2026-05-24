@@ -1,7 +1,7 @@
 use super::{
     args::{BashArgs, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES},
     contract::{metadata_key as meta, tool_name},
-    process::{read_bounded_pipe, terminate_child_tree_and_wait},
+    process::{read_bounded_pipe, terminate_child_tree_and_wait, CleanupOutcome},
     ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use serde_json::json;
@@ -133,9 +133,9 @@ impl ToolRuntime {
         });
         let start = Instant::now();
         let mut timed_out = false;
-        let status = loop {
+        let cleanup = loop {
             if let Some(status) = child.try_wait()? {
-                break Some(status);
+                break CleanupOutcome::completed(Some(status));
             }
             if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
             {
@@ -154,7 +154,7 @@ impl ToolRuntime {
         let exit_code = if timed_out {
             None
         } else {
-            status.as_ref().and_then(|status| status.code())
+            cleanup.status.as_ref().and_then(|status| status.code())
         };
         let mut content = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
         if stdout_truncated || stderr_truncated {
@@ -162,14 +162,23 @@ impl ToolRuntime {
                 "\n[output truncated: stdout limit {BASH_STDOUT_MAX_BYTES} bytes, stderr limit {BASH_STDERR_MAX_BYTES} bytes]"
             ));
         }
+        if let Some(cleanup_warning) = &cleanup.cleanup_warning {
+            content.push_str("\n[");
+            content.push_str(cleanup_warning);
+            content.push(']');
+        }
         Ok(ToolResult {
             tool_name: tool_name::BASH.to_string(),
-            success: status.as_ref().is_some_and(|status| status.success())
+            success: cleanup
+                .status
+                .as_ref()
+                .is_some_and(|status| status.success())
                 && !timed_out
                 && !stdout_truncated
-                && !stderr_truncated,
+                && !stderr_truncated
+                && cleanup.cleanup_warning.is_none(),
             content,
-            metadata: json!({(meta::EXIT_CODE): exit_code, (meta::TIMED_OUT): timed_out, (meta::STDOUT): stdout, (meta::STDERR): stderr, (meta::STDOUT_TRUNCATED): stdout_truncated, (meta::STDERR_TRUNCATED): stderr_truncated, (meta::STDOUT_LIMIT_BYTES): BASH_STDOUT_MAX_BYTES, (meta::STDERR_LIMIT_BYTES): BASH_STDERR_MAX_BYTES}),
+            metadata: json!({(meta::EXIT_CODE): exit_code, (meta::TIMED_OUT): timed_out, (meta::STDOUT): stdout, (meta::STDERR): stderr, (meta::STDOUT_TRUNCATED): stdout_truncated, (meta::STDERR_TRUNCATED): stderr_truncated, (meta::STDOUT_LIMIT_BYTES): BASH_STDOUT_MAX_BYTES, (meta::STDERR_LIMIT_BYTES): BASH_STDERR_MAX_BYTES, (meta::CLEANUP_WARNING): cleanup.cleanup_warning}),
             display: ToolResultDisplay::default(),
         })
     }

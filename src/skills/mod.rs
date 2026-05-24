@@ -6,6 +6,8 @@ use std::{
 };
 use walkdir::WalkDir;
 
+pub const DISCOVERY_SKILL_MAX_BYTES: u64 = 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Skill {
     pub name: String,
@@ -120,6 +122,17 @@ pub fn filter_enabled_skills(
 }
 
 pub fn load_skill(path: &Path) -> anyhow::Result<Skill> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file() {
+        anyhow::bail!("skill discovery requires regular file: {}", path.display());
+    }
+    if metadata.len() > DISCOVERY_SKILL_MAX_BYTES {
+        anyhow::bail!(
+            "skill discovery read limit exceeded: {} bytes > {} bytes",
+            metadata.len(),
+            DISCOVERY_SKILL_MAX_BYTES
+        );
+    }
     let text = fs::read_to_string(path)?;
     let (frontmatter, body) = parse_skill_markdown(&text)?;
     let name = path
@@ -228,6 +241,56 @@ mod tests {
             discovery.skills["same"].path,
             repo_skills.join("same/SKILL.md")
         );
+    }
+
+    #[test]
+    fn discover_skills_rejects_oversized_skill_file_non_fatally() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        fs::create_dir_all(mc_skills.join("big")).unwrap();
+        fs::create_dir_all(repo_skills.join("valid")).unwrap();
+        fs::write(
+            mc_skills.join("big/SKILL.md"),
+            vec![b'x'; DISCOVERY_SKILL_MAX_BYTES as usize + 1],
+        )
+        .unwrap();
+        fs::write(repo_skills.join("valid/SKILL.md"), "valid").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills,
+            legacy_agents_skills: temp.path().join("legacy/skills"),
+        });
+
+        assert!(discovery.skills.contains_key("valid"));
+        assert!(!discovery.skills.contains_key("big"));
+        assert!(discovery.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path.ends_with("big/SKILL.md")
+                && diagnostic.message.contains("skill discovery read limit")
+        }));
+    }
+
+    #[test]
+    fn discover_skills_reports_non_regular_skill_file_non_fatally() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        fs::create_dir_all(mc_skills.join("dir/SKILL.md")).unwrap();
+        fs::create_dir_all(repo_skills.join("valid")).unwrap();
+        fs::write(repo_skills.join("valid/SKILL.md"), "valid").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills,
+            legacy_agents_skills: temp.path().join("legacy/skills"),
+        });
+
+        assert!(discovery.skills.contains_key("valid"));
+        assert!(!discovery.skills.contains_key("dir"));
+        assert!(discovery.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path.ends_with("dir/SKILL.md") && diagnostic.message.contains("regular file")
+        }));
     }
 
     #[test]

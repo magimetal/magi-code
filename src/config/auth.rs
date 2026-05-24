@@ -6,6 +6,8 @@ use std::{collections::BTreeMap, env, fmt, fs, path::Path};
 
 use super::{CustomProviderConfig, McPaths};
 
+const OAUTH_REFRESH_SKEW_SECS: i64 = 300;
+
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Auth {
     #[serde(default)]
@@ -217,17 +219,36 @@ pub fn resolve_provider_credential(
         return Ok(None);
     }
     if let Some(record) = auth.providers.get(provider) {
-        return Ok(Some(match record {
-            AuthProviderRecord::ApiKey { key } => ProviderCredential::ApiKey { key: key.clone() },
+        return Ok(match record {
+            AuthProviderRecord::ApiKey { key } => {
+                Some(ProviderCredential::ApiKey { key: key.clone() })
+            }
             AuthProviderRecord::OAuth {
-                access, account_id, ..
-            } => ProviderCredential::OAuth {
-                access: access.clone(),
-                account_id: account_id.clone(),
-            },
-        }));
+                access,
+                refresh,
+                expires,
+                account_id,
+            } => {
+                if provider == crate::providers::OPENAI_CODEX_PROVIDER
+                    && oauth_requires_refresh(*expires)
+                    && refresh.as_ref().is_none_or(|value| value.is_empty())
+                {
+                    None
+                } else {
+                    Some(ProviderCredential::OAuth {
+                        access: access.clone(),
+                        account_id: account_id.clone(),
+                    })
+                }
+            }
+        });
     }
     Ok(None)
+}
+
+fn oauth_requires_refresh(expires: Option<i64>) -> bool {
+    expires
+        .is_none_or(|expires| expires <= chrono::Utc::now().timestamp() + OAUTH_REFRESH_SKEW_SECS)
 }
 
 pub(crate) fn extract_chatgpt_account_id_from_jwt(access_token: &str) -> anyhow::Result<String> {

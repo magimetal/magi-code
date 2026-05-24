@@ -1,4 +1,5 @@
 use crate::output::{is_credential_like_key, redact_sensitive_text};
+use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -207,13 +208,15 @@ pub fn record_session_event(
 ///
 /// Use this for provider streaming chunks, tool call/result telemetry, automatic context cache
 /// events, and other agent-internal events that must not abort an in-flight provider/tool run.
+///
+/// Returns append failures so callers can surface one bounded warning while continuing execution.
 pub fn try_record_session_event(
     session: Option<&Session>,
     cwd: &Path,
     event_type: impl AsRef<str>,
     payload: Value,
-) {
-    let _ = record_session_event(session, cwd, event_type, payload);
+) -> anyhow::Result<()> {
+    record_session_event(session, cwd, event_type, payload)
 }
 
 pub fn sanitize_session_title(raw: &str) -> Option<String> {
@@ -349,6 +352,56 @@ fn latest_event_timestamp(session: &Session) -> Option<SystemTime> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionReadDiagnostic {
+    pub line: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TolerantSessionEvents {
+    pub events: Vec<SessionEvent>,
+    pub diagnostics: Vec<SessionReadDiagnostic>,
+}
+
+trait DurableSessionWriter {
+    fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()>;
+    fn flush_durable(&mut self) -> std::io::Result<()>;
+    fn sync_data_durable(&mut self) -> std::io::Result<()>;
+}
+
+impl DurableSessionWriter for fs::File {
+    fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.write_all(bytes)
+    }
+
+    fn flush_durable(&mut self) -> std::io::Result<()> {
+        self.flush()
+    }
+
+    fn sync_data_durable(&mut self) -> std::io::Result<()> {
+        self.sync_data()
+    }
+}
+
+fn append_event_line_durably(
+    writer: &mut dyn DurableSessionWriter,
+    event: &SessionEvent,
+) -> anyhow::Result<()> {
+    let mut line = serde_json::to_vec(event).context("failed to serialize session event")?;
+    line.push(b'\n');
+    writer
+        .write_all_durable(&line)
+        .context("failed to write session JSONL event")?;
+    writer
+        .flush_durable()
+        .context("failed to flush session JSONL event")?;
+    writer
+        .sync_data_durable()
+        .context("failed to sync session JSONL event")?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     id: String,
     path: PathBuf,
@@ -384,10 +437,13 @@ impl Session {
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)?;
+            .open(&self.path)
+            .with_context(|| format!("failed to open session JSONL at {}", self.path.display()))?;
         let mut event = event.clone();
         event.payload = redact_json_value(event.payload);
-        writeln!(file, "{}", serde_json::to_string(&event)?)?;
+        append_event_line_durably(&mut file, &event).with_context(|| {
+            format!("failed to append session JSONL at {}", self.path.display())
+        })?;
         Ok(())
     }
 
@@ -426,6 +482,104 @@ impl Session {
             }
         }
         Ok(retained.into_iter().map(|(event, _)| event).collect())
+    }
+
+    pub fn read_events_tolerant(&self) -> anyhow::Result<TolerantSessionEvents> {
+        validate_session_id(self.id.clone())?;
+        if !self.path.exists() {
+            return Ok(TolerantSessionEvents {
+                events: Vec::new(),
+                diagnostics: Vec::new(),
+            });
+        }
+        let file = fs::File::open(&self.path)?;
+        let mut events = Vec::new();
+        let mut diagnostics = Vec::new();
+        for (index, line) in BufReader::new(file).lines().enumerate() {
+            let line_number = index + 1;
+            match line {
+                Ok(line) => match serde_json::from_str::<SessionEvent>(&line) {
+                    Ok(event) => events.push(event),
+                    Err(error) => diagnostics.push(SessionReadDiagnostic {
+                        line: line_number,
+                        message: format!(
+                            "failed to parse session JSONL at {} line {}: {error}",
+                            self.path.display(),
+                            line_number
+                        ),
+                    }),
+                },
+                Err(error) => diagnostics.push(SessionReadDiagnostic {
+                    line: line_number,
+                    message: format!(
+                        "failed to read session JSONL at {} line {}: {error}",
+                        self.path.display(),
+                        line_number
+                    ),
+                }),
+            }
+        }
+        Ok(TolerantSessionEvents {
+            events,
+            diagnostics,
+        })
+    }
+
+    pub fn read_recent_events_tolerant(
+        &self,
+        max_events: usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<TolerantSessionEvents> {
+        validate_session_id(self.id.clone())?;
+        if !self.path.exists() || max_events == 0 || max_bytes == 0 {
+            return Ok(TolerantSessionEvents {
+                events: Vec::new(),
+                diagnostics: Vec::new(),
+            });
+        }
+        let file = fs::File::open(&self.path)?;
+        let mut retained = VecDeque::new();
+        let mut retained_bytes = 0usize;
+        let mut diagnostics = Vec::new();
+        for (index, line) in BufReader::new(file).lines().enumerate() {
+            let line_number = index + 1;
+            match line {
+                Ok(line) => match serde_json::from_str::<SessionEvent>(&line) {
+                    Ok(event) => {
+                        let line_bytes = line.len() + 1;
+                        retained_bytes = retained_bytes.saturating_add(line_bytes);
+                        retained.push_back((event, line_bytes));
+                        while retained.len() > max_events || retained_bytes > max_bytes {
+                            if let Some((_, bytes)) = retained.pop_front() {
+                                retained_bytes = retained_bytes.saturating_sub(bytes);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => diagnostics.push(SessionReadDiagnostic {
+                        line: line_number,
+                        message: format!(
+                            "failed to parse session JSONL at {} line {}: {error}",
+                            self.path.display(),
+                            line_number
+                        ),
+                    }),
+                },
+                Err(error) => diagnostics.push(SessionReadDiagnostic {
+                    line: line_number,
+                    message: format!(
+                        "failed to read session JSONL at {} line {}: {error}",
+                        self.path.display(),
+                        line_number
+                    ),
+                }),
+            }
+        }
+        Ok(TolerantSessionEvents {
+            events: retained.into_iter().map(|(event, _)| event).collect(),
+            diagnostics,
+        })
     }
 
     pub fn latest_event_timestamp_bounded(&self) -> anyhow::Result<Option<SystemTime>> {
@@ -801,18 +955,141 @@ mod tests {
     }
 
     #[test]
-    fn try_record_session_event_ignores_append_failure() {
+    fn session_append_flushes_and_syncs_event_line() {
+        #[derive(Default)]
+        struct RecordingWriter {
+            bytes: Vec<u8>,
+            flushed: bool,
+            synced: bool,
+        }
+
+        impl DurableSessionWriter for RecordingWriter {
+            fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+                self.bytes.extend_from_slice(bytes);
+                Ok(())
+            }
+
+            fn flush_durable(&mut self) -> std::io::Result<()> {
+                self.flushed = true;
+                Ok(())
+            }
+
+            fn sync_data_durable(&mut self) -> std::io::Result<()> {
+                self.synced = true;
+                Ok(())
+            }
+        }
+
+        let temp = TempDir::new().unwrap();
+        let event = SessionEvent::new(
+            "user_input",
+            "safe".to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"hello"}),
+        );
+        let mut writer = RecordingWriter::default();
+
+        append_event_line_durably(&mut writer, &event).unwrap();
+
+        assert!(writer.flushed);
+        assert!(writer.synced);
+        assert!(writer.bytes.ends_with(b"\n"));
+        let parsed: SessionEvent = serde_json::from_slice(&writer.bytes[..writer.bytes.len() - 1])
+            .expect("durable append writes one valid JSONL event");
+        assert_eq!(parsed.event_type, "user_input");
+    }
+
+    #[test]
+    fn tolerant_read_reports_malformed_lines_without_payload_leak() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let first = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"before"}),
+        );
+        let second = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"after"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\n{{\"access_token\":\"secret-token\",\n{}\n",
+                serde_json::to_string(&first).unwrap(),
+                serde_json::to_string(&second).unwrap()
+            ),
+        )
+        .unwrap();
+
+        assert!(session.read_events().is_err());
+        let tolerant = session.read_events_tolerant().unwrap();
+
+        assert_eq!(tolerant.events.len(), 2);
+        assert_eq!(tolerant.events[0].payload["text"], "before");
+        assert_eq!(tolerant.events[1].payload["text"], "after");
+        assert_eq!(tolerant.diagnostics.len(), 1);
+        assert_eq!(tolerant.diagnostics[0].line, 2);
+        assert!(tolerant.diagnostics[0].message.contains("line 2"));
+        assert!(!tolerant.diagnostics[0].message.contains("secret-token"));
+    }
+
+    #[test]
+    fn read_recent_events_tolerant_preserves_valid_events_after_malformed_line() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let old = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"old"}),
+        );
+        let recent = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"recent"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\nnot json\n{}\n",
+                serde_json::to_string(&old).unwrap(),
+                serde_json::to_string(&recent).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let tolerant = session.read_recent_events_tolerant(10, 4096).unwrap();
+
+        assert_eq!(tolerant.events.len(), 2);
+        assert_eq!(tolerant.events[1].payload["text"], "recent");
+        assert_eq!(tolerant.diagnostics[0].line, 2);
+        assert!(!tolerant.diagnostics[0].message.contains("not json"));
+    }
+
+    #[test]
+    fn try_record_session_event_returns_append_failure() {
         let temp = TempDir::new().unwrap();
         let invalid_session =
             Session::unchecked_for_test("../unsafe".to_string(), temp.path().join("unsafe.jsonl"));
 
-        try_record_session_event(
+        let error = try_record_session_event(
             Some(&invalid_session),
             temp.path(),
             "assistant_chunk",
             json!({"text":"best effort"}),
-        );
+        )
+        .unwrap_err();
 
+        assert!(error.to_string().contains("must not contain '..'"));
         assert!(!invalid_session.path().exists());
     }
 }

@@ -23,7 +23,9 @@ use std::time::Instant;
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
-pub(crate) use super::transcript::{transcript_entry_parts, TranscriptRenderCache};
+pub(crate) use super::transcript::{
+    transcript_entry_parts, CachedTranscriptEntry, TranscriptRenderCache,
+};
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteKind, AutocompleteState};
 #[cfg(test)]
@@ -182,7 +184,7 @@ impl MissionControlState {
         if let Some(lines) = self.transcript_cache.borrow().rendered_lines.clone() {
             return lines;
         }
-        let lines = super::render_transcript::uncached_transcript_lines(self);
+        let lines = super::render_transcript::cached_transcript_lines(self);
         self.transcript_cache.borrow_mut().rendered_lines = Some(lines.clone());
         lines
     }
@@ -1657,6 +1659,74 @@ mod tests {
     }
 
     #[test]
+    fn activity_preview_delta_is_bounded() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-large");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("large preview"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: id.clone(),
+            preview: "x".repeat(activity::MAX_ACTIVITY_PREVIEW_BYTES * 2),
+        });
+
+        let node = state.nodes.get(&id).unwrap();
+        assert!(node.preview.len() <= activity::MAX_ACTIVITY_PREVIEW_BYTES);
+        assert!(node.preview_truncated);
+        assert!(node
+            .preview
+            .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER));
+    }
+
+    #[test]
+    fn activity_final_preview_is_bounded_and_replaces_delta() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-final-large");
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: id.clone(),
+            preview: "old delta".to_string(),
+        });
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "line\n".repeat(activity::MAX_ACTIVITY_PREVIEW_LINES + 20),
+            metadata: Some(ActivityMetadata::new("final preview")),
+            status: Some(ActivityStatus::Success),
+        });
+
+        let node = state.nodes.get(&id).unwrap();
+        assert!(!node.preview.contains("old delta"));
+        assert!(node.preview.len() <= activity::MAX_ACTIVITY_PREVIEW_BYTES);
+        assert!(node.preview_truncated);
+        assert!(node
+            .preview
+            .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER));
+    }
+
+    #[test]
+    fn activity_detail_reports_preview_truncation() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-detail-large");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("detail preview"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id,
+            preview: "x".repeat(activity::MAX_ACTIVITY_PREVIEW_BYTES + 1),
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("preview truncated"), "{detail}");
+    }
+
+    #[test]
     fn activity_detail_cache_invalidates_after_preview_append() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("tool-1");
@@ -1796,6 +1866,39 @@ mod tests {
             cached_render_line_text(&cached),
             cached_render_line_text(&uncached)
         );
+    }
+
+    #[test]
+    fn cached_transcript_lines_reuses_unchanged_entry_rendering() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "first".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "one".to_string(),
+        });
+        let _ = state.cached_transcript_lines();
+        let first_cached = state.transcript_cache.borrow().rendered_entries[0]
+            .as_ref()
+            .unwrap()
+            .lines
+            .clone();
+
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: " two".to_string(),
+        });
+        let _ = state.cached_transcript_lines();
+        let cache = state.transcript_cache.borrow();
+
+        assert_eq!(
+            cache.rendered_entries[0].as_ref().unwrap().lines,
+            first_cached
+        );
+        assert_eq!(
+            cache.rendered_entries[0].as_ref().unwrap().entry,
+            "you: first"
+        );
+        assert_eq!(cache.rendered_entries.len(), 2);
     }
 
     #[test]

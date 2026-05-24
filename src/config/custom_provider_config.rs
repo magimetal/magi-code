@@ -22,9 +22,28 @@ pub struct CustomProviderRegistration {
 
 pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::Result<()> {
     for (id, custom) in &settings.custom_providers {
+        validate_custom_provider_id(id).map_err(|error| {
+            anyhow::anyhow!("custom provider '{id}' has invalid provider id: {error}")
+        })?;
+        validate_custom_provider_label(&custom.label).map_err(|error| {
+            anyhow::anyhow!("custom provider '{id}' has invalid label: {error}")
+        })?;
         normalize_custom_provider_base_url(&custom.base_url).map_err(|error| {
             anyhow::anyhow!("custom provider '{id}' has invalid base_url: {error}")
         })?;
+        if let Some(env_var) = &custom.api_key_env_var {
+            validate_env_var_name(env_var).map_err(|error| {
+                anyhow::anyhow!("custom provider '{id}' has invalid api_key_env_var: {error}")
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_custom_provider_label(label: &str) -> anyhow::Result<()> {
+    let label = label.trim();
+    if label.is_empty() || label.len() > 100 {
+        anyhow::bail!("custom provider label must be non-empty and at most 100 characters");
     }
     Ok(())
 }
@@ -152,9 +171,7 @@ pub fn make_custom_provider_config(
     api_key_env_var: &str,
 ) -> anyhow::Result<CustomProviderConfig> {
     let label = label.trim();
-    if label.is_empty() || label.len() > 100 {
-        anyhow::bail!("custom provider label must be non-empty and at most 100 characters");
-    }
+    validate_custom_provider_label(label)?;
     Ok(CustomProviderConfig {
         label: label.to_string(),
         base_url: normalize_custom_provider_base_url(base_url)?,

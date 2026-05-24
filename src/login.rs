@@ -23,6 +23,10 @@ const CALLBACK_ADDR: &str = "127.0.0.1:1455";
 const SCOPE: &str = "openid profile email offline_access";
 const REFRESH_SKEW_SECS: i64 = 300;
 const LOGIN_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
+#[cfg(not(test))]
+const CALLBACK_STREAM_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const CALLBACK_STREAM_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoginProvider {
@@ -66,40 +70,56 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
     ]
 }
 
-pub(crate) fn provider_status(paths: &McPaths, provider_id: &str) -> LoginProviderStatus {
-    let Ok(auth) = config::read_auth(paths) else {
-        return LoginProviderStatus::NeedsRelogin;
-    };
-    match auth.providers.get(provider_id) {
+pub(crate) fn provider_status(
+    paths: &McPaths,
+    provider_id: &str,
+) -> anyhow::Result<LoginProviderStatus> {
+    let auth = config::read_auth(paths)
+        .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
+    Ok(match auth.providers.get(provider_id) {
         Some(AuthProviderRecord::OAuth {
             access,
             refresh,
+            expires,
             account_id,
-            ..
-        }) if !access.is_empty() && account_id.as_ref().is_some_and(|id| !id.is_empty()) => {
-            LoginProviderStatus::Configured
-        }
-        Some(AuthProviderRecord::OAuth {
-            refresh,
-            account_id,
-            ..
-        }) if refresh.as_ref().is_some_and(|value| !value.is_empty())
-            && account_id.as_ref().is_some_and(|id| !id.is_empty()) =>
-        {
+        }) if oauth_record_is_configured_or_refreshable(access, refresh, *expires, account_id) => {
             LoginProviderStatus::Configured
         }
         Some(_) => LoginProviderStatus::NeedsRelogin,
         None => LoginProviderStatus::Missing,
+    })
+}
+
+fn oauth_record_is_configured_or_refreshable(
+    access: &str,
+    refresh: &Option<String>,
+    expires: Option<i64>,
+    account_id: &Option<String>,
+) -> bool {
+    if account_id.as_ref().is_none_or(|id| id.is_empty()) {
+        return false;
     }
+    if refresh.as_ref().is_some_and(|value| !value.is_empty()) {
+        return true;
+    }
+    !access.is_empty()
+        && expires.is_some_and(|expires| expires > Utc::now().timestamp() + REFRESH_SKEW_SECS)
 }
 
 pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     let mut out = String::from("login providers:\n");
+    let mut auth_error = None;
     for provider in providers() {
         let status = if provider.id == CUSTOM_PROVIDER_LOGIN_ID {
-            "configure with prompts"
+            "configure with prompts".to_string()
         } else {
-            provider_status(paths, provider.id).label()
+            match provider_status(paths, provider.id) {
+                Ok(status) => status.label().to_string(),
+                Err(error) => {
+                    auth_error.get_or_insert_with(|| error.to_string());
+                    "auth store error".to_string()
+                }
+            }
         };
         out.push_str(&format!(
             "- {} ({}) [{status}]: {}\n",
@@ -120,6 +140,9 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
                 provider.label, id
             ));
         }
+    }
+    if let Some(error) = auth_error {
+        out.push_str(&format!("auth store error: {error}\n"));
     }
     out.push_str("usage: /login openai-codex or /login custom-provider");
     out
@@ -428,8 +451,21 @@ fn capture_loopback_or_manual_code(
 }
 
 fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> anyhow::Result<String> {
+    stream.set_read_timeout(Some(CALLBACK_STREAM_TIMEOUT))?;
+    stream.set_write_timeout(Some(CALLBACK_STREAM_TIMEOUT))?;
     let mut buf = [0_u8; 4096];
-    let n = stream.read(&mut buf)?;
+    let n = stream.read(&mut buf).map_err(|error| {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            anyhow::anyhow!(
+                "OAuth callback read timed out; retry /login openai-codex or use manual paste fallback"
+            )
+        } else {
+            error.into()
+        }
+    })?;
     let request = String::from_utf8_lossy(&buf[..n]);
     let first = request.lines().next().unwrap_or_default();
     let result = parse_callback_request_line(first, expected_state);
@@ -679,6 +715,37 @@ mod tests {
     }
 
     #[test]
+    fn callback_stream_read_timeout_is_bounded() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        let handle = std::thread::spawn(move || {
+            let result = handle_callback_stream(&mut server, "expected");
+            tx.send(result.map(|code| code.is_empty())).unwrap();
+        });
+
+        let timed_out = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(result) => {
+                let error = result.unwrap_err().to_string();
+                assert!(!error.contains("expected"), "{error}");
+                false
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => true,
+            Err(error) => panic!("callback timeout test channel failed: {error}"),
+        };
+
+        drop(client);
+        handle.join().unwrap();
+        assert!(
+            !timed_out,
+            "silent OAuth callback client blocked beyond bounded read timeout"
+        );
+    }
+
+    #[test]
     fn authorization_url_contains_codex_oauth_parameters() {
         let attempt = OAuthAttempt {
             verifier: "verifier".into(),
@@ -843,6 +910,85 @@ mod tests {
         };
         assert_eq!(access, "new-access");
         assert_eq!(refresh.as_deref(), Some("old-refresh"));
+    }
+
+    #[test]
+    fn provider_status_expired_without_refresh_needs_relogin() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: "expired-access".into(),
+                refresh: None,
+                expires: Some(Utc::now().timestamp() - 60),
+                account_id: Some("acct".into()),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+
+        assert_eq!(
+            provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
+            LoginProviderStatus::NeedsRelogin
+        );
+    }
+
+    #[test]
+    fn provider_status_reports_auth_store_errors_distinctly() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        std::fs::create_dir_all(&paths.root).unwrap();
+        std::fs::write(&paths.auth_file, "not json").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&paths.auth_file).unwrap().permissions();
+            permissions.set_mode(0o600);
+            std::fs::set_permissions(&paths.auth_file, permissions).unwrap();
+        }
+
+        let error = provider_status(&paths, OPENAI_CODEX_PROVIDER)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("could not read auth store"), "{error}");
+        assert!(
+            error.contains("expected") || error.contains("key"),
+            "{error}"
+        );
+
+        let list = provider_list_text(&paths);
+        assert!(list.contains("[auth store error]"), "{list}");
+        assert!(!list.contains("[needs re-login]"), "{list}");
+    }
+
+    #[test]
+    fn provider_status_missing_and_needs_relogin_remain_distinct() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        assert_eq!(
+            provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
+            LoginProviderStatus::Missing
+        );
+
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: "access-without-account".into(),
+                refresh: None,
+                expires: Some(Utc::now().timestamp() + 3600),
+                account_id: None,
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+
+        assert_eq!(
+            provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
+            LoginProviderStatus::NeedsRelogin
+        );
     }
 
     #[test]

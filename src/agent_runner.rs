@@ -223,12 +223,22 @@ pub(crate) fn run_provider_once_streaming(
         Ok(None) => None,
         Err(message) => {
             let sanitized = crate::output::redact_sensitive_text(&message);
-            crate::sessions::try_record_session_event(
+            if let Err(persistence_error) = crate::sessions::try_record_session_event(
                 options.session,
                 options.cwd,
                 crate::sessions::SessionEventKind::Diagnostic,
                 serde_json::json!({"level":"warning", "message": sanitized}),
-            );
+            ) {
+                if let Some(sink) = options.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "warning".to_string(),
+                        message: format!(
+                            "session persistence failed; future resume may be incomplete: {}",
+                            persistence_error
+                        ),
+                    })?;
+                }
+            }
             if let Some(sink) = options.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::Diagnostic {
                     level: "warning".to_string(),

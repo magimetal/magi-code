@@ -9,9 +9,18 @@ const MAX_TRANSCRIPT_LINES: usize = 500;
 
 pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
 
+#[derive(Debug, Clone)]
+pub(crate) struct CachedTranscriptEntry {
+    pub(crate) entry: String,
+    pub(crate) active: bool,
+    pub(crate) label_override: Option<&'static str>,
+    pub(crate) lines: Vec<ratatui::text::Line<'static>>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TranscriptRenderCache {
     pub(crate) rendered_lines: Option<Vec<ratatui::text::Line<'static>>>,
+    pub(crate) rendered_entries: Vec<Option<CachedTranscriptEntry>>,
     pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
 }

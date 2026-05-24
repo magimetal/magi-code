@@ -62,7 +62,7 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -110,6 +110,62 @@ enum SubmitDecision {
     Accept,
     IgnoreEmpty,
     RejectActive,
+}
+
+#[derive(Debug, Clone)]
+enum WorkerFinalEvent {
+    Done,
+    RunCanceled {
+        prompt: String,
+    },
+    Error(String),
+    LoginFinished {
+        provider_id: String,
+        result: Result<String, String>,
+    },
+}
+
+impl WorkerFinalEvent {
+    fn into_tui_event(self) -> TuiEvent {
+        match self {
+            Self::Done => TuiEvent::Done,
+            Self::RunCanceled { prompt } => TuiEvent::RunCanceled { prompt },
+            Self::Error(error) => TuiEvent::Error(error),
+            Self::LoginFinished {
+                provider_id,
+                result,
+            } => TuiEvent::LoginFinished {
+                provider_id,
+                result,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct WorkerOutcomeState {
+    final_event: Mutex<Option<WorkerFinalEvent>>,
+    final_event_sent: AtomicBool,
+}
+
+impl WorkerOutcomeState {
+    fn store_final_event(&self, event: Option<WorkerFinalEvent>) {
+        if let Ok(mut final_event) = self.final_event.lock() {
+            *final_event = event;
+        }
+    }
+
+    fn final_event(&self) -> Option<WorkerFinalEvent> {
+        self.final_event.lock().ok().and_then(|event| event.clone())
+    }
+
+    fn mark_final_event_sent(&self) {
+        self.final_event_sent.store(true, Ordering::SeqCst);
+    }
+
+    fn final_event_sent(&self) -> bool {
+        self.final_event_sent.load(Ordering::SeqCst)
+    }
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -232,6 +288,44 @@ fn drain_tui_events(
     result
 }
 
+fn apply_worker_final_event(state: &mut state::MissionControlState, event: WorkerFinalEvent) {
+    match event {
+        WorkerFinalEvent::Done => {
+            state.finish_assistant_streaming();
+            state.status = "run complete".to_string();
+        }
+        WorkerFinalEvent::RunCanceled { prompt } => {
+            state.finish_assistant_streaming();
+            let preview = crate::tui::transcript::sanitize_preview(&prompt);
+            state.mark_running_prompt_canceled();
+            state.record_canceled_transcript(&preview);
+            state.status = format!("canceled: {preview}");
+        }
+        WorkerFinalEvent::Error(error) => {
+            state.finish_assistant_streaming();
+            state.record_error_transcript(&error);
+            state.status = error;
+        }
+        WorkerFinalEvent::LoginFinished {
+            provider_id,
+            result,
+        } => match result {
+            Ok(message) => {
+                state.clear_active_login();
+                if state.provider == provider_id {
+                    state.provider_ready = true;
+                }
+                state.status = message;
+            }
+            Err(error) => {
+                state.clear_active_login();
+                state.record_error_transcript(&error);
+                state.status = error;
+            }
+        },
+    }
+}
+
 fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
     let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
@@ -271,10 +365,17 @@ fn auth_picker_visible_rows(terminal_area: ratatui::layout::Rect, has_notice: bo
     picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
 }
 
-fn send_completion(sender: &Sender<TuiEvent>, final_event: Option<TuiEvent>) {
+fn send_completion(
+    sender: &Sender<TuiEvent>,
+    outcome: &WorkerOutcomeState,
+    final_event: Option<WorkerFinalEvent>,
+) {
+    outcome.store_final_event(final_event.clone());
     if let Some(event) = final_event {
-        if let Err(error) = send_critical(sender, event) {
+        if let Err(error) = send_critical(sender, event.into_tui_event()) {
             let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+        } else {
+            outcome.mark_final_event_sent();
         }
     }
     if let Err(error) = send_critical(sender, TuiEvent::RunFinished) {
@@ -487,6 +588,8 @@ struct WorkerState {
     handle: JoinHandle<()>,
     cancel: Arc<AtomicBool>,
     login_manual: Option<mpsc::Sender<String>>,
+    outcome: Arc<WorkerOutcomeState>,
+    outcome_reconciled: bool,
 }
 
 impl MissionControlApp {
@@ -584,7 +687,7 @@ impl MissionControlApp {
         loop {
             let drain_result = drain_tui_events(&receiver, &mut state);
             if drain_result.run_finished {
-                self.join_completed_worker();
+                self.join_completed_worker(&mut state);
                 self.active_run = false;
             }
             if self
@@ -592,7 +695,7 @@ impl MissionControlApp {
                 .as_ref()
                 .is_some_and(|worker| worker.handle.is_finished())
             {
-                self.finish_worker_if_ready();
+                self.finish_worker_if_ready(&mut state);
                 needs_redraw = true;
             }
             if drain_result.changed {
@@ -752,7 +855,7 @@ impl MissionControlApp {
                                 state.status =
                                     "custom provider setup cancelled; settings unchanged"
                                         .to_string();
-                            } else if let Some(status) = self.cancel_active_worker() {
+                            } else if let Some(status) = self.cancel_active_worker(&mut state) {
                                 state.status = status;
                                 state.clear_active_login();
                             } else {
@@ -779,7 +882,7 @@ impl MissionControlApp {
                             self.cancel_running_prompt(&mut state);
                         }
                         input::InputAction::Exit => {
-                            if let Some(status) = self.cancel_active_worker() {
+                            if let Some(status) = self.cancel_active_worker(&mut state) {
                                 state.status = status;
                             }
                             break;
@@ -822,7 +925,7 @@ impl MissionControlApp {
                 _ => {}
             }
         }
-        self.cancel_active_worker();
+        self.cancel_active_worker(&mut state);
         Ok(())
     }
 
@@ -929,12 +1032,13 @@ impl MissionControlApp {
         }
     }
 
-    fn finish_worker_if_ready(&mut self) -> bool {
+    fn finish_worker_if_ready(&mut self, ui_state: &mut state::MissionControlState) -> bool {
         let Some(worker) = self.worker.take() else {
             self.active_run = false;
             return false;
         };
         if worker.handle.is_finished() {
+            self.reconcile_worker_outcome(ui_state, &worker);
             let _ = worker.handle.join();
             self.active_run = false;
             true
@@ -944,11 +1048,28 @@ impl MissionControlApp {
         }
     }
 
-    fn join_completed_worker(&mut self) {
-        self.finish_worker_if_ready();
+    fn join_completed_worker(&mut self, ui_state: &mut state::MissionControlState) {
+        self.finish_worker_if_ready(ui_state);
     }
 
-    fn cancel_active_worker(&mut self) -> Option<String> {
+    fn reconcile_worker_outcome(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        worker: &WorkerState,
+    ) {
+        if !worker.outcome_reconciled && !worker.outcome.final_event_sent() {
+            if let Some(event) = worker.outcome.final_event() {
+                apply_worker_final_event(ui_state, event);
+            }
+        }
+        ui_state.finish_assistant_streaming();
+        ui_state.clear_running_prompt();
+    }
+
+    fn cancel_active_worker(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+    ) -> Option<String> {
         let Some(worker) = self.worker.take() else {
             self.active_run = false;
             return None;
@@ -959,6 +1080,7 @@ impl MissionControlApp {
             thread::sleep(CANCEL_JOIN_POLL_INTERVAL);
         }
         if worker.handle.is_finished() {
+            self.reconcile_worker_outcome(ui_state, &worker);
             let _ = worker.handle.join();
             self.active_run = false;
             None
@@ -975,7 +1097,7 @@ impl MissionControlApp {
     fn cancel_running_prompt(&mut self, ui_state: &mut state::MissionControlState) {
         let prompt = ui_state.request_running_prompt_cancel().unwrap_or_default();
         let preview = crate::tui::transcript::sanitize_preview(&prompt);
-        if let Some(status) = self.cancel_active_worker() {
+        if let Some(status) = self.cancel_active_worker(ui_state) {
             ui_state.status = status;
         } else if preview.trim().is_empty() {
             ui_state.status = "prompt cancellation requested".to_string();
@@ -996,7 +1118,17 @@ impl MissionControlApp {
             .as_ref()
             .is_some_and(|worker| worker.handle.is_finished())
         {
-            self.finish_worker_if_ready();
+            let drain_result = drain_tui_events(receiver, ui_state);
+            if drain_result.run_finished {
+                self.join_completed_worker(ui_state);
+            }
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.handle.is_finished())
+            {
+                self.finish_worker_if_ready(ui_state);
+            }
         }
 
         let command = tui_submit_command(&prompt);
@@ -1181,12 +1313,15 @@ impl MissionControlApp {
         ui_state.status = "running prompt…".to_string();
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(WorkerOutcomeState::default());
         let worker_cancel = Arc::clone(&cancel);
+        let worker_outcome = Arc::clone(&outcome);
         let handle = thread::spawn(move || {
             if worker_cancel.load(Ordering::SeqCst) {
                 send_completion(
                     &sender,
-                    Some(TuiEvent::RunCanceled {
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::RunCanceled {
                         prompt: prompt.clone(),
                     }),
                 );
@@ -1223,7 +1358,8 @@ impl MissionControlApp {
             if worker_cancel.load(Ordering::SeqCst) {
                 send_completion(
                     &sender,
-                    Some(TuiEvent::RunCanceled {
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::RunCanceled {
                         prompt: prompt.clone(),
                     }),
                 );
@@ -1231,12 +1367,13 @@ impl MissionControlApp {
             }
             match result {
                 Ok(_) => {
-                    send_completion(&sender, Some(TuiEvent::Done));
+                    send_completion(&sender, &worker_outcome, Some(WorkerFinalEvent::Done));
                 }
                 Err(error) if crate::agent::is_run_canceled(&error) => {
                     send_completion(
                         &sender,
-                        Some(TuiEvent::RunCanceled {
+                        &worker_outcome,
+                        Some(WorkerFinalEvent::RunCanceled {
                             prompt: prompt.clone(),
                         }),
                     );
@@ -1248,7 +1385,11 @@ impl MissionControlApp {
                         SessionEventKind::Diagnostic,
                         serde_json::json!({"level":"error", "message": error.to_string()}),
                     );
-                    send_completion(&sender, Some(TuiEvent::Error(error.to_string())));
+                    send_completion(
+                        &sender,
+                        &worker_outcome,
+                        Some(WorkerFinalEvent::Error(error.to_string())),
+                    );
                 }
             }
         });
@@ -1256,6 +1397,8 @@ impl MissionControlApp {
             handle,
             cancel,
             login_manual: None,
+            outcome,
+            outcome_reconciled: false,
         });
     }
 
@@ -1264,15 +1407,27 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
+        let mut auth_error = None;
         let entries = crate::login::providers()
             .into_iter()
-            .map(|provider| state::LoginProviderEntry {
-                id: provider.id.to_string(),
-                label: provider.label.to_string(),
-                description: provider.description.to_string(),
-                status: crate::login::provider_status(&self.config.paths, provider.id)
-                    .label()
-                    .to_string(),
+            .map(|provider| {
+                let status = if provider.id == crate::login::CUSTOM_PROVIDER_LOGIN_ID {
+                    "configure with prompts".to_string()
+                } else {
+                    match crate::login::provider_status(&self.config.paths, provider.id) {
+                        Ok(status) => status.label().to_string(),
+                        Err(error) => {
+                            auth_error.get_or_insert_with(|| error.to_string());
+                            "auth store error".to_string()
+                        }
+                    }
+                };
+                state::LoginProviderEntry {
+                    id: provider.id.to_string(),
+                    label: provider.label.to_string(),
+                    description: provider.description.to_string(),
+                    status,
+                }
             })
             .collect();
         ui_state.open_login_picker(
@@ -1280,7 +1435,9 @@ impl MissionControlApp {
             None,
             auth_picker_visible_rows(terminal_area, false),
         );
-        ui_state.status = "select login provider".to_string();
+        ui_state.status = auth_error
+            .map(|error| format!("login auth store error: {error}"))
+            .unwrap_or_else(|| "select login provider".to_string());
     }
 
     fn open_logout_picker(
@@ -1475,12 +1632,14 @@ impl MissionControlApp {
         let sender = self.events.clone();
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(WorkerOutcomeState::default());
         let worker_cancel = Arc::clone(&cancel);
+        let worker_outcome = Arc::clone(&outcome);
         let (manual_tx, manual_rx) = mpsc::channel();
         let progress_sender = sender.clone();
         let handle = thread::spawn(move || {
             if worker_cancel.load(Ordering::SeqCst) {
-                send_completion(&sender, None);
+                send_completion(&sender, &worker_outcome, None);
                 return;
             }
             let result = crate::login::login_openai_codex_with_controls(
@@ -1493,16 +1652,18 @@ impl MissionControlApp {
                 },
             )
             .map(|result| result.message);
-            let event = TuiEvent::LoginFinished {
+            let event = WorkerFinalEvent::LoginFinished {
                 provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
                 result: result.map_err(|error| error.to_string()),
             };
-            send_completion(&sender, Some(event));
+            send_completion(&sender, &worker_outcome, Some(event));
         });
         self.worker = Some(WorkerState {
             handle,
             cancel,
             login_manual: Some(manual_tx),
+            outcome,
+            outcome_reconciled: false,
         });
     }
 
@@ -2878,12 +3039,15 @@ mod tests {
             handle: thread::spawn(|| {}),
             cancel: Arc::new(AtomicBool::new(false)),
             login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
         }
 
-        app.join_completed_worker();
+        let mut ui_state = state::MissionControlState::default();
+        app.join_completed_worker(&mut ui_state);
 
         assert!(!app.active_run);
         assert!(app.worker.is_none());
@@ -3153,12 +3317,15 @@ mod tests {
             handle: thread::spawn(|| {}),
             cancel: Arc::new(AtomicBool::new(false)),
             login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
         }
 
-        assert!(app.finish_worker_if_ready());
+        let mut ui_state = state::MissionControlState::default();
+        assert!(app.finish_worker_if_ready(&mut ui_state));
 
         assert!(!app.active_run);
         assert!(app.worker.is_none());
@@ -3175,12 +3342,15 @@ mod tests {
             handle: thread::spawn(|| {}),
             cancel: cancel.clone(),
             login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
         }
 
-        let status = app.cancel_active_worker();
+        let mut ui_state = state::MissionControlState::default();
+        let status = app.cancel_active_worker(&mut ui_state);
 
         assert!(status.is_none());
         assert!(cancel.load(Ordering::SeqCst));
@@ -3204,9 +3374,12 @@ mod tests {
             }),
             cancel: cancel.clone(),
             login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
         });
 
-        let status = app.cancel_active_worker();
+        let mut ui_state = state::MissionControlState::default();
+        let status = app.cancel_active_worker(&mut ui_state);
 
         assert!(status.is_none());
         assert!(cancel.load(Ordering::SeqCst));
@@ -3231,9 +3404,12 @@ mod tests {
             }),
             cancel: cancel.clone(),
             login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
         });
 
-        let status = app.cancel_active_worker();
+        let mut ui_state = state::MissionControlState::default();
+        let status = app.cancel_active_worker(&mut ui_state);
 
         assert_eq!(
             status.as_deref(),
@@ -3247,7 +3423,48 @@ mod tests {
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
         }
-        assert!(app.finish_worker_if_ready());
+        assert!(app.finish_worker_if_ready(&mut ui_state));
+    }
+
+    #[test]
+    fn worker_outcome_reconciles_after_saturated_completion_channel() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender.send(TuiEvent::Error("fill".to_string())).unwrap();
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let worker_outcome = Arc::clone(&outcome);
+        let worker_sender = sender.clone();
+        let handle = thread::spawn(move || {
+            send_completion(
+                &worker_sender,
+                &worker_outcome,
+                Some(WorkerFinalEvent::Done),
+            );
+        });
+        while !handle.is_finished() {
+            thread::yield_now();
+        }
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle,
+            cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
+            outcome,
+            outcome_reconciled: false,
+        });
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.start_running_prompt("inspect".to_string());
+        ui_state.assistant_streaming = true;
+
+        assert!(app.finish_worker_if_ready(&mut ui_state));
+
+        assert_eq!(ui_state.status, "run complete");
+        assert!(ui_state.running_prompt.is_none());
+        assert!(!ui_state.assistant_streaming);
+        assert!(app.worker.is_none());
+        assert!(matches!(receiver.recv().unwrap(), TuiEvent::Error(message) if message == "fill"));
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]
@@ -3255,7 +3472,8 @@ mod tests {
         let (sender, receiver) = bounded::<TuiEvent>(1);
         sender.send(TuiEvent::Error("fill".to_string())).unwrap();
 
-        send_completion(&sender, Some(TuiEvent::Done));
+        let outcome = WorkerOutcomeState::default();
+        send_completion(&sender, &outcome, Some(WorkerFinalEvent::Done));
 
         assert!(matches!(receiver.recv().unwrap(), TuiEvent::Error(message) if message == "fill"));
         assert!(receiver.try_recv().is_err());

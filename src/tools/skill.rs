@@ -312,8 +312,29 @@ mod tests {
     #[test]
     fn skill_rejects_oversized_default_and_reference_before_read() {
         let temp = TempDir::new().unwrap();
-        let runtime =
-            runtime_with_skill(&temp, "test", &"x".repeat(FILE_READ_MAX_BYTES as usize + 1));
+        let skill_dir = temp.path().join("skills/test");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "x".repeat(FILE_READ_MAX_BYTES as usize + 1),
+        )
+        .unwrap();
+        let mut skills = BTreeMap::new();
+        skills.insert(
+            "test".to_string(),
+            crate::skills::Skill {
+                name: "test".to_string(),
+                path: skill_dir.join("SKILL.md"),
+                frontmatter: BTreeMap::new(),
+                body: String::new(),
+            },
+        );
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_skills(&SkillDiscovery {
+                skills,
+                diagnostics: Vec::new(),
+            });
         let result = runtime.dispatch("skill", json!({"name":"test"}));
         assert!(!result.success);
         assert!(result.content.contains("skill read limit"));

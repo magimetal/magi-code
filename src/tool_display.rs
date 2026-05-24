@@ -127,6 +127,12 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             );
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
             push_meta_value(lines, label::TIMED_OUT, &result.metadata, meta::TIMED_OUT);
+            push_meta_value(
+                lines,
+                label::CLEANUP_WARNING,
+                &result.metadata,
+                meta::CLEANUP_WARNING,
+            );
         }
         Some(ToolCapability::Edit) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
@@ -427,6 +433,28 @@ mod tests {
         assert!(block.contains("EXIT_CODE: 0"));
         assert!(block.contains("TIMED_OUT: false"));
         assert!(block.contains("stdout:\nhi"));
+    }
+
+    #[test]
+    fn formats_bash_cleanup_warning_without_leaking_secret_text() {
+        let secret = "sk-cleanupSecret123456";
+        let block = format_tool_block(
+            &call("bash", json!({"command":"printf hi"})),
+            &result(
+                "bash",
+                false,
+                "stdout:\nhi\nstderr:\n[process cleanup incomplete: TERM signal command failed]",
+                json!({
+                    "exit_code": null,
+                    "timed_out": true,
+                    "cleanup_warning": format!("process cleanup incomplete: probe failed {secret}"),
+                }),
+            ),
+        );
+
+        assert!(block.contains("CLEANUP_WARNING: process cleanup incomplete"));
+        assert!(block.contains("<redacted>"));
+        assert!(!block.contains(secret), "{block}");
     }
 
     #[test]
