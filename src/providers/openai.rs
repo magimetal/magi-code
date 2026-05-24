@@ -8,7 +8,11 @@ use crate::{
     tools::mvp_tool_definitions_json,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::OnceLock,
+    time::Duration,
+};
 
 /// ChatGPT/Codex backend compatibility version for model catalog discovery.
 ///
@@ -421,14 +425,14 @@ pub(crate) fn openai_compatible_chat_completions_body(
     model: &str,
     request: &ProviderRequest,
 ) -> Value {
-    let mut messages = Vec::new();
+    let mut state = ChatBodyBuildState::default();
     for item in request.conversation_items() {
-        append_conversation_item_as_chat_message(&mut messages, item);
+        state.append_conversation_item(item);
     }
     let mut body = json!({
         "model": model,
         "stream": request.stream,
-        "messages": messages,
+        "messages": state.messages,
     });
     if request.tools_enabled() {
         body["tools"] = chat_completion_tools_json();
@@ -437,29 +441,100 @@ pub(crate) fn openai_compatible_chat_completions_body(
     body
 }
 
-fn append_conversation_item_as_chat_message(
-    messages: &mut Vec<Value>,
-    item: &ProviderConversationItem,
-) {
-    match item {
-        ProviderConversationItem::Message(message) => {
-            messages.push(chat_completion_message_json(message))
-        }
-        ProviderConversationItem::ResponseItem(item) => append_chat_response_item(messages, item),
-        ProviderConversationItem::ToolResult(result) => {
-            if !has_chat_tool_result(messages, &result.call_id) {
-                messages.push(chat_tool_result_message(result));
+#[derive(Debug, Default)]
+struct ChatBodyBuildState {
+    messages: Vec<Value>,
+    seen_tool_calls: HashSet<String>,
+    seen_tool_results: HashSet<String>,
+}
+
+impl ChatBodyBuildState {
+    fn append_conversation_item(&mut self, item: &ProviderConversationItem) {
+        match item {
+            ProviderConversationItem::Message(message) => {
+                self.messages.push(chat_completion_message_json(message))
+            }
+            ProviderConversationItem::ResponseItem(item) => self.append_response_item(item),
+            ProviderConversationItem::ToolResult(result) => {
+                if self.seen_tool_results.insert(result.call_id.clone()) {
+                    self.messages.push(chat_tool_result_message(result));
+                }
+            }
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => {
+                self.messages.push(json!({
+                    "role": "user",
+                    "content": ProviderConversationItem::legacy_note_text(event_type, content),
+                }));
             }
         }
-        ProviderConversationItem::LegacyReplayNote {
-            event_type,
-            content,
-        } => {
-            messages.push(json!({
-                "role": "user",
-                "content": ProviderConversationItem::legacy_note_text(event_type, content),
+    }
+
+    fn append_response_item(&mut self, item: &Value) {
+        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+            let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                return;
+            };
+            let Some(name) = item.get("name").and_then(Value::as_str) else {
+                return;
+            };
+            if !self.seen_tool_calls.insert(call_id.to_string()) {
+                return;
+            }
+            self.messages.push(json!({
+                "role": "assistant",
+                "content": " ",
+                "tool_calls": [{
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": chat_tool_arguments_text(item.get("arguments").unwrap_or(&Value::Null)),
+                    }
+                }],
             }));
+            return;
         }
+
+        if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+            let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                return;
+            };
+            if !self.seen_tool_results.insert(call_id.to_string()) {
+                return;
+            }
+            self.messages.push(json!({
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": chat_content_value(item.get("output")),
+            }));
+            return;
+        }
+
+        let Some(role) = item.get("role").and_then(Value::as_str) else {
+            return;
+        };
+        if !matches!(role, "system" | "user" | "assistant" | "tool") {
+            return;
+        }
+        let mut message = json!({
+            "role": role,
+            "content": chat_content_value(item.get("content")),
+        });
+        if role == "assistant" {
+            if let Some(tool_calls) = item.get("tool_calls") {
+                message["tool_calls"] = sanitize_chat_tool_calls(tool_calls);
+                record_chat_tool_call_ids(&mut self.seen_tool_calls, &message["tool_calls"]);
+            }
+        } else if role == "tool" {
+            if let Some(tool_call_id) = item.get("tool_call_id").and_then(Value::as_str) {
+                message["tool_call_id"] = json!(tool_call_id);
+                self.seen_tool_results.insert(tool_call_id.to_string());
+            }
+        }
+        self.messages.push(message);
     }
 }
 
@@ -470,7 +545,15 @@ fn chat_completion_message_json(message: &ChatMessage) -> Value {
     })
 }
 
+static CHAT_COMPLETION_TOOLS_JSON: OnceLock<Value> = OnceLock::new();
+
 fn chat_completion_tools_json() -> Value {
+    CHAT_COMPLETION_TOOLS_JSON
+        .get_or_init(build_chat_completion_tools_json)
+        .clone()
+}
+
+fn build_chat_completion_tools_json() -> Value {
     let tools = mvp_tool_definitions_json()
         .as_array()
         .cloned()
@@ -488,69 +571,6 @@ fn chat_completion_tools_json() -> Value {
         })
         .collect::<Vec<_>>();
     Value::Array(tools)
-}
-
-fn append_chat_response_item(messages: &mut Vec<Value>, item: &Value) {
-    if item.get("type").and_then(Value::as_str) == Some("function_call") {
-        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-            return;
-        };
-        if has_chat_tool_call(messages, call_id) {
-            return;
-        }
-        let Some(name) = item.get("name").and_then(Value::as_str) else {
-            return;
-        };
-        messages.push(json!({
-            "role": "assistant",
-            "content": " ",
-            "tool_calls": [{
-                "id": call_id,
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "arguments": chat_tool_arguments_text(item.get("arguments").unwrap_or(&Value::Null)),
-                }
-            }],
-        }));
-        return;
-    }
-
-    if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
-        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-            return;
-        };
-        if has_chat_tool_result(messages, call_id) {
-            return;
-        }
-        messages.push(json!({
-            "role": "tool",
-            "tool_call_id": call_id,
-            "content": chat_content_value(item.get("output")),
-        }));
-        return;
-    }
-
-    let Some(role) = item.get("role").and_then(Value::as_str) else {
-        return;
-    };
-    if !matches!(role, "system" | "user" | "assistant" | "tool") {
-        return;
-    }
-    let mut message = json!({
-        "role": role,
-        "content": chat_content_value(item.get("content")),
-    });
-    if role == "assistant" {
-        if let Some(tool_calls) = item.get("tool_calls") {
-            message["tool_calls"] = sanitize_chat_tool_calls(tool_calls);
-        }
-    } else if role == "tool" {
-        if let Some(tool_call_id) = item.get("tool_call_id").and_then(Value::as_str) {
-            message["tool_call_id"] = json!(tool_call_id);
-        }
-    }
-    messages.push(message);
 }
 
 fn chat_tool_result_message(result: &ProviderToolResult) -> Value {
@@ -583,6 +603,14 @@ fn sanitize_chat_tool_calls(tool_calls: &Value) -> Value {
     Value::Array(calls)
 }
 
+fn record_chat_tool_call_ids(seen_tool_calls: &mut HashSet<String>, tool_calls: &Value) {
+    for call in tool_calls.as_array().into_iter().flatten() {
+        if let Some(id) = call.get("id").and_then(Value::as_str) {
+            seen_tool_calls.insert(id.to_string());
+        }
+    }
+}
+
 fn chat_tool_arguments_text(arguments: &Value) -> String {
     match arguments {
         Value::String(text) => text.clone(),
@@ -598,24 +626,6 @@ fn chat_content_value(content: Option<&Value>) -> Value {
         Some(Value::String(_)) | Some(Value::Null) | None => json!(" "),
         Some(value) => value.clone(),
     }
-}
-
-fn has_chat_tool_call(messages: &[Value], call_id: &str) -> bool {
-    messages.iter().any(|message| {
-        message
-            .get("tool_calls")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|call| call.get("id").and_then(Value::as_str) == Some(call_id))
-    })
-}
-
-fn has_chat_tool_result(messages: &[Value], call_id: &str) -> bool {
-    messages.iter().any(|item| {
-        item.get("role").and_then(Value::as_str) == Some("tool")
-            && item.get("tool_call_id").and_then(Value::as_str) == Some(call_id)
-    })
 }
 
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
@@ -727,6 +737,29 @@ mod tests {
 
     #[derive(Debug, Clone)]
     struct NoopTransport;
+
+    #[test]
+    fn chat_completion_tools_cache_matches_uncached_transform_and_preserves_order() {
+        let cached = chat_completion_tools_json();
+        let rebuilt = build_chat_completion_tools_json();
+
+        assert_eq!(cached, rebuilt);
+        assert_eq!(chat_completion_tools_json(), cached);
+        let chat_names = cached
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        let response_tools = mvp_tool_definitions_json();
+        let response_names = response_tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(chat_names, response_names);
+    }
 
     #[test]
     fn provider_headers_use_package_user_agent_for_runtime_requests() {
@@ -1031,6 +1064,201 @@ mod tests {
             1
         );
         assert_eq!(messages[1]["content"], " ");
+    }
+
+    #[test]
+    fn openai_compatible_chat_body_deduplicates_long_interleaved_tool_history() {
+        let tool_pair_count = 96;
+        let mut items = vec![
+            ProviderConversationItem::Message(ChatMessage::user("inspect")),
+            ProviderConversationItem::ResponseItem(json!({
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_chat_prior",
+                    "type": "function",
+                    "function": {"name": "read", "arguments": "{\"path\":\"prior.txt\"}"}
+                }]
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_chat_prior",
+                "name": "duplicate_read",
+                "arguments": {"path": "duplicate.txt"},
+                "status": "completed"
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "role": "tool",
+                "tool_call_id": "call_tool_prior",
+                "content": "prior output"
+            })),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_tool_prior".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "duplicate prior output".to_string(),
+            }),
+        ];
+        for index in 0..tool_pair_count {
+            let call_id = format!("call_{index}");
+            items.push(ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": call_id,
+                "name": "read",
+                "arguments": {"path": format!("fixtures/{index}.txt")},
+                "status": "completed"
+            })));
+            if index % 12 == 0 {
+                items.push(ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": format!("call_{index}"),
+                    "name": "duplicate_read",
+                    "arguments": {"path": "duplicate.txt"},
+                    "status": "completed"
+                })));
+            }
+            items.push(ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: format!("call_{index}"),
+                tool_name: "read".to_string(),
+                success: true,
+                output: format!("file contents {index}"),
+            }));
+            if index % 12 == 0 {
+                items.push(ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call_output",
+                    "call_id": format!("call_{index}"),
+                    "output": "duplicate output"
+                })));
+                items.push(ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: format!("call_{index}"),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "duplicate output".to_string(),
+                }));
+            }
+        }
+        let request = ProviderRequest::from_conversation("model-a", items);
+
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let messages = body["messages"].as_array().unwrap();
+        let assistant_tool_calls = messages
+            .iter()
+            .filter(|message| message.get("tool_calls").is_some())
+            .count();
+        let tool_results = messages
+            .iter()
+            .filter(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
+            .count();
+
+        assert_eq!(assistant_tool_calls, tool_pair_count + 1);
+        assert_eq!(tool_results, tool_pair_count + 1);
+        assert_eq!(messages.len(), 1 + 2 + tool_pair_count * 2);
+        assert!(messages.iter().all(|message| {
+            message
+                .pointer("/tool_calls/0/function/name")
+                .and_then(Value::as_str)
+                != Some("duplicate_read")
+        }));
+        assert!(messages
+            .iter()
+            .all(|message| message.get("content").and_then(Value::as_str)
+                != Some("duplicate output")));
+        assert!(messages.iter().any(|message| {
+            message["role"] == "assistant"
+                && message["tool_calls"][0]["id"] == format!("call_{}", tool_pair_count - 1)
+        }));
+        assert!(messages.iter().any(|message| {
+            message["role"] == "tool"
+                && message["tool_call_id"] == format!("call_{}", tool_pair_count - 1)
+        }));
+    }
+
+    #[test]
+    fn optimization_harness_chat_body_keeps_large_synthetic_tool_pairs() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let tool_pair_count = 384;
+        let mut items = vec![
+            ProviderConversationItem::Message(ChatMessage::system("system")),
+            ProviderConversationItem::Message(ChatMessage::user("inspect all")),
+        ];
+        for index in 0..tool_pair_count {
+            let call_id = format!("call_{index}");
+            items.push(ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": call_id,
+                "name": "read",
+                "arguments": {"path": format!("fixtures/{index}.txt")},
+                "status": "completed"
+            })));
+            items.push(ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: format!("call_{index}"),
+                tool_name: "read".to_string(),
+                success: true,
+                output: format!("file contents {index}"),
+            }));
+        }
+        let request = ProviderRequest::from_conversation("model-a", items);
+
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let messages = body["messages"].as_array().unwrap();
+        let assistant_tool_calls = messages
+            .iter()
+            .filter(|message| message.get("tool_calls").is_some())
+            .count();
+        let tool_results = messages
+            .iter()
+            .filter(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
+            .count();
+
+        assert_eq!(assistant_tool_calls, tool_pair_count);
+        assert_eq!(tool_results, tool_pair_count);
+        assert_eq!(messages.len(), 2 + tool_pair_count * 2);
+        assert!(messages.iter().any(|message| {
+            message["role"] == "assistant"
+                && message["tool_calls"][0]["id"] == format!("call_{}", tool_pair_count - 1)
+        }));
+        assert!(messages.iter().any(|message| {
+            message["role"] == "tool"
+                && message["tool_call_id"] == format!("call_{}", tool_pair_count - 1)
+        }));
+    }
+
+    #[test]
+    #[ignore = "diagnostic-only optimization measurement; run explicitly with --ignored --nocapture"]
+    fn optimization_harness_measures_large_chat_body_construction() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let tool_pair_count = 2_000;
+        let mut items = vec![ProviderConversationItem::Message(ChatMessage::user(
+            "measure body construction",
+        ))];
+        for index in 0..tool_pair_count {
+            items.push(ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": format!("call_{index}"),
+                "name": "read",
+                "arguments": {"path": format!("fixtures/{index}.txt")},
+                "status": "completed"
+            })));
+            items.push(ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: format!("call_{index}"),
+                tool_name: "read".to_string(),
+                success: true,
+                output: format!("file contents {index}"),
+            }));
+        }
+        let request = ProviderRequest::from_conversation("model-a", items);
+
+        let started = std::time::Instant::now();
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let elapsed = started.elapsed();
+        let messages = body["messages"].as_array().unwrap();
+
+        println!(
+            "optimization_harness chat_body tool_pairs={} messages={} elapsed={elapsed:?}",
+            tool_pair_count,
+            messages.len()
+        );
+        assert_eq!(messages.len(), 1 + tool_pair_count * 2);
     }
 
     #[test]

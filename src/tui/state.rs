@@ -11,11 +11,12 @@ use crate::output::{
     pending_tool_display_summary, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus,
     OutputEvent,
 };
+use crate::rendering::{render, DisplayLine, RenderInputKind};
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::layout::TuiPane;
 use crate::update_check::UpdateCheckResult;
 use ratatui::text::Line;
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -63,6 +64,27 @@ pub(crate) enum TuiLayoutMode {
 }
 
 #[derive(Debug, Default)]
+pub(crate) struct ActivityRenderCache {
+    visible_nodes: Option<Vec<(usize, ActivityId)>>,
+    selected_detail: Option<ActivityDetailCache>,
+}
+
+#[derive(Debug, Clone)]
+struct ActivityDetailCache {
+    id: Option<ActivityId>,
+    text: String,
+    display_lines: Vec<DisplayLine>,
+    visual_rows: HashMap<u16, usize>,
+}
+
+impl ActivityRenderCache {
+    fn clear(&mut self) {
+        self.visible_nodes = None;
+        self.selected_detail = None;
+    }
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) layout_mode: TuiLayoutMode,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
@@ -71,6 +93,7 @@ pub(crate) struct MissionControlState {
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: Vec<String>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
+    pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
@@ -175,12 +198,55 @@ impl MissionControlState {
         });
     }
 
+    pub(crate) fn invalidate_activity_render_cache(&self) {
+        self.activity_render_cache.borrow_mut().clear();
+    }
+
+    #[cfg(test)]
     pub(crate) fn selected_activity_text(&self) -> String {
-        self.visible_nodes()
-            .get(self.selected)
-            .and_then(|(_, id)| self.nodes.get(id))
+        self.ensure_selected_activity_detail_cache();
+        self.activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .map(|detail| detail.text.clone())
+            .unwrap_or_else(|| no_activity_selected_text().to_string())
+    }
+
+    pub(crate) fn selected_activity_display_lines(&self) -> Vec<DisplayLine> {
+        self.ensure_selected_activity_detail_cache();
+        self.activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .map(|detail| detail.display_lines.clone())
+            .unwrap_or_else(|| render_activity_detail_display_lines(no_activity_selected_text()))
+    }
+
+    fn ensure_selected_activity_detail_cache(&self) {
+        let selected_id = self.selected_activity_id();
+        if self
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .is_some_and(|detail| detail.id == selected_id)
+        {
+            return;
+        }
+
+        let text = selected_id
+            .as_ref()
+            .and_then(|id| self.nodes.get(id))
             .map(activity::activity_detail_text)
-            .unwrap_or_else(|| "No activity selected.".to_string())
+            .unwrap_or_else(|| no_activity_selected_text().to_string());
+        let display_lines = render_activity_detail_display_lines(&text);
+        self.activity_render_cache.borrow_mut().selected_detail = Some(ActivityDetailCache {
+            id: selected_id,
+            text,
+            display_lines,
+            visual_rows: HashMap::new(),
+        });
     }
 
     pub(crate) fn start_selection(&mut self, pane: TuiPane, position: TextPosition) {
@@ -416,9 +482,11 @@ impl MissionControlState {
             }
             let previous_selection = Some(id.clone());
             if self.expanded.remove(&id) {
+                self.invalidate_activity_render_cache();
                 self.normalize_selection_after_visible_change(previous_selection);
             } else {
                 self.expanded.insert(id);
+                self.invalidate_activity_render_cache();
             }
             return true;
         }
@@ -529,7 +597,34 @@ impl MissionControlState {
     }
 
     pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
-        transcript::ratatui_wrapped_visual_rows(&self.selected_activity_text(), wrap_width)
+        let wrap_width = wrap_width.max(1);
+        self.ensure_selected_activity_detail_cache();
+        if let Some(rows) = self
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .and_then(|detail| detail.visual_rows.get(&wrap_width).copied())
+        {
+            return rows;
+        }
+        let text = self
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .map(|detail| detail.text.clone())
+            .unwrap_or_else(|| no_activity_selected_text().to_string());
+        let rows = transcript::ratatui_wrapped_visual_rows(&text, wrap_width);
+        if let Some(detail) = self
+            .activity_render_cache
+            .borrow_mut()
+            .selected_detail
+            .as_mut()
+        {
+            detail.visual_rows.insert(wrap_width, rows);
+        }
+        rows
     }
 
     pub(crate) fn scroll_help_mouse_up(
@@ -782,6 +877,7 @@ impl MissionControlState {
         self.toast = None;
         self.clear_autocomplete();
         self.invalidate_transcript_cache();
+        self.invalidate_activity_render_cache();
     }
 
     pub(crate) fn hide_autocomplete(&mut self) {
@@ -894,7 +990,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn selected_activity_id(&self) -> Option<ActivityId> {
-        self.visible_nodes()
+        self.cached_visible_nodes()
             .get(self.selected)
             .map(|(_, id)| id.clone())
     }
@@ -1173,6 +1269,7 @@ impl MissionControlState {
             node.preview_truncated = false;
             activity::append_preview(node, preview);
         }
+        self.invalidate_activity_render_cache();
     }
 
     fn upsert_tool_result_preview(
@@ -1204,14 +1301,24 @@ impl MissionControlState {
             node.preview_truncated = false;
             activity::append_preview(node, preview);
         }
+        self.invalidate_activity_render_cache();
     }
 
     pub(crate) fn visible_nodes(&self) -> Vec<(usize, ActivityId)> {
-        let mut out = Vec::new();
-        for root in &self.roots {
-            self.collect_visible(root, 0, &mut out);
+        self.cached_visible_nodes().clone()
+    }
+
+    pub(crate) fn cached_visible_nodes(&self) -> Ref<'_, Vec<(usize, ActivityId)>> {
+        if self.activity_render_cache.borrow().visible_nodes.is_none() {
+            let mut out = Vec::new();
+            for root in &self.roots {
+                self.collect_visible(root, 0, &mut out);
+            }
+            self.activity_render_cache.borrow_mut().visible_nodes = Some(out);
         }
-        out
+        Ref::map(self.activity_render_cache.borrow(), |cache| {
+            cache.visible_nodes.as_ref().expect("visible nodes cached")
+        })
     }
 
     fn collect_visible(&self, id: &ActivityId, depth: usize, out: &mut Vec<(usize, ActivityId)>) {
@@ -1224,6 +1331,25 @@ impl MissionControlState {
             }
         }
     }
+}
+
+fn no_activity_selected_text() -> &'static str {
+    "No activity selected."
+}
+
+pub(crate) fn render_activity_detail_display_lines(detail_text: &str) -> Vec<DisplayLine> {
+    let detail_kind = if looks_like_git_diff(detail_text) {
+        RenderInputKind::Diff
+    } else {
+        RenderInputKind::Plain
+    };
+    render(detail_text, detail_kind)
+}
+
+fn looks_like_git_diff(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
+    })
 }
 
 fn short_session_id(session_id: &str) -> String {
@@ -1531,6 +1657,130 @@ mod tests {
     }
 
     #[test]
+    fn activity_detail_cache_invalidates_after_preview_append() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read file"),
+        });
+        assert!(!state.selected_activity_text().contains("line 1"));
+        assert!(state
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .is_some());
+
+        state.apply_activity_event(ActivityEvent::Delta {
+            id,
+            preview: "line 1".to_string(),
+        });
+
+        assert!(state.selected_activity_text().contains("line 1"));
+    }
+
+    #[test]
+    fn activity_detail_cache_invalidates_after_status_change() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read file"),
+        });
+        assert!(state.selected_activity_text().contains("RUNNING"));
+
+        state.apply_activity_event(ActivityEvent::Finished {
+            id,
+            status: ActivityStatus::Success,
+            metadata: None,
+        });
+
+        assert!(state.selected_activity_text().contains("SUCCESS"));
+    }
+
+    #[test]
+    fn activity_detail_cache_updates_after_selected_node_changes() {
+        let mut state = MissionControlState::default();
+        for label in ["first", "second"] {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(label),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(label),
+            });
+        }
+        state.selected = 0;
+        assert!(state.selected_activity_text().contains("label: first"));
+
+        state.selected = 1;
+
+        assert!(state.selected_activity_text().contains("label: second"));
+    }
+
+    #[test]
+    fn activity_render_cache_clears_on_reset() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read file"),
+        });
+        let _ = state.visible_nodes();
+        let _ = state.selected_activity_display_lines();
+        assert!(state.activity_render_cache.borrow().visible_nodes.is_some());
+        assert!(state
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .is_some());
+
+        state.reset_for_new_session();
+
+        assert!(state.nodes.is_empty());
+        assert!(state.activity_render_cache.borrow().visible_nodes.is_none());
+        assert!(state
+            .activity_render_cache
+            .borrow()
+            .selected_detail
+            .is_none());
+    }
+
+    #[test]
+    fn activity_tree_cache_invalidates_after_expansion_change() {
+        let mut state = MissionControlState::default();
+        let parent = ActivityId::new("parent");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("parent"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("child"),
+            parent_id: Some(parent.clone()),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("child"),
+        });
+        assert_eq!(state.visible_nodes().len(), 2);
+        state.selected = 0;
+
+        assert!(state.click_activity_tree_row(0, 5));
+
+        assert_eq!(state.visible_nodes().len(), 1);
+    }
+
+    #[test]
     fn cached_transcript_lines_match_uncached_projection() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::UserPrompt {
@@ -1581,6 +1831,44 @@ mod tests {
 
         assert_eq!(state.selected, 5);
         assert_eq!(state.activity_tree_render_scroll(3), 3);
+    }
+
+    #[test]
+    fn optimization_harness_projects_large_activity_tree_without_dropping_nodes() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let mut state = MissionControlState::default();
+        let root_id = ActivityId::new("root");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: root_id.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("root"),
+        });
+        let child_count = 512;
+        for index in 0..child_count {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("child-{index}")),
+                parent_id: Some(root_id.clone()),
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata {
+                    label: format!("child {index}"),
+                    detail: Some(format!("detail {index}")),
+                    fields: vec![("index".to_string(), index.to_string())],
+                },
+            });
+        }
+
+        let visible = state.visible_nodes();
+        state.selected = child_count;
+        let selected_text = state.selected_activity_text();
+
+        assert_eq!(visible.len(), child_count + 1);
+        assert_eq!(visible[0], (0, root_id));
+        assert_eq!(visible[child_count].0, 1);
+        assert!(selected_text.contains(&format!("child {}", child_count - 1)));
+        assert!(selected_text.contains(&format!("detail {}", child_count - 1)));
     }
 
     #[test]

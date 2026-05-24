@@ -1,14 +1,20 @@
 use super::{render, DisplayLine, DisplayRole, DisplaySpan, RenderInputKind};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
+#[cfg(test)]
+thread_local! {
+    static PULLDOWN_RENDER_COUNT: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
 pub(crate) fn render_markdown(input: &str) -> Vec<DisplayLine> {
     if input.is_empty() {
         return vec![DisplayLine::plain("")];
     }
-    let mut lines = render_with_pulldown(input);
-    if input_has_unclosed_fence(input) {
-        lines = render_unclosed_fence_fallback(input);
-    }
+    let lines = if input_has_unclosed_fence(input) {
+        render_unclosed_fence_fallback(input)
+    } else {
+        render_with_pulldown(input)
+    };
     if lines.is_empty() {
         super::render_plain(input)
     } else {
@@ -17,6 +23,9 @@ pub(crate) fn render_markdown(input: &str) -> Vec<DisplayLine> {
 }
 
 fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
+    #[cfg(test)]
+    PULLDOWN_RENDER_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+
     let parser = Parser::new_ext(input, Options::empty());
     let mut lines = Vec::new();
     let mut current = Vec::<DisplaySpan>::new();
@@ -383,5 +392,65 @@ mod tests {
             .flat_map(|line| &line.spans)
             .any(|span| span.role == DisplayRole::CodeFence));
         assert!(plain_projection(&lines).contains("fn main()"));
+    }
+
+    #[test]
+    fn closed_fence_still_uses_pulldown_path() {
+        PULLDOWN_RENDER_COUNT.with(|count| count.set(0));
+
+        let lines = render_markdown("before\n```rust\nfn main() {}\n```\nafter");
+
+        assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 1);
+        assert!(lines
+            .iter()
+            .any(|line| line.plain_text() == "language: rust"));
+        assert!(lines
+            .iter()
+            .any(|line| line.plain_text() == "│ fn main() {}"));
+        assert!(lines.iter().any(|line| line.plain_text() == "after"));
+    }
+
+    #[test]
+    fn unclosed_fence_preserves_indented_surrounding_text() {
+        let lines = render_markdown("  before\n  ```text\n    indented code");
+
+        assert_eq!(lines[0].plain_text(), "  before");
+        assert_eq!(lines[1].plain_text(), "  ```text");
+        assert!(lines
+            .iter()
+            .any(|line| line.plain_text() == "│     indented code"));
+    }
+
+    #[test]
+    fn unclosed_diff_and_patch_fences_use_diff_roles() {
+        for language in ["diff", "patch"] {
+            let lines = render_markdown(&format!("```{language}\n-old\n+new"));
+
+            assert_eq!(
+                lines.first().unwrap().plain_text(),
+                format!("```{language}")
+            );
+            assert!(lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.text == "-old" && span.role == DisplayRole::DiffRemoved));
+            assert!(lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted));
+        }
+    }
+
+    #[test]
+    fn unclosed_fence_does_not_enter_pulldown_path() {
+        PULLDOWN_RENDER_COUNT.with(|count| count.set(0));
+
+        let lines = render_markdown("before\n```rust\nfn main() {");
+
+        assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 0);
+        assert_eq!(
+            lines,
+            render_unclosed_fence_fallback("before\n```rust\nfn main() {")
+        );
     }
 }

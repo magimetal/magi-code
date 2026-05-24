@@ -1,6 +1,6 @@
 use crate::{output::redact_sensitive_text, providers::error::ProviderError};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, sync::mpsc, thread, time::Duration};
+use std::{collections::BTreeMap, io::Read, sync::mpsc, sync::Mutex, thread, time::Duration};
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -129,8 +129,26 @@ pub(crate) fn dispatch_utf8_bytes(
     }
 }
 
+static PROVIDER_CLIENT: Mutex<Option<reqwest::blocking::Client>> = Mutex::new(None);
+
 fn provider_client() -> anyhow::Result<reqwest::blocking::Client> {
-    provider_client_builder().build().map_err(Into::into)
+    let mut client = PROVIDER_CLIENT.lock().map_err(|_| {
+        ProviderError::transport("provider HTTP client cache lock was poisoned".to_string())
+    })?;
+    if let Some(client) = client.as_ref() {
+        return Ok(client.clone());
+    }
+    let new_client = provider_client_builder().build()?;
+    *client = Some(new_client.clone());
+    Ok(new_client)
+}
+
+#[cfg(test)]
+fn provider_client_is_cached() -> bool {
+    PROVIDER_CLIENT
+        .lock()
+        .map(|client| client.is_some())
+        .unwrap_or(false)
 }
 
 fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
@@ -160,13 +178,21 @@ fn sanitize_provider_error_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        provider_client_builder, redact_response_body, sanitize_provider_error_url,
-        stream_reader_with_idle_timeout,
+        provider_client, provider_client_builder, provider_client_is_cached, redact_response_body,
+        sanitize_provider_error_url, stream_reader_with_idle_timeout,
     };
     use std::{
         io::{self, Read},
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn provider_client_reuses_static_client_without_headers() {
+        let _first = provider_client().unwrap();
+        assert!(provider_client_is_cached());
+        let _second = provider_client().unwrap();
+        assert!(provider_client_is_cached());
+    }
 
     #[test]
     fn provider_client_uses_connect_and_read_idle_timeouts() {

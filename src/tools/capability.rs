@@ -7,6 +7,7 @@ use super::{
     contract::{arg_key, tool_name, BASH_DISPATCH_ALIASES},
 };
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCapability {
@@ -187,7 +188,9 @@ impl ToolCapability {
     }
 }
 
-pub fn mvp_tool_definitions_json() -> Value {
+static MVP_TOOL_DEFINITIONS_JSON: OnceLock<Value> = OnceLock::new();
+
+fn build_mvp_tool_definitions_json() -> Value {
     Value::Array(
         MVP_TOOL_CAPABILITIES
             .iter()
@@ -196,9 +199,37 @@ pub fn mvp_tool_definitions_json() -> Value {
     )
 }
 
+pub fn mvp_tool_definitions_json() -> Value {
+    MVP_TOOL_DEFINITIONS_JSON
+        .get_or_init(build_mvp_tool_definitions_json)
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_provider_definitions_match_uncached_builder_and_preserve_order() {
+        let cached = mvp_tool_definitions_json();
+        let rebuilt = build_mvp_tool_definitions_json();
+
+        assert_eq!(cached, rebuilt);
+        assert_eq!(mvp_tool_definitions_json(), cached);
+        let names = cached
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|definition| definition["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            MVP_TOOL_CAPABILITIES
+                .iter()
+                .map(|tool| tool.canonical_name())
+                .collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn provider_definitions_use_canonical_names_and_shared_descriptions() {

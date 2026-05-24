@@ -117,7 +117,7 @@ pub fn run(args: CliArgs) -> Result<()> {
     validate_tui_launch(&args)?;
     let paths = McPaths::resolve()?;
     paths.ensure_runtime_dirs()?;
-    let config = EffectiveConfig::load(
+    let (config, settings) = crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
             provider: args.provider.clone(),
@@ -128,7 +128,7 @@ pub fn run(args: CliArgs) -> Result<()> {
     let instructions = discover_agents(&paths.user_agents, &cwd)?;
     let skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
     let discovered_skills = discover_skills(&skill_roots);
-    let disabled_skills = crate::config::disabled_skill_names(&paths)?;
+    let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
     let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
     let commands = CommandRegistry::mvp();
 
@@ -155,6 +155,7 @@ pub fn run(args: CliArgs) -> Result<()> {
             &config,
             &instructions,
             &skills,
+            &settings,
             &args.prompt,
             active_session.as_ref(),
             &cwd,
@@ -837,6 +838,7 @@ mod tests {
             &config,
             &[],
             &crate::skills::SkillDiscovery::default(),
+            &crate::config::Settings::default(),
             &["hello".to_string()],
             Some(&session),
             temp.path(),

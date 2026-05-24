@@ -321,6 +321,7 @@ impl MissionControlState {
             }
         }
 
+        self.invalidate_activity_render_cache();
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
     }
 

@@ -1,7 +1,7 @@
 use crate::{
     agent::AgentSession,
     cancellation::AgentCancellation,
-    config::{load_context_budget, CustomProviderConfig, EffectiveConfig, ProviderCredential},
+    config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
     output::OutputEvent,
     primary_agents::{render_primary_agent_prompt_append, PrimaryAgentProfile},
@@ -15,6 +15,7 @@ use anyhow::Result;
 use std::{path::Path, sync::Arc};
 
 pub(crate) struct ProviderRunOptions<'a, 'sink> {
+    pub(crate) settings: Option<Settings>,
     pub(crate) prompt: &'a str,
     pub(crate) session: Option<&'a Session>,
     pub(crate) cwd: &'a Path,
@@ -152,7 +153,12 @@ pub(crate) fn run_provider_once_streaming(
     };
     let selection = ProviderSelection::from_config(config)?;
     let selected_custom_provider = supported_custom_provider(config, &selection)?;
-    let mut context_budget = load_context_budget(config)?;
+    let settings = options
+        .settings
+        .take()
+        .map(Ok)
+        .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
+    let mut context_budget = settings.context.clone().unwrap_or_default();
     apply_cached_context_window_if_eligible(
         &mut context_budget,
         config,
@@ -200,7 +206,6 @@ pub(crate) fn run_provider_once_streaming(
         })?;
     }
     let provider = provider_from_selection(config, &selection)?;
-    let settings = crate::config::read_settings(&config.paths)?;
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {
             options

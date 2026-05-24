@@ -28,6 +28,7 @@ pub use settings::{
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
     SessionTitleSettings, Settings,
 };
+pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliConfigOverrides {
@@ -71,7 +72,15 @@ impl fmt::Debug for EffectiveConfig {
 
 impl EffectiveConfig {
     pub fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
-        let settings = read_settings(&paths)?;
+        let (config, _) = load_config_with_settings(paths, cli)?;
+        Ok(config)
+    }
+
+    pub(crate) fn from_loaded_settings(
+        paths: McPaths,
+        cli: CliConfigOverrides,
+        settings: Settings,
+    ) -> anyhow::Result<Self> {
         validate_custom_provider_settings(&settings)?;
         let auth_file = read_auth(&paths)?;
 

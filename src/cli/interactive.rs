@@ -98,6 +98,7 @@ impl InteractivePromptContext<'_> {
             self.instructions,
             self.skills,
             crate::agent_runner::ProviderRunOptions {
+                settings: None,
                 prompt,
                 session: state.current_session.as_ref(),
                 cwd: &state.cwd,

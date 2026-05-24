@@ -1210,6 +1210,7 @@ impl MissionControlApp {
                 &instructions,
                 &skills,
                 ProviderRunOptions {
+                    settings: None,
                     prompt: &prompt,
                     session: session.as_ref(),
                     cwd: &cwd,

@@ -1,4 +1,7 @@
-use crate::{config::EffectiveConfig, sessions::Session};
+use crate::{
+    config::{EffectiveConfig, Settings},
+    sessions::Session,
+};
 use anyhow::Result;
 use std::{
     io::{self, Write},
@@ -9,6 +12,7 @@ pub(super) fn run_print_mode(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
     skills: &crate::skills::SkillDiscovery,
+    settings: &Settings,
     prompt: &[String],
     session: Option<&Session>,
     cwd: &Path,
@@ -30,6 +34,7 @@ pub(super) fn run_print_mode(
             instructions,
             skills,
             crate::agent_runner::ProviderRunOptions {
+                settings: Some(settings.clone()),
                 prompt: &prompt,
                 session,
                 cwd,

@@ -1,5 +1,8 @@
 use crate::{
-    config::{read_settings, set_selected_model, AuthState, McPaths, ProviderCredential},
+    config::{
+        read_settings, set_selected_model, AuthState, CustomProviderConfig, McPaths,
+        ProviderCredential,
+    },
     persistence::atomic_write,
     providers::{self, OpenAiCodexProvider, ReqwestHttpTransport},
 };
@@ -258,6 +261,76 @@ pub fn load_aggregated_catalog(
     }
     AggregatedCatalogForUi { entries, notices }
 }
+
+fn custom_provider_catalog_api_key(
+    provider: &str,
+    credential: Option<&ProviderCredential>,
+) -> Result<Option<String>, String> {
+    match credential {
+        Some(ProviderCredential::ApiKey { key }) => Ok(Some(key.clone())),
+        Some(ProviderCredential::NoAuth) => Ok(None),
+        Some(ProviderCredential::OAuth { .. }) => Err(format!(
+            "provider '{provider}' requires custom-provider auth mode, not OAuth token"
+        )),
+        None => Err(format!(
+            "custom provider '{provider}' is configured but not ready"
+        )),
+    }
+}
+
+fn load_custom_provider_catalog(
+    paths: &McPaths,
+    provider: &str,
+    custom: &CustomProviderConfig,
+    credential: Option<&ProviderCredential>,
+    preference: CachePreference,
+) -> Result<CatalogLoadResult, String> {
+    crate::config::normalize_custom_provider_base_url(&custom.base_url)
+        .map_err(|error| format!("custom provider '{provider}' has invalid base_url: {error}"))?;
+    let api_key = custom_provider_catalog_api_key(provider, credential)?;
+    if let Some(cached) = read_catalog_cache(paths, provider) {
+        if cached.expires_at > Utc::now() {
+            return Ok(CatalogLoadResult {
+                entries: cached.entries,
+                source: CatalogSource::FreshCache,
+            });
+        }
+    }
+    let live = crate::providers::OpenAiCompatibleProvider::custom(
+        provider.to_string(),
+        providers::DEFAULT_CODEX_MODEL,
+        api_key,
+        custom.base_url.clone(),
+        crate::providers::ReqwestHttpTransport,
+    )
+    .discover_model_catalog()
+    .and_then(|items| {
+        write_catalog_cache(paths, provider, &items)?;
+        Ok(items)
+    });
+    match live {
+        Ok(entries) => Ok(CatalogLoadResult {
+            entries,
+            source: CatalogSource::Live,
+        }),
+        Err(error) => {
+            if preference == CachePreference::AllowStale {
+                if let Some(cached) = read_catalog_cache(paths, provider) {
+                    return Ok(CatalogLoadResult {
+                        entries: cached.entries,
+                        source: CatalogSource::StaleCache {
+                            diagnostic: format!(
+                                "using stale {provider} model catalog; live refresh failed: {error}"
+                            ),
+                        },
+                    });
+                }
+            }
+            Err(format!("{provider} model discovery unavailable: {error}"))
+        }
+    }
+}
+
 pub fn load_openai_codex_catalog(
     paths: &McPaths,
     auth_state: &AuthState,
@@ -475,12 +548,19 @@ pub fn switch_model(
     );
     let catalog = if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
         load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
+    } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
+        load_custom_provider_catalog(
+            paths,
+            model_id.provider(),
+            custom,
+            target_credential.as_ref(),
+            CachePreference::AllowStale,
+        )?
     } else {
-        let agg = load_aggregated_catalog(paths, CachePreference::AllowStale);
-        CatalogLoadResult {
-            entries: agg.entries,
-            source: CatalogSource::FreshCache,
-        }
+        return Err(format!(
+            "unsupported provider '{}'; configure it with /login custom-provider before selecting models",
+            model_id.provider()
+        ));
     };
     if !catalog
         .entries
@@ -822,6 +902,54 @@ mod tests {
         let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
         assert!(error.contains("openai-codex model discovery unavailable"));
         assert_eq!(crate::config::read_settings(&paths).unwrap().model, None);
+    }
+
+    #[test]
+    fn custom_model_switch_uses_target_fresh_cache_without_live_discovery() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([
+                    (
+                        "local-ai".to_string(),
+                        crate::config::CustomProviderConfig {
+                            label: "Local AI".to_string(),
+                            base_url: "http://127.0.0.1:1/v1".to_string(),
+                            api_key_env_var: None,
+                        },
+                    ),
+                    (
+                        "other-ai".to_string(),
+                        crate::config::CustomProviderConfig {
+                            label: "Other AI".to_string(),
+                            base_url: "http://127.0.0.1:2/v1".to_string(),
+                            api_key_env_var: None,
+                        },
+                    ),
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        write_catalog_cache(
+            &paths,
+            "local-ai",
+            &[ModelCatalogEntry::new("local-ai", "cached-model")],
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: "local-ai".to_string(),
+        };
+
+        let (model, notice) = switch_model(&paths, &auth, "local-ai/cached-model").unwrap();
+
+        assert_eq!(model, "cached-model");
+        assert!(notice.is_none());
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(saved.provider.as_deref(), Some("local-ai"));
+        assert_eq!(saved.model.as_deref(), Some("cached-model"));
     }
 
     #[test]

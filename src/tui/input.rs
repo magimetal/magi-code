@@ -670,8 +670,8 @@ fn apply_action(
         TuiAction::CollapseSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
             if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned() {
-                if state.has_activity_children(&id) {
-                    state.expanded.remove(&id);
+                if state.has_activity_children(&id) && state.expanded.remove(&id) {
+                    state.invalidate_activity_render_cache();
                 }
             }
             state.normalize_selection_after_visible_change(previous_selection);
@@ -679,8 +679,8 @@ fn apply_action(
         TuiAction::ExpandSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
             if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned() {
-                if state.has_activity_children(&id) {
-                    state.expanded.insert(id);
+                if state.has_activity_children(&id) && state.expanded.insert(id) {
+                    state.invalidate_activity_render_cache();
                 }
             }
             state.normalize_selection_after_visible_change(previous_selection);
@@ -690,11 +690,13 @@ fn apply_action(
             for (_, id) in state.visible_nodes() {
                 state.expanded.insert(id);
             }
+            state.invalidate_activity_render_cache();
             state.normalize_selection_after_visible_change(previous_selection);
         }
         TuiAction::CollapseAll if has_activity => {
             let previous_selection = state.selected_activity_id();
             state.expanded.clear();
+            state.invalidate_activity_render_cache();
             state.normalize_selection_after_visible_change(previous_selection);
         }
         TuiAction::SelectFailed if has_activity => {

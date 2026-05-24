@@ -1,7 +1,7 @@
 use super::render::{pane_text_area, themed_block};
 use crate::{
     output::{redact_sensitive_text, ActivityKind},
-    rendering::{render, DisplayLine, RenderInputKind},
+    rendering::DisplayLine,
     tui::{
         state::{activity_status_mark, compact_activity_metadata, MissionControlState},
         theme::MATRIX_GREEN,
@@ -16,9 +16,23 @@ use ratatui::{
 
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let activity_focused = !state.focus_input;
-    let visible = state.visible_nodes();
+    let visible = state.cached_visible_nodes();
+    let block = themed_block(
+        format!("Activity Tree ({})", state.nodes.len()),
+        activity_focused,
+    );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let text_area = pane_text_area(inner);
+    let visible_rows = text_area.height;
+    let render_scroll = usize::from(state.activity_tree_render_scroll(visible_rows));
     let mut lines = Vec::new();
-    for (index, (depth, id)) in visible.iter().enumerate() {
+    for (index, (depth, id)) in visible
+        .iter()
+        .enumerate()
+        .skip(render_scroll)
+        .take(usize::from(visible_rows))
+    {
         if let Some(node) = state.nodes.get(id) {
             let marker = if !state.has_activity_children(id) {
                 "•"
@@ -59,26 +73,13 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             lines.push(Line::from(spans));
         }
     }
-    if lines.is_empty() {
+    if lines.is_empty() && visible.is_empty() {
         lines.push(Line::from(Span::styled(
             "No activity yet. Type a prompt below.",
             MATRIX_GREEN.dim(activity_focused),
         )));
     }
-    let block = themed_block(
-        format!("Activity Tree ({})", state.nodes.len()),
-        activity_focused,
-    );
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height;
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(MATRIX_GREEN.pane())
-            .scroll((state.activity_tree_render_scroll(visible_rows), 0)),
-        text_area,
-    );
+    frame.render_widget(Paragraph::new(lines).style(MATRIX_GREEN.pane()), text_area);
 }
 
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -88,8 +89,11 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let text_area = pane_text_area(inner);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
-    let detail_text = state.selected_activity_text();
-    let detail_lines = rendered_detail_lines(&detail_text);
+    let detail_lines = state
+        .selected_activity_display_lines()
+        .into_iter()
+        .map(display_line_to_tui_line)
+        .collect::<Vec<_>>();
     frame.render_widget(
         Paragraph::new(detail_lines)
             .style(MATRIX_GREEN.pane())
@@ -99,22 +103,12 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
 }
 
+#[cfg(test)]
 fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
-    let detail_kind = if looks_like_git_diff(detail_text) {
-        RenderInputKind::Diff
-    } else {
-        RenderInputKind::Plain
-    };
-    render(detail_text, detail_kind)
+    super::state::render_activity_detail_display_lines(detail_text)
         .into_iter()
         .map(display_line_to_tui_line)
         .collect()
-}
-
-fn looks_like_git_diff(text: &str) -> bool {
-    text.lines().any(|line| {
-        line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")
-    })
 }
 
 fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
@@ -167,5 +161,46 @@ mod tests {
         assert!(lines.iter().any(
             |line| line.spans[0].content.as_ref() == "+new" && line.spans[0].style == inserted
         ));
+    }
+
+    #[test]
+    fn optimization_harness_renders_large_activity_detail_without_dropping_lines() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let line_count = 512;
+        let detail = (0..line_count)
+            .map(|index| format!("detail line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let lines = rendered_detail_lines(&detail);
+
+        assert_eq!(lines.len(), line_count);
+        assert_eq!(lines[0].spans[0].content.as_ref(), "detail line 0");
+        assert_eq!(
+            lines[line_count - 1].spans[0].content.as_ref(),
+            format!("detail line {}", line_count - 1)
+        );
+    }
+
+    #[test]
+    #[ignore = "diagnostic-only optimization measurement; run explicitly with --ignored --nocapture"]
+    fn optimization_harness_measures_large_activity_detail_render() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let line_count = 5_000;
+        let detail = (0..line_count)
+            .map(|index| format!("detail line {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let started = std::time::Instant::now();
+        let lines = rendered_detail_lines(&detail);
+        let elapsed = started.elapsed();
+
+        println!(
+            "optimization_harness activity_detail lines={} rendered={} elapsed={elapsed:?}",
+            line_count,
+            lines.len()
+        );
+        assert_eq!(lines.len(), line_count);
     }
 }

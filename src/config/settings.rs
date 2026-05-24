@@ -132,7 +132,7 @@ pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool>
     Ok(removed)
 }
 
-fn normalized_disabled_skill_names(settings: &Settings) -> BTreeSet<String> {
+pub(crate) fn disabled_skill_names_from_settings(settings: &Settings) -> BTreeSet<String> {
     settings
         .disabled_skills
         .iter()
@@ -143,11 +143,20 @@ fn normalized_disabled_skill_names(settings: &Settings) -> BTreeSet<String> {
 }
 
 pub fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
-    Ok(normalized_disabled_skill_names(&read_settings(paths)?))
+    Ok(disabled_skill_names_from_settings(&read_settings(paths)?))
 }
 
 pub fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
     Ok(read_settings(paths)?.selected_primary_agent)
+}
+
+pub(crate) fn load_config_with_settings(
+    paths: McPaths,
+    cli: super::CliConfigOverrides,
+) -> anyhow::Result<(super::EffectiveConfig, Settings)> {
+    let settings = read_settings(&paths)?;
+    let config = super::EffectiveConfig::from_loaded_settings(paths, cli, settings.clone())?;
+    Ok((config, settings))
 }
 
 pub fn set_thinking_level(paths: &McPaths, level: ThinkingLevel) -> anyhow::Result<ThinkingLevel> {
@@ -181,7 +190,7 @@ pub fn set_skill_disabled(
     }
     let mut effective = BTreeSet::new();
     update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        effective = normalized_disabled_skill_names(settings);
+        effective = disabled_skill_names_from_settings(settings);
         if disabled {
             effective.insert(skill_name.to_string());
         } else {

@@ -521,20 +521,14 @@ impl AgentSession {
             return;
         };
         let cache = ContextCache::new(cache_dir.clone());
-        let key = ContextCache::key_for_conversation(
-            &self.provider_id,
-            &self.model,
-            &self.system_prompt,
-            request.conversation_items(),
-            &[],
-        );
-        let token_estimate = estimate_provider_request_input_tokens(request);
         let input_material = conversation_cache_material(
             &self.provider_id,
             &self.model,
             &self.system_prompt,
             request.conversation_items(),
         );
+        let key = ContextCache::key_for_material(&input_material, &[]);
+        let token_estimate = estimate_provider_request_input_tokens(request);
         let (status, error) = match cache.read(&key) {
             Ok(Some(_)) => ("hit", None),
             Ok(None) => match cache.write(&ContextCacheEntry {
@@ -993,6 +987,48 @@ mod tests {
             name: "read".to_string(),
             arguments: json!({"path":"file.txt"}),
         })
+    }
+
+    #[test]
+    fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+        let tool_call_count = 128;
+        let first_turn = (0..tool_call_count)
+            .map(|index| read_call(&format!("call_{index}")))
+            .chain(std::iter::once(ProviderEvent::Done))
+            .collect::<Vec<_>>();
+        let provider = ScriptedProvider::new(vec![
+            first_turn,
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "read many files",
+                Some(&tools),
+                None,
+                temp.path(),
+                None,
+            )
+            .unwrap();
+        let requests = provider.requests();
+
+        assert_eq!(output.tool_results.len(), tool_call_count);
+        assert!(output.tool_results.iter().all(|result| result.success));
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].tool_results.len(), tool_call_count);
+        assert!(requests[1]
+            .tool_results
+            .iter()
+            .any(|result| result.call_id == format!("call_{}", tool_call_count - 1)));
     }
 
     fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
@@ -3348,6 +3384,79 @@ mod tests {
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::User && message.content == "next"
         ));
+    }
+
+    #[test]
+    fn context_cache_entry_reuses_material_for_key() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let response_item = json!({
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "read",
+            "arguments": "{\"path\":\"a.txt\"}",
+            "status": "completed"
+        });
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"prior request"})),
+            (
+                "provider_response_item",
+                json!({"item": response_item.clone()}),
+            ),
+            (
+                "tool_call",
+                json!({"id":"call_1","name":"read","arguments":{"path":"a.txt"}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
+            ),
+            ("assistant_output", json!({"text":"done"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+        let cache_dir = temp.path().join("cache");
+        let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+            .with_provider_id("provider")
+            .with_context_cache_dir(cache_dir.clone());
+        let conversation = agent
+            .build_initial_conversation("next request", Some(&session))
+            .unwrap();
+        let expected_material = conversation_cache_material(
+            &agent.provider_id,
+            &agent.model,
+            &agent.system_prompt,
+            &conversation,
+        );
+        let expected_key = ContextCache::key_for_material(&expected_material, &[]);
+
+        agent
+            .run_print_with_tools(&provider, "next request", None, Some(&session), temp.path())
+            .unwrap();
+
+        let cache_event = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .find(|event| event.event_type == "context_cache")
+            .unwrap();
+        assert_eq!(cache_event.payload["status"], "miss_write");
+        assert_eq!(cache_event.payload["key"], expected_key);
+        let entry = ContextCache::new(cache_dir)
+            .read(&expected_key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.key, expected_key);
+        assert_eq!(entry.input_material, expected_material);
     }
 
     #[test]

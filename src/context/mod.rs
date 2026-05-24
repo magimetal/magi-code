@@ -138,8 +138,16 @@ impl ContextCache {
         conversation_items: &[ProviderConversationItem],
         files: &[FileFingerprint],
     ) -> String {
-        let mut data =
+        let input_material =
             conversation_cache_material(provider, model, system_prompt, conversation_items);
+        Self::key_for_material(&input_material, files)
+    }
+
+    pub(crate) fn key_for_material(input_material: &str, files: &[FileFingerprint]) -> String {
+        if files.is_empty() {
+            return digest_material(input_material);
+        }
+        let mut data = String::from(input_material);
         for file in files {
             push_material_field(&mut data, "file.path", &file.path.display().to_string());
             push_material_field(&mut data, "file.len", &file.len.to_string());
@@ -154,8 +162,7 @@ impl ContextCache {
                 &file.content_hash.to_string(),
             );
         }
-        let digest = Sha256::digest(data.as_bytes());
-        format!("{digest:x}")
+        digest_material(&data)
     }
 
     pub fn read(&self, key: &str) -> anyhow::Result<Option<ContextCacheEntry>> {
@@ -183,6 +190,11 @@ impl ContextCache {
         }
         Ok(path)
     }
+}
+
+fn digest_material(data: &str) -> String {
+    let digest = Sha256::digest(data.as_bytes());
+    format!("{digest:x}")
 }
 
 fn validate_cache_key(key: &str) -> anyhow::Result<()> {
@@ -534,6 +546,47 @@ mod tests {
         let openai = ContextCache::key("openai", "m", "sys", &messages, &[]);
         let codex = ContextCache::key("openai-codex", "m", "sys", &messages, &[]);
         assert_ne!(openai, codex);
+    }
+
+    #[test]
+    fn context_cache_material_key_matches_conversation_key_for_multi_tool_conversation() {
+        let temp = TempDir::new().unwrap();
+        let file = temp.path().join("a.txt");
+        fs::write(&file, "one").unwrap();
+        let fingerprint = FileFingerprint::from_path(&file).unwrap();
+        let items = vec![
+            ProviderConversationItem::Message(ChatMessage::user("inspect files")),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "read",
+                "arguments": "{\"path\":\"a.txt\"}",
+            })),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_1".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "one".to_string(),
+            }),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_2",
+                "name": "read",
+                "arguments": "{\"path\":\"b.txt\"}",
+            })),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_2".to_string(),
+                tool_name: "read".to_string(),
+                success: false,
+                output: "missing".to_string(),
+            }),
+        ];
+        let material = conversation_cache_material("p", "m", "sys", &items);
+
+        assert_eq!(
+            ContextCache::key_for_material(&material, std::slice::from_ref(&fingerprint)),
+            ContextCache::key_for_conversation("p", "m", "sys", &items, &[fingerprint])
+        );
     }
 
     #[test]
@@ -933,5 +986,139 @@ mod tests {
         assert!(!recent.contains(&old_heading));
         assert!(recent.contains(&old_type));
         assert!(recent.contains("newer line"));
+    }
+
+    #[test]
+    fn optimization_harness_replays_large_synthetic_session_without_dropping_tool_pairs() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tool_pair_count = 256;
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"start large replay"}),
+            ))
+            .unwrap();
+        for index in 0..tool_pair_count {
+            session
+                .append(&SessionEvent::new(
+                    "tool_call",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({
+                        "id": format!("call_{index}"),
+                        "name": "read",
+                        "arguments": {"path": format!("fixtures/{index}.txt")}
+                    }),
+                ))
+                .unwrap();
+            session
+                .append(&SessionEvent::new(
+                    "tool_result",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({
+                        "call_id": format!("call_{index}"),
+                        "result": {
+                            "tool_name": "read",
+                            "success": true,
+                            "content": format!("file contents {index}")
+                        }
+                    }),
+                ))
+                .unwrap();
+        }
+        session
+            .append(&SessionEvent::new(
+                "assistant_output",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"done"}),
+            ))
+            .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let function_calls = replay
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    ProviderConversationItem::ResponseItem(value)
+                        if value.get("type").and_then(Value::as_str) == Some("function_call")
+                )
+            })
+            .count();
+        let tool_results = replay
+            .items
+            .iter()
+            .filter(|item| matches!(item, ProviderConversationItem::ToolResult(_)))
+            .count();
+        let material = conversation_cache_material("p", "m", "sys", &replay.items);
+
+        assert_eq!(replay.legacy_lossy_events, Vec::<String>::new());
+        assert_eq!(function_calls, tool_pair_count);
+        assert_eq!(tool_results, tool_pair_count);
+        assert!(material.contains(&format!("call_{}", tool_pair_count - 1)));
+        assert!(material.contains(&format!("file contents {}", tool_pair_count - 1)));
+    }
+
+    #[test]
+    #[ignore = "diagnostic-only optimization measurement; run explicitly with --ignored --nocapture"]
+    fn optimization_harness_measures_large_replay_and_cache_material() {
+        // Large count is fixture data for optimization measurement, not a runtime ceiling.
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let tool_pair_count = 1_500;
+        for index in 0..tool_pair_count {
+            session
+                .append(&SessionEvent::new(
+                    "tool_call",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({
+                        "id": format!("call_{index}"),
+                        "name": "read",
+                        "arguments": {"path": format!("fixtures/{index}.txt")}
+                    }),
+                ))
+                .unwrap();
+            session
+                .append(&SessionEvent::new(
+                    "tool_result",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({
+                        "call_id": format!("call_{index}"),
+                        "result": {
+                            "tool_name": "read",
+                            "success": true,
+                            "content": format!("file contents {index}")
+                        }
+                    }),
+                ))
+                .unwrap();
+        }
+
+        let replay_started = std::time::Instant::now();
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let replay_elapsed = replay_started.elapsed();
+        let material_started = std::time::Instant::now();
+        let material = conversation_cache_material("p", "m", "sys", &replay.items);
+        let material_elapsed = material_started.elapsed();
+
+        println!(
+            "optimization_harness context_replay tool_pairs={} items={} material_bytes={} replay_elapsed={replay_elapsed:?} material_elapsed={material_elapsed:?}",
+            tool_pair_count,
+            replay.items.len(),
+            material.len()
+        );
+        assert_eq!(replay.items.len(), tool_pair_count * 2);
+        assert!(material.contains(&format!("call_{}", tool_pair_count - 1)));
     }
 }

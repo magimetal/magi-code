@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added optimization measurement harnesses for large structured replay, provider body construction, and Mission Control activity projection so performance repairs preserve unlimited tool-call and history semantics.
 - Added full structured conversation history replay for sessions, rebuilding prior provider-visible user, assistant, tool-call, and tool-result records in chronological order before the current prompt instead of flattening continuity into a recent text block (PRD-0041; ADR-0023).
 - Added durable provider response-item persistence and ordered replay serialization for OpenAI Codex Responses and OpenAI-compatible chat completions, including explicit legacy replay notes when older session events cannot be reconstructed exactly.
 - Added PRD-0040 thinking-level control with non-secret `thinking_level` settings for `default`, `low`, `medium`, and `high`, provider-safe OpenAI Codex `reasoning.effort` serialization for supported models, and omission of unsupported/default reasoning fields.
@@ -15,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Optimized completed `src/` repair hot paths by routing unclosed Markdown fences directly to fallback rendering, reusing context-cache material, replacing provider duplicate scans with seen sets, caching Mission Control activity projections, consolidating config/model-catalog loading, and reusing reqwest/tool-schema state without changing provider/tool/session contracts.
 - Completed the phased `src/` maintainability cleanup by hardening subagent profile file loading, centralizing session/tool contract metadata, unifying auth/model helper seams, and extracting Mission Control event/modal delivery helpers while preserving runtime behavior.
 - Refactored Mission Control picker viewport handling, TUI helper/state modules, config responsibilities, and agent turn-loop state into focused internal modules while preserving CLI/TUI/provider behavior.
 - Replaced active request-path `keep_recent_tokens` session-history truncation with full-request context-window preflight failure, so over-window sessions fail locally with a clear no-history-omitted diagnostic instead of silently dropping older turns.
@@ -23,6 +25,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Documented the optimization repair implementation plan and deferred Task 9 session metadata scan work until its persistence/session contract is reviewed, so no session metadata sidecar or session listing behavior changed.
 - Documented the phased `src/` maintainability refactor scope, guardrails, verification gates, and final hygiene audit plan.
 - Documented full-history session replay, no silent truncation or summarization, over-window remediation, completed PRD-0041, ADR-0023 alignment, and focused replay/provider/cache/legacy tests.
 
