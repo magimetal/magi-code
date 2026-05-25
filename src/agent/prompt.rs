@@ -247,7 +247,7 @@ impl TemplateValues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::{filter_enabled_skills, Skill};
+    use crate::skills::{Skill, filter_enabled_skills};
     use serde_json::Value;
     use std::{
         collections::{BTreeMap, BTreeSet},

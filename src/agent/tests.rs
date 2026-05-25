@@ -2,8 +2,8 @@ use super::*;
 use crate::{output::ActivityStatus, providers::ProviderEvent, sessions::SessionEvent};
 use serde_json::json;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Default)]
@@ -361,9 +361,11 @@ fn session_replay_read_diagnostics_emit_local_warning_without_provider_leak() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(diagnostic_messages
-        .iter()
-        .any(|message| message.contains("session replay") && message.contains("2")));
+    assert!(
+        diagnostic_messages
+            .iter()
+            .any(|message| message.contains("session replay") && message.contains("2"))
+    );
     for forbidden in [
         "MALFORMED_LEAK_MARKER",
         "failed to parse",
@@ -414,10 +416,12 @@ fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() 
     assert!(output.tool_results.iter().all(|result| result.success));
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1].tool_results.len(), tool_call_count);
-    assert!(requests[1]
-        .tool_results
-        .iter()
-        .any(|result| result.call_id == format!("call_{}", tool_call_count - 1)));
+    assert!(
+        requests[1]
+            .tool_results
+            .iter()
+            .any(|result| result.call_id == format!("call_{}", tool_call_count - 1))
+    );
 }
 
 fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
@@ -572,10 +576,11 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
     let requests = provider.requests();
     assert_eq!(requests[1].tool_results[0].output, "hello");
     assert!(!format!("{:?}", requests[1]).contains("hook-secret"));
-    assert!(sink
-        .outputs
-        .iter()
-        .any(|event| matches!(event, OutputEvent::HookDiagnostic { .. })));
+    assert!(
+        sink.outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::HookDiagnostic { .. }))
+    );
 }
 
 #[cfg(unix)]
@@ -626,9 +631,11 @@ fn before_hook_block_prevents_target_tool_dispatch() {
 
     assert!(!target.exists());
     let requests = provider.requests();
-    assert!(requests[1].tool_results[0]
-        .output
-        .contains("blocked by local before_tool hook policy"));
+    assert!(
+        requests[1].tool_results[0]
+            .output
+            .contains("blocked by local before_tool hook policy")
+    );
     assert!(!requests[1].tool_results[0].output.contains("exit 9"));
 }
 
@@ -693,10 +700,12 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
             .count(),
         1
     );
-    assert!(!sink
-        .outputs
-        .iter()
-        .any(|event| matches!(event, OutputEvent::ToolResult { .. })));
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. }))
+    );
     assert!(sink.activities.iter().any(|event| matches!(
         event,
         ActivityEvent::Finished {
@@ -719,10 +728,12 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
     assert_eq!(hook_event.payload["phase"], "before_tool");
     assert_eq!(hook_event.payload["policy"], "fail");
     assert_eq!(hook_event.payload["target_ran"], false);
-    assert!(!hook_event.payload["message"]
-        .as_str()
-        .unwrap()
-        .contains("before-secret"));
+    assert!(
+        !hook_event.payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("before-secret")
+    );
     let request_debug = format!("{:?}", provider.requests());
     let cache_material = conversation_cache_material(
         "provider",
@@ -868,9 +879,11 @@ fn thinking_level_is_attached_to_initial_and_continuation_requests() {
 
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
-    assert!(requests
-        .iter()
-        .all(|request| request.thinking_level == crate::thinking::ThinkingLevel::High));
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.thinking_level == crate::thinking::ThinkingLevel::High)
+    );
 }
 
 #[test]
@@ -1154,9 +1167,11 @@ fn provider_error_flushes_pending_assistant_chunk() {
     assert_eq!(error, "provider broke");
     let events = session.read_events().unwrap();
     assert_eq!(assistant_chunk_text(&events), "partial");
-    assert!(!events
-        .iter()
-        .any(|event| event.event_type == "assistant_output"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == "assistant_output")
+    );
 }
 
 #[test]
@@ -1183,19 +1198,24 @@ fn provider_error_does_not_emit_assistant_complete_for_partial_output() {
         .to_string();
 
     assert_eq!(error, "provider broke");
-    assert!(sink
-        .outputs
-        .iter()
-        .any(|event| matches!(event, OutputEvent::AssistantDelta { text } if text == "partial")));
-    assert!(!sink
-        .outputs
-        .iter()
-        .any(|event| matches!(event, OutputEvent::AssistantComplete { .. })));
+    assert!(
+        sink.outputs.iter().any(
+            |event| matches!(event, OutputEvent::AssistantDelta { text } if text == "partial")
+        )
+    );
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::AssistantComplete { .. }))
+    );
     let events = session.read_events().unwrap();
     assert_eq!(assistant_chunk_text(&events), "partial");
-    assert!(!events
-        .iter()
-        .any(|event| event.event_type == "assistant_output"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == "assistant_output")
+    );
 }
 
 #[test]
@@ -1883,14 +1903,16 @@ fn tool_result_reconciliation_does_not_emit_redundant_final_activity_delta() {
         )
         .unwrap();
 
-    assert!(sink
-        .activities
-        .iter()
-        .all(|event| !matches!(event, ActivityEvent::Delta { .. })));
-    assert!(sink
-        .outputs
-        .iter()
-        .any(|event| matches!(event, OutputEvent::ToolResult { .. })));
+    assert!(
+        sink.activities
+            .iter()
+            .all(|event| !matches!(event, ActivityEvent::Delta { .. }))
+    );
+    assert!(
+        sink.outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. }))
+    );
 }
 
 #[test]
@@ -2581,13 +2603,15 @@ fn old_plan_before_recent_slice_remains_provider_visible() {
         .run_print_with_tools(&provider, "current", None, Some(&session), temp.path())
         .unwrap();
 
-    assert!(provider.requests()[0]
-        .conversation_items()
-        .iter()
-        .any(|item| matches!(
-            item,
-            ProviderConversationItem::Message(message) if message.content == marker
-        )));
+    assert!(
+        provider.requests()[0]
+            .conversation_items()
+            .iter()
+            .any(|item| matches!(
+                item,
+                ProviderConversationItem::Message(message) if message.content == marker
+            ))
+    );
 }
 
 #[test]
@@ -3129,12 +3153,16 @@ fn over_window_full_history_fails_before_provider_dispatch() {
     assert!(error.contains("exceeding threshold"));
     assert_eq!(provider.requests().len(), 0);
     let events = session.read_events().unwrap();
-    assert!(!events
-        .iter()
-        .any(|event| event.event_type == "context_cache"));
-    assert!(!events
-        .iter()
-        .any(|event| event.event_type == "user_input" && event.payload["text"] == "next"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == "context_cache")
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event_type == "user_input" && event.payload["text"] == "next")
+    );
 }
 
 #[test]

@@ -384,10 +384,8 @@ impl MissionControlState {
             let failed = statuses.iter().any(|child| {
                 self.nodes.get(child).map(|n| n.status) == Some(ActivityStatus::Failed)
             });
-            if failed {
-                if let Some(node) = self.nodes.get_mut(&parent_id) {
-                    node.status = ActivityStatus::Failed;
-                }
+            if failed && let Some(node) = self.nodes.get_mut(&parent_id) {
+                node.status = ActivityStatus::Failed;
             }
             parent = self
                 .nodes
@@ -493,11 +491,11 @@ impl MissionControlState {
             Some((active.index, active.render_line()))
         });
 
-        if let Some((index, line)) = rendered {
-            if let Some(transcript_line) = self.transcript.get_mut(index) {
-                *transcript_line = line;
-                self.invalidate_transcript_cache();
-            }
+        if let Some((index, line)) = rendered
+            && let Some(transcript_line) = self.transcript.get_mut(index)
+        {
+            *transcript_line = line;
+            self.invalidate_transcript_cache();
         }
     }
 

@@ -1,11 +1,11 @@
 use magi_code::{
+    ChatMessage, MessageRole, ThinkingLevel, Usage,
     commands::{BuiltInCommand, CommandRegistry},
     config::{CliConfigOverrides, McPaths, Settings},
-    context::{estimate_messages_tokens, usage_input_tokens, ContextBudget},
-    instructions::{discover_agents, InstructionSourceKind},
-    sessions::{validate_session_id, SessionManager},
-    skills::{discover_skills, SkillRoots},
-    ChatMessage, MessageRole, ThinkingLevel, Usage,
+    context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
+    instructions::{InstructionSourceKind, discover_agents},
+    sessions::{SessionManager, validate_session_id},
+    skills::{SkillRoots, discover_skills},
 };
 
 #[test]

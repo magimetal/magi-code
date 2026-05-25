@@ -212,9 +212,11 @@ mod tests {
         assert!(candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::FileTag && candidate.name == "src/lib.rs"
         }));
-        assert!(!candidates
-            .iter()
-            .any(|candidate| candidate.name == "disabled-skill"));
+        assert!(
+            !candidates
+                .iter()
+                .any(|candidate| candidate.name == "disabled-skill")
+        );
         assert!(candidates.iter().any(|candidate| {
             candidate.kind == state::AutocompleteKind::SkillTag && candidate.name == "rust-dev"
         }));
@@ -247,9 +249,11 @@ mod tests {
         assert!(names.contains(&"login"));
         assert!(names.contains(&"sessions"));
         assert!(names.contains(&"system-prompt"));
-        assert!(candidates
-            .iter()
-            .all(|candidate| candidate.kind == state::AutocompleteKind::SlashCommand));
+        assert!(
+            candidates
+                .iter()
+                .all(|candidate| candidate.kind == state::AutocompleteKind::SlashCommand)
+        );
     }
 
     #[test]
@@ -267,9 +271,11 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(names, vec!["README.md", "src/nested/main.rs"]);
-        assert!(candidates
-            .iter()
-            .all(|candidate| candidate.kind == state::AutocompleteKind::FileTag));
+        assert!(
+            candidates
+                .iter()
+                .all(|candidate| candidate.kind == state::AutocompleteKind::FileTag)
+        );
     }
 
     #[test]

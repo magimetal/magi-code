@@ -1,8 +1,8 @@
-use super::{session_history, state, TuiEvent};
+use super::{TuiEvent, session_history, state};
 use crate::{
     commands::BuiltInCommand,
     sessions::{Session, SessionManager},
-    shell::{handle_builtin, ShellState},
+    shell::{ShellState, handle_builtin},
 };
 use crossbeam_channel::Receiver;
 use std::{

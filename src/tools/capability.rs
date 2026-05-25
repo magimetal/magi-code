@@ -4,9 +4,9 @@ use super::{
         FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
         FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
     },
-    contract::{arg_key, tool_name, BASH_DISPATCH_ALIASES},
+    contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,13 +59,27 @@ impl ToolCapability {
 
     pub(crate) fn description(self) -> &'static str {
         match self {
-            Self::Read => "Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
-            Self::Bash => "Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox.",
-            Self::Edit => "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
-            Self::Write => "Create parent directories as needed and write bounded UTF-8 content to a file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
-            Self::Ffgrep => "Search files using ripgrep when available, otherwise a Rust regex walker. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json.",
-            Self::Skill => "Load the full SKILL.md for a skill listed in the system prompt, or one UTF-8 reference file relative to that selected skill directory, with traversal, symlink, non-regular-file, and size checks.",
-            Self::ParallelSubagents => "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Task cwd values may be absolute by default and can be disabled in settings.json. Results are returned in input order with stable ids g1..gN.",
+            Self::Read => {
+                "Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+            }
+            Self::Bash => {
+                "Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox."
+            }
+            Self::Edit => {
+                "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+            }
+            Self::Write => {
+                "Create parent directories as needed and write bounded UTF-8 content to a file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+            }
+            Self::Ffgrep => {
+                "Search files using ripgrep when available, otherwise a Rust regex walker. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+            }
+            Self::Skill => {
+                "Load the full SKILL.md for a skill listed in the system prompt, or one UTF-8 reference file relative to that selected skill directory, with traversal, symlink, non-regular-file, and size checks."
+            }
+            Self::ParallelSubagents => {
+                "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Task cwd values may be absolute by default and can be disabled in settings.json. Results are returned in input order with stable ids g1..gN."
+            }
         }
     }
 

@@ -8,25 +8,24 @@ use crate::thinking::ThinkingLevel;
 use custom_provider_config::validate_custom_provider_settings;
 use std::{collections::BTreeMap, env, fmt};
 
-pub(crate) use auth::{extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt};
 pub use auth::{
-    read_auth, remove_provider_auth, resolve_provider_credential, write_auth, Auth,
-    AuthProviderRecord, AuthState, LogoutAuthRemoval, ProviderCredential,
+    Auth, AuthProviderRecord, AuthState, LogoutAuthRemoval, ProviderCredential, read_auth,
+    remove_provider_auth, resolve_provider_credential, write_auth,
 };
+pub(crate) use auth::{extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt};
 pub use custom_provider_config::{
-    derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
-    normalize_custom_provider_base_url, validate_custom_provider_id, validate_env_var_name,
-    validate_optional_env_var_name, CustomProviderConfig, CustomProviderRegistration,
+    CustomProviderConfig, CustomProviderRegistration, derive_custom_provider_id,
+    looks_like_secret_value, make_custom_provider_config, normalize_custom_provider_base_url,
+    validate_custom_provider_id, validate_env_var_name, validate_optional_env_var_name,
 };
 pub use hooks::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings};
 pub use paths::McPaths;
-pub(crate) use settings::set_selected_model;
 pub(crate) use settings::SessionTitleConfig;
+pub(crate) use settings::set_selected_model;
 pub use settings::{
-    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
-    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    SessionTitleSettings, Settings, disabled_skill_names, read_settings, remove_custom_provider,
+    selected_primary_agent, set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
-    SessionTitleSettings, Settings,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 
@@ -210,7 +209,9 @@ fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> 
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
     } else {
-        format!("missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json")
+        format!(
+            "missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json"
+        )
     };
     ConfigError::MissingAuth {
         provider: provider.to_string(),
@@ -272,14 +273,26 @@ mod tests {
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    fn set_env_var<K: AsRef<std::ffi::OsStr>, V: AsRef<std::ffi::OsStr>>(key: K, value: V) {
+        // SAFETY: config tests that mutate process environment hold ENV_LOCK,
+        // keeping these mutations serialized with other environment mutations in this module.
+        unsafe { env::set_var(key, value) };
+    }
+
+    fn remove_env_var<K: AsRef<std::ffi::OsStr>>(key: K) {
+        // SAFETY: config tests that mutate process environment hold ENV_LOCK,
+        // keeping these mutations serialized with other environment mutations in this module.
+        unsafe { env::remove_var(key) };
+    }
+
     struct EnvSnapshot(Vec<(&'static str, Option<std::ffi::OsString>)>);
 
     impl Drop for EnvSnapshot {
         fn drop(&mut self) {
             for (key, value) in &self.0 {
                 match value {
-                    Some(value) => env::set_var(key, value),
-                    None => env::remove_var(key),
+                    Some(value) => set_env_var(key, value),
+                    None => remove_env_var(key),
                 }
             }
         }
@@ -298,7 +311,7 @@ mod tests {
         ];
         let snapshot = EnvSnapshot(keys.map(|key| (key, env::var_os(key))).into());
         for key in keys {
-            env::remove_var(key);
+            remove_env_var(key);
         }
         snapshot
     }
@@ -351,21 +364,25 @@ mod tests {
         let missing_provider: Settings =
             serde_json::from_str(r#"{"session_titles":{"enabled":true,"model":"title-model"}}"#)
                 .unwrap();
-        assert!(missing_provider
-            .session_titles
-            .eligible_config()
-            .unwrap_err()
-            .contains("provider"));
+        assert!(
+            missing_provider
+                .session_titles
+                .eligible_config()
+                .unwrap_err()
+                .contains("provider")
+        );
 
         let blank_model: Settings = serde_json::from_str(
             r#"{"session_titles":{"enabled":true,"provider":"title-provider","model":"  "}}"#,
         )
         .unwrap();
-        assert!(blank_model
-            .session_titles
-            .eligible_config()
-            .unwrap_err()
-            .contains("model"));
+        assert!(
+            blank_model
+                .session_titles
+                .eligible_config()
+                .unwrap_err()
+                .contains("model")
+        );
     }
 
     #[test]
@@ -390,8 +407,8 @@ mod tests {
             };
         })
         .unwrap();
-        env::set_var("MC_PROVIDER", "env-provider");
-        env::set_var("MC_MODEL", "env-model");
+        set_env_var("MC_PROVIDER", "env-provider");
+        set_env_var("MC_MODEL", "env-model");
 
         let title = read_settings(&paths)
             .unwrap()
@@ -523,9 +540,11 @@ mod tests {
 
         let valid: Settings = serde_json::from_str(r#"{"thinking_level":"high"}"#).unwrap();
         assert_eq!(valid.thinking_level, Some(ThinkingLevel::High));
-        assert!(serde_json::to_string(&valid)
-            .unwrap()
-            .contains("thinking_level"));
+        assert!(
+            serde_json::to_string(&valid)
+                .unwrap()
+                .contains("thinking_level")
+        );
 
         let error = serde_json::from_str::<Settings>(r#"{"thinking_level":"maximum"}"#)
             .unwrap_err()
@@ -785,8 +804,8 @@ mod tests {
             make_custom_provider_config("Local", "http://localhost:8080/v1", "").unwrap(),
         )
         .unwrap();
-        env::set_var("OPENAI_API_KEY", "ignored-openai");
-        env::set_var("MC_API_KEY", "ignored-mc");
+        set_env_var("OPENAI_API_KEY", "ignored-openai");
+        set_env_var("MC_API_KEY", "ignored-mc");
         let config = EffectiveConfig::load(
             paths,
             CliConfigOverrides {
@@ -859,8 +878,8 @@ mod tests {
         )
         .unwrap();
         upsert_custom_provider(&paths, "local-provider", cfg).unwrap();
-        env::set_var("OPENAI_API_KEY", "ignored-openai");
-        env::set_var("MC_API_KEY", "ignored-mc");
+        set_env_var("OPENAI_API_KEY", "ignored-openai");
+        set_env_var("MC_API_KEY", "ignored-mc");
         let config = EffectiveConfig::load(
             paths.clone(),
             CliConfigOverrides {
@@ -871,7 +890,7 @@ mod tests {
         )
         .unwrap();
         assert!(config.auth.is_none());
-        env::set_var("CUSTOM_PROVIDER_API_KEY", "custom-key");
+        set_env_var("CUSTOM_PROVIDER_API_KEY", "custom-key");
         let config = EffectiveConfig::load(
             paths,
             CliConfigOverrides {
@@ -968,9 +987,11 @@ mod tests {
         let saved = read_auth(&paths).unwrap();
 
         assert!(removal.removed);
-        assert!(!saved
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            !saved
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
         assert!(saved.providers.contains_key("other"));
         assert_eq!(saved.api_key.as_deref(), Some("legacy-key"));
     }
@@ -1008,10 +1029,12 @@ mod tests {
         remove_provider_auth(&paths, crate::providers::OPENAI_CODEX_PROVIDER).unwrap();
 
         assert!(paths.auth_file.exists());
-        assert!(!read_auth(&paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            !read_auth(&paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
     }
 
     #[test]
@@ -1065,9 +1088,9 @@ mod tests {
         .unwrap();
         write_auth_fixture(&paths.auth_file, r#"{"api_key":"file-key"}"#);
 
-        env::set_var("MC_PROVIDER", "env-provider");
-        env::set_var("MC_MODEL", "env-model");
-        env::set_var("MC_API_KEY", "env-key");
+        set_env_var("MC_PROVIDER", "env-provider");
+        set_env_var("MC_MODEL", "env-model");
+        set_env_var("MC_API_KEY", "env-key");
 
         let config = EffectiveConfig::load(
             paths,
@@ -1083,9 +1106,9 @@ mod tests {
         assert_eq!(config.model.as_deref(), Some("cli-model"));
         assert_eq!(config.api_key.as_deref(), Some("cli-key"));
 
-        env::remove_var("MC_PROVIDER");
-        env::remove_var("MC_MODEL");
-        env::remove_var("MC_API_KEY");
+        remove_env_var("MC_PROVIDER");
+        remove_env_var("MC_MODEL");
+        remove_env_var("MC_API_KEY");
     }
 
     #[test]
@@ -1102,18 +1125,18 @@ mod tests {
         .unwrap();
         write_auth_fixture(&paths.auth_file, r#"{"api_key":"file-key"}"#);
 
-        env::set_var("MC_PROVIDER", "env-provider");
-        env::set_var("MC_MODEL", "env-model");
-        env::set_var("MC_API_KEY", "env-key");
+        set_env_var("MC_PROVIDER", "env-provider");
+        set_env_var("MC_MODEL", "env-model");
+        set_env_var("MC_API_KEY", "env-key");
 
         let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
         assert_eq!(config.provider.as_deref(), Some("env-provider"));
         assert_eq!(config.model.as_deref(), Some("env-model"));
         assert_eq!(config.api_key.as_deref(), Some("env-key"));
 
-        env::remove_var("MC_PROVIDER");
-        env::remove_var("MC_MODEL");
-        env::remove_var("MC_API_KEY");
+        remove_env_var("MC_PROVIDER");
+        remove_env_var("MC_MODEL");
+        remove_env_var("MC_API_KEY");
     }
 
     #[test]
@@ -1189,12 +1212,12 @@ mod tests {
         let paths = McPaths::from_root(temp.path().join("mc"));
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(&paths.settings_file, r#"{"no_color":false}"#).unwrap();
-        env::set_var("NO_COLOR", "");
+        set_env_var("NO_COLOR", "");
 
         let config = EffectiveConfig::load(paths, CliConfigOverrides::default()).unwrap();
 
         assert!(config.no_color);
-        env::remove_var("NO_COLOR");
+        remove_env_var("NO_COLOR");
     }
 
     #[test]
@@ -1235,13 +1258,13 @@ mod tests {
         let env_root = temp.path().join("env-root");
         fs::create_dir_all(&env_root).unwrap();
         fs::write(env_root.join("settings.json"), r#"{"mc_home":"ignored"}"#).unwrap();
-        env::set_var("MC_HOME", &env_root);
+        set_env_var("MC_HOME", &env_root);
 
         let paths = McPaths::resolve().unwrap();
 
         assert_eq!(paths.root, env_root);
         assert_eq!(paths.prompts, env_root.join("prompts"));
-        env::remove_var("MC_HOME");
+        remove_env_var("MC_HOME");
     }
 
     #[test]
@@ -1264,7 +1287,7 @@ mod tests {
             &paths.auth_file,
             r#"{"api_key":"legacy-key","openai":{"type":"api_key","key":"provider-key"}}"#,
         );
-        env::set_var("OPENAI_API_KEY", "env-openai-key");
+        set_env_var("OPENAI_API_KEY", "env-openai-key");
 
         let config = EffectiveConfig::load(
             paths,
@@ -1277,7 +1300,7 @@ mod tests {
 
         assert!(config.auth_state().credential().is_none());
         assert!(config.api_key.is_none());
-        env::remove_var("OPENAI_API_KEY");
+        remove_env_var("OPENAI_API_KEY");
     }
 
     #[test]
@@ -1322,7 +1345,7 @@ mod tests {
             &paths.auth_file,
             r#"{"openai-codex":{"type":"oauth","access":"codex-access","refresh":"refresh","expires":123,"accountId":"acct"}}"#,
         );
-        env::set_var("OPENAI_API_KEY", "must-not-use");
+        set_env_var("OPENAI_API_KEY", "must-not-use");
 
         let config = EffectiveConfig::load(
             paths,
@@ -1341,7 +1364,7 @@ mod tests {
             })
         );
         assert!(config.api_key.is_none());
-        env::remove_var("OPENAI_API_KEY");
+        remove_env_var("OPENAI_API_KEY");
     }
 
     #[test]
@@ -1363,14 +1386,16 @@ mod tests {
 
     #[test]
     fn codex_oauth_is_auth_ready() {
-        assert!(AuthState::for_provider(
-            crate::providers::OPENAI_CODEX_PROVIDER,
-            Some(&ProviderCredential::OAuth {
-                access: "codex-access".to_string(),
-                account_id: Some("acct".to_string()),
-            }),
-        )
-        .is_ready());
+        assert!(
+            AuthState::for_provider(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&ProviderCredential::OAuth {
+                    access: "codex-access".to_string(),
+                    account_id: Some("acct".to_string()),
+                }),
+            )
+            .is_ready()
+        );
     }
 
     #[test]
@@ -1399,11 +1424,13 @@ mod tests {
         .unwrap();
 
         assert!(!config.auth_state().is_ready());
-        assert!(config
-            .require_auth()
-            .unwrap_err()
-            .to_string()
-            .contains("re-login"));
+        assert!(
+            config
+                .require_auth()
+                .unwrap_err()
+                .to_string()
+                .contains("re-login")
+        );
     }
 
     fn fake_account_jwt(payload_json: &str) -> String {
@@ -1454,7 +1481,7 @@ mod tests {
         let global_root = temp.path().join("global-mc-home");
         fs::create_dir_all(&global_root).unwrap();
         fs::write(&global_root.join("settings.json"), r#"{}"#).unwrap();
-        env::set_var("MC_HOME", &global_root);
+        set_env_var("MC_HOME", &global_root);
 
         let config = EffectiveConfig {
             provider: Some("local-ai".to_string()),
@@ -1584,13 +1611,15 @@ mod tests {
 
     #[test]
     fn codex_rejects_api_key_as_ready_auth() {
-        assert!(!AuthState::for_provider(
-            crate::providers::OPENAI_CODEX_PROVIDER,
-            Some(&ProviderCredential::ApiKey {
-                key: "sk-test".to_string(),
-            }),
-        )
-        .is_ready());
+        assert!(
+            !AuthState::for_provider(
+                crate::providers::OPENAI_CODEX_PROVIDER,
+                Some(&ProviderCredential::ApiKey {
+                    key: "sk-test".to_string(),
+                }),
+            )
+            .is_ready()
+        );
     }
 
     #[test]

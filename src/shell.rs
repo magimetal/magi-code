@@ -1,16 +1,17 @@
 use crate::{
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::{AuthState, EffectiveConfig},
-    sessions::{record_session_event, Session, SessionEventKind, SessionManager},
+    sessions::{Session, SessionEventKind, SessionManager, record_session_event},
 };
-use rustyline::{error::ReadlineError, Config, DefaultEditor};
+use rustyline::{Config, DefaultEditor, error::ReadlineError};
 use serde_json::json;
 use std::{
     io::{BufRead, Write},
     path::PathBuf,
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc,
     },
     thread,
 };
@@ -299,7 +300,9 @@ fn handle_login_builtin_interactive(
         return prompt_custom_provider_login(&config.paths, line_reader, writer);
     }
     if provider != crate::providers::OPENAI_CODEX_PROVIDER {
-        anyhow::bail!("unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider");
+        anyhow::bail!(
+            "unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider"
+        );
     }
 
     let paths = config.paths.clone();
@@ -374,7 +377,10 @@ fn prompt_custom_provider_login(
     line_reader: &mut dyn LineReader,
     writer: &mut dyn Write,
 ) -> anyhow::Result<String> {
-    writeln!(writer, "Configure a custom OpenAI-compatible provider. API key values are never stored; only the env var name is saved.")?;
+    writeln!(
+        writer,
+        "Configure a custom OpenAI-compatible provider. API key values are never stored; only the env var name is saved."
+    )?;
     let id = prompt_required_line(line_reader, writer, "provider id> ")?;
     let label = prompt_required_line(line_reader, writer, "display label> ")?;
     let base_url = prompt_required_line(line_reader, writer, "base URL (https://host/v1)> ")?;
@@ -398,7 +404,7 @@ fn prompt_custom_provider_login(
                 return Ok(format!(
                     "custom provider setup cancelled; '{}' unchanged",
                     id.trim()
-                ))
+                ));
             }
         }
     }
@@ -441,10 +447,10 @@ fn clear_runtime_auth_for_provider(state: &mut ShellState, provider_id: &str) {
             provider: provider_id.to_string(),
         };
     }
-    if let Some(config) = &mut state.config {
-        if config.provider_id() == provider_id {
-            config.auth = None;
-        }
+    if let Some(config) = &mut state.config
+        && config.provider_id() == provider_id
+    {
+        config.auth = None;
     }
 }
 
@@ -474,7 +480,7 @@ fn handle_logout_builtin_interactive(
             _ => {
                 return Ok(format!(
                     "logout cancelled; custom provider {provider_id} unchanged"
-                ))
+                ));
             }
         }
         if crate::config::remove_custom_provider(&config.paths, provider_id)? {
@@ -861,10 +867,12 @@ mod tests {
         .unwrap();
 
         assert!(message.contains("removed local auth"));
-        assert!(!crate::config::read_auth(&paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            !crate::config::read_auth(&paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
         assert!(!state.auth_state.is_ready());
         assert!(state.config.as_ref().unwrap().auth.is_none());
     }
@@ -893,10 +901,12 @@ mod tests {
             .unwrap();
 
             assert!(message.contains("cancelled"));
-            assert!(crate::config::read_auth(&paths)
-                .unwrap()
-                .providers
-                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+            assert!(
+                crate::config::read_auth(&paths)
+                    .unwrap()
+                    .providers
+                    .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+            );
             assert!(state.auth_state.is_ready());
             assert!(state.config.as_ref().unwrap().auth.is_some());
         }

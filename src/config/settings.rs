@@ -7,8 +7,8 @@ use std::{
 };
 
 use super::{
-    custom_provider_config::validate_custom_provider_id, CustomProviderConfig, HookSettings,
-    McPaths,
+    CustomProviderConfig, HookSettings, McPaths,
+    custom_provider_config::validate_custom_provider_id,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

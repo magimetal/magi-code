@@ -2,16 +2,16 @@ use super::{
     activity::{self, ActivityNode},
     autocomplete, prompt,
     selection::{ActiveSelection, TextPosition},
-    toast::{ToastSeverity, ToastState, COPIED_TO_CLIPBOARD},
+    toast::{COPIED_TO_CLIPBOARD, ToastSeverity, ToastState},
     transcript,
 };
 #[cfg(test)]
 use crate::output::ActivityEvent;
 use crate::output::{
-    pending_tool_display_summary, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus,
-    OutputEvent,
+    ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+    pending_tool_display_summary,
 };
-use crate::rendering::{render, DisplayLine, RenderInputKind};
+use crate::rendering::{DisplayLine, RenderInputKind, render};
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::layout::TuiPane;
 use crate::update_check::UpdateCheckResult;
@@ -21,11 +21,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
+pub(crate) use super::transcript::{
+    CachedTranscriptEntry, TranscriptRenderCache, transcript_entry_parts,
+};
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
-pub(crate) use super::transcript::{
-    transcript_entry_parts, CachedTranscriptEntry, TranscriptRenderCache,
-};
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteKind, AutocompleteState};
 #[cfg(test)]
@@ -50,9 +50,9 @@ pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
 #[cfg(test)]
 pub(crate) use prompt_state::RunningPromptStatus;
+pub(crate) use transcript_state::ContextUsageState;
 #[cfg(test)]
 use transcript_state::transcript_tool_metadata_part;
-pub(crate) use transcript_state::ContextUsageState;
 use transcript_state::{is_transient_status_error, transcript_tool_metadata, transcript_tool_row};
 
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
@@ -1113,10 +1113,10 @@ impl MissionControlState {
         if self.footer_session_id.as_deref() == Some(session_id) {
             self.footer_session = label.clone();
         }
-        if let Some(picker) = &mut self.session_picker {
-            if let Some(row) = picker.rows.iter_mut().find(|row| row.id == session_id) {
-                row.label = label;
-            }
+        if let Some(picker) = &mut self.session_picker
+            && let Some(row) = picker.rows.iter_mut().find(|row| row.id == session_id)
+        {
+            row.label = label;
         }
     }
 
@@ -1216,12 +1216,12 @@ impl MissionControlState {
     }
     fn finish_tool_transcript(&mut self, id: ActivityId, final_row: String) {
         self.retain_valid_active_tool_transcripts();
-        if let Some(active) = self.active_tool_transcripts.remove(&id) {
-            if let Some(line) = self.transcript.get_mut(active.index) {
-                *line = transcript::sanitize_preview(&format!("tool: {final_row}"));
-                self.invalidate_transcript_cache();
-                return;
-            }
+        if let Some(active) = self.active_tool_transcripts.remove(&id)
+            && let Some(line) = self.transcript.get_mut(active.index)
+        {
+            *line = transcript::sanitize_preview(&format!("tool: {final_row}"));
+            self.invalidate_transcript_cache();
+            return;
         }
         self.push_transcript(format!("tool: {final_row}"));
     }
@@ -1325,11 +1325,11 @@ impl MissionControlState {
 
     fn collect_visible(&self, id: &ActivityId, depth: usize, out: &mut Vec<(usize, ActivityId)>) {
         out.push((depth, id.clone()));
-        if self.expanded.contains(id) {
-            if let Some(children) = self.children.get(id) {
-                for child in children {
-                    self.collect_visible(child, depth + 1, out);
-                }
+        if self.expanded.contains(id)
+            && let Some(children) = self.children.get(id)
+        {
+            for child in children {
+                self.collect_visible(child, depth + 1, out);
             }
         }
     }
@@ -1677,9 +1677,10 @@ mod tests {
         let node = state.nodes.get(&id).unwrap();
         assert!(node.preview.len() <= activity::MAX_ACTIVITY_PREVIEW_BYTES);
         assert!(node.preview_truncated);
-        assert!(node
-            .preview
-            .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER));
+        assert!(
+            node.preview
+                .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER)
+        );
     }
 
     #[test]
@@ -1701,9 +1702,10 @@ mod tests {
         assert!(!node.preview.contains("old delta"));
         assert!(node.preview.len() <= activity::MAX_ACTIVITY_PREVIEW_BYTES);
         assert!(node.preview_truncated);
-        assert!(node
-            .preview
-            .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER));
+        assert!(
+            node.preview
+                .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER)
+        );
     }
 
     #[test]
@@ -1738,11 +1740,13 @@ mod tests {
             metadata: ActivityMetadata::new("read file"),
         });
         assert!(!state.selected_activity_text().contains("line 1"));
-        assert!(state
-            .activity_render_cache
-            .borrow()
-            .selected_detail
-            .is_some());
+        assert!(
+            state
+                .activity_render_cache
+                .borrow()
+                .selected_detail
+                .is_some()
+        );
 
         state.apply_activity_event(ActivityEvent::Delta {
             id,
@@ -1807,21 +1811,25 @@ mod tests {
         let _ = state.visible_nodes();
         let _ = state.selected_activity_display_lines();
         assert!(state.activity_render_cache.borrow().visible_nodes.is_some());
-        assert!(state
-            .activity_render_cache
-            .borrow()
-            .selected_detail
-            .is_some());
+        assert!(
+            state
+                .activity_render_cache
+                .borrow()
+                .selected_detail
+                .is_some()
+        );
 
         state.reset_for_new_session();
 
         assert!(state.nodes.is_empty());
         assert!(state.activity_render_cache.borrow().visible_nodes.is_none());
-        assert!(state
-            .activity_render_cache
-            .borrow()
-            .selected_detail
-            .is_none());
+        assert!(
+            state
+                .activity_render_cache
+                .borrow()
+                .selected_detail
+                .is_none()
+        );
     }
 
     #[test]

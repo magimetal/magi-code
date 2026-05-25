@@ -1,7 +1,7 @@
 use crate::{
-    config::{load_effective_provider_selection, McPaths, SessionTitleConfig},
+    config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
     providers::{ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection},
-    sessions::{latest_session_title, record_session_title, session_user_input_count, Session},
+    sessions::{Session, latest_session_title, record_session_title, session_user_input_count},
 };
 use std::{path::PathBuf, sync::Arc, thread};
 
@@ -33,10 +33,10 @@ pub(crate) fn should_start_title_generation(session: &Session) -> bool {
 
 pub(crate) fn spawn_background(job: SessionTitleJob) {
     thread::spawn(move || {
-        if let Ok(Some(update)) = generate_and_persist(job.clone()) {
-            if let Some(notifier) = job.notifier {
-                notifier(update);
-            }
+        if let Ok(Some(update)) = generate_and_persist(job.clone())
+            && let Some(notifier) = job.notifier
+        {
+            notifier(update);
         }
     });
 }
@@ -134,9 +134,11 @@ mod tests {
         assert_eq!(title, "Fix parser bug extra");
         let request = provider.request.lock().unwrap().clone().unwrap();
         assert_eq!(request.model, "title-model");
-        assert!(request.messages[0]
-            .content
-            .contains("maximum 50 characters"));
+        assert!(
+            request.messages[0]
+                .content
+                .contains("maximum 50 characters")
+        );
         assert!(request.messages[1].content.len() < 2200);
         assert!(request.tool_results.is_empty());
         assert!(!request.tools_enabled());

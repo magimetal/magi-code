@@ -1,4 +1,4 @@
-use super::{event_delivery::send_tui_event, TuiEvent};
+use super::{TuiEvent, event_delivery::send_tui_event};
 use crate::{
     agent::AgentOutputSink,
     output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},

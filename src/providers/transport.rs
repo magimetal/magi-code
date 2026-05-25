@@ -1,6 +1,6 @@
 use crate::{output::redact_sensitive_text, providers::error::ProviderError};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, sync::mpsc, sync::Mutex, thread, time::Duration};
+use std::{collections::BTreeMap, io::Read, sync::Mutex, sync::mpsc, thread, time::Duration};
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -92,7 +92,7 @@ where
                     "provider stream idle timeout after {}s without bytes",
                     idle_timeout.as_secs()
                 ))
-                .into())
+                .into());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
@@ -232,7 +232,7 @@ where
                     "provider error body read idle timeout after {}s",
                     idle_timeout.as_secs()
                 ))
-                .into())
+                .into());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((body, false)),
         }

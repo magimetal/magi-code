@@ -1,4 +1,4 @@
-use crate::sessions::{record_session_event, Session, SessionEventKind};
+use crate::sessions::{Session, SessionEventKind, record_session_event};
 use anyhow::Result;
 use serde_json::json;
 use std::path::Path;

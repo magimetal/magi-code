@@ -1,5 +1,5 @@
 use super::{
-    keybindings::{action_for_key, help_text as keybindings_help_text, KeyContext, TuiAction},
+    keybindings::{KeyContext, TuiAction, action_for_key, help_text as keybindings_help_text},
     state::{AutocompleteCandidate, MissionControlState},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -386,7 +386,7 @@ fn handle_key_inner(
         match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) => return InputAction::CancelLogin,
             (KeyCode::Enter, KeyModifiers::NONE) => {
-                return InputAction::SubmitCustomProviderSetupStep
+                return InputAction::SubmitCustomProviderSetupStep;
             }
             (KeyCode::Backspace, KeyModifiers::NONE) => {
                 state.backspace_custom_provider_setup();
@@ -669,19 +669,21 @@ fn apply_action(
         }
         TuiAction::CollapseSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
-            if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned() {
-                if state.has_activity_children(&id) && state.expanded.remove(&id) {
-                    state.invalidate_activity_render_cache();
-                }
+            if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned()
+                && state.has_activity_children(&id)
+                && state.expanded.remove(&id)
+            {
+                state.invalidate_activity_render_cache();
             }
             state.normalize_selection_after_visible_change(previous_selection);
         }
         TuiAction::ExpandSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
-            if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned() {
-                if state.has_activity_children(&id) && state.expanded.insert(id) {
-                    state.invalidate_activity_render_cache();
-                }
+            if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned()
+                && state.has_activity_children(&id)
+                && state.expanded.insert(id)
+            {
+                state.invalidate_activity_render_cache();
             }
             state.normalize_selection_after_visible_change(previous_selection);
         }

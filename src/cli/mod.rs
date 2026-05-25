@@ -5,7 +5,7 @@ use crate::{
     output::{CliRenderer, OutputEvent, OutputMode, OutputRenderer},
     providers::OPENAI_CODEX_PROVIDER,
     sessions::SessionManager,
-    skills::{discover_skills, filter_enabled_skills, SkillRoots},
+    skills::{SkillRoots, discover_skills, filter_enabled_skills},
     tui::TuiSessionConfig,
 };
 use anyhow::Result;
@@ -222,7 +222,9 @@ fn validate_update_launch(args: &CliArgs) -> Result<()> {
         );
     }
     if args.provider.is_some() {
-        anyhow::bail!("--update cannot be combined with --provider; provider credentials are not install credentials");
+        anyhow::bail!(
+            "--update cannot be combined with --provider; provider credentials are not install credentials"
+        );
     }
     if args.model.is_some() {
         anyhow::bail!(
@@ -230,7 +232,9 @@ fn validate_update_launch(args: &CliArgs) -> Result<()> {
         );
     }
     if args.api_key.is_some() {
-        anyhow::bail!("--update cannot be combined with --api-key; provider API keys are not install credentials");
+        anyhow::bail!(
+            "--update cannot be combined with --api-key; provider API keys are not install credentials"
+        );
     }
     if !args.prompt.is_empty() {
         anyhow::bail!(
@@ -248,12 +252,16 @@ fn validate_tui_launch(args: &CliArgs) -> Result<()> {
         anyhow::bail!("--tui cannot be combined with --print; use one mode per invocation");
     }
     if !args.prompt.is_empty() {
-        anyhow::bail!("--tui does not support trailing PROMPT arguments in the Phase 4 MVP; launch --tui and type the prompt in Mission Control");
+        anyhow::bail!(
+            "--tui does not support trailing PROMPT arguments in the Phase 4 MVP; launch --tui and type the prompt in Mission Control"
+        );
     }
     let stdin_is_tty = io::stdin().is_terminal();
     let stdout_is_tty = io::stdout().is_terminal();
     if !stdin_is_tty || !stdout_is_tty {
-        anyhow::bail!("--tui requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use");
+        anyhow::bail!(
+            "--tui requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use"
+        );
     }
     Ok(())
 }
@@ -305,7 +313,7 @@ mod tests {
     use crate::{
         agent::AgentSession,
         providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
-        shell::{run_repl, ShellState},
+        shell::{ShellState, run_repl},
     };
     use serde_json::json;
     use std::sync::Mutex;

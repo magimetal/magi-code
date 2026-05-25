@@ -373,9 +373,11 @@ mod tests {
             "space-name.md",
             "---\nname:    \ndescription: D\n---\nBody",
         );
-        assert!(discover_primary_agent_profiles(temp.path())
-            .profiles
-            .is_empty());
+        assert!(
+            discover_primary_agent_profiles(temp.path())
+                .profiles
+                .is_empty()
+        );
     }
 
     #[test]

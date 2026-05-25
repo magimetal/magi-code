@@ -1,4 +1,4 @@
-use super::{render, DisplayLine, DisplayRole, DisplaySpan, RenderInputKind};
+use super::{DisplayLine, DisplayRole, DisplaySpan, RenderInputKind, render};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 #[cfg(test)]
@@ -279,22 +279,30 @@ mod tests {
     #[test]
     fn renders_headings_lists_blockquotes_and_inline_code() {
         let lines = render_markdown("# Title\n\n- item with `code`\n1. first\n\n> quoted");
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::Heading));
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::ListMarker));
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::InlineCode));
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::BlockQuote));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::Heading)
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::ListMarker)
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::InlineCode)
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::BlockQuote)
+        );
         assert!(plain_projection(&lines).contains("# Title"));
     }
 
@@ -302,36 +310,46 @@ mod tests {
     fn fenced_code_has_boundaries_label_and_highlight_fallback() {
         let lines = render_markdown("```rust\nfn main() {}\n```");
         assert_eq!(lines.first().unwrap().plain_text(), "```rust");
-        assert!(lines
-            .iter()
-            .any(|line| line.plain_text() == "language: rust"));
-        assert!(lines
-            .iter()
-            .any(|line| line.plain_text() == "│ fn main() {}"));
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::CodeBlockGutter));
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| matches!(
-                span.role,
-                DisplayRole::Keyword
-                    | DisplayRole::Function
-                    | DisplayRole::Type
-                    | DisplayRole::Punctuation
-                    | DisplayRole::FallbackCode
-            )));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.plain_text() == "language: rust")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.plain_text() == "│ fn main() {}")
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::CodeBlockGutter)
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| matches!(
+                    span.role,
+                    DisplayRole::Keyword
+                        | DisplayRole::Function
+                        | DisplayRole::Type
+                        | DisplayRole::Punctuation
+                        | DisplayRole::FallbackCode
+                ))
+        );
     }
 
     #[test]
     fn unsupported_language_falls_back_readably() {
         let lines = render_markdown("```madeup\nabc\n```");
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::FallbackCode));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::FallbackCode)
+        );
         assert!(plain_projection(&lines).contains("abc"));
     }
 
@@ -343,34 +361,46 @@ mod tests {
                 lines.first().unwrap().plain_text(),
                 format!("```{language}")
             );
-            assert!(lines
-                .iter()
-                .any(|line| line.plain_text() == format!("language: {language}")));
-            assert!(lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.text == "-old" && span.role == DisplayRole::DiffRemoved));
-            assert!(lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted));
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.plain_text() == format!("language: {language}"))
+            );
+            assert!(
+                lines
+                    .iter()
+                    .flat_map(|line| &line.spans)
+                    .any(|span| span.text == "-old" && span.role == DisplayRole::DiffRemoved)
+            );
+            assert!(
+                lines
+                    .iter()
+                    .flat_map(|line| &line.spans)
+                    .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted)
+            );
         }
     }
 
     #[test]
     fn non_diff_code_fence_keeps_code_highlighting_path() {
         let lines = render_markdown("```text\n-old\n+new\n```");
-        assert!(!lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| matches!(
-                span.role,
-                DisplayRole::DiffInserted | DisplayRole::DiffRemoved | DisplayRole::DiffFileHeader
-            )));
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::FallbackCode));
+        assert!(
+            !lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| matches!(
+                    span.role,
+                    DisplayRole::DiffInserted
+                        | DisplayRole::DiffRemoved
+                        | DisplayRole::DiffFileHeader
+                ))
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::FallbackCode)
+        );
     }
 
     #[test]
@@ -387,10 +417,12 @@ mod tests {
     fn unclosed_fence_streaming_fallback_is_stable() {
         let lines = render_markdown("before\n```rust\nfn main() {");
         assert_eq!(lines[0].plain_text(), "before");
-        assert!(lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.role == DisplayRole::CodeFence));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::CodeFence)
+        );
         assert!(plain_projection(&lines).contains("fn main()"));
     }
 
@@ -401,12 +433,16 @@ mod tests {
         let lines = render_markdown("before\n```rust\nfn main() {}\n```\nafter");
 
         assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 1);
-        assert!(lines
-            .iter()
-            .any(|line| line.plain_text() == "language: rust"));
-        assert!(lines
-            .iter()
-            .any(|line| line.plain_text() == "│ fn main() {}"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.plain_text() == "language: rust")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.plain_text() == "│ fn main() {}")
+        );
         assert!(lines.iter().any(|line| line.plain_text() == "after"));
     }
 
@@ -416,9 +452,11 @@ mod tests {
 
         assert_eq!(lines[0].plain_text(), "  before");
         assert_eq!(lines[1].plain_text(), "  ```text");
-        assert!(lines
-            .iter()
-            .any(|line| line.plain_text() == "│     indented code"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.plain_text() == "│     indented code")
+        );
     }
 
     #[test]
@@ -430,14 +468,18 @@ mod tests {
                 lines.first().unwrap().plain_text(),
                 format!("```{language}")
             );
-            assert!(lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.text == "-old" && span.role == DisplayRole::DiffRemoved));
-            assert!(lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted));
+            assert!(
+                lines
+                    .iter()
+                    .flat_map(|line| &line.spans)
+                    .any(|span| span.text == "-old" && span.role == DisplayRole::DiffRemoved)
+            );
+            assert!(
+                lines
+                    .iter()
+                    .flat_map(|line| &line.spans)
+                    .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted)
+            );
         }
     }
 

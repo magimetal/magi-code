@@ -3,10 +3,10 @@ use super::{
     transcript::TRANSCRIPT_TURN_SEPARATOR,
 };
 use crate::{
-    rendering::{render, DisplayLine, RenderInputKind},
+    rendering::{DisplayLine, RenderInputKind, render},
     tui::{
         layout::TuiPane,
-        state::{transcript_entry_parts, CachedTranscriptEntry, MissionControlState},
+        state::{CachedTranscriptEntry, MissionControlState, transcript_entry_parts},
         theme::MATRIX_GREEN,
     },
 };
@@ -16,11 +16,11 @@ const STREAMING_ASSISTANT_PREVIEW_MARKER: &str =
     "[… streaming preview truncated; final message will render fully …]";
 
 use ratatui::{
+    Frame,
     layout::{Alignment, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
-    Frame,
 };
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {

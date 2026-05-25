@@ -1,17 +1,17 @@
 use super::render::{pane_text_area, themed_block};
 use crate::{
-    output::{redact_sensitive_text, ActivityKind},
+    output::{ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
     tui::{
-        state::{activity_status_mark, compact_activity_metadata, MissionControlState},
+        state::{MissionControlState, activity_status_mark, compact_activity_metadata},
         theme::MATRIX_GREEN,
     },
 };
 use ratatui::{
+    Frame,
     layout::Rect,
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
-    Frame,
 };
 
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -148,10 +148,12 @@ mod tests {
         assert!(lines.iter().any(|line| line.spans[0].content.as_ref()
             == "diff --git a/file.txt b/file.txt"
             && line.spans[0].style == file_header));
-        assert!(lines
-            .iter()
-            .any(|line| line.spans[0].content.as_ref() == "@@ -1,1 +1,1 @@"
-                && line.spans[0].style == hunk_header));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.spans[0].content.as_ref() == "@@ -1,1 +1,1 @@"
+                    && line.spans[0].style == hunk_header)
+        );
         assert!(
             lines
                 .iter()

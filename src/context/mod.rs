@@ -1,11 +1,11 @@
 use crate::{
+    ChatMessage, Usage,
     persistence::atomic_write,
     providers::{ProviderConversationItem, ProviderToolResult},
     sessions::{Session, SessionEvent, SessionEventKind, SessionReadDiagnostic},
-    ChatMessage, Usage,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -348,10 +348,10 @@ impl ConversationReplayBuilder {
             Some(SessionEventKind::ProviderResponseItem) => {
                 self.flush_assistant_chunks();
                 if let Some(item) = event.payload.get("item").cloned() {
-                    if item.get("type").and_then(Value::as_str) == Some("function_call") {
-                        if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
-                            self.exact_provider_call_ids.insert(call_id.to_string());
-                        }
+                    if item.get("type").and_then(Value::as_str) == Some("function_call")
+                        && let Some(call_id) = item.get("call_id").and_then(Value::as_str)
+                    {
+                        self.exact_provider_call_ids.insert(call_id.to_string());
                     }
                     self.items
                         .push(ProviderConversationItem::ResponseItem(item));
@@ -630,9 +630,10 @@ mod tests {
     fn context_cache_key_is_sha256_hex() {
         let key = ContextCache::key("p", "m", "sys", &[ChatMessage::user("hi")], &[]);
         assert_eq!(key.len(), 64);
-        assert!(key
-            .chars()
-            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
+        assert!(
+            key.chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+        );
     }
 
     #[test]
@@ -940,9 +941,11 @@ mod tests {
         assert!(recent.contains("before"));
         assert!(recent.contains("after"));
         assert_eq!(tolerant.diagnostics[0].line, 2);
-        assert!(!tolerant.diagnostics[0]
-            .message
-            .contains("legacy damaged line"));
+        assert!(
+            !tolerant.diagnostics[0]
+                .message
+                .contains("legacy damaged line")
+        );
     }
 
     #[test]
@@ -1023,9 +1026,11 @@ mod tests {
         let replay_material = conversation_cache_material("p", "m", "sys", &replay.items);
         let persisted = session.read_events().unwrap();
 
-        assert!(persisted
-            .iter()
-            .any(|event| event.event_type == "hook_diagnostic"));
+        assert!(
+            persisted
+                .iter()
+                .any(|event| event.event_type == "hook_diagnostic")
+        );
         for provider_context in [recent, replay_material] {
             assert!(provider_context.contains("provider-visible continuity"));
             assert!(!provider_context.contains(marker));

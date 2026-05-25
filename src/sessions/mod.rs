@@ -273,12 +273,11 @@ pub fn record_session_title(
 pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
     let mut latest = None;
     for event in session.read_events()? {
-        if event.kind() == Some(SessionEventKind::SessionTitle) {
-            if let Some(title) = event.payload.get("title").and_then(Value::as_str) {
-                if let Some(title) = sanitize_session_title(title) {
-                    latest = Some(title);
-                }
-            }
+        if event.kind() == Some(SessionEventKind::SessionTitle)
+            && let Some(title) = event.payload.get("title").and_then(Value::as_str)
+            && let Some(title) = sanitize_session_title(title)
+        {
+            latest = Some(title);
         }
     }
     Ok(latest)

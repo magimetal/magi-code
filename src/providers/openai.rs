@@ -1,15 +1,15 @@
 use crate::{
     model_catalog::ModelCatalogEntry,
     providers::{
+        CODEX_MODELS_URL, CODEX_RESPONSES_URL, ChatMessage, HttpRequest, HttpTransport,
+        MessageRole, ProviderConversationItem, ProviderEvent, ProviderRequest, ProviderToolResult,
         error::retryable_provider_error,
         stream::StreamParser,
         transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
-        ChatMessage, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
-        ProviderEvent, ProviderRequest, ProviderToolResult, CODEX_MODELS_URL, CODEX_RESPONSES_URL,
     },
     tools::mvp_tool_definitions_json,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::OnceLock,
@@ -517,11 +517,11 @@ impl ChatBodyBuildState {
                 message["tool_calls"] = sanitize_chat_tool_calls(tool_calls);
                 record_chat_tool_call_ids(&mut self.seen_tool_calls, &message["tool_calls"]);
             }
-        } else if role == "tool" {
-            if let Some(tool_call_id) = item.get("tool_call_id").and_then(Value::as_str) {
-                message["tool_call_id"] = json!(tool_call_id);
-                self.seen_tool_results.insert(tool_call_id.to_string());
-            }
+        } else if role == "tool"
+            && let Some(tool_call_id) = item.get("tool_call_id").and_then(Value::as_str)
+        {
+            message["tool_call_id"] = json!(tool_call_id);
+            self.seen_tool_results.insert(tool_call_id.to_string());
         }
         self.messages.push(message);
     }
@@ -712,10 +712,9 @@ fn has_function_call_output(input: &[Value], call_id: &str) -> bool {
 
 fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinking::ThinkingLevel) {
     if crate::thinking::supports_explicit_reasoning(crate::providers::OPENAI_CODEX_PROVIDER, model)
+        && let Some(effort) = thinking_level.explicit_effort()
     {
-        if let Some(effort) = thinking_level.explicit_effort() {
-            body["reasoning"] = json!({"effort": effort});
-        }
+        body["reasoning"] = json!({"effort": effort});
     }
 }
 
@@ -826,10 +825,12 @@ mod tests {
             provider.build_model_catalog_request().url,
             "http://localhost:8080/v1/models"
         );
-        assert!(!provider
-            .build_model_catalog_request()
-            .headers
-            .contains_key("authorization"));
+        assert!(
+            !provider
+                .build_model_catalog_request()
+                .headers
+                .contains_key("authorization")
+        );
     }
 
     #[test]
@@ -966,15 +967,19 @@ mod tests {
 
         let default = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::Default);
-        assert!(codex_responses_body("gpt-5", &default)
-            .get("reasoning")
-            .is_none());
+        assert!(
+            codex_responses_body("gpt-5", &default)
+                .get("reasoning")
+                .is_none()
+        );
 
         let unsupported = ProviderRequest::new("gpt-4.1", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::High);
-        assert!(codex_responses_body("gpt-4.1", &unsupported)
-            .get("reasoning")
-            .is_none());
+        assert!(
+            codex_responses_body("gpt-4.1", &unsupported)
+                .get("reasoning")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1244,10 +1249,12 @@ mod tests {
                 .and_then(Value::as_str)
                 != Some("duplicate_read")
         }));
-        assert!(messages
-            .iter()
-            .all(|message| message.get("content").and_then(Value::as_str)
-                != Some("duplicate output")));
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.get("content").and_then(Value::as_str)
+                    != Some("duplicate output"))
+        );
         assert!(messages.iter().any(|message| {
             message["role"] == "assistant"
                 && message["tool_calls"][0]["id"] == format!("call_{}", tool_pair_count - 1)

@@ -1,6 +1,6 @@
 use crate::{
     output::redact_sensitive_text,
-    rendering::{plain_projection, render, RenderInputKind},
+    rendering::{RenderInputKind, plain_projection, render},
 };
 use std::collections::{HashMap, VecDeque};
 use unicode_width::UnicodeWidthChar;
@@ -65,11 +65,11 @@ fn compact_error_message(message: &str) -> String {
 
 pub(crate) fn append_assistant_delta(transcript: &mut Vec<String>, text: &str) {
     let text = sanitize_preview(text);
-    if let Some(last) = transcript.last_mut() {
-        if last.starts_with("assistant: ") {
-            last.push_str(&text);
-            return;
-        }
+    if let Some(last) = transcript.last_mut()
+        && last.starts_with("assistant: ")
+    {
+        last.push_str(&text);
+        return;
     }
     transcript.push(format!("assistant: {text}"));
     truncate_transcript(transcript);
@@ -81,14 +81,14 @@ pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str)
         return;
     }
     let final_line = format!("assistant: {text}");
-    if let Some(last) = transcript.last_mut() {
-        if last.starts_with("assistant: ") {
-            let streamed = last.trim_start_matches("assistant: ");
-            if text.starts_with(streamed) || !streamed.ends_with(&text) {
-                *last = final_line;
-            }
-            return;
+    if let Some(last) = transcript.last_mut()
+        && last.starts_with("assistant: ")
+    {
+        let streamed = last.trim_start_matches("assistant: ");
+        if text.starts_with(streamed) || !streamed.ends_with(&text) {
+            *last = final_line;
         }
+        return;
     }
     transcript.push(final_line);
     truncate_transcript(transcript);

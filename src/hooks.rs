@@ -4,14 +4,15 @@ use crate::{
     providers::ToolCall,
     tools::ToolResult,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -208,7 +209,7 @@ impl HookRuntime {
                     HookFailurePolicy::Ignore => {}
                     HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                     HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                        return self.apply_policy(diagnostic, diagnostics)
+                        return self.apply_policy(diagnostic, diagnostics);
                     }
                 }
                 continue;
@@ -229,7 +230,7 @@ impl HookRuntime {
                         HookFailurePolicy::Ignore => {}
                         HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                         HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                            return self.apply_policy(diagnostic, diagnostics)
+                            return self.apply_policy(diagnostic, diagnostics);
                         }
                     }
                 }
@@ -247,7 +248,7 @@ impl HookRuntime {
                         HookFailurePolicy::Ignore => {}
                         HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                         HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                            return self.apply_policy(diagnostic, diagnostics)
+                            return self.apply_policy(diagnostic, diagnostics);
                         }
                     }
                 }
@@ -444,10 +445,10 @@ impl HookRuntime {
             if token == "cd" {
                 anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
             }
-            if let Some(target) = token.strip_prefix("cd ") {
-                if target != "." {
-                    anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
-                }
+            if let Some(target) = token.strip_prefix("cd ")
+                && target != "."
+            {
+                anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
             }
             for word in token.split_whitespace() {
                 if has_parent_directory_component(word) {
@@ -456,7 +457,9 @@ impl HookRuntime {
                     );
                 }
                 if is_absolute_or_drive_qualified_path(word) && !self.bash_absolute_paths {
-                    anyhow::bail!("bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)");
+                    anyhow::bail!(
+                        "bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)"
+                    );
                 }
             }
         }

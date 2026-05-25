@@ -23,12 +23,12 @@ pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models
 #[cfg(test)]
 mod tests {
     use super::openai::{
-        extract_chatgpt_account_id, parse_codex_model_catalog_response,
-        CODEX_MODEL_CATALOG_CLIENT_VERSION,
+        CODEX_MODEL_CATALOG_CLIENT_VERSION, extract_chatgpt_account_id,
+        parse_codex_model_catalog_response,
     };
     use super::*;
     use base64::Engine;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use std::{
         collections::VecDeque,
         sync::{Arc, Mutex},
@@ -626,14 +626,15 @@ mod tests {
 
     #[test]
     fn stream_parser_emits_text_and_usage_events_without_double_done() {
-        let transport = CapturingTransport {
-            chunks: vec![concat!(
+        let transport =
+            CapturingTransport {
+                chunks: vec![concat!(
                 "data: {\"delta\":\"hi\",",
                 "\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}\n\n",
                 "data: [DONE]\n"
             )
             .to_string()],
-        };
+            };
         let provider = OpenAiCompatibleProvider::custom(
             "test",
             "codex-test",
@@ -668,11 +669,13 @@ mod tests {
     #[test]
     fn stream_parser_emits_chat_completion_text_delta() {
         let transport = CapturingTransport {
-            chunks: vec![concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
-                "data: [DONE]\n\n"
-            )
-            .to_string()],
+            chunks: vec![
+                concat!(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                    "data: [DONE]\n\n"
+                )
+                .to_string(),
+            ],
         };
         let provider = OpenAiCompatibleProvider::custom(
             "test",
@@ -851,17 +854,19 @@ mod tests {
     #[test]
     fn responses_tool_call_sequence_with_item_id_emits_full_arguments() {
         let transport = CapturingTransport {
-            chunks: vec![concat!(
-                "data: {\"type\":\"response.output_item.added\",",
-                "\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",",
-                "\"call_id\":\"call_1\",\"name\":\"bash\",\"arguments\":\"\"}}\n\n",
-                "data: {\"type\":\"response.function_call_arguments.delta\",",
-                "\"item_id\":\"fc_1\",\"delta\":\"{\\\"command\\\":\"}\n\n",
-                "data: {\"type\":\"response.function_call_arguments.done\",",
-                "\"item_id\":\"fc_1\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}\n\n",
-                "data: {\"type\":\"response.completed\"}\n\n"
-            )
-            .to_string()],
+            chunks: vec![
+                concat!(
+                    "data: {\"type\":\"response.output_item.added\",",
+                    "\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",",
+                    "\"call_id\":\"call_1\",\"name\":\"bash\",\"arguments\":\"\"}}\n\n",
+                    "data: {\"type\":\"response.function_call_arguments.delta\",",
+                    "\"item_id\":\"fc_1\",\"delta\":\"{\\\"command\\\":\"}\n\n",
+                    "data: {\"type\":\"response.function_call_arguments.done\",",
+                    "\"item_id\":\"fc_1\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}\n\n",
+                    "data: {\"type\":\"response.completed\"}\n\n"
+                )
+                .to_string(),
+            ],
         };
         let provider = OpenAiCompatibleProvider::custom(
             "test",
@@ -971,13 +976,15 @@ mod tests {
     #[test]
     fn stream_parser_does_not_accept_item_level_completion_as_provider_terminal() {
         let transport = CapturingTransport {
-            chunks: vec![concat!(
-                "data: {\"type\":\"response.output_item.done\",",
-                "\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",",
-                "\"name\":\"shell\",\"arguments\":\"{\\\"cmd\\\":\\\"pwd\\\"}\",",
-                "\"status\":\"completed\"}}\n\n"
-            )
-            .to_string()],
+            chunks: vec![
+                concat!(
+                    "data: {\"type\":\"response.output_item.done\",",
+                    "\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",",
+                    "\"name\":\"shell\",\"arguments\":\"{\\\"cmd\\\":\\\"pwd\\\"}\",",
+                    "\"status\":\"completed\"}}\n\n"
+                )
+                .to_string(),
+            ],
         };
         let provider = OpenAiCompatibleProvider::custom(
             "test",

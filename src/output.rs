@@ -2,8 +2,8 @@ use crate::{
     providers::ToolCall,
     tool_display::format_tool_block,
     tools::{
-        contract::{arg_key, metadata_key as meta, summary_metadata_label as summary_label},
         ToolCapability, ToolResult,
+        contract::{arg_key, metadata_key as meta, summary_metadata_label as summary_label},
     },
 };
 use regex::Regex;

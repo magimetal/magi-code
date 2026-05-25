@@ -1,7 +1,7 @@
 use crate::{
     config::{
-        read_settings, set_selected_model, AuthState, CustomProviderConfig, McPaths,
-        ProviderCredential,
+        AuthState, CustomProviderConfig, McPaths, ProviderCredential, read_settings,
+        set_selected_model,
     },
     persistence::atomic_write,
     providers::{self, OpenAiCodexProvider, ReqwestHttpTransport},
@@ -246,14 +246,14 @@ pub fn load_aggregated_catalog(
         match live {
             Ok(items) => entries.extend(items),
             Err(error) => {
-                if preference == CachePreference::AllowStale {
-                    if let Some(cached) = read_catalog_cache(paths, &provider) {
-                        entries.extend(cached.entries);
-                        notices.push(format!(
-                            "using stale {provider} model catalog; live refresh failed: {error}"
-                        ));
-                        continue;
-                    }
+                if preference == CachePreference::AllowStale
+                    && let Some(cached) = read_catalog_cache(paths, &provider)
+                {
+                    entries.extend(cached.entries);
+                    notices.push(format!(
+                        "using stale {provider} model catalog; live refresh failed: {error}"
+                    ));
+                    continue;
                 }
                 notices.push(format!("{provider} model discovery unavailable: {error}"));
             }
@@ -288,13 +288,13 @@ fn load_custom_provider_catalog(
     crate::config::normalize_custom_provider_base_url(&custom.base_url)
         .map_err(|error| format!("custom provider '{provider}' has invalid base_url: {error}"))?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
-    if let Some(cached) = read_catalog_cache(paths, provider) {
-        if cached.expires_at > Utc::now() {
-            return Ok(CatalogLoadResult {
-                entries: cached.entries,
-                source: CatalogSource::FreshCache,
-            });
-        }
+    if let Some(cached) = read_catalog_cache(paths, provider)
+        && cached.expires_at > Utc::now()
+    {
+        return Ok(CatalogLoadResult {
+            entries: cached.entries,
+            source: CatalogSource::FreshCache,
+        });
     }
     let live = crate::providers::OpenAiCompatibleProvider::custom(
         provider.to_string(),
@@ -314,17 +314,17 @@ fn load_custom_provider_catalog(
             source: CatalogSource::Live,
         }),
         Err(error) => {
-            if preference == CachePreference::AllowStale {
-                if let Some(cached) = read_catalog_cache(paths, provider) {
-                    return Ok(CatalogLoadResult {
-                        entries: cached.entries,
-                        source: CatalogSource::StaleCache {
-                            diagnostic: format!(
-                                "using stale {provider} model catalog; live refresh failed: {error}"
-                            ),
-                        },
-                    });
-                }
+            if preference == CachePreference::AllowStale
+                && let Some(cached) = read_catalog_cache(paths, provider)
+            {
+                return Ok(CatalogLoadResult {
+                    entries: cached.entries,
+                    source: CatalogSource::StaleCache {
+                        diagnostic: format!(
+                            "using stale {provider} model catalog; live refresh failed: {error}"
+                        ),
+                    },
+                });
             }
             Err(format!("{provider} model discovery unavailable: {error}"))
         }
@@ -337,13 +337,13 @@ pub fn load_openai_codex_catalog(
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
-    if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER) {
-        if cached.expires_at > Utc::now() {
-            return Ok(CatalogLoadResult {
-                entries: cached.entries,
-                source: CatalogSource::FreshCache,
-            });
-        }
+    if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
+        && cached.expires_at > Utc::now()
+    {
+        return Ok(CatalogLoadResult {
+            entries: cached.entries,
+            source: CatalogSource::FreshCache,
+        });
     }
 
     let live_result = crate::login::refreshed_auth_state(paths, auth_state)
@@ -362,19 +362,18 @@ pub fn load_openai_codex_catalog(
             source: CatalogSource::Live,
         }),
         Err(error) => {
-            if preference == CachePreference::AllowStale {
-                if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER) {
-                    if !cached.entries.is_empty() {
-                        return Ok(CatalogLoadResult {
-                            entries: cached.entries,
-                            source: CatalogSource::StaleCache {
-                                diagnostic: format!(
-                                    "using stale openai-codex model catalog; live refresh failed: {error}"
-                                ),
-                            },
-                        });
-                    }
-                }
+            if preference == CachePreference::AllowStale
+                && let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
+                && !cached.entries.is_empty()
+            {
+                return Ok(CatalogLoadResult {
+                    entries: cached.entries,
+                    source: CatalogSource::StaleCache {
+                        diagnostic: format!(
+                            "using stale openai-codex model catalog; live refresh failed: {error}"
+                        ),
+                    },
+                });
             }
             Err(format!(
                 "openai-codex model discovery unavailable: {error}; run /login openai-codex and retry /model when network access is available"
@@ -527,19 +526,19 @@ pub fn switch_model(
         &settings.custom_providers,
     )
     .map_err(|error| error.to_string())?;
-    if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
-        if target_credential.is_none() {
-            let Some(env_var) = &custom.api_key_env_var else {
-                return Err(format!(
-                    "custom provider '{}' is configured for no-auth but is not ready",
-                    model_id.provider()
-                ));
-            };
+    if let Some(custom) = settings.custom_providers.get(model_id.provider())
+        && target_credential.is_none()
+    {
+        let Some(env_var) = &custom.api_key_env_var else {
             return Err(format!(
-                "custom provider '{}' is configured but not ready; set {env_var} before selecting models",
+                "custom provider '{}' is configured for no-auth but is not ready",
                 model_id.provider()
             ));
-        }
+        };
+        return Err(format!(
+            "custom provider '{}' is configured but not ready; set {env_var} before selecting models",
+            model_id.provider()
+        ));
     }
     let target_auth_state = AuthState::for_provider_with_custom(
         model_id.provider(),
@@ -665,14 +664,18 @@ mod tests {
         let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
 
         assert!(catalog.entries.is_empty());
-        assert!(catalog
-            .notices
-            .iter()
-            .any(|notice| notice.contains("settings.json could not be read")));
-        assert!(catalog
-            .notices
-            .iter()
-            .any(|notice| notice.contains("auth.json could not be read")));
+        assert!(
+            catalog
+                .notices
+                .iter()
+                .any(|notice| notice.contains("settings.json could not be read"))
+        );
+        assert!(
+            catalog
+                .notices
+                .iter()
+                .any(|notice| notice.contains("auth.json could not be read"))
+        );
         let notices = catalog.notices.join("\n");
         assert!(!notices.contains("sk-"));
         assert!(!notices.contains("access_token"));
@@ -956,8 +959,7 @@ mod tests {
     fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let env_var = "MC_TEST_CUSTOM_PROVIDER_MISSING_ENV";
-        std::env::remove_var(env_var);
+        let env_var = "MC_TEST_CUSTOM_PROVIDER_MISSING_ENV_UNSET_7F4D2C1B";
         crate::config::write_settings(
             &paths,
             &crate::config::Settings {
@@ -992,14 +994,19 @@ mod tests {
         .unwrap();
 
         let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
-        assert!(catalog
-            .entries
-            .iter()
-            .all(|entry| entry.provider != "local-ai"));
-        assert!(catalog
-            .notices
-            .iter()
-            .any(|notice| notice.contains("configured but not ready") && notice.contains(env_var)));
+        assert!(
+            catalog
+                .entries
+                .iter()
+                .all(|entry| entry.provider != "local-ai")
+        );
+        assert!(
+            catalog
+                .notices
+                .iter()
+                .any(|notice| notice.contains("configured but not ready")
+                    && notice.contains(env_var))
+        );
         let auth = AuthState::Missing {
             provider: "local-ai".to_string(),
         };

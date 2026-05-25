@@ -6,12 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-05-25
+
 ### Added
 
 - Added visible `skill` reference-file metadata in pending and completed CLI transcript output plus Mission Control transcript/activity detail surfaces.
 
 ### Changed
 
+- Upgraded the crate to Rust 2024 edition and set Rust 1.88.0 as the explicit Cargo MSRV for release installs.
 - Refactored agent session orchestration into focused provider stream, session persistence, tool lifecycle, and test modules while preserving runtime behavior.
 
 ### Fixed
@@ -22,6 +25,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Documented tool-call hook configuration, payload handling, lifecycle, command safety, failure policies, and troubleshooting guidance.
+- Documented the Rust 2024 edition upgrade plan and release-facing Rust 1.88.0 requirement.
 
 ## [0.14.0] - 2026-05-24
 

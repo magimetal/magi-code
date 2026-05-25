@@ -1,7 +1,7 @@
 use super::transcript::sanitize_preview;
 use crate::output::{
-    is_credential_like_key, redact_sensitive_text, ActivityId, ActivityKind, ActivityMetadata,
-    ActivityStatus,
+    ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, is_credential_like_key,
+    redact_sensitive_text,
 };
 
 pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;

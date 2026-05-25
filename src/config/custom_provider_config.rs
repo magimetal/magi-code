@@ -85,7 +85,9 @@ pub fn looks_like_secret_value(value: &str) -> bool {
 pub fn validate_env_var_name(name: &str) -> anyhow::Result<String> {
     let name = name.trim();
     if looks_like_secret_value(name) {
-        anyhow::bail!("API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY");
+        anyhow::bail!(
+            "API key environment variable name looks like a secret value; enter a variable name such as CUSTOM_PROVIDER_API_KEY"
+        );
     }
     if name.is_empty()
         || !(name.as_bytes()[0].is_ascii_uppercase() || name.as_bytes()[0] == b'_')

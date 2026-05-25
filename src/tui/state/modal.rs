@@ -271,10 +271,10 @@ impl MissionControlState {
     }
 
     pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
-        if let Some(modal) = &mut self.skills_modal {
-            if let Some(row) = modal.rows.iter_mut().find(|row| row.name == name) {
-                row.enabled = enabled;
-            }
+        if let Some(modal) = &mut self.skills_modal
+            && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
+        {
+            row.enabled = enabled;
         }
     }
 

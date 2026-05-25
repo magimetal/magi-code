@@ -13,8 +13,7 @@ const AUTHENTICATED_GIT_URL: &str = "ssh://git@github.com/magimetal/magi-code.gi
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-const GIT_SSH_COMMAND: &str =
-    "ssh -o BatchMode=yes -o NumberOfPasswordPrompts=0 -o StrictHostKeyChecking=yes -o ConnectTimeout=2";
+const GIT_SSH_COMMAND: &str = "ssh -o BatchMode=yes -o NumberOfPasswordPrompts=0 -o StrictHostKeyChecking=yes -o ConnectTimeout=2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct StableVersion {

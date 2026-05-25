@@ -1,8 +1,8 @@
 use super::{
-    args::{FfgrepArgs, FfgrepFallbackLimits, DEFAULT_FFGREP_FALLBACK_LIMITS},
-    contract::{metadata_key as meta, tool_name},
-    process::{read_bounded_pipe, terminate_child_tree_and_wait, CleanupOutcome},
     ToolResult, ToolResultDisplay, ToolRuntime,
+    args::{DEFAULT_FFGREP_FALLBACK_LIMITS, FfgrepArgs, FfgrepFallbackLimits},
+    contract::{metadata_key as meta, tool_name},
+    process::{CleanupOutcome, read_bounded_pipe, terminate_child_tree_and_wait},
 };
 use regex::Regex;
 use serde_json::json;
@@ -13,8 +13,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},

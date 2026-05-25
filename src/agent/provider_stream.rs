@@ -1,6 +1,6 @@
 use super::{
-    session_persistence::SessionPersistence, turn_state::AgentTurnState, util::AssistantChunkBatch,
-    AgentOutputSink, AgentRunOutput,
+    AgentOutputSink, AgentRunOutput, session_persistence::SessionPersistence,
+    turn_state::AgentTurnState, util::AssistantChunkBatch,
 };
 use crate::{
     cancellation::{AgentCancellation, AgentRunCanceled},
@@ -36,17 +36,17 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 collector.output.text.push_str(&delta);
                 collector.turn_state.push_assistant_delta(&delta);
                 collector.assistant_chunk_batch.push(&delta);
-                if let Some(sink) = collector.output_sink.as_deref_mut() {
-                    if let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
+                if let Some(sink) = collector.output_sink.as_deref_mut()
+                    && let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
                         text: delta.clone(),
-                    }) {
-                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
-                            collector
-                                .session_persistence
-                                .warn_once(collector.output_sink, &persistence_error)?;
-                        }
-                        return Err(error);
+                    })
+                {
+                    if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                        collector
+                            .session_persistence
+                            .warn_once(collector.output_sink, &persistence_error)?;
                     }
+                    return Err(error);
                 }
                 if let Err(error) = collector.assistant_chunk_batch.flush_if_full() {
                     collector
@@ -55,18 +55,18 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 }
             }
             ProviderEvent::Usage(usage) => {
-                if let Some(sink) = collector.output_sink.as_deref_mut() {
-                    if let Err(error) = sink.output_event(OutputEvent::ContextUsage {
+                if let Some(sink) = collector.output_sink.as_deref_mut()
+                    && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
                         current_tokens: usage_input_tokens(&usage),
                         max_tokens: collector.context_budget_max_tokens,
-                    }) {
-                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
-                            collector
-                                .session_persistence
-                                .warn_once(collector.output_sink, &persistence_error)?;
-                        }
-                        return Err(error);
+                    })
+                {
+                    if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                        collector
+                            .session_persistence
+                            .warn_once(collector.output_sink, &persistence_error)?;
                     }
+                    return Err(error);
                 }
                 collector.output.usage = Some(usage);
             }

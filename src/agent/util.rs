@@ -2,7 +2,7 @@ use super::{AgentOutputSink, AssistantTextSink};
 use crate::{
     context::{estimate_messages_tokens, estimate_text_tokens},
     providers::{ProviderConversationItem, ProviderRequest},
-    sessions::{try_record_session_event, Session, SessionEventKind},
+    sessions::{Session, SessionEventKind, try_record_session_event},
 };
 use serde_json::json;
 use std::path::Path;

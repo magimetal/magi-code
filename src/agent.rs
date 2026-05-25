@@ -10,20 +10,20 @@ mod util;
 
 use self::{
     prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
-    provider_stream::{collect_provider_events, ProviderEventCollector},
-    session_persistence::{emit_replay_diagnostics, SessionPersistence},
-    tool_lifecycle::{run_tool_lifecycle, ToolLifecycleRun},
+    provider_stream::{ProviderEventCollector, collect_provider_events},
+    session_persistence::{SessionPersistence, emit_replay_diagnostics},
+    tool_lifecycle::{ToolLifecycleRun, run_tool_lifecycle},
     turn_state::AgentTurnState,
     util::{
-        estimate_provider_request_input_tokens, normalize_agent_identifier, safe_error_message,
-        AssistantChunkBatch, AssistantOnlySink,
+        AssistantChunkBatch, AssistantOnlySink, estimate_provider_request_input_tokens,
+        normalize_agent_identifier, safe_error_message,
     },
 };
 use crate::{
     cancellation::AgentCancellation,
     context::{
-        build_conversation_replay, conversation_cache_material, ContextBudget, ContextCache,
-        ContextCacheEntry,
+        ContextBudget, ContextCache, ContextCacheEntry, build_conversation_replay,
+        conversation_cache_material,
     },
     hooks::HookRuntime,
     instructions::InstructionFile,
@@ -31,7 +31,7 @@ use crate::{
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
     },
-    sessions::{try_record_session_event, Session, SessionEventKind, SessionReadDiagnostic},
+    sessions::{Session, SessionEventKind, SessionReadDiagnostic, try_record_session_event},
     skills::SkillDiscovery,
     tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
@@ -366,10 +366,10 @@ impl AgentSession {
             .map_err(|error| {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
             })?;
-        if let (Some(session), Some(job)) = (run.session, run.session_title_job.take()) {
-            if crate::session_titles::should_start_title_generation(session) {
-                crate::session_titles::spawn_background(job);
-            }
+        if let (Some(session), Some(job)) = (run.session, run.session_title_job.take())
+            && crate::session_titles::should_start_title_generation(session)
+        {
+            crate::session_titles::spawn_background(job);
         }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {

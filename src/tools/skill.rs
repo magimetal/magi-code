@@ -1,8 +1,8 @@
 use super::{
-    args::SkillArgs,
-    args::FILE_READ_MAX_BYTES,
-    contract::{metadata_key as meta, tool_name},
     ToolResult, ToolResultDisplay, ToolRuntime,
+    args::FILE_READ_MAX_BYTES,
+    args::SkillArgs,
+    contract::{metadata_key as meta, tool_name},
 };
 use serde_json::json;
 use std::{
@@ -143,7 +143,7 @@ fn load_skill_file(
 mod tests {
     use super::*;
     use crate::{
-        skills::{load_skill, SkillDiscovery},
+        skills::{SkillDiscovery, load_skill},
         tools::ToolRuntime,
     };
     use serde_json::json;
@@ -437,9 +437,11 @@ mod tests {
         symlink(outside.path().join("outside.md"), skill_dir.join("link.md")).unwrap();
         let result = runtime.dispatch("skill", json!({"name":"test", "reference":"link.md"}));
         assert!(!result.success);
-        assert!(result
-            .content
-            .contains("escapes the selected skill directory"));
+        assert!(
+            result
+                .content
+                .contains("escapes the selected skill directory")
+        );
     }
 
     #[cfg(unix)]

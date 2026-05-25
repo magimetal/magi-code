@@ -331,10 +331,12 @@ mod tests {
 
         let discovery = discover_subagent_profiles(temp.path());
 
-        assert!(discovery
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("regular file")));
+        assert!(
+            discovery
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("regular file"))
+        );
         let profile = &discovery.profiles["frontend-dev"];
         assert_eq!(profile.id, "frontend-dev");
         assert_eq!(profile.name, "frontend-dev");

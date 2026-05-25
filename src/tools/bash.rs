@@ -1,8 +1,8 @@
 use super::{
-    args::{BashArgs, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES},
-    contract::{metadata_key as meta, tool_name},
-    process::{read_bounded_pipe, terminate_child_tree_and_wait, CleanupOutcome},
     ToolResult, ToolResultDisplay, ToolRuntime,
+    args::{BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BashArgs},
+    contract::{metadata_key as meta, tool_name},
+    process::{CleanupOutcome, read_bounded_pipe, terminate_child_tree_and_wait},
 };
 use serde_json::json;
 use std::{
@@ -10,8 +10,8 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -199,10 +199,10 @@ impl ToolRuntime {
             if token == "cd" {
                 anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
             }
-            if let Some(target) = token.strip_prefix("cd ") {
-                if target != "." {
-                    anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
-                }
+            if let Some(target) = token.strip_prefix("cd ")
+                && target != "."
+            {
+                anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
             }
 
             for word in token.split_whitespace() {
@@ -212,7 +212,9 @@ impl ToolRuntime {
                     );
                 }
                 if is_absolute_or_drive_qualified_path(word) && !self.bash_absolute_paths {
-                    anyhow::bail!("bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)");
+                    anyhow::bail!(
+                        "bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)"
+                    );
                 }
             }
         }

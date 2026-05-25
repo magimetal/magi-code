@@ -1,9 +1,9 @@
 use crate::{
     commands::CommandRegistry,
     config::EffectiveConfig,
-    output::{output_mode, OutputMode},
+    output::{OutputMode, output_mode},
     sessions::{Session, SessionManager},
-    shell::{run_repl, run_tty_repl, ShellState},
+    shell::{ShellState, run_repl, run_tty_repl},
 };
 use anyhow::Result;
 use std::io::{self, IsTerminal, Write};

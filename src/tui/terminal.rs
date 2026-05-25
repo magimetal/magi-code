@@ -5,7 +5,7 @@ use crossterm::{
         KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use std::io;
 
@@ -83,13 +83,13 @@ impl TerminalGuard {
             return Err(error);
         }
         let enhanced_keyboard_supported = ops.enhanced_keyboard_supported();
-        if enhanced_keyboard_supported {
-            if let Err(error) = ops.run(TerminalOp::EnableEnhancedKeyboard) {
-                let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
-                let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
-                let _ = ops.run(TerminalOp::DisableRawMode);
-                return Err(error);
-            }
+        if enhanced_keyboard_supported
+            && let Err(error) = ops.run(TerminalOp::EnableEnhancedKeyboard)
+        {
+            let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
+            let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
+            let _ = ops.run(TerminalOp::DisableRawMode);
+            return Err(error);
         }
         Ok(Self {
             ops,

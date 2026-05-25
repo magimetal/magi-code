@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::providers::{ChatMessage, ProviderConversationItem, ProviderToolResult, ToolCall};
 
-use super::tool_continuation::{function_call_item, ToolCallFingerprint};
+use super::tool_continuation::{ToolCallFingerprint, function_call_item};
 
 #[derive(Debug, Default)]
 pub(super) struct AgentTurnState {

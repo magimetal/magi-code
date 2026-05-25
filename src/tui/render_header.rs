@@ -7,11 +7,11 @@ use crate::{
     update_check::CURRENT_VERSION,
 };
 use ratatui::{
+    Frame,
     layout::{Alignment, Rect},
     style::Modifier,
     text::{Line, Span},
     widgets::{Clear, Paragraph, Wrap},
-    Frame,
 };
 
 pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -79,7 +79,7 @@ fn footer_left_text(state: &MissionControlState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::{backend::TestBackend, Terminal};
+    use ratatui::{Terminal, backend::TestBackend};
 
     fn render_header_text(focus_input: bool) -> String {
         let backend = TestBackend::new(80, 3);

@@ -209,10 +209,10 @@ pub fn resolve_provider_credential(
         if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
             return Ok(Some(ProviderCredential::ApiKey { key }));
         }
-        if let Ok(key) = env::var("MC_API_KEY") {
-            if !key.is_empty() {
-                return Ok(Some(ProviderCredential::ApiKey { key }));
-            }
+        if let Ok(key) = env::var("MC_API_KEY")
+            && !key.is_empty()
+        {
+            return Ok(Some(ProviderCredential::ApiKey { key }));
         }
     }
     if provider == "openai" {

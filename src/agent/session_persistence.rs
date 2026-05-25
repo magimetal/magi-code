@@ -1,9 +1,9 @@
-use super::{util::safe_error_message, AgentOutputSink};
+use super::{AgentOutputSink, util::safe_error_message};
 use crate::{
     output::OutputEvent,
     sessions::{
-        record_session_event, try_record_session_event, Session, SessionEventKind,
-        SessionReadDiagnostic,
+        Session, SessionEventKind, SessionReadDiagnostic, record_session_event,
+        try_record_session_event,
     },
 };
 use serde_json::Value;

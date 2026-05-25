@@ -1,7 +1,7 @@
 use crate::{
     output::{
-        pending_tool_display_summary, tool_display_label, tool_display_summary, ActivityId,
-        ActivityMetadata,
+        ActivityId, ActivityMetadata, pending_tool_display_summary, tool_display_label,
+        tool_display_summary,
     },
     providers::ToolCall,
     tools::ToolResult,

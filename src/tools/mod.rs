@@ -1,6 +1,6 @@
 use crate::{output::ToolDispatchContext, skills::SkillDiscovery};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -18,7 +18,7 @@ mod skill;
 
 use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs};
 pub(crate) use capability::MVP_TOOL_CAPABILITIES;
-pub use capability::{mvp_tool_definitions_json, ToolCapability};
+pub use capability::{ToolCapability, mvp_tool_definitions_json};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolResultDisplay {
@@ -258,8 +258,9 @@ impl ToolRuntime {
 mod tests {
     use super::*;
     use crate::tools::args::{
-        FfgrepFallbackLimits, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+        FfgrepFallbackLimits,
     };
     use serde_json::json;
     use std::{
@@ -953,10 +954,12 @@ mod tests {
         let (_temp, runtime) = runtime();
         let command = runtime.dispatch("bash", json!({"command":"printf command"}));
         assert!(command.success, "{}", command.content);
-        assert!(command.metadata["stdout"]
-            .as_str()
-            .unwrap()
-            .contains("command"));
+        assert!(
+            command.metadata["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("command")
+        );
 
         let cmd = runtime.dispatch("bash", json!({"cmd":"printf cmd"}));
         assert!(cmd.success, "{}", cmd.content);
@@ -998,10 +1001,12 @@ mod tests {
         let result = runtime.dispatch("shell", json!({"command":"echo alias"}));
         assert!(result.success, "{}", result.content);
         assert_eq!(result.tool_name, "bash");
-        assert!(result.metadata["stdout"]
-            .as_str()
-            .unwrap()
-            .contains("alias"));
+        assert!(
+            result.metadata["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("alias")
+        );
 
         let unknown = runtime.dispatch("nope", json!({}));
         assert!(!unknown.success);
@@ -1034,12 +1039,16 @@ mod tests {
         let definitions = mvp_tool_definitions_json();
         let definitions = definitions.as_array().unwrap();
         assert_eq!(definitions.len(), 7);
-        assert!(!definitions
-            .iter()
-            .any(|definition| definition["name"] == "shell"));
-        assert!(!definitions
-            .iter()
-            .any(|definition| definition["name"] == "cmd"));
+        assert!(
+            !definitions
+                .iter()
+                .any(|definition| definition["name"] == "shell")
+        );
+        assert!(
+            !definitions
+                .iter()
+                .any(|definition| definition["name"] == "cmd")
+        );
         let skill = definitions
             .iter()
             .find(|definition| definition["name"] == "skill")
@@ -1104,12 +1113,16 @@ mod tests {
             .iter()
             .find(|definition| definition["name"] == contract::tool_name::BASH)
             .unwrap();
-        assert!(bash["parameters"]["properties"]
-            .get(contract::arg_key::COMMAND)
-            .is_some());
-        assert!(bash["parameters"]["properties"]
-            .get(contract::arg_key::CMD)
-            .is_none());
+        assert!(
+            bash["parameters"]["properties"]
+                .get(contract::arg_key::COMMAND)
+                .is_some()
+        );
+        assert!(
+            bash["parameters"]["properties"]
+                .get(contract::arg_key::CMD)
+                .is_none()
+        );
         assert_eq!(
             ToolCapability::from_dispatch_name(contract::BASH_DISPATCH_ALIASES[0]),
             Some(ToolCapability::Bash)
@@ -1138,14 +1151,18 @@ mod tests {
         );
         let task_properties = &tasks["items"]["properties"];
         assert!(task_properties.get("identity").is_some());
-        assert!(parallel["description"]
-            .as_str()
-            .unwrap()
-            .contains("identity"));
-        assert!(task_properties["agent"]["description"]
-            .as_str()
-            .unwrap()
-            .contains("does not select"));
+        assert!(
+            parallel["description"]
+                .as_str()
+                .unwrap()
+                .contains("identity")
+        );
+        assert!(
+            task_properties["agent"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("does not select")
+        );
     }
 
     #[test]
@@ -1289,9 +1306,11 @@ mod tests {
     #[test]
     fn bash_absolute_paths_are_allowed_by_default_and_rejected_when_disabled() {
         let (_temp, runtime) = runtime();
-        assert!(runtime
-            .preflight_bash_cwd_scope("cat /tmp/magi-code-marker")
-            .is_ok());
+        assert!(
+            runtime
+                .preflight_bash_cwd_scope("cat /tmp/magi-code-marker")
+                .is_ok()
+        );
 
         let restricted = ToolRuntime::new_with_settings(
             runtime.cwd.clone(),
@@ -1308,11 +1327,13 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("tools.bash.absolute_paths"), "{error}");
-        assert!(restricted
-            .preflight_bash_cwd_scope("echo $HOME")
-            .unwrap_err()
-            .to_string()
-            .contains("denied shell expansion"));
+        assert!(
+            restricted
+                .preflight_bash_cwd_scope("echo $HOME")
+                .unwrap_err()
+                .to_string()
+                .contains("denied shell expansion")
+        );
     }
 
     #[cfg(unix)]

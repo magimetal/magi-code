@@ -1,18 +1,18 @@
 use super::{
+    AgentOutputSink, AgentRunOutput,
     session_persistence::SessionPersistence,
     tool_continuation::{activity_id_for_call, tool_activity_metadata},
     turn_state::AgentTurnState,
-    AgentOutputSink, AgentRunOutput,
 };
 use crate::{
     cancellation::AgentCancellation,
     hooks::{HookAction, HookDiagnostic, HookRuntime},
     output::{
-        tool_display_summary, ActivityEvent, ActivityId, ActivityKind, ActivitySender,
-        ActivityStatus, OutputEvent, ToolDispatchContext,
+        ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus, OutputEvent,
+        ToolDispatchContext, tool_display_summary,
     },
     providers::{ProviderToolResult, ToolCall},
-    sessions::{try_record_session_event, Session, SessionEventKind},
+    sessions::{Session, SessionEventKind, try_record_session_event},
     tools::{ToolResult, ToolResultDisplay, ToolRuntime},
 };
 use serde_json::json;

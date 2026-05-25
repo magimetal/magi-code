@@ -9,9 +9,9 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
+    Arc,
     atomic::{AtomicBool, Ordering},
     mpsc::Receiver,
-    Arc,
 };
 use std::time::{Duration, Instant};
 
@@ -64,8 +64,7 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
         LoginProvider {
             id: CUSTOM_PROVIDER_LOGIN_ID,
             label: "Custom Provider",
-            description:
-                "OpenAI-compatible API root plus optional API-key environment variable name",
+            description: "OpenAI-compatible API root plus optional API-key environment variable name",
         },
     ]
 }
@@ -480,7 +479,10 @@ fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> anyho
             "OpenAI Codex login failed. Return to your terminal.",
         )
     };
-    let response = format!("HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    let response = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
     let _ = stream.write_all(response.as_bytes());
     result
 }
@@ -516,7 +518,9 @@ pub(crate) fn parse_manual_fallback_input(
         });
     }
     if trimmed.contains(char::is_whitespace) || trimmed.contains('&') || trimmed.contains('=') {
-        anyhow::bail!("manual OAuth fallback was malformed; paste the full redirect URL or authorization code")
+        anyhow::bail!(
+            "manual OAuth fallback was malformed; paste the full redirect URL or authorization code"
+        )
     }
     Ok(trimmed.to_string())
 }
@@ -681,12 +685,13 @@ fn decode_pct(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
-                out.push(hex);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = u8::from_str_radix(&input[i + 1..i + 3], 16)
+        {
+            out.push(hex);
+            i += 3;
+            continue;
         }
         out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
         i += 1;

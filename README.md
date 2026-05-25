@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img alt="Rust 2021" src="https://img.shields.io/badge/Rust-2021-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.13.0" src="https://img.shields.io/badge/version-0.13.0-blue">
+  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
+  <img alt="Version 0.15.0" src="https://img.shields.io/badge/version-0.15.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -57,7 +57,7 @@ The crate builds one command-line binary: `magi-code`. If you prefer a shorter c
 
 ## Requirements
 
-- Rust toolchain with Cargo: <https://rustup.rs/>
+- Rust 1.88.0+ toolchain with Cargo: <https://rustup.rs/>
 - Network access for live provider calls.
 - Credentials for at least one provider:
   - ChatGPT/Codex OAuth for `openai-codex`;
@@ -1009,7 +1009,7 @@ Profiles are prompt-only: they do not alter tools, provider/model, auth, permiss
 ```text
 .
 ├── README.md                  # User CLI/auth/session/tool contract
-├── Cargo.toml                 # Rust 2021 crate; lib `magi_code`, bin `magi-code`
+├── Cargo.toml                 # Rust 2024 crate; lib `magi_code`, bin `magi-code`
 ├── Cargo.lock                 # Locked dependency graph
 ├── config/
 │   └── example.settings.json  # Minimal non-secret settings example

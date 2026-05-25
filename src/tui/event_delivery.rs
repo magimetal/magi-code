@@ -1,4 +1,4 @@
-use super::{send_best_effort, send_critical, TuiEvent};
+use super::{TuiEvent, send_best_effort, send_critical};
 use crate::output::{ActivityEvent, OutputEvent};
 use crossbeam_channel::Sender;
 

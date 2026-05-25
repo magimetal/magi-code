@@ -1,10 +1,10 @@
 use super::{
+    ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        EditArgs, ReadArgs, WriteArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+        EditArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
+        FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, ReadArgs, WriteArgs,
     },
     contract::{metadata_key as meta, tool_name},
-    ToolResult, ToolResultDisplay, ToolRuntime,
 };
 use crate::persistence::atomic_write;
 use serde_json::json;
@@ -345,12 +345,12 @@ fn edit_unified_diff(path: &Path, original: &str, next: &str, edits: &[AppliedEd
             new_start: region.new_start.saturating_sub(CONTEXT_LINES),
             new_end: (region.new_end + CONTEXT_LINES).min(new_lines.len()),
         };
-        if let Some(previous) = hunks.last_mut() {
-            if window.old_start <= previous.old_end || window.new_start <= previous.new_end {
-                previous.old_end = previous.old_end.max(window.old_end);
-                previous.new_end = previous.new_end.max(window.new_end);
-                continue;
-            }
+        if let Some(previous) = hunks.last_mut()
+            && (window.old_start <= previous.old_end || window.new_start <= previous.new_end)
+        {
+            previous.old_end = previous.old_end.max(window.old_end);
+            previous.new_end = previous.new_end.max(window.new_end);
+            continue;
         }
         hunks.push(window);
     }
@@ -405,12 +405,12 @@ fn coalesce_diff_regions(regions: &mut Vec<DiffRegion>) {
     regions.sort_by_key(|region| (region.old_start, region.new_start));
     let mut merged: Vec<DiffRegion> = Vec::with_capacity(regions.len());
     for region in regions.drain(..) {
-        if let Some(previous) = merged.last_mut() {
-            if region.old_start <= previous.old_end || region.new_start <= previous.new_end {
-                previous.old_end = previous.old_end.max(region.old_end);
-                previous.new_end = previous.new_end.max(region.new_end);
-                continue;
-            }
+        if let Some(previous) = merged.last_mut()
+            && (region.old_start <= previous.old_end || region.new_start <= previous.new_end)
+        {
+            previous.old_end = previous.old_end.max(region.old_end);
+            previous.new_end = previous.new_end.max(region.new_end);
+            continue;
         }
         merged.push(region);
     }

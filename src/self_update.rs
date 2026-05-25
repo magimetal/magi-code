@@ -1,4 +1,4 @@
-use crate::update_check::{check_github_releases, UpdateCheckResult, CURRENT_VERSION};
+use crate::update_check::{CURRENT_VERSION, UpdateCheckResult, check_github_releases};
 use anyhow::{Context, Result};
 use regex::Regex;
 use std::{fmt, io::Write, process::Command};
@@ -225,9 +225,11 @@ mod tests {
             panic!("runner must not be called")
         })
         .unwrap();
-        assert!(String::from_utf8(output)
-            .unwrap()
-            .contains("already up to date"));
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("already up to date")
+        );
     }
 
     #[test]

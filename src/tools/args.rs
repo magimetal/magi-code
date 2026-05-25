@@ -1,4 +1,4 @@
-use crate::subagents::{profiles::validate_subagent_identity_id, SubagentTask};
+use crate::subagents::{SubagentTask, profiles::validate_subagent_identity_id};
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 
@@ -54,10 +54,10 @@ impl BashArgs {
         if command.trim().is_empty() {
             anyhow::bail!("command must not be empty");
         }
-        if let Some(timeout) = self.timeout {
-            if !(1..=300).contains(&timeout) {
-                anyhow::bail!("timeout must be between 1 and 300 seconds");
-            }
+        if let Some(timeout) = self.timeout
+            && !(1..=300).contains(&timeout)
+        {
+            anyhow::bail!("timeout must be between 1 and 300 seconds");
         }
         Ok(())
     }

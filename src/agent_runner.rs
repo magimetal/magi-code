@@ -4,10 +4,10 @@ use crate::{
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
     output::OutputEvent,
-    primary_agents::{render_primary_agent_prompt_append, PrimaryAgentProfile},
+    primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
-        OpenAiCodexProvider, OpenAiCompatibleProvider, Provider, ProviderSelection,
-        ReqwestHttpTransport, OPENAI_CODEX_PROVIDER,
+        OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider, Provider,
+        ProviderSelection, ReqwestHttpTransport,
     },
     sessions::Session,
 };
@@ -95,9 +95,14 @@ pub(crate) fn provider_from_selection(
     let selected_custom_provider = supported_custom_provider(config, selection)?;
     let auth = config.require_auth()?;
     match (selection.provider.as_str(), auth) {
-        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => Ok(Arc::new(
-            OpenAiCodexProvider::new(selection.model.clone(), access, account_id, ReqwestHttpTransport),
-        )),
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
+            Ok(Arc::new(OpenAiCodexProvider::new(
+                selection.model.clone(),
+                access,
+                account_id,
+                ReqwestHttpTransport,
+            )))
+        }
         (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
         ),
@@ -105,7 +110,9 @@ pub(crate) fn provider_from_selection(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
         ),
         (provider_id, ProviderCredential::ApiKey { key }) => {
-            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
+            let Some(custom) = selected_custom_provider else {
+                unreachable!("provider support checked above")
+            };
             Ok(Arc::new(OpenAiCompatibleProvider::custom(
                 provider_id.to_string(),
                 selection.model.clone(),
@@ -115,7 +122,9 @@ pub(crate) fn provider_from_selection(
             )))
         }
         (provider_id, ProviderCredential::NoAuth) => {
-            let Some(custom) = selected_custom_provider else { unreachable!("provider support checked above") };
+            let Some(custom) = selected_custom_provider else {
+                unreachable!("provider support checked above")
+            };
             Ok(Arc::new(OpenAiCompatibleProvider::custom(
                 provider_id.to_string(),
                 selection.model.clone(),
@@ -226,16 +235,15 @@ pub(crate) fn run_provider_once_streaming(
                 options.cwd,
                 crate::sessions::SessionEventKind::Diagnostic,
                 serde_json::json!({"level":"warning", "message": sanitized}),
-            ) {
-                if let Some(sink) = options.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "warning".to_string(),
-                        message: format!(
-                            "session persistence failed; future resume may be incomplete: {}",
-                            persistence_error
-                        ),
-                    })?;
-                }
+            ) && let Some(sink) = options.output_sink.as_deref_mut()
+            {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: format!(
+                        "session persistence failed; future resume may be incomplete: {}",
+                        persistence_error
+                    ),
+                })?;
             }
             if let Some(sink) = options.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::Diagnostic {
@@ -403,9 +411,11 @@ mod primary_agent_tests {
     fn selected_primary_agent_appends_to_provider_parent_prompt() {
         let agent = base_agent();
         let after = append_primary_agent_to_main_prompt(agent, Some(&profile()));
-        assert!(after
-            .system_prompt()
-            .contains("Primary agent profile (TARS):"));
+        assert!(
+            after
+                .system_prompt()
+                .contains("Primary agent profile (TARS):")
+        );
         assert!(after.system_prompt().contains("PRIMARY BODY"));
     }
 

@@ -1,15 +1,15 @@
-pub(crate) use super::layout::{layout_for, TuiPane};
+pub(crate) use super::layout::{TuiPane, layout_for};
 use super::{
     render_activity, render_header, render_prompt, render_transcript,
     state::{CustomProviderSetupStep, MissionControlState},
     theme::MATRIX_GREEN,
 };
 use ratatui::{
+    Frame,
     layout::{Alignment, Margin, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
-    Frame,
 };
 
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
@@ -340,14 +340,14 @@ fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let mut list_y = text_area.y.saturating_add(1);
-    if let Some(notice) = &picker.notice {
-        if list_y < text_area.y.saturating_add(text_area.height) {
-            frame.render_widget(
-                Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
-                Rect::new(text_area.x, list_y, text_area.width, 1),
-            );
-            list_y = list_y.saturating_add(1);
-        }
+    if let Some(notice) = &picker.notice
+        && list_y < text_area.y.saturating_add(text_area.height)
+    {
+        frame.render_widget(
+            Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
+            Rect::new(text_area.x, list_y, text_area.width, 1),
+        );
+        list_y = list_y.saturating_add(1);
     }
     let list_height = text_area
         .y
@@ -414,14 +414,14 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let mut list_y = text_area.y.saturating_add(1);
-    if let Some(notice) = &picker.notice {
-        if list_y < text_area.y.saturating_add(text_area.height) {
-            frame.render_widget(
-                Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
-                Rect::new(text_area.x, list_y, text_area.width, 1),
-            );
-            list_y = list_y.saturating_add(1);
-        }
+    if let Some(notice) = &picker.notice
+        && list_y < text_area.y.saturating_add(text_area.height)
+    {
+        frame.render_widget(
+            Paragraph::new(notice.clone()).style(MATRIX_GREEN.muted(false)),
+            Rect::new(text_area.x, list_y, text_area.width, 1),
+        );
+        list_y = list_y.saturating_add(1);
     }
     let list_height = text_area
         .y
@@ -2122,8 +2122,12 @@ mod tests {
         let transcript = rendered_text_in_area(buffer, layout.transcript);
         assert!(transcript.contains(" Transcript "));
         assert!(transcript.contains(" Recent action/status "));
-        assert!(rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree (0) "));
-        assert!(rendered_text_in_area(buffer, layout.detail).contains(" Selected Activity Detail "));
+        assert!(
+            rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree (0) ")
+        );
+        assert!(
+            rendered_text_in_area(buffer, layout.detail).contains(" Selected Activity Detail ")
+        );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
         assert!(prompt.contains(" Prompt - (shift-tab) Agent: None "));
         assert!(prompt.contains(" (enter) Submit - (shift-enter) Newline "));

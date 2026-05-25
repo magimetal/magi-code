@@ -64,11 +64,11 @@ impl StreamParser {
     pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         if !self.event_buffer.trim().is_empty() {
             let raw_event = std::mem::take(&mut self.event_buffer);
-            if let Some(data) = sse_data(&raw_event) {
-                if data == "[DONE]" {
-                    self.saw_terminal_completion = true;
-                    return Ok(self.done_event());
-                }
+            if let Some(data) = sse_data(&raw_event)
+                && data == "[DONE]"
+            {
+                self.saw_terminal_completion = true;
+                return Ok(self.done_event());
             }
             anyhow::bail!(
                 "provider SSE stream ended with incomplete event buffer: {}",
@@ -118,11 +118,11 @@ impl StreamParser {
             .into());
         }
         let is_terminal_completion = is_whole_response_completion(&value, item_type);
-        if !matches!(item_type, "response.function_call_arguments.delta") {
-            if let Some(delta) = self.text_delta_from_event(&value, item_type) {
-                self.emitted_text_delta = true;
-                events.push(ProviderEvent::TextDelta(delta.to_string()));
-            }
+        if !matches!(item_type, "response.function_call_arguments.delta")
+            && let Some(delta) = self.text_delta_from_event(&value, item_type)
+        {
+            self.emitted_text_delta = true;
+            events.push(ProviderEvent::TextDelta(delta.to_string()));
         }
         events.extend(
             self.parse_response_items(&value, item_type)
@@ -182,10 +182,9 @@ impl StreamParser {
         if matches!(
             item_type,
             "response.output_item.done" | "response.function_call_arguments.done"
-        ) {
-            if let Some(item) = value.pointer("/item") {
-                self.collect_response_item(item, &mut items);
-            }
+        ) && let Some(item) = value.pointer("/item")
+        {
+            self.collect_response_item(item, &mut items);
         }
         if let Some(output) = value.pointer("/response/output").and_then(Value::as_array) {
             for item in output {
@@ -329,11 +328,11 @@ impl StreamParser {
                     .and_then(|index| self.chat_tool_call_indices.get(index).cloned())
             })
             .or_else(|| index_key.clone());
-        if let (Some(index_key), Some(key)) = (&index_key, &key) {
-            if item_id.is_some() || call_id.is_some() {
-                self.chat_tool_call_indices
-                    .insert(index_key.clone(), key.clone());
-            }
+        if let (Some(index_key), Some(key)) = (&index_key, &key)
+            && (item_id.is_some() || call_id.is_some())
+        {
+            self.chat_tool_call_indices
+                .insert(index_key.clone(), key.clone());
         }
         let name = value
             .get("name")
@@ -357,12 +356,12 @@ impl StreamParser {
         if let Some(key) = key {
             let pending = self.tool_calls.entry(key.to_string()).or_default();
             if let Some(call_id) = call_id {
-                if let Some(existing) = &pending.call_id {
-                    if existing != call_id {
-                        anyhow::bail!(
-                            "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
-                        );
-                    }
+                if let Some(existing) = &pending.call_id
+                    && existing != call_id
+                {
+                    anyhow::bail!(
+                        "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
+                    );
                 }
                 pending.call_id = Some(call_id.to_string());
             }
@@ -370,12 +369,12 @@ impl StreamParser {
                 pending.call_id = Some(key.to_string());
             }
             if let Some(name) = name {
-                if let Some(existing) = &pending.name {
-                    if existing != name {
-                        anyhow::bail!(
-                            "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
-                        );
-                    }
+                if let Some(existing) = &pending.name
+                    && existing != name
+                {
+                    anyhow::bail!(
+                        "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
+                    );
                 }
                 pending.name = Some(name.to_string());
             }
@@ -390,17 +389,17 @@ impl StreamParser {
             }
             let is_complete =
                 event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-            if is_complete && !pending.emitted {
-                if let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
-                {
-                    let arguments = parse_arguments_text(&pending.arguments_text)?;
-                    pending.emitted = true;
-                    calls.push(ToolCall {
-                        id: call_id,
-                        name,
-                        arguments,
-                    });
-                }
+            if is_complete
+                && !pending.emitted
+                && let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
+            {
+                let arguments = parse_arguments_text(&pending.arguments_text)?;
+                pending.emitted = true;
+                calls.push(ToolCall {
+                    id: call_id,
+                    name,
+                    arguments,
+                });
             }
         }
         Ok(())

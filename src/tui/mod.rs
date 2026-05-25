@@ -41,28 +41,29 @@ use self::{
 };
 use crate::{
     agent_runner::{
-        append_primary_agent_to_main_prompt, new_parent_agent_with_subagent_profiles,
-        run_provider_once_streaming, ProviderRunOptions,
+        ProviderRunOptions, append_primary_agent_to_main_prompt,
+        new_parent_agent_with_subagent_profiles, run_provider_once_streaming,
     },
     commands::{BuiltInCommand, CommandRegistry},
     config::EffectiveConfig,
     instructions::InstructionFile,
     output::{ActivityEvent, ActivitySender, OutputEvent},
-    sessions::{record_session_event, Session, SessionEventKind, SessionManager},
+    sessions::{Session, SessionEventKind, SessionManager, record_session_event},
     shell::ShellState,
-    skills::{filter_enabled_skills, SkillDiscovery},
+    skills::{SkillDiscovery, filter_enabled_skills},
     update_check::UpdateCheckResult,
 };
 use anyhow::Result;
-use crossbeam_channel::{bounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, bounded};
 #[cfg(test)]
 use std::fs;
 use std::{
     path::PathBuf,
     process::Command,
     sync::{
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc, Mutex,
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -372,10 +373,13 @@ fn send_completion(
 ) {
     outcome.store_final_event(final_event.clone());
     if let Some(event) = final_event {
-        if let Err(error) = send_critical(sender, event.into_tui_event()) {
-            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-        } else {
-            outcome.mark_final_event_sent();
+        match send_critical(sender, event.into_tui_event()) {
+            Err(error) => {
+                let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+            }
+            _ => {
+                outcome.mark_final_event_sent();
+            }
         }
     }
     if let Err(error) = send_critical(sender, TuiEvent::RunFinished) {
@@ -389,10 +393,10 @@ where
 {
     thread::spawn(move || {
         let result = check_fn();
-        if matches!(result, UpdateCheckResult::Available(_)) {
-            if let Err(error) = send_tui_event(&sender, TuiEvent::UpdateCheck(result)) {
-                let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-            }
+        if matches!(result, UpdateCheckResult::Available(_))
+            && let Err(error) = send_tui_event(&sender, TuiEvent::UpdateCheck(result))
+        {
+            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
         }
     })
 }
@@ -836,18 +840,19 @@ impl MissionControlApp {
                             }
                         }
                         input::InputAction::OpenLoginUrl => {
-                            state.status =
-                                match state.active_login.as_ref().map(|login| login.url.as_str()) {
-                                    Some(url) if !url.is_empty() => {
-                                        match open_url_in_browser(url) {
-                                            Ok(()) => "opened OAuth URL in browser".to_string(),
-                                            Err(error) => format!(
+                            state.status = match state
+                                .active_login
+                                .as_ref()
+                                .map(|login| login.url.as_str())
+                            {
+                                Some(url) if !url.is_empty() => match open_url_in_browser(url) {
+                                    Ok(()) => "opened OAuth URL in browser".to_string(),
+                                    Err(error) => format!(
                                         "could not open browser: {error}; press Ctrl-Y to copy URL"
                                     ),
-                                        }
-                                    }
-                                    _ => "OAuth URL is not ready yet".to_string(),
-                                };
+                                },
+                                _ => "OAuth URL is not ready yet".to_string(),
+                            };
                         }
                         input::InputAction::CancelLogin => {
                             if state.custom_provider_setup.is_some() {
@@ -1057,10 +1062,11 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         worker: &WorkerState,
     ) {
-        if !worker.outcome_reconciled && !worker.outcome.final_event_sent() {
-            if let Some(event) = worker.outcome.final_event() {
-                apply_worker_final_event(ui_state, event);
-            }
+        if !worker.outcome_reconciled
+            && !worker.outcome.final_event_sent()
+            && let Some(event) = worker.outcome.final_event()
+        {
+            apply_worker_final_event(ui_state, event);
         }
         ui_state.finish_assistant_streaming();
         ui_state.clear_running_prompt();
@@ -1491,12 +1497,12 @@ impl MissionControlApp {
             );
             return;
         }
-        if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
-            if let Some(provider) = settings.custom_providers.get(provider_id) {
-                ui_state.open_logout_confirmation(provider_id.to_string(), provider.label.clone());
-                ui_state.status = format!("confirm removal for custom provider {provider_id}");
-                return;
-            }
+        if let Ok(settings) = crate::config::read_settings(&self.config.paths)
+            && let Some(provider) = settings.custom_providers.get(provider_id)
+        {
+            ui_state.open_logout_confirmation(provider_id.to_string(), provider.label.clone());
+            ui_state.status = format!("confirm removal for custom provider {provider_id}");
+            return;
         }
         let provider = match crate::login::validate_logout_provider(provider_id) {
             Ok(provider) => provider,
@@ -1529,35 +1535,34 @@ impl MissionControlApp {
         provider_id: &str,
         ui_state: &mut state::MissionControlState,
     ) {
-        if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
-            if settings.custom_providers.contains_key(provider_id) {
-                match crate::config::remove_custom_provider(&self.config.paths, provider_id) {
-                    Ok(true) => {
-                        if self.state.auth_state.provider() == provider_id {
-                            self.state.auth_state = crate::config::AuthState::Missing {
-                                provider: provider_id.to_string(),
-                            };
-                            ui_state.provider_ready = false;
+        if let Ok(settings) = crate::config::read_settings(&self.config.paths)
+            && settings.custom_providers.contains_key(provider_id)
+        {
+            match crate::config::remove_custom_provider(&self.config.paths, provider_id) {
+                Ok(true) => {
+                    if self.state.auth_state.provider() == provider_id {
+                        self.state.auth_state = crate::config::AuthState::Missing {
+                            provider: provider_id.to_string(),
+                        };
+                        ui_state.provider_ready = false;
+                    }
+                    if let Some(config) = &mut self.state.config {
+                        config.custom_providers.remove(provider_id);
+                        if config.provider_id() == provider_id {
+                            config.auth = None;
                         }
-                        if let Some(config) = &mut self.state.config {
-                            config.custom_providers.remove(provider_id);
-                            if config.provider_id() == provider_id {
-                                config.auth = None;
-                            }
-                        }
-                        self.config.custom_providers.remove(provider_id);
-                        ui_state.status = format!("removed custom provider {provider_id}");
                     }
-                    Ok(false) => {
-                        ui_state.status =
-                            format!("custom provider {provider_id} is not configured");
-                    }
-                    Err(error) => {
-                        let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
-                    }
+                    self.config.custom_providers.remove(provider_id);
+                    ui_state.status = format!("removed custom provider {provider_id}");
                 }
-                return;
+                Ok(false) => {
+                    ui_state.status = format!("custom provider {provider_id} is not configured");
+                }
+                Err(error) => {
+                    let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                }
             }
+            return;
         }
         let provider = match crate::login::validate_logout_provider(provider_id) {
             Ok(provider) => provider,
@@ -1574,10 +1579,10 @@ impl MissionControlApp {
                     };
                     ui_state.provider_ready = false;
                 }
-                if let Some(config) = &mut self.state.config {
-                    if config.provider_id() == provider.id {
-                        config.auth = None;
-                    }
+                if let Some(config) = &mut self.state.config
+                    && config.provider_id() == provider.id
+                {
+                    config.auth = None;
                 }
                 if self.config.provider_id() == provider.id {
                     self.config.auth = None;
@@ -1729,20 +1734,20 @@ impl MissionControlApp {
                             return;
                         }
                     };
-                if let Ok(settings) = crate::config::read_settings(&self.config.paths) {
-                    if let Some(existing) = settings.custom_providers.get(&provider_id) {
-                        ui_state.open_custom_provider_replacement_confirmation(
-                            provider_id.clone(),
-                            existing.label.clone(),
-                            setup.label.trim().to_string(),
-                            setup.base_url,
-                            api_key_env_var,
-                        );
-                        ui_state.status = format!(
-                            "custom provider '{provider_id}' already exists; press Enter to replace or Esc to cancel"
-                        );
-                        return;
-                    }
+                if let Ok(settings) = crate::config::read_settings(&self.config.paths)
+                    && let Some(existing) = settings.custom_providers.get(&provider_id)
+                {
+                    ui_state.open_custom_provider_replacement_confirmation(
+                        provider_id.clone(),
+                        existing.label.clone(),
+                        setup.label.trim().to_string(),
+                        setup.base_url,
+                        api_key_env_var,
+                    );
+                    ui_state.status = format!(
+                        "custom provider '{provider_id}' already exists; press Enter to replace or Esc to cancel"
+                    );
+                    return;
                 }
                 self.configure_custom_provider_from_parts(
                     &provider_id,
@@ -2699,9 +2704,11 @@ mod tests {
         app.submit_custom_provider_setup_step(&mut ui_state);
 
         assert!(ui_state.custom_provider_setup.is_none());
-        assert!(ui_state
-            .status
-            .contains("Custom provider 'Local AI' (local-ai) configured"));
+        assert!(
+            ui_state
+                .status
+                .contains("Custom provider 'Local AI' (local-ai) configured")
+        );
         let settings = crate::config::read_settings(&app.config.paths).unwrap();
         let provider = settings.custom_providers.get("local-ai").unwrap();
         assert_eq!(provider.label, "Local AI");
@@ -3085,10 +3092,12 @@ mod tests {
         app.remove_logout_provider("local-ai", &mut ui_state);
 
         assert!(ui_state.status.contains("removed custom provider local-ai"));
-        assert!(!crate::config::read_settings(&app.config.paths)
-            .unwrap()
-            .custom_providers
-            .contains_key("local-ai"));
+        assert!(
+            !crate::config::read_settings(&app.config.paths)
+                .unwrap()
+                .custom_providers
+                .contains_key("local-ai")
+        );
         assert!(app.worker.is_none());
         assert!(!app.active_run);
     }
@@ -3124,10 +3133,12 @@ mod tests {
         assert!(app.worker.is_none());
         assert!(!app.active_run);
         assert!(receiver.try_recv().is_err());
-        assert!(crate::config::read_auth(&app.config.paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            crate::config::read_auth(&app.config.paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
     }
 
     #[test]
@@ -3142,10 +3153,12 @@ mod tests {
 
         app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
 
-        assert!(!crate::config::read_auth(&app.config.paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            !crate::config::read_auth(&app.config.paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
         assert!(!app.state.auth_state.is_ready());
         assert!(!ui_state.provider_ready);
         assert!(app.config.auth.is_none());
@@ -3179,10 +3192,12 @@ mod tests {
 
         assert!(matches!(action, input::InputAction::None));
         assert!(ui_state.login_picker.is_none());
-        assert!(crate::config::read_auth(&app.config.paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            crate::config::read_auth(&app.config.paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
         assert!(app.state.auth_state.is_ready());
         assert!(app.config.auth.is_some());
         assert!(app.worker.is_none());
@@ -3210,10 +3225,12 @@ mod tests {
             receiver.try_recv().unwrap(),
             TuiEvent::Error(message) if message.contains("unsupported logout provider 'bad-provider'")
         ));
-        assert!(crate::config::read_auth(&app.config.paths)
-            .unwrap()
-            .providers
-            .contains_key(crate::providers::OPENAI_CODEX_PROVIDER));
+        assert!(
+            crate::config::read_auth(&app.config.paths)
+                .unwrap()
+                .providers
+                .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
+        );
 
         std::fs::write(&app.config.paths.auth_file, b"not json").unwrap();
         app.submit(

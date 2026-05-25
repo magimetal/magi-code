@@ -103,7 +103,7 @@ impl CommandRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::{discover_skills, SkillRoots};
+    use crate::skills::{SkillRoots, discover_skills};
     use std::fs;
     use tempfile::TempDir;
 

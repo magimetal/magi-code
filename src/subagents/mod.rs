@@ -10,12 +10,12 @@ use crate::{
     sessions::SessionManager,
     tool_display::format_tool_activity_detail_block,
     tools::{
-        contract::{metadata_key as meta, tool_name},
         ToolResult, ToolResultDisplay, ToolRuntime,
+        contract::{metadata_key as meta, tool_name},
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -271,10 +271,10 @@ impl SubagentScheduler {
                 Ok(result) => result,
                 Err(_) => Err(anyhow::anyhow!("subagent worker panicked")),
             };
-            if let Err(error) = result {
-                if worker_error.is_none() {
-                    worker_error = Some(error);
-                }
+            if let Err(error) = result
+                && worker_error.is_none()
+            {
+                worker_error = Some(error);
             }
         }
         if let Some(error) = worker_error {
@@ -731,7 +731,7 @@ mod tests {
     use crate::{
         instructions::{InstructionFile, InstructionSourceKind},
         providers::{ProviderEvent, ProviderRequest, ToolCall},
-        skills::{filter_enabled_skills, Skill, SkillDiscovery},
+        skills::{Skill, SkillDiscovery, filter_enabled_skills},
     };
     use serde_json::json;
     use std::{
@@ -1196,12 +1196,16 @@ mod tests {
         assert!(requests[0].messages[0].content.contains("AGENTS.md rules"));
         assert!(requests[0].messages[0].content.contains("test-skill"));
         assert!(!requests[0].messages[0].content.contains("disabled-skill"));
-        assert!(requests[0].messages[0]
-            .content
-            .contains("parallel_subagents"));
-        assert!(requests[0].messages[1]
-            .content
-            .contains("Agent label/persona: label"));
+        assert!(
+            requests[0].messages[0]
+                .content
+                .contains("parallel_subagents")
+        );
+        assert!(
+            requests[0].messages[1]
+                .content
+                .contains("Agent label/persona: label")
+        );
     }
 
     #[test]
@@ -1233,12 +1237,16 @@ mod tests {
         let requests = provider.requests.lock().unwrap();
         let system = &requests[0].messages[0].content;
         assert!(system.contains("PROFILE BODY ONLY FOR FRONTEND"));
-        assert!(!requests[0].messages[1]
-            .content
-            .contains("PROFILE BODY ONLY FOR FRONTEND"));
-        assert!(requests[0].messages[1]
-            .content
-            .contains("Agent label/persona: legacy label"));
+        assert!(
+            !requests[0].messages[1]
+                .content
+                .contains("PROFILE BODY ONLY FOR FRONTEND")
+        );
+        assert!(
+            requests[0].messages[1]
+                .content
+                .contains("Agent label/persona: legacy label")
+        );
     }
 
     #[test]
@@ -1257,13 +1265,16 @@ mod tests {
             cfg.parent_agent.clone(),
             Some(&primary),
         );
-        assert!(main_agent
-            .system_prompt()
-            .contains("PRIMARY AGENT SECRET BODY"));
-        assert!(!cfg
-            .parent_agent
-            .system_prompt()
-            .contains("PRIMARY AGENT SECRET BODY"));
+        assert!(
+            main_agent
+                .system_prompt()
+                .contains("PRIMARY AGENT SECRET BODY")
+        );
+        assert!(
+            !cfg.parent_agent
+                .system_prompt()
+                .contains("PRIMARY AGENT SECRET BODY")
+        );
         cfg.profiles.insert(
             "frontend-dev".to_string(),
             profile("frontend-dev", "SUBAGENT IDENTITY BODY"),
@@ -1288,9 +1299,11 @@ mod tests {
         let system = &requests[0].messages[0].content;
         assert!(system.contains("SUBAGENT IDENTITY BODY"), "{system}");
         assert!(!system.contains("PRIMARY AGENT SECRET BODY"), "{system}");
-        assert!(!requests[0].messages[1]
-            .content
-            .contains("PRIMARY AGENT SECRET BODY"));
+        assert!(
+            !requests[0].messages[1]
+                .content
+                .contains("PRIMARY AGENT SECRET BODY")
+        );
     }
 
     #[test]
@@ -1347,11 +1360,13 @@ mod tests {
 
         assert_eq!(output.summary.failed, 1);
         assert_eq!(output.results[0].identity.as_deref(), Some("missing"));
-        assert!(output.results[0]
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("identity 'missing' is unavailable"));
+        assert!(
+            output.results[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("identity 'missing' is unavailable")
+        );
         assert!(provider.requests.lock().unwrap().is_empty());
     }
 
@@ -1376,9 +1391,11 @@ mod tests {
         assert!(parent.system_prompt().contains("frontend"));
         assert!(parent.system_prompt().contains("UI work"));
         assert!(!parent.system_prompt().contains("SECRET PROFILE BODY"));
-        assert!(!agent
-            .system_prompt()
-            .contains("Discoverable subagent identities"));
+        assert!(
+            !agent
+                .system_prompt()
+                .contains("Discoverable subagent identities")
+        );
     }
 
     #[test]
@@ -1447,9 +1464,11 @@ mod tests {
         let session_path = result.session_path.as_ref().unwrap();
         assert!(session_path.starts_with(temp.path().join("sessions/subagents")));
         assert!(session_path.exists());
-        assert!(std::fs::read_to_string(session_path)
-            .unwrap()
-            .contains("user_input"));
+        assert!(
+            std::fs::read_to_string(session_path)
+                .unwrap()
+                .contains("user_input")
+        );
     }
 
     #[test]

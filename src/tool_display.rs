@@ -2,8 +2,8 @@ use crate::{
     output::{is_credential_like_key, redact_sensitive_text},
     providers::ToolCall,
     tools::{
-        contract::{arg_key, display_label as label, metadata_key as meta, REDACTED_METADATA_KEYS},
         ToolCapability, ToolResult,
+        contract::{REDACTED_METADATA_KEYS, arg_key, display_label as label, metadata_key as meta},
     },
 };
 use serde_json::Value;
@@ -49,13 +49,15 @@ fn format_tool_block_with_options(
     if !display_content.ends_with('\n') {
         block.push('\n');
     }
-    if activity_detail && result.success && is_tool(&call.name, ToolCapability::Edit) {
-        if let Some(diff) = result.display.edit_diff.as_deref() {
-            block.push_str("DIFF:\n");
-            block.push_str(&redact_sensitive_text(diff));
-            if !block.ends_with('\n') {
-                block.push('\n');
-            }
+    if activity_detail
+        && result.success
+        && is_tool(&call.name, ToolCapability::Edit)
+        && let Some(diff) = result.display.edit_diff.as_deref()
+    {
+        block.push_str("DIFF:\n");
+        block.push_str(&redact_sensitive_text(diff));
+        if !block.ends_with('\n') {
+            block.push('\n');
         }
     }
     block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
