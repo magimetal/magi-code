@@ -10,6 +10,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added visible `skill` reference-file metadata in pending and completed CLI transcript output plus Mission Control transcript/activity detail surfaces.
 
+### Fixed
+
+- Fixed local hook `fail` diagnostics so before-tool failures emit bounded local diagnostics, skip target tool dispatch, and avoid leaking hook output into provider requests.
+- Fixed session replay diagnostics so unreadable JSONL lines surface as bounded local warnings while valid session events continue without exposing malformed line content.
+
 ### Documentation
 
 - Documented tool-call hook configuration, payload handling, lifecycle, command safety, failure policies, and troubleshooting guidance.

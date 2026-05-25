@@ -28,7 +28,10 @@ use crate::{
         ChatMessage, Provider, ProviderConversationItem, ProviderEvent, ProviderRequest,
         ProviderToolResult, ToolCall, Usage,
     },
-    sessions::{record_session_event, try_record_session_event, Session, SessionEventKind},
+    sessions::{
+        record_session_event, try_record_session_event, Session, SessionEventKind,
+        SessionReadDiagnostic,
+    },
     skills::SkillDiscovery,
     tool_display::format_tool_block,
     tools::{ToolResult, ToolResultDisplay, ToolRuntime},
@@ -98,6 +101,11 @@ pub struct AgentRunOutput {
     pub text: String,
     pub usage: Option<Usage>,
     pub tool_results: Vec<ToolResult>,
+}
+
+struct InitialConversation {
+    conversation: Vec<ProviderConversationItem>,
+    session_read_diagnostics: Vec<SessionReadDiagnostic>,
 }
 
 impl AgentSession {
@@ -284,7 +292,8 @@ impl AgentSession {
     ) -> anyhow::Result<AgentRunOutput> {
         let cancellation = run.cancellation;
         cancellation.check()?;
-        let base_conversation = self.build_initial_conversation(run.prompt, run.session)?;
+        let initial_conversation = self.build_initial_conversation(run.prompt, run.session)?;
+        let base_conversation = initial_conversation.conversation;
         let initial_request = self.request_from_conversation(base_conversation.clone());
         self.ensure_request_context_fits(&initial_request)?;
         let mut session_persistence_warning_emitted = false;
@@ -314,6 +323,10 @@ impl AgentSession {
                 text: run.prompt.to_string(),
             })?;
         }
+        emit_session_replay_diagnostics(
+            &mut run.output_sink,
+            &initial_conversation.session_read_diagnostics,
+        )?;
 
         let mut output = AgentRunOutput::default();
         // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
@@ -506,40 +519,70 @@ impl AgentSession {
                     call.clone(),
                     dispatch_context,
                 )?;
-                if let Some(error) = outcome.persistence_error {
-                    emit_session_persistence_warning_once(
-                        &mut run.output_sink,
-                        &mut session_persistence_warning_emitted,
-                        &error,
-                    )?;
-                }
-                emit_hook_diagnostics(
-                    run.session,
-                    run.cwd,
-                    &mut run.output_sink,
-                    &mut session_persistence_warning_emitted,
-                    &outcome.hook_diagnostics,
-                )?;
-                let summary = tool_display_summary(&call, &outcome.tool_result);
-                emit_tool_finished(
-                    &mut run.output_sink,
-                    activity.activity_id,
-                    &call,
-                    &outcome.tool_result,
-                )?;
-                turn_state.append_tool_result(outcome.provider_result.clone());
-                next_request_tool_results.push(outcome.provider_result);
-                output.tool_results.push(outcome.tool_result.clone());
-                if let Some(sink) = run.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::ToolResult {
-                        summary: Box::new(summary),
-                        call: Box::new(activity.display_call),
-                        result: Box::new(outcome.tool_result.clone()),
-                    })?;
-                }
+                match outcome {
+                    ToolExecutionOutcome::Dispatched {
+                        provider_result,
+                        tool_result,
+                        after_hook_failure,
+                        hook_diagnostics,
+                        persistence_error,
+                    } => {
+                        if let Some(error) = persistence_error {
+                            emit_session_persistence_warning_once(
+                                &mut run.output_sink,
+                                &mut session_persistence_warning_emitted,
+                                &error,
+                            )?;
+                        }
+                        emit_hook_diagnostics(
+                            run.session,
+                            run.cwd,
+                            &mut run.output_sink,
+                            &mut session_persistence_warning_emitted,
+                            &hook_diagnostics,
+                        )?;
+                        let summary = tool_display_summary(&call, &tool_result);
+                        emit_tool_finished(
+                            &mut run.output_sink,
+                            activity.activity_id,
+                            &call,
+                            &tool_result,
+                        )?;
+                        turn_state.append_tool_result(provider_result.clone());
+                        next_request_tool_results.push(provider_result);
+                        output.tool_results.push(tool_result.clone());
+                        if let Some(sink) = run.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::ToolResult {
+                                summary: Box::new(summary),
+                                call: Box::new(activity.display_call),
+                                result: Box::new(tool_result),
+                            })?;
+                        }
 
-                if let Some(diagnostic) = outcome.after_hook_failure {
-                    anyhow::bail!(diagnostic.sanitized_message());
+                        if let Some(diagnostic) = after_hook_failure {
+                            anyhow::bail!(diagnostic.sanitized_message());
+                        }
+                    }
+                    ToolExecutionOutcome::BeforeHookFailed {
+                        diagnostic,
+                        hook_diagnostics,
+                    } => {
+                        emit_hook_diagnostics(
+                            run.session,
+                            run.cwd,
+                            &mut run.output_sink,
+                            &mut session_persistence_warning_emitted,
+                            &hook_diagnostics,
+                        )?;
+                        let local_result = before_hook_failure_activity_result(&call, &diagnostic);
+                        emit_tool_finished(
+                            &mut run.output_sink,
+                            activity.activity_id,
+                            &call,
+                            &local_result,
+                        )?;
+                        anyhow::bail!(diagnostic.sanitized_message());
+                    }
                 }
             }
             turn_state.finish_tool_iteration(next_request_tool_results);
@@ -552,7 +595,7 @@ impl AgentSession {
         &self,
         prompt: &str,
         session: Option<&Session>,
-    ) -> anyhow::Result<Vec<ProviderConversationItem>> {
+    ) -> anyhow::Result<InitialConversation> {
         let replay = build_conversation_replay(session)?;
         let _legacy_lossy_events = replay.legacy_lossy_events;
         let mut conversation = Vec::with_capacity(replay.items.len() + 2);
@@ -563,7 +606,10 @@ impl AgentSession {
         conversation.push(ProviderConversationItem::Message(ChatMessage::user(
             prompt.to_string(),
         )));
-        Ok(conversation)
+        Ok(InitialConversation {
+            conversation,
+            session_read_diagnostics: replay.session_read_diagnostics,
+        })
     }
 
     fn request_from_conversation(
@@ -628,6 +674,25 @@ impl AgentSession {
         }
         try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload)
     }
+}
+
+fn emit_session_replay_diagnostics(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    diagnostics: &[SessionReadDiagnostic],
+) -> anyhow::Result<()> {
+    if diagnostics.is_empty() {
+        return Ok(());
+    }
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::Diagnostic {
+            level: "warning".to_string(),
+            message: format!(
+                "session replay skipped {} unreadable JSONL line(s); continuing with valid session events only",
+                diagnostics.len()
+            ),
+        })?;
+    }
+    Ok(())
 }
 
 fn emit_session_persistence_warning_once(
@@ -715,12 +780,32 @@ fn emit_tool_finished(
     Ok(())
 }
 
-struct ToolExecutionOutcome {
-    provider_result: ProviderToolResult,
-    tool_result: ToolResult,
-    after_hook_failure: Option<HookDiagnostic>,
-    hook_diagnostics: Vec<HookDiagnostic>,
-    persistence_error: Option<anyhow::Error>,
+enum ToolExecutionOutcome {
+    Dispatched {
+        provider_result: ProviderToolResult,
+        tool_result: ToolResult,
+        after_hook_failure: Option<HookDiagnostic>,
+        hook_diagnostics: Vec<HookDiagnostic>,
+        persistence_error: Option<anyhow::Error>,
+    },
+    BeforeHookFailed {
+        diagnostic: HookDiagnostic,
+        hook_diagnostics: Vec<HookDiagnostic>,
+    },
+}
+
+fn before_hook_failure_activity_result(call: &ToolCall, diagnostic: &HookDiagnostic) -> ToolResult {
+    ToolResult {
+        tool_name: call.name.clone(),
+        success: false,
+        content: format!(
+            "tool call failed by local before_tool hook policy: tool={} hook=<redacted> category={}",
+            call.name,
+            diagnostic.category.as_str()
+        ),
+        metadata: json!({"call_id": call.id.clone(), "hook_failed": true}),
+        display: ToolResultDisplay::default(),
+    }
 }
 
 fn execute_tool_call(
@@ -763,7 +848,7 @@ fn execute_tool_call(
                     success: false,
                     output: result.content.clone(),
                 };
-                return Ok(ToolExecutionOutcome {
+                return Ok(ToolExecutionOutcome::Dispatched {
                     provider_result,
                     tool_result: result,
                     after_hook_failure: None,
@@ -773,7 +858,10 @@ fn execute_tool_call(
             }
             HookAction::Fail(diagnostic) => {
                 diagnostics.push(diagnostic.clone());
-                anyhow::bail!(diagnostic.sanitized_message());
+                return Ok(ToolExecutionOutcome::BeforeHookFailed {
+                    diagnostic,
+                    hook_diagnostics: diagnostics,
+                });
             }
         }
     }
@@ -815,7 +903,7 @@ fn execute_tool_call(
         }
     }
 
-    Ok(ToolExecutionOutcome {
+    Ok(ToolExecutionOutcome::Dispatched {
         provider_result,
         tool_result: result,
         after_hook_failure,
@@ -1175,6 +1263,84 @@ mod tests {
     }
 
     #[test]
+    fn session_replay_read_diagnostics_emit_local_warning_without_provider_leak() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let previous_user = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"previous user text"}),
+        );
+        let previous_assistant = SessionEvent::new(
+            "assistant_output",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"previous assistant text"}),
+        );
+        std::fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        std::fs::write(
+            session.path(),
+            format!(
+                "{}\n{{\"access_token\":\"MALFORMED_LEAK_MARKER\",\n{}\n{{\"event_type\":\"truncated\"\n",
+                serde_json::to_string(&previous_user).unwrap(),
+                serde_json::to_string(&previous_assistant).unwrap()
+            ),
+        )
+        .unwrap();
+        let provider = ScriptedProvider::new(vec![vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ]]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "current prompt",
+                None,
+                Some(&session),
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let request_debug = format!("{:?}", requests[0]);
+        assert!(request_debug.contains("previous user text"));
+        assert!(request_debug.contains("previous assistant text"));
+        assert!(request_debug.contains("current prompt"));
+        let diagnostic_messages = sink
+            .outputs
+            .iter()
+            .filter_map(|event| match event {
+                OutputEvent::Diagnostic { level, message } if level == "warning" => {
+                    Some(message.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(diagnostic_messages
+            .iter()
+            .any(|message| message.contains("session replay") && message.contains("2")));
+        for forbidden in [
+            "MALFORMED_LEAK_MARKER",
+            "failed to parse",
+            "line 2",
+            "line 4",
+            "session replay",
+        ] {
+            assert!(
+                !request_debug.contains(forbidden),
+                "request leaked {forbidden}"
+            );
+        }
+    }
+
+    #[test]
     fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() {
         // Large count is fixture data for optimization measurement, not a runtime ceiling.
         let temp = tempfile::TempDir::new().unwrap();
@@ -1426,6 +1592,121 @@ mod tests {
             .output
             .contains("blocked by local before_tool hook policy"));
         assert!(!requests[1].tool_results[0].output.contains("exit 9"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let target = temp.path().join("blocked.txt");
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                write_call("call_write", "blocked.txt", "should-not-write"),
+                ProviderEvent::Done,
+            ],
+            vec![ProviderEvent::Done],
+        ]);
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            crate::config::HookSettings {
+                enabled: true,
+                before_tool: vec![crate::config::HookDefinition {
+                    label: Some("strict".into()),
+                    command: "printf before-secret; exit 9".into(),
+                    failure_policy: Some(crate::config::HookFailurePolicy::Fail),
+                    ..crate::config::HookDefinition::default()
+                }],
+                ..crate::config::HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let mut sink = CapturingOutputSink::default();
+
+        let error = agent
+            .run_print_with_tools_streaming_output_inner(
+                &provider,
+                AgentRunRequest {
+                    prompt: "write file",
+                    tools: Some(&tools),
+                    hooks: Some(&hooks),
+                    session: Some(&session),
+                    cwd: temp.path(),
+                    output_sink: Some(&mut sink),
+                    cancellation: AgentCancellation::default(),
+                    session_title_job: None,
+                },
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("before_tool"));
+        assert!(!error.contains("before-secret"));
+        assert!(!target.exists());
+        assert_eq!(provider.requests().len(), 1);
+        assert_eq!(
+            sink.outputs
+                .iter()
+                .filter(|event| matches!(event, OutputEvent::HookDiagnostic { .. }))
+                .count(),
+            1
+        );
+        assert!(!sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. })));
+        assert!(sink.activities.iter().any(|event| matches!(
+            event,
+            ActivityEvent::Finished {
+                status: ActivityStatus::Failed,
+                ..
+            }
+        )));
+        let events = session.read_events().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .collect::<Vec<_>>(),
+            vec!["user_input", "tool_call", "hook_diagnostic"]
+        );
+        let hook_event = events
+            .iter()
+            .find(|event| event.event_type == "hook_diagnostic")
+            .unwrap();
+        assert_eq!(hook_event.payload["phase"], "before_tool");
+        assert_eq!(hook_event.payload["policy"], "fail");
+        assert_eq!(hook_event.payload["target_ran"], false);
+        assert!(!hook_event.payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("before-secret"));
+        let request_debug = format!("{:?}", provider.requests());
+        let cache_material = conversation_cache_material(
+            "provider",
+            "model",
+            agent.system_prompt(),
+            provider.requests()[0].conversation_items(),
+        );
+        for forbidden in [
+            "before-secret",
+            "hook_diagnostic",
+            "before_tool",
+            "hook exited with status",
+        ] {
+            assert!(
+                !request_debug.contains(forbidden),
+                "request leaked {forbidden}"
+            );
+            assert!(
+                !cache_material.contains(forbidden),
+                "material leaked {forbidden}"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -3620,7 +3901,7 @@ mod tests {
             &agent.provider_id,
             &agent.model,
             &agent.system_prompt,
-            &conversation,
+            &conversation.conversation,
         );
         let expected_key = ContextCache::key_for_material(&expected_material, &[]);
 
@@ -3690,7 +3971,7 @@ mod tests {
             &agent.provider_id,
             &agent.model,
             &agent.system_prompt,
-            &conversation,
+            &conversation.conversation,
             &[],
         );
         std::fs::write(cache_dir.join(format!("{key}.json")), "not json").unwrap();
