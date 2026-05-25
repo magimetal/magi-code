@@ -2199,6 +2199,135 @@ mod tests {
     }
 
     #[test]
+    fn skill_reference_tool_started_transcript_includes_reference_path() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_skill_ref",
+            "skill",
+            serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+
+        apply_tool_started(&mut state, call, "skill rust-dev");
+
+        assert_eq!(state.transcript.len(), 1);
+        assert_eq!(
+            state.transcript[0],
+            "tool: ⟳ skill rust-dev · running · reference references/checklist.md"
+        );
+    }
+
+    #[test]
+    fn skill_reference_tool_result_transcript_includes_reference_path() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_skill_ref",
+            "skill",
+            serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "skill",
+                true,
+                "# Checklist",
+                serde_json::json!({"kind":"reference","reference":"references/checklist.md"}),
+            ),
+        );
+
+        assert_eq!(
+            state.transcript,
+            vec!["tool: ✓ skill rust-dev · reference references/checklist.md".to_string()]
+        );
+    }
+
+    #[test]
+    fn skill_reference_activity_start_keeps_running_transcript_metadata() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_skill_ref",
+            "skill",
+            serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+        let id = ActivityId::new("call_skill_ref");
+
+        apply_tool_started(&mut state, call, "skill rust-dev");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata {
+                label: "skill rust-dev".to_string(),
+                detail: None,
+                fields: vec![(
+                    "reference".to_string(),
+                    "references/checklist.md".to_string(),
+                )],
+            },
+        });
+
+        assert_eq!(
+            state.transcript[0],
+            "tool: ⟳ skill rust-dev · running · reference references/checklist.md"
+        );
+        assert_eq!(
+            state.nodes[&id].metadata.fields,
+            vec![(
+                "reference".to_string(),
+                "references/checklist.md".to_string()
+            )]
+        );
+        let detail = state.selected_activity_text();
+        assert!(
+            detail.contains("reference: references/checklist.md"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn skill_reference_activity_metadata_includes_reference_path_after_result() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_skill_ref",
+            "skill",
+            serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+        let id = ActivityId::new("call_skill_ref");
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "skill",
+                true,
+                "# Checklist",
+                serde_json::json!({"kind":"reference","reference":"references/checklist.md"}),
+            ),
+        );
+
+        let node = state.nodes.get(&id).unwrap();
+        assert_eq!(
+            node.metadata.fields,
+            vec![(
+                "reference".to_string(),
+                "references/checklist.md".to_string()
+            )]
+        );
+        let detail = state.selected_activity_text();
+        assert!(
+            detail.contains("reference: references/checklist.md"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains("REFERENCE: references/checklist.md"),
+            "{detail}"
+        );
+        assert!(detail.contains("KIND: reference"), "{detail}");
+    }
+
+    #[test]
     fn write_activity_node_starts_running_and_finishes_success_with_same_id() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("call_write");
@@ -3904,6 +4033,10 @@ mod tests {
         assert_eq!(
             transcript_tool_metadata_part("tasks", "5"),
             Some("5 tasks".to_string())
+        );
+        assert_eq!(
+            transcript_tool_metadata_part("reference", "references/checklist.md"),
+            Some("reference references/checklist.md".to_string())
         );
     }
 

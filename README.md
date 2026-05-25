@@ -915,7 +915,7 @@ The model can request these built-in tools:
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. `skill` calls that load a reference file show the requested relative reference path in transcript/tool info and Mission Control activity metadata while running and after completion. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
 --- TOOL START: read ---

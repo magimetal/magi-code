@@ -634,10 +634,12 @@ impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
 }
 
 pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDisplaySummary> {
-    if !matches!(
-        ToolCapability::from_dispatch_name(&call.name),
-        Some(ToolCapability::Write | ToolCapability::Edit)
-    ) {
+    let should_show_pending = match ToolCapability::from_dispatch_name(&call.name) {
+        Some(ToolCapability::Write | ToolCapability::Edit) => true,
+        Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::REFERENCE).is_some(),
+        _ => false,
+    };
+    if !should_show_pending {
         return None;
     }
     let status = ToolStatus::Running;
@@ -742,6 +744,11 @@ fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
                 .map(Vec::len)
             {
                 metadata.push((summary_label::EDIT_COUNT.to_string(), count.to_string()));
+            }
+        }
+        Some(ToolCapability::Skill) => {
+            if let Some(reference) = string_arg(&call.arguments, arg_key::REFERENCE) {
+                metadata.push((summary_label::REFERENCE.to_string(), reference));
             }
         }
         _ => {}
@@ -869,7 +876,16 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 }
             }
         }
-        Some(ToolCapability::Skill) | None => {}
+        Some(ToolCapability::Skill) => {
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::REFERENCE,
+                &call.arguments,
+                &result.metadata,
+                meta::REFERENCE,
+            );
+        }
+        None => {}
     }
     metadata
 }
@@ -1319,6 +1335,91 @@ mod tests {
         );
 
         assert_eq!(summary.label, "skill rust-dev");
+        assert!(summary.metadata.is_empty());
+    }
+
+    #[test]
+    fn skill_reference_summary_includes_reference_metadata() {
+        let summary = tool_display_summary(
+            &call(
+                "skill",
+                json!({"name":"rust-dev","reference":"references/checklist.md"}),
+            ),
+            &result(
+                "skill",
+                true,
+                "# Checklist",
+                json!({"kind":"reference","reference":"references/checklist.md"}),
+            ),
+        );
+
+        assert_eq!(summary.label, "skill rust-dev");
+        assert_eq!(
+            summary.metadata,
+            vec![(
+                "reference".to_string(),
+                "references/checklist.md".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn skill_reference_summary_falls_back_to_result_metadata() {
+        let summary = tool_display_summary(
+            &call("skill", json!({"name":"rust-dev"})),
+            &result(
+                "skill",
+                true,
+                "# Checklist",
+                json!({"kind":"reference","reference":"references/checklist.md"}),
+            ),
+        );
+
+        assert_eq!(summary.label, "skill rust-dev");
+        assert_eq!(
+            summary.metadata,
+            vec![(
+                "reference".to_string(),
+                "references/checklist.md".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn rich_renderer_outputs_skill_reference_metadata() {
+        let call = call(
+            "skill",
+            json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+        let result = result(
+            "skill",
+            true,
+            "# Checklist",
+            json!({"kind":"reference","reference":"references/checklist.md"}),
+        );
+        let summary = tool_display_summary(&call, &result);
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::ToolResult {
+                call: Box::new(call),
+                result: Box::new(result),
+                summary: Box::new(summary),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Tool · skill"));
+        assert!(text.contains("OK skill rust-dev"));
+        assert!(text.contains("reference references/checklist.md"));
     }
 
     #[test]
@@ -1558,6 +1659,30 @@ mod tests {
     }
 
     #[test]
+    fn skill_reference_pending_summary_includes_reference_metadata() {
+        let summary = pending_tool_display_summary(&call(
+            "skill",
+            json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        ))
+        .unwrap();
+
+        assert_eq!(summary.status, ToolStatus::Running);
+        assert_eq!(summary.label, "skill rust-dev");
+        assert_eq!(
+            summary.metadata,
+            vec![(
+                "reference".to_string(),
+                "references/checklist.md".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn skill_load_pending_summary_is_omitted() {
+        assert!(pending_tool_display_summary(&call("skill", json!({"name":"rust-dev"}))).is_none());
+    }
+
+    #[test]
     fn non_mutating_tool_has_no_pending_transcript_summary() {
         assert!(
             pending_tool_display_summary(&call("read", json!({"path":"src/lib.rs"}))).is_none()
@@ -1656,6 +1781,57 @@ mod tests {
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("Tool · write\n  RUNNING write file.txt\n    bytes 14\n"));
         assert!(!text.contains("secret payload"));
+    }
+
+    #[test]
+    fn plain_renderer_outputs_pending_skill_reference_metadata() {
+        let call = call(
+            "skill",
+            json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(call),
+                label: "skill rust-dev".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("--- TOOL START: skill ---"));
+        assert!(text.contains("STATUS: running"));
+        assert!(text.contains("LABEL: skill rust-dev"));
+        assert!(text.contains("REFERENCE: references/checklist.md"));
+    }
+
+    #[test]
+    fn rich_renderer_outputs_pending_skill_reference_metadata() {
+        let call = call(
+            "skill",
+            json!({"name":"rust-dev","reference":"references/checklist.md"}),
+        );
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::ToolStarted {
+                call: Box::new(call),
+                label: "skill rust-dev".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains(
+            "Tool · skill\n  RUNNING skill rust-dev\n    reference references/checklist.md\n"
+        ));
     }
 
     #[test]

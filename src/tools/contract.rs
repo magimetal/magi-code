@@ -83,6 +83,7 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const OUTPUT_LINES: &str = "output_lines";
     pub(crate) const PATH: &str = "path";
+    pub(crate) const REFERENCE: &str = "reference";
     pub(crate) const TASKS: &str = "tasks";
     pub(crate) const TIMED_OUT: &str = "timed_out";
     pub(crate) const TIMEOUT: &str = "timeout";

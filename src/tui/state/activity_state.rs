@@ -1,3 +1,4 @@
+use super::transcript_state::transcript_metadata_fields;
 use crate::output::{ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus};
 use crate::tui::transcript;
 use std::collections::VecDeque;
@@ -191,6 +192,12 @@ pub(super) fn activity_status_text(status: ActivityStatus) -> &'static str {
     }
 }
 
+fn root_activity_text(status: ActivityStatus, metadata: &ActivityMetadata) -> String {
+    let mut parts = vec![activity_status_text(status).to_string()];
+    parts.extend(transcript_metadata_fields(&metadata.fields));
+    parts.join(" · ")
+}
+
 use super::MissionControlState;
 use crate::tui::activity::{self, ActivityNode};
 use std::collections::HashSet;
@@ -221,6 +228,9 @@ impl MissionControlState {
                     .unwrap_or_default();
                 let parent_for_transcript = parent_id.clone();
                 let metadata_label = metadata.label.clone();
+                let root_activity = parent_for_transcript
+                    .is_none()
+                    .then(|| root_activity_text(status, &metadata));
                 self.nodes.insert(
                     id.clone(),
                     ActivityNode {
@@ -235,8 +245,8 @@ impl MissionControlState {
                 );
                 if let Some(parent_id) = parent_for_transcript.as_ref() {
                     self.update_tool_transcript(parent_id, &format!("current: {metadata_label}"));
-                } else {
-                    self.update_tool_transcript(&id, "running");
+                } else if let Some(root_activity) = root_activity {
+                    self.update_tool_transcript(&id, &root_activity);
                 }
                 self.update_subagent_transcript_started(&id, &kind, status, &metadata_label);
             }
@@ -313,6 +323,9 @@ impl MissionControlState {
                 {
                     let progress = self.activity_child_progress(&parent_id);
                     self.update_tool_transcript(&parent_id, &progress);
+                } else if let Some(metadata) = self.nodes.get(&id).map(|node| node.metadata.clone())
+                {
+                    self.update_tool_transcript(&id, &root_activity_text(status, &metadata));
                 } else {
                     self.update_tool_transcript(&id, activity_status_text(status));
                 }

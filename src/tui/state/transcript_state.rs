@@ -42,6 +42,13 @@ pub(super) fn transcript_tool_metadata(summary: &crate::output::ToolDisplaySumma
         .collect()
 }
 
+pub(super) fn transcript_metadata_fields(fields: &[(String, String)]) -> Vec<String> {
+    fields
+        .iter()
+        .filter_map(|(key, value)| transcript_tool_metadata_part(key, value))
+        .collect()
+}
+
 fn transcript_label_has_task_count(label: &str) -> bool {
     label.split('·').any(|part| {
         let part = part.trim();
@@ -71,6 +78,7 @@ pub(super) fn transcript_tool_metadata_part(key: &str, value: &str) -> Option<St
         "completed" => Some(format!("{value} completed")),
         "failed" => Some(format!("{value} failed")),
         "identities" => Some(format!("identities {value}")),
+        "reference" => Some(format!("reference {value}")),
         "timed_out" if value == "true" => Some("timed out".to_string()),
         _ => None,
     }

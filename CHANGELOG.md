@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added visible `skill` reference-file metadata in pending and completed CLI transcript output plus Mission Control transcript/activity detail surfaces.
+
 ### Documentation
 
 - Documented tool-call hook configuration, payload handling, lifecycle, command safety, failure policies, and troubleshooting guidance.
