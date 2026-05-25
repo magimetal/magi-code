@@ -8,7 +8,7 @@ use crate::{
     },
     providers::Provider,
     sessions::SessionManager,
-    tool_display::format_tool_block,
+    tool_display::format_tool_activity_detail_block,
     tools::{
         contract::{metadata_key as meta, tool_name},
         ToolResult, ToolResultDisplay, ToolRuntime,
@@ -594,7 +594,7 @@ impl AgentOutputSink for SubagentActivitySink {
                 result,
                 summary,
             } => {
-                let preview = format_tool_block(&call, &result);
+                let preview = format_tool_activity_detail_block(&call, &result);
                 let status = match summary.status {
                     ToolStatus::Running => ActivityStatus::Running,
                     ToolStatus::Success => ActivityStatus::Success,
@@ -789,6 +789,67 @@ mod tests {
                 && preview.contains("OUTPUT:\nstderr: boom")
         ));
         assert!(!matches!(events[0], ActivityEvent::Delta { .. }));
+    }
+
+    #[test]
+    fn subagent_activity_sink_edit_tool_result_final_preview_includes_diff() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let sender: ActivitySender = Arc::new(move |event| {
+            captured.lock().unwrap().push(event);
+        });
+        let mut sink = SubagentActivitySink {
+            parent_id: ActivityId::new("task-g1"),
+            activity_sender: Some(sender),
+            assistant_id: ActivityId::new("task-g1/assistant"),
+            assistant_started: false,
+        };
+        let call = ToolCall {
+            id: "child_edit".to_string(),
+            name: "edit".to_string(),
+            arguments: json!({
+                "path":"src/lib.rs",
+                "edits":[{"oldText":"old line\n","newText":"new line\n"}]
+            }),
+        };
+        let result = ToolResult {
+            tool_name: "edit".to_string(),
+            success: true,
+            content: "applied 1 edits".to_string(),
+            metadata: json!({"path":"src/lib.rs","edits":1}),
+            display: crate::tools::ToolResultDisplay {
+                edit_diff: Some(
+                    "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old line\n+new line\n"
+                        .to_string(),
+                ),
+            },
+        };
+        let summary = crate::output::tool_display_summary(&call, &result);
+
+        sink.output_event(OutputEvent::ToolResult {
+            call: Box::new(call),
+            result: Box::new(result),
+            summary: Box::new(summary),
+        })
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            ActivityEvent::FinalPreview {
+                id,
+                preview,
+                status: Some(ActivityStatus::Success),
+                ..
+            } if id.as_str() == "child_edit"
+                && preview.contains("--- TOOL START: edit ---")
+                && preview.contains("STATUS: success")
+                && preview.contains("OUTPUT:\napplied 1 edits")
+                && preview.contains("DIFF:\ndiff --git a/src/lib.rs b/src/lib.rs")
+                && preview.contains("-old line")
+                && preview.contains("+new line")
+        ));
     }
 
     struct CountingProvider {
