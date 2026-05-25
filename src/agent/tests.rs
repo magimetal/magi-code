@@ -211,6 +211,71 @@ struct FailingProvider {
     events: Vec<ProviderEvent>,
 }
 
+struct PostToolContinuationFailingProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl PostToolContinuationFailingProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for PostToolContinuationFailingProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let is_continuation = !request.tool_results.is_empty();
+        self.requests.lock().unwrap().push(request);
+        if is_continuation {
+            anyhow::bail!("provider stream no semantic progress before timeout");
+        }
+        on_event(read_call("call_final"))?;
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct ParentSubagentProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ParentSubagentProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for ParentSubagentProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let is_tool_continuation = !request.tool_results.is_empty();
+        let is_child = request
+            .messages
+            .last()
+            .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
+        self.requests.lock().unwrap().push(request);
+        if is_tool_continuation {
+            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+        } else if is_child {
+            on_event(ProviderEvent::TextDelta("child raw output".to_string()))?;
+        } else {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "parent_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
+            }))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
 struct SessionBreakingProvider {
     session_path: std::path::PathBuf,
 }
@@ -422,6 +487,114 @@ fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() 
             .iter()
             .any(|result| result.call_id == format!("call_{}", tool_call_count - 1))
     );
+}
+
+#[test]
+fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "final tool text").unwrap();
+    let provider = PostToolContinuationFailingProvider {
+        requests: Mutex::new(Vec::new()),
+    };
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read final file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("no semantic progress"), "{error}");
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ToolResult { result, .. }
+            if result.tool_name == "read" && result.content == "final tool text"
+    )));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].tool_results.len(), 1);
+    assert_eq!(requests[1].tool_results[0].call_id, "call_final");
+    assert_eq!(requests[1].tool_results[0].output, "final tool text");
+    assert!(requests[1].conversation_items().iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ToolResult(result)
+            if result.call_id == "call_final" && result.output == "final tool text"
+    )));
+}
+
+#[test]
+fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(ParentSubagentProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        sessions_root: None,
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let parent_continuation = requests
+        .iter()
+        .find(|request| {
+            request
+                .tool_results
+                .iter()
+                .any(|result| result.call_id == "parent_subagents")
+        })
+        .expect("parent continuation with parallel_subagents result");
+    let result = parent_continuation
+        .tool_results
+        .iter()
+        .find(|result| result.call_id == "parent_subagents")
+        .unwrap();
+    assert_eq!(result.tool_name, "parallel_subagents");
+    assert!(
+        result.output.contains("child raw output"),
+        "{}",
+        result.output
+    );
+    for display_only in ["--- TOOL START", "STATUS:", "TASK_COUNT:"] {
+        assert!(
+            !result.output.contains(display_only),
+            "{display_only} leaked"
+        );
+    }
 }
 
 fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {

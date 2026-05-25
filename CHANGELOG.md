@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-05-25
+
+### Fixed
+
+- Fixed provider continuation hangs after final tool or subagent results by bounding semantic stream progress, preserving final tool-result continuation payloads, and propagating cancellation into provider chunks and child subagent runs.
+
 ## [0.15.0] - 2026-05-25
 
 ### Added

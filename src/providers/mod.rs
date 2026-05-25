@@ -27,11 +27,16 @@ mod tests {
         parse_codex_model_catalog_response,
     };
     use super::*;
+    use crate::cancellation::{AgentCancellation, is_run_canceled};
     use base64::Engine;
     use serde_json::{Value, json};
     use std::{
         collections::VecDeque,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
     };
 
     #[derive(Default)]
@@ -60,6 +65,74 @@ mod tests {
     struct ScriptedTransport {
         steps: Mutex<VecDeque<ScriptStep>>,
         attempts: Arc<Mutex<usize>>,
+    }
+
+    struct SlowChunkTransport {
+        chunks: Vec<&'static str>,
+        delay: Duration,
+        attempts: Arc<Mutex<usize>>,
+    }
+
+    impl SlowChunkTransport {
+        fn new(chunks: Vec<&'static str>, delay: Duration) -> Self {
+            Self {
+                chunks,
+                delay,
+                attempts: Arc::new(Mutex::new(0)),
+            }
+        }
+
+        fn attempts_handle(&self) -> Arc<Mutex<usize>> {
+            Arc::clone(&self.attempts)
+        }
+    }
+
+    impl HttpTransport for SlowChunkTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            *self.attempts.lock().unwrap() += 1;
+            for chunk in &self.chunks {
+                std::thread::sleep(self.delay);
+                on_chunk(chunk)?;
+            }
+            Ok(())
+        }
+    }
+
+    struct CancelingChunkTransport {
+        cancel: Arc<AtomicBool>,
+        chunks_seen: Arc<Mutex<usize>>,
+    }
+
+    impl CancelingChunkTransport {
+        fn new(cancel: Arc<AtomicBool>) -> Self {
+            Self {
+                cancel,
+                chunks_seen: Arc::new(Mutex::new(0)),
+            }
+        }
+
+        fn chunks_seen_handle(&self) -> Arc<Mutex<usize>> {
+            Arc::clone(&self.chunks_seen)
+        }
+    }
+
+    impl HttpTransport for CancelingChunkTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_chunk(": keepalive\n\n")?;
+            *self.chunks_seen.lock().unwrap() += 1;
+            self.cancel.store(true, Ordering::SeqCst);
+            on_chunk(": keepalive\n\n")?;
+            *self.chunks_seen.lock().unwrap() += 1;
+            Ok(())
+        }
     }
 
     impl ScriptedTransport {
@@ -94,9 +167,7 @@ mod tests {
         }
     }
 
-    fn provider_with_scripted_transport(
-        transport: ScriptedTransport,
-    ) -> OpenAiCompatibleProvider<ScriptedTransport> {
+    fn provider_with_scripted_transport<T>(transport: T) -> OpenAiCompatibleProvider<T> {
         OpenAiCompatibleProvider::custom(
             "test",
             "codex-test",
@@ -215,6 +286,83 @@ mod tests {
             events,
             vec![ProviderEvent::TextDelta("partial".to_string())]
         );
+    }
+
+    #[test]
+    fn provider_no_progress_timeout_ignores_sse_comments_and_empty_events() {
+        let transport =
+            SlowChunkTransport::new(vec![": keepalive\n\n", "\n\n"], Duration::from_millis(12));
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event);
+                Ok(())
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 3);
+        assert!(error.contains("no semantic progress"), "{error}");
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn provider_no_progress_timeout_resets_on_pending_tool_argument_delta() {
+        let transport = SlowChunkTransport::new(
+            vec![
+                "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read\"}}\n\n",
+                "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\\\"path\\\"\"}\n\n",
+                "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\":\\\"file.txt\\\"}\"}\n\n",
+                "data: {\"type\":\"response.function_call_arguments.done\",\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"file.txt\\\"}\"}}\n\n",
+                "data: [DONE]\n\n",
+            ],
+            Duration::from_millis(5),
+        );
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event);
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ToolCall(call)
+                if call.id == "call_1" && call.name == "read" && call.arguments == json!({"path":"file.txt"})
+        )));
+        assert!(events.contains(&ProviderEvent::Done));
+    }
+
+    #[test]
+    fn provider_cancellation_stops_raw_chunk_stream_without_parsed_events() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let transport = CancelingChunkTransport::new(Arc::clone(&cancel));
+        let chunks_seen = transport.chunks_seen_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new("codex-test", vec![]),
+                &AgentCancellation::new(cancel),
+                &mut |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+
+        assert!(is_run_canceled(&error));
+        assert_eq!(*chunks_seen.lock().unwrap(), 1);
+        assert!(events.is_empty());
     }
 
     #[test]

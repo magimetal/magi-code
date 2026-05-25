@@ -1,7 +1,8 @@
 pub(crate) mod profiles;
 
 use crate::{
-    agent::{AgentOutputSink, AgentSession},
+    agent::{AgentOutputSink, AgentRunRequest, AgentSession},
+    cancellation::AgentCancellation,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,
@@ -123,6 +124,7 @@ pub struct SubagentRunConfig {
     pub provider: Arc<dyn Provider>,
     pub parent_tools: ToolRuntime,
     pub parent_cwd: PathBuf,
+    pub cancellation: AgentCancellation,
     pub profiles: BTreeMap<String, profiles::SubagentProfile>,
     pub sessions_root: Option<PathBuf>,
     pub depth: usize,
@@ -159,6 +161,7 @@ pub fn run_parallel_subagents(
     if config.depth >= MAX_SUBAGENT_DEPTH {
         anyhow::bail!("parallel_subagents nesting limit reached");
     }
+    config.cancellation.check()?;
     let concurrency = args.validated_concurrency()?.min(args.tasks.len());
 
     let synthetic_batch = config.parent_activity_id.is_none();
@@ -277,6 +280,7 @@ impl SubagentScheduler {
                 worker_error = Some(error);
             }
         }
+        self.config.cancellation.check()?;
         if let Some(error) = worker_error {
             return Err(error);
         }
@@ -301,12 +305,14 @@ impl SubagentScheduler {
         batch_id: ActivityId,
     ) -> anyhow::Result<()> {
         loop {
+            config.cancellation.check()?;
             let Some(prepared) = Self::next_task(&queue)? else {
                 break;
             };
             let result =
                 run_one_subagent(prepared.id, prepared.task, prepared.cwd, &config, &batch_id);
             Self::record_result(&results, prepared.index, result)?;
+            config.cancellation.check()?;
         }
         Ok(())
     }
@@ -446,6 +452,7 @@ fn run_one_subagent(
         provider: Arc::clone(&config.provider),
         parent_tools: tools.clone(),
         parent_cwd: cwd.clone(),
+        cancellation: config.cancellation.clone(),
         profiles: config.profiles.clone(),
         sessions_root: config.sessions_root.clone(),
         depth: config.depth + 1,
@@ -464,13 +471,18 @@ fn run_one_subagent(
         assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
         assistant_started: false,
     };
-    let run_result = child_agent.run_print_with_tools_streaming_output(
+    let run_result = child_agent.run_print_with_tools_streaming_output_cancellable(
         config.provider.as_ref(),
-        &prompt,
-        Some(&tools),
-        session.as_ref(),
-        &cwd,
-        Some(&mut child_sink),
+        AgentRunRequest {
+            prompt: &prompt,
+            tools: Some(&tools),
+            hooks: None,
+            session: session.as_ref(),
+            cwd: &cwd,
+            output_sink: Some(&mut child_sink),
+            cancellation: config.cancellation.clone(),
+            session_title_job: None,
+        },
     );
     match run_result {
         Ok(output) => {
@@ -736,7 +748,7 @@ mod tests {
     use serde_json::json;
     use std::{
         collections::{BTreeMap, BTreeSet},
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         time::Duration,
     };
 
@@ -907,6 +919,7 @@ mod tests {
             provider,
             parent_tools: ToolRuntime::new(cwd).unwrap(),
             parent_cwd: cwd.to_path_buf(),
+            cancellation: AgentCancellation::default(),
             profiles: BTreeMap::new(),
             sessions_root: None,
             depth: 0,
@@ -961,6 +974,35 @@ mod tests {
 
     struct NestedSubagentsProvider {
         requests: Mutex<Vec<ProviderRequest>>,
+    }
+
+    struct ChildCancelingProvider {
+        cancel: Arc<AtomicBool>,
+        requests: Mutex<Vec<ProviderRequest>>,
+    }
+
+    impl ChildCancelingProvider {
+        fn new(cancel: Arc<AtomicBool>) -> Self {
+            Self {
+                cancel,
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for ChildCancelingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.requests.lock().unwrap().push(request);
+            on_event(ProviderEvent::TextDelta("before cancel".to_string()))?;
+            self.cancel.store(true, Ordering::SeqCst);
+            on_event(ProviderEvent::TextDelta("after cancel".to_string()))?;
+            on_event(ProviderEvent::Done)?;
+            Ok(())
+        }
     }
 
     impl NestedSubagentsProvider {
@@ -1036,6 +1078,33 @@ mod tests {
         assert_eq!(output.results[2].id, "g3");
         assert_eq!(output.results[1].status, SubagentStatus::Failed);
         assert!(provider.max_active.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[test]
+    fn parent_cancellation_reaches_child_agent_run() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = Arc::new(ChildCancelingProvider::new(Arc::clone(&cancel)));
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.cancellation = AgentCancellation::new(cancel);
+
+        let error = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "cancel child".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap_err();
+
+        assert!(crate::cancellation::is_run_canceled(&error));
+        assert_eq!(provider.requests.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -1172,6 +1241,7 @@ mod tests {
             provider: provider.clone(),
             parent_tools: ToolRuntime::new(temp.path()).unwrap(),
             parent_cwd: temp.path().to_path_buf(),
+            cancellation: AgentCancellation::default(),
             profiles: BTreeMap::new(),
             sessions_root: None,
             depth: 0,

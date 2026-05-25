@@ -28,6 +28,12 @@ pub enum ProviderEvent {
     Done,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct StreamParseOutcome {
+    pub(crate) events: Vec<ProviderEvent>,
+    pub(crate) semantic_progress: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct StreamParser {
     event_buffer: String,
@@ -39,7 +45,7 @@ pub(crate) struct StreamParser {
     emitted_done: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct PendingToolCall {
     call_id: Option<String>,
     name: Option<String>,
@@ -47,18 +53,52 @@ struct PendingToolCall {
     emitted: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ParserSemanticState {
+    tool_calls: BTreeMap<String, PendingToolCall>,
+    chat_tool_call_indices: BTreeMap<String, String>,
+    emitted_response_item_keys: BTreeSet<String>,
+    emitted_text_delta: bool,
+    saw_terminal_completion: bool,
+    emitted_done: bool,
+}
+
 impl StreamParser {
+    #[cfg(test)]
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
+        Ok(self.push_chunk_outcome(chunk)?.events)
+    }
+
+    pub(crate) fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {
         self.event_buffer.push_str(chunk);
         let mut events = Vec::new();
+        let mut semantic_progress = false;
         while let Some((boundary, boundary_len)) = next_sse_event_boundary(&self.event_buffer) {
             let raw_event = self.event_buffer[..boundary].to_string();
             self.event_buffer.drain(..boundary + boundary_len);
             if let Some(data) = sse_data(&raw_event) {
-                events.extend(self.parse_data_event(&data)?);
+                let before = self.semantic_state();
+                let parsed_events = self.parse_data_event(&data)?;
+                let event_progress = !parsed_events.is_empty();
+                events.extend(parsed_events);
+                semantic_progress |= event_progress || before != self.semantic_state();
             }
         }
-        Ok(events)
+        Ok(StreamParseOutcome {
+            events,
+            semantic_progress,
+        })
+    }
+
+    fn semantic_state(&self) -> ParserSemanticState {
+        ParserSemanticState {
+            tool_calls: self.tool_calls.clone(),
+            chat_tool_call_indices: self.chat_tool_call_indices.clone(),
+            emitted_response_item_keys: self.emitted_response_item_keys.clone(),
+            emitted_text_delta: self.emitted_text_delta,
+            saw_terminal_completion: self.saw_terminal_completion,
+            emitted_done: self.emitted_done,
+        }
     }
 
     pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {

@@ -1,4 +1,5 @@
 use crate::{
+    cancellation::{AgentCancellation, is_run_canceled},
     model_catalog::ModelCatalogEntry,
     providers::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, ChatMessage, HttpRequest, HttpTransport,
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::OnceLock,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// ChatGPT/Codex backend compatibility version for model catalog discovery.
@@ -29,6 +30,16 @@ pub trait Provider: Send + Sync {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        cancellation.check()?;
+        self.stream(request, on_event)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -93,7 +104,21 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        stream_with_transport(&self.transport, self.build_http_request(&request), on_event)
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        stream_with_transport(
+            &self.transport,
+            self.build_http_request(&request),
+            cancellation,
+            on_event,
+        )
     }
 }
 
@@ -163,34 +188,60 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let http_request = self.build_http_request(&request)?;
-        stream_with_transport(&self.transport, http_request, on_event)
+        stream_with_transport(&self.transport, http_request, cancellation, on_event)
     }
 }
 
 const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
 
+#[cfg(not(test))]
+const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_millis(10);
+
+struct StreamAttemptError {
+    error: anyhow::Error,
+    made_semantic_progress: bool,
+}
+
 fn stream_with_transport<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
+    cancellation: &AgentCancellation,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let mut last_retryable_error = None;
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
-        match stream_attempt(transport, http_request.clone(), on_event) {
+        match stream_attempt(transport, http_request.clone(), cancellation, on_event) {
             Ok(()) => return Ok(()),
-            Err(error)
-                if retryable_provider_error(&error) && attempt < PROVIDER_STREAM_MAX_ATTEMPTS =>
+            Err(attempt_error)
+                if !attempt_error.made_semantic_progress
+                    && retryable_provider_error(&attempt_error.error)
+                    && attempt < PROVIDER_STREAM_MAX_ATTEMPTS =>
             {
-                last_retryable_error = Some(error);
+                last_retryable_error = Some(attempt_error.error);
                 std::thread::sleep(provider_retry_backoff(attempt));
             }
-            Err(error) if retryable_provider_error(&error) => {
+            Err(attempt_error)
+                if !attempt_error.made_semantic_progress
+                    && retryable_provider_error(&attempt_error.error) =>
+            {
+                let error = attempt_error.error;
                 return Err(anyhow::anyhow!(
                     "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
                 ));
             }
-            Err(error) => return Err(error),
+            Err(attempt_error) => return Err(attempt_error.error),
         }
     }
     let error = last_retryable_error
@@ -204,34 +255,73 @@ fn stream_with_transport<T: HttpTransport>(
 fn stream_attempt<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
+    cancellation: &AgentCancellation,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
+) -> Result<(), StreamAttemptError> {
     let mut parser = StreamParser::default();
-    let mut emitted_event = false;
+    let mut made_semantic_progress = false;
+    let mut last_semantic_progress = Instant::now();
     let stream_result = transport.stream_json(http_request, &mut |chunk| {
-        let events = parser.push_chunk(chunk)?;
-        for event in events {
-            emitted_event = true;
-            on_event(event)?;
+        cancellation.check()?;
+        let outcome = parser.push_chunk_outcome(chunk)?;
+        if outcome.semantic_progress {
+            made_semantic_progress = true;
+            last_semantic_progress = Instant::now();
+        } else if last_semantic_progress.elapsed() >= PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT {
+            return Err(crate::providers::error::ProviderError::stream_terminal(
+                "provider stream no semantic progress before timeout",
+            )
+            .into());
         }
+        cancellation.check()?;
+        for event in outcome.events {
+            on_event(event)?;
+            cancellation.check()?;
+        }
+        cancellation.check()?;
         Ok(())
     });
     if let Err(error) = stream_result {
-        return if emitted_event && !crate::cancellation::is_run_canceled(&error) {
-            Err(anyhow::anyhow!(error.to_string()))
-        } else {
-            Err(error)
-        };
+        return Err(StreamAttemptError {
+            error: stream_error_for_progress(error, made_semantic_progress),
+            made_semantic_progress,
+        });
     }
     let finish_events = match parser.finish() {
         Ok(events) => events,
-        Err(error) if emitted_event => return Err(anyhow::anyhow!(error.to_string())),
-        Err(error) => return Err(error),
+        Err(error) => {
+            return Err(StreamAttemptError {
+                error: stream_error_for_progress(error, made_semantic_progress),
+                made_semantic_progress,
+            });
+        }
     };
+    if !finish_events.is_empty() {
+        made_semantic_progress = true;
+    }
     for event in finish_events {
-        on_event(event)?;
+        if let Err(error) = on_event(event) {
+            return Err(StreamAttemptError {
+                error,
+                made_semantic_progress,
+            });
+        }
+        if let Err(error) = cancellation.check() {
+            return Err(StreamAttemptError {
+                error,
+                made_semantic_progress,
+            });
+        }
     }
     Ok(())
+}
+
+fn stream_error_for_progress(error: anyhow::Error, made_semantic_progress: bool) -> anyhow::Error {
+    if made_semantic_progress && !is_run_canceled(&error) {
+        anyhow::anyhow!(error.to_string())
+    } else {
+        error
+    }
 }
 
 #[cfg(not(test))]
@@ -797,9 +887,14 @@ mod tests {
             body: Value::Null,
         };
 
-        let error = stream_with_transport(&transport, request, &mut |_| Ok(()))
-            .unwrap_err()
-            .to_string();
+        let error = stream_with_transport(
+            &transport,
+            request,
+            &AgentCancellation::default(),
+            &mut |_| Ok(()),
+        )
+        .unwrap_err()
+        .to_string();
 
         assert!(
             error.contains("malformed provider SSE data JSON"),

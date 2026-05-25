@@ -263,6 +263,7 @@ pub(crate) fn run_provider_once_streaming(
         provider: Arc::clone(&provider),
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
+        cancellation: cancellation.clone(),
         profiles: subagent_profile_discovery.profiles,
         sessions_root: options
             .session
