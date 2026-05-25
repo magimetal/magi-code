@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Documented tool-call hook configuration, payload handling, lifecycle, command safety, failure policies, and troubleshooting guidance.
+
 ## [0.14.0] - 2026-05-24
 
 ### Added
