@@ -170,6 +170,20 @@ pub(crate) struct SystemPromptModalState {
     pub(crate) scroll: u16,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ModalState {
+    pub(crate) model_picker: Option<ModelPickerState>,
+    pub(crate) login_picker: Option<LoginPickerState>,
+    pub(crate) active_login: Option<ActiveLoginState>,
+    pub(crate) custom_provider_setup: Option<CustomProviderSetupState>,
+    pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
+    pub(crate) custom_provider_replacement_confirmation:
+        Option<CustomProviderReplacementConfirmationState>,
+    pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
+    pub(crate) skills_modal: Option<SkillsModalState>,
+    pub(crate) session_picker: Option<SessionPickerState>,
+}
+
 use super::MissionControlState;
 use crate::tui::transcript;
 
@@ -181,20 +195,20 @@ impl MissionControlState {
             scroll: 0,
         };
         picker.clamp(visible_rows);
-        self.session_picker = Some(picker);
+        self.modals.session_picker = Some(picker);
         self.hide_autocomplete();
     }
 
     pub(crate) fn close_session_picker(&mut self) -> bool {
-        self.session_picker.take().is_some()
+        self.modals.session_picker.take().is_some()
     }
 
     pub(crate) fn session_picker_visible(&self) -> bool {
-        self.session_picker.is_some()
+        self.modals.session_picker.is_some()
     }
 
     pub(crate) fn session_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.session_picker else {
+        let Some(picker) = &mut self.modals.session_picker else {
             return false;
         };
         let before = (picker.selected, picker.scroll);
@@ -204,7 +218,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn session_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.session_picker else {
+        let Some(picker) = &mut self.modals.session_picker else {
             return false;
         };
         let before = (picker.selected, picker.scroll);
@@ -216,7 +230,8 @@ impl MissionControlState {
     }
 
     pub(crate) fn selected_session_id(&self) -> Option<String> {
-        self.session_picker
+        self.modals
+            .session_picker
             .as_ref()
             .and_then(|picker| picker.rows.get(picker.selected))
             .map(|row| row.id.clone())
@@ -229,20 +244,20 @@ impl MissionControlState {
             scroll: 0,
         };
         modal.clamp(visible_rows);
-        self.skills_modal = Some(modal);
+        self.modals.skills_modal = Some(modal);
         self.hide_autocomplete();
     }
 
     pub(crate) fn close_skills_modal(&mut self) -> bool {
-        self.skills_modal.take().is_some()
+        self.modals.skills_modal.take().is_some()
     }
 
     pub(crate) fn skills_modal_visible(&self) -> bool {
-        self.skills_modal.is_some()
+        self.modals.skills_modal.is_some()
     }
 
     pub(crate) fn skills_modal_up(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.skills_modal else {
+        let Some(modal) = &mut self.modals.skills_modal else {
             return false;
         };
         let before = (modal.selected, modal.scroll);
@@ -252,7 +267,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn skills_modal_down(&mut self, visible_rows: usize) -> bool {
-        let Some(modal) = &mut self.skills_modal else {
+        let Some(modal) = &mut self.modals.skills_modal else {
             return false;
         };
         let before = (modal.selected, modal.scroll);
@@ -264,14 +279,14 @@ impl MissionControlState {
     }
 
     pub(crate) fn toggle_selected_skill(&mut self) -> Option<(String, bool)> {
-        let modal = self.skills_modal.as_mut()?;
+        let modal = self.modals.skills_modal.as_mut()?;
         let row = modal.rows.get_mut(modal.selected)?;
         row.enabled = !row.enabled;
         Some((row.name.clone(), row.enabled))
     }
 
     pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
-        if let Some(modal) = &mut self.skills_modal
+        if let Some(modal) = &mut self.modals.skills_modal
             && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
         {
             row.enabled = enabled;
@@ -279,16 +294,16 @@ impl MissionControlState {
     }
 
     pub(crate) fn open_system_prompt_modal(&mut self, content: String) {
-        self.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
+        self.modals.system_prompt_modal = Some(SystemPromptModalState { content, scroll: 0 });
         self.hide_autocomplete();
     }
 
     pub(crate) fn close_system_prompt_modal(&mut self) -> bool {
-        self.system_prompt_modal.take().is_some()
+        self.modals.system_prompt_modal.take().is_some()
     }
 
     pub(crate) fn system_prompt_modal_visible(&self) -> bool {
-        self.system_prompt_modal.is_some()
+        self.modals.system_prompt_modal.is_some()
     }
 
     pub(crate) fn scroll_system_prompt_up_by(
@@ -299,7 +314,7 @@ impl MissionControlState {
     ) -> bool {
         let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
         let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.system_prompt_modal {
+        if let Some(modal) = &mut self.modals.system_prompt_modal {
             modal.scroll = modal.scroll.saturating_sub(rows).min(overflow);
         }
         self.system_prompt_render_scroll(visible_rows, wrap_width) != before
@@ -313,14 +328,15 @@ impl MissionControlState {
     ) -> bool {
         let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
         let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
-        if let Some(modal) = &mut self.system_prompt_modal {
+        if let Some(modal) = &mut self.modals.system_prompt_modal {
             modal.scroll = modal.scroll.saturating_add(rows).min(overflow);
         }
         self.system_prompt_render_scroll(visible_rows, wrap_width) != before
     }
 
     pub(crate) fn system_prompt_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        self.system_prompt_modal
+        self.modals
+            .system_prompt_modal
             .as_ref()
             .map(|modal| {
                 modal
@@ -331,7 +347,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn system_prompt_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        let Some(modal) = &self.system_prompt_modal else {
+        let Some(modal) = &self.modals.system_prompt_modal else {
             return 0;
         };
         transcript::usize_to_u16_saturating(
@@ -341,12 +357,12 @@ impl MissionControlState {
     }
 
     pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {
-        self.logout_confirmation = Some(LogoutConfirmationState { provider_id, label });
+        self.modals.logout_confirmation = Some(LogoutConfirmationState { provider_id, label });
         self.hide_autocomplete();
     }
 
     pub(crate) fn close_logout_confirmation(&mut self) -> bool {
-        self.logout_confirmation.take().is_some()
+        self.modals.logout_confirmation.take().is_some()
     }
 
     pub(crate) fn open_custom_provider_replacement_confirmation(
@@ -357,7 +373,7 @@ impl MissionControlState {
         base_url: String,
         api_key_env_var: Option<String>,
     ) {
-        self.custom_provider_replacement_confirmation =
+        self.modals.custom_provider_replacement_confirmation =
             Some(CustomProviderReplacementConfirmationState {
                 provider_id,
                 existing_label,
@@ -369,13 +385,14 @@ impl MissionControlState {
     }
 
     pub(crate) fn close_custom_provider_replacement_confirmation(&mut self) -> bool {
-        self.custom_provider_replacement_confirmation
+        self.modals
+            .custom_provider_replacement_confirmation
             .take()
             .is_some()
     }
 
     pub(crate) fn start_custom_provider_setup(&mut self) {
-        self.custom_provider_setup = Some(CustomProviderSetupState {
+        self.modals.custom_provider_setup = Some(CustomProviderSetupState {
             step: CustomProviderSetupStep::Label,
             label: String::new(),
             provider_id: None,
@@ -387,11 +404,11 @@ impl MissionControlState {
     }
 
     pub(crate) fn clear_custom_provider_setup(&mut self) {
-        self.custom_provider_setup = None;
+        self.modals.custom_provider_setup = None;
     }
 
     pub(crate) fn custom_provider_setup_input_mut(&mut self) -> Option<&mut String> {
-        let setup = self.custom_provider_setup.as_mut()?;
+        let setup = self.modals.custom_provider_setup.as_mut()?;
         Some(match setup.step {
             CustomProviderSetupStep::Label => &mut setup.label,
             CustomProviderSetupStep::BaseUrl => &mut setup.base_url,
@@ -403,7 +420,7 @@ impl MissionControlState {
         if let Some(input) = self.custom_provider_setup_input_mut() {
             input.push(ch);
         }
-        if let Some(setup) = &mut self.custom_provider_setup {
+        if let Some(setup) = &mut self.modals.custom_provider_setup {
             setup.error = None;
             if setup.step == CustomProviderSetupStep::Label {
                 setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
@@ -415,7 +432,7 @@ impl MissionControlState {
         if let Some(input) = self.custom_provider_setup_input_mut() {
             input.pop();
         }
-        if let Some(setup) = &mut self.custom_provider_setup {
+        if let Some(setup) = &mut self.modals.custom_provider_setup {
             setup.error = None;
             if setup.step == CustomProviderSetupStep::Label {
                 setup.provider_id = crate::config::derive_custom_provider_id(&setup.label).ok();
@@ -424,13 +441,13 @@ impl MissionControlState {
     }
 
     pub(crate) fn set_custom_provider_setup_error(&mut self, error: impl Into<String>) {
-        if let Some(setup) = &mut self.custom_provider_setup {
+        if let Some(setup) = &mut self.modals.custom_provider_setup {
             setup.error = Some(error.into());
         }
     }
 
     pub(crate) fn start_active_login(&mut self, provider_id: String) {
-        self.active_login = Some(ActiveLoginState {
+        self.modals.active_login = Some(ActiveLoginState {
             provider_id,
             instructions: "Starting login…".to_string(),
             url: String::new(),
@@ -440,7 +457,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn set_login_instructions(&mut self, url: String, instructions: String) {
-        if let Some(login) = &mut self.active_login {
+        if let Some(login) = &mut self.modals.active_login {
             login.url = url;
             login.instructions = instructions;
             login.fallback_input.clear();
@@ -448,26 +465,26 @@ impl MissionControlState {
     }
 
     pub(crate) fn clear_active_login(&mut self) {
-        if let Some(login) = &mut self.active_login {
+        if let Some(login) = &mut self.modals.active_login {
             login.fallback_input.clear();
         }
-        self.active_login = None;
+        self.modals.active_login = None;
     }
 
     pub(crate) fn insert_login_fallback_char(&mut self, ch: char) {
-        if let Some(login) = &mut self.active_login {
+        if let Some(login) = &mut self.modals.active_login {
             login.fallback_input.push(ch);
         }
     }
 
     pub(crate) fn backspace_login_fallback(&mut self) {
-        if let Some(login) = &mut self.active_login {
+        if let Some(login) = &mut self.modals.active_login {
             login.fallback_input.pop();
         }
     }
 
     pub(crate) fn take_login_fallback_input(&mut self) -> Option<String> {
-        let login = self.active_login.as_mut()?;
+        let login = self.modals.active_login.as_mut()?;
         if login.fallback_input.trim().is_empty() {
             return None;
         }
@@ -506,16 +523,16 @@ impl MissionControlState {
             mode,
         };
         picker.clamp(visible_rows);
-        self.login_picker = Some(picker);
+        self.modals.login_picker = Some(picker);
         self.hide_autocomplete();
     }
 
     pub(crate) fn close_login_picker(&mut self) -> bool {
-        self.login_picker.take().is_some()
+        self.modals.login_picker.take().is_some()
     }
 
     pub(crate) fn login_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.login_picker else {
+        let Some(picker) = &mut self.modals.login_picker else {
             return false;
         };
         let before = (picker.selected, picker.scroll);
@@ -525,7 +542,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn login_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.login_picker else {
+        let Some(picker) = &mut self.modals.login_picker else {
             return false;
         };
         let before = (picker.selected, picker.scroll);
@@ -537,7 +554,8 @@ impl MissionControlState {
     }
 
     pub(crate) fn selected_login_provider_id(&self) -> Option<String> {
-        self.login_picker
+        self.modals
+            .login_picker
             .as_ref()
             .and_then(|picker| picker.entries.get(picker.selected))
             .map(|entry| entry.id.clone())
@@ -562,16 +580,16 @@ impl MissionControlState {
             notice,
         };
         picker.clamp(visible_rows);
-        self.model_picker = Some(picker);
+        self.modals.model_picker = Some(picker);
         self.hide_autocomplete();
     }
 
     pub(crate) fn close_model_picker(&mut self) -> bool {
-        self.model_picker.take().is_some()
+        self.modals.model_picker.take().is_some()
     }
 
     pub(crate) fn model_picker_up(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.model_picker else {
+        let Some(picker) = &mut self.modals.model_picker else {
             return false;
         };
         let before = (picker.selected, picker.scroll);
@@ -581,7 +599,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn model_picker_down(&mut self, visible_rows: usize) -> bool {
-        let Some(picker) = &mut self.model_picker else {
+        let Some(picker) = &mut self.modals.model_picker else {
             return false;
         };
         let before = (picker.selected, picker.scroll);
@@ -593,7 +611,8 @@ impl MissionControlState {
     }
 
     pub(crate) fn selected_model_picker_id(&self) -> Option<String> {
-        self.model_picker
+        self.modals
+            .model_picker
             .as_ref()
             .and_then(|picker| picker.entries.get(picker.selected))
             .map(|entry| entry.id.clone())

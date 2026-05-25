@@ -147,7 +147,7 @@ pub(crate) fn system_prompt_text_area(area: Rect) -> Option<Rect> {
 }
 
 fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(modal_state) = &state.system_prompt_modal else {
+    let Some(modal_state) = &state.modals.system_prompt_modal else {
         return;
     };
     let Some(text_area) =
@@ -214,7 +214,7 @@ fn picker_modal_list_area(area: Rect, title: &'static str, header_rows: u16) -> 
 }
 
 fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(picker) = &state.session_picker else {
+    let Some(picker) = &state.modals.session_picker else {
         return;
     };
     let Some(text_area) = draw_modal_panel(frame, area, "Sessions", PICKER_MODAL) else {
@@ -273,7 +273,7 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
 }
 
 fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(modal_state) = &state.skills_modal else {
+    let Some(modal_state) = &state.modals.skills_modal else {
         return;
     };
     let Some(text_area) = draw_modal_panel(frame, area, "Skills", PICKER_MODAL) else {
@@ -325,7 +325,7 @@ fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
 }
 
 fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(picker) = &state.model_picker else {
+    let Some(picker) = &state.modals.model_picker else {
         return;
     };
     let Some(text_area) = draw_modal_panel(frame, area, "Model Picker", PICKER_MODAL) else {
@@ -390,7 +390,7 @@ fn draw_model_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
 }
 
 fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(picker) = &state.login_picker else {
+    let Some(picker) = &state.modals.login_picker else {
         return;
     };
     let title = if picker.mode == crate::tui::state::AuthPickerMode::Logout {
@@ -455,7 +455,7 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
 }
 
 fn draw_logout_confirmation(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(confirmation) = &state.logout_confirmation else {
+    let Some(confirmation) = &state.modals.logout_confirmation else {
         return;
     };
     let Some(text_area) = draw_modal_panel(frame, area, "Confirm Logout", CONFIRMATION_MODAL)
@@ -479,7 +479,7 @@ fn draw_custom_provider_replacement_confirmation(
     area: Rect,
     state: &MissionControlState,
 ) {
-    let Some(confirmation) = &state.custom_provider_replacement_confirmation else {
+    let Some(confirmation) = &state.modals.custom_provider_replacement_confirmation else {
         return;
     };
     let Some(text_area) = draw_modal_panel(
@@ -510,7 +510,7 @@ fn draw_custom_provider_replacement_confirmation(
 }
 
 fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(setup) = &state.custom_provider_setup else {
+    let Some(setup) = &state.modals.custom_provider_setup else {
         return;
     };
     let Some(text_area) = draw_modal_panel(
@@ -589,7 +589,7 @@ fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &Mission
 }
 
 fn draw_active_login(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(login) = &state.active_login else {
+    let Some(login) = &state.modals.active_login else {
         return;
     };
     let Some(text_area) = draw_modal_panel(frame, area, "OpenAI Codex Login", ACTIVE_LOGIN_MODAL)
@@ -924,7 +924,7 @@ mod tests {
             ],
             TEST_PICKER_VISIBLE_ROWS,
         );
-        state.session_picker.as_mut().unwrap().selected = 1;
+        state.modals.session_picker.as_mut().unwrap().selected = 1;
         let backend = TestBackend::new(80, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
@@ -1004,7 +1004,7 @@ mod tests {
             ],
             TEST_PICKER_VISIBLE_ROWS,
         );
-        state.skills_modal.as_mut().unwrap().selected = 1;
+        state.modals.skills_modal.as_mut().unwrap().selected = 1;
         let backend = TestBackend::new(80, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
@@ -1089,7 +1089,7 @@ mod tests {
         let mut state = MissionControlState::default();
         state.start_custom_provider_setup();
         {
-            let setup = state.custom_provider_setup.as_mut().unwrap();
+            let setup = state.modals.custom_provider_setup.as_mut().unwrap();
             setup.label = "Local Llama".to_string();
             setup.provider_id = Some("local-llama".to_string());
             setup.step = CustomProviderSetupStep::ApiKeyEnvVar;

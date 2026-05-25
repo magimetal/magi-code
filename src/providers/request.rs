@@ -4,7 +4,9 @@ use crate::{
     thinking::ThinkingLevel,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -115,16 +117,15 @@ pub enum ProviderToolMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRequest {
     pub model: String,
-    pub messages: Vec<ChatMessage>,
-    pub response_items: Vec<Value>,
-    pub tool_results: Vec<ProviderToolResult>,
-    pub conversation_items: Vec<ProviderConversationItem>,
+    conversation_items: Vec<ProviderConversationItem>,
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
 }
 
 impl ProviderRequest {
+    // Retained for provider construction characterization tests; runtime request assembly
+    // uses `from_conversation` or `new_without_tools`.
     #[allow(dead_code)]
     pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
         Self::from_messages(model, messages, ProviderToolMode::Enabled)
@@ -145,21 +146,87 @@ impl ProviderRequest {
         &self.conversation_items
     }
 
+    pub(crate) fn messages(&self) -> Vec<ChatMessage> {
+        self.conversation_items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::Message(message) => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn response_items(&self) -> Vec<Value> {
+        self.conversation_items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
+                ProviderConversationItem::ToolResult(result) => {
+                    Some(provider_tool_result_response_item(result))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn tool_results(&self) -> Vec<ProviderToolResult> {
+        self.conversation_items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ToolResult(result) => Some(result.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn tools_enabled(&self) -> bool {
         self.tool_mode == ProviderToolMode::Enabled
     }
 
+    // Retained for provider continuation characterization tests that build legacy
+    // response-item compatibility views directly. Conversation items remain source of truth.
     #[allow(dead_code)]
     pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
-        self.response_items = response_items;
-        self.refresh_conversation_from_compat_fields();
+        let messages = self.messages();
+        let tool_results = self.tool_results();
+        self.conversation_items = messages
+            .into_iter()
+            .map(ProviderConversationItem::Message)
+            .chain(
+                response_items
+                    .into_iter()
+                    .map(ProviderConversationItem::ResponseItem),
+            )
+            .chain(
+                tool_results
+                    .into_iter()
+                    .map(ProviderConversationItem::ToolResult),
+            )
+            .collect();
         self
     }
 
+    // Retained for provider continuation characterization tests that build legacy
+    // tool-result compatibility views directly. Conversation items remain source of truth.
     #[allow(dead_code)]
     pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
-        self.tool_results = tool_results;
-        self.refresh_conversation_from_compat_fields();
+        let messages = self.messages();
+        let response_items = self.stored_response_items();
+        self.conversation_items = messages
+            .into_iter()
+            .map(ProviderConversationItem::Message)
+            .chain(
+                response_items
+                    .into_iter()
+                    .map(ProviderConversationItem::ResponseItem),
+            )
+            .chain(
+                tool_results
+                    .into_iter()
+                    .map(ProviderConversationItem::ToolResult),
+            )
+            .collect();
         self
     }
 
@@ -174,20 +241,10 @@ impl ProviderRequest {
         tool_mode: ProviderToolMode,
     ) -> Self {
         let conversation_items = messages
-            .iter()
-            .cloned()
+            .into_iter()
             .map(ProviderConversationItem::Message)
             .collect();
-        Self {
-            model: model.into(),
-            messages,
-            response_items: Vec::new(),
-            tool_results: Vec::new(),
-            conversation_items,
-            stream: true,
-            tool_mode,
-            thinking_level: ThinkingLevel::Default,
-        }
+        Self::from_conversation_with_tool_mode(model, conversation_items, tool_mode)
     }
 
     fn from_conversation_with_tool_mode(
@@ -195,62 +252,27 @@ impl ProviderRequest {
         conversation_items: Vec<ProviderConversationItem>,
         tool_mode: ProviderToolMode,
     ) -> Self {
-        let mut request = Self {
+        Self {
             model: model.into(),
-            messages: Vec::new(),
-            response_items: Vec::new(),
-            tool_results: Vec::new(),
             conversation_items,
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
-        };
-        request.refresh_compat_fields_from_conversation();
-        request
-    }
-
-    fn refresh_conversation_from_compat_fields(&mut self) {
-        self.conversation_items = self
-            .messages
-            .iter()
-            .cloned()
-            .map(ProviderConversationItem::Message)
-            .chain(
-                self.response_items
-                    .iter()
-                    .cloned()
-                    .map(ProviderConversationItem::ResponseItem),
-            )
-            .chain(
-                self.tool_results
-                    .iter()
-                    .cloned()
-                    .map(ProviderConversationItem::ToolResult),
-            )
-            .collect();
-    }
-
-    fn refresh_compat_fields_from_conversation(&mut self) {
-        self.messages.clear();
-        self.response_items.clear();
-        self.tool_results.clear();
-        for item in &self.conversation_items {
-            match item {
-                ProviderConversationItem::Message(message) => self.messages.push(message.clone()),
-                ProviderConversationItem::ResponseItem(item) => {
-                    self.response_items.push(item.clone())
-                }
-                ProviderConversationItem::ToolResult(result) => {
-                    self.response_items
-                        .push(provider_tool_result_response_item(result));
-                    self.tool_results.push(result.clone());
-                }
-                ProviderConversationItem::LegacyReplayNote { .. } => {}
-            }
         }
+    }
+
+    fn stored_response_items(&self) -> Vec<Value> {
+        self.conversation_items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
+                _ => None,
+            })
+            .collect()
     }
 }
 
+#[cfg(test)]
 fn provider_tool_result_response_item(result: &ProviderToolResult) -> Value {
     json!({
         "type": "function_call_output",
@@ -285,9 +307,37 @@ mod tests {
         ];
         let request = ProviderRequest::from_conversation("model", items.clone());
         assert_eq!(request.conversation_items(), items.as_slice());
-        assert_eq!(request.messages.len(), 3);
-        assert_eq!(request.response_items.len(), 2);
-        assert_eq!(request.tool_results.len(), 1);
+        assert_eq!(request.messages().len(), 3);
+        assert_eq!(request.response_items().len(), 2);
+        assert_eq!(request.tool_results().len(), 1);
+    }
+
+    #[test]
+    fn provider_request_compat_views_are_derived_from_conversation_items() {
+        let request = ProviderRequest::from_conversation(
+            "model",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::system("sys")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": "{}"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_1".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "ok".to_string(),
+                }),
+            ],
+        );
+
+        assert_eq!(request.messages(), vec![ChatMessage::system("sys")]);
+        assert_eq!(request.tool_results()[0].call_id, "call_1");
+        assert_eq!(request.response_items()[0]["type"], "function_call");
+        assert_eq!(request.response_items()[1]["type"], "function_call_output");
+        assert_eq!(request.response_items()[1]["output"], "ok");
     }
 
     #[test]

@@ -207,12 +207,15 @@ fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.session_picker_visible()
         && !state.skills_modal_visible()
         && !state.system_prompt_modal_visible()
-        && state.logout_confirmation.is_none()
-        && state.custom_provider_replacement_confirmation.is_none()
-        && state.custom_provider_setup.is_none()
-        && state.active_login.is_none()
-        && state.login_picker.is_none()
-        && state.model_picker.is_none()
+        && state.modals.logout_confirmation.is_none()
+        && state
+            .modals
+            .custom_provider_replacement_confirmation
+            .is_none()
+        && state.modals.custom_provider_setup.is_none()
+        && state.modals.active_login.is_none()
+        && state.modals.login_picker.is_none()
+        && state.modals.model_picker.is_none()
 }
 
 fn handle_key_inner(
@@ -251,235 +254,15 @@ fn handle_key_inner(
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
 
-    if state.session_picker_visible() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Up, KeyModifiers::NONE) => {
-                state.session_picker_up(sessions_modal_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Down, KeyModifiers::NONE) => {
-                state.session_picker_down(sessions_modal_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                if let Some(session_id) = state.selected_session_id() {
-                    state.close_session_picker();
-                    return InputAction::SelectSession(session_id);
-                }
-                return InputAction::None;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.close_session_picker();
-                return InputAction::None;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.skills_modal_visible() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Up, KeyModifiers::NONE) => {
-                state.skills_modal_up(skills_modal_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Down, KeyModifiers::NONE) => {
-                state.skills_modal_down(skills_modal_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                if let Some((name, enabled)) = state.toggle_selected_skill() {
-                    return InputAction::SetSkillEnabled { name, enabled };
-                }
-                return InputAction::None;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.close_skills_modal();
-                return InputAction::None;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.system_prompt_modal_visible() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Esc | KeyCode::Char('q'), KeyModifiers::NONE) => {
-                state.close_system_prompt_modal();
-            }
-            (KeyCode::Up, KeyModifiers::NONE | KeyModifiers::ALT) => {
-                state.scroll_system_prompt_up_by(
-                    1,
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.wrap_width,
-                );
-            }
-            (KeyCode::Down, KeyModifiers::NONE | KeyModifiers::ALT) => {
-                state.scroll_system_prompt_down_by(
-                    1,
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.wrap_width,
-                );
-            }
-            (KeyCode::PageUp, KeyModifiers::NONE) => {
-                state.scroll_system_prompt_up_by(
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.wrap_width,
-                );
-            }
-            (KeyCode::PageDown, KeyModifiers::NONE) => {
-                state.scroll_system_prompt_down_by(
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.wrap_width,
-                );
-            }
-            (KeyCode::Home, KeyModifiers::NONE) => {
-                state.scroll_system_prompt_up_by(
-                    u16::MAX,
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.wrap_width,
-                );
-            }
-            (KeyCode::End, KeyModifiers::NONE) => {
-                state.scroll_system_prompt_down_by(
-                    u16::MAX,
-                    system_prompt_viewport.visible_rows,
-                    system_prompt_viewport.wrap_width,
-                );
-            }
-            _ => {}
-        }
-        return InputAction::None;
-    }
-
-    if state.logout_confirmation.is_some() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                if let Some(confirmation) = state.logout_confirmation.clone() {
-                    state.close_logout_confirmation();
-                    return InputAction::ConfirmLogout(confirmation.provider_id);
-                }
-                return InputAction::None;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.close_logout_confirmation();
-                return InputAction::CancelLogout;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.custom_provider_replacement_confirmation.is_some() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                return InputAction::ConfirmCustomProviderReplacement;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.close_custom_provider_replacement_confirmation();
-                return InputAction::CancelCustomProviderReplacement;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.custom_provider_setup.is_some() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Esc, KeyModifiers::NONE) => return InputAction::CancelLogin,
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                return InputAction::SubmitCustomProviderSetupStep;
-            }
-            (KeyCode::Backspace, KeyModifiers::NONE) => {
-                state.backspace_custom_provider_setup();
-                return InputAction::None;
-            }
-            (KeyCode::Char(ch), modifiers)
-                if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
-            {
-                state.insert_custom_provider_setup_char(ch);
-                return InputAction::None;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.active_login.is_some() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Esc, KeyModifiers::NONE) => return InputAction::CancelLogin,
-            (KeyCode::Char('y'), KeyModifiers::CONTROL) => return InputAction::CopyLoginUrl,
-            (KeyCode::Char('o'), KeyModifiers::CONTROL) => return InputAction::OpenLoginUrl,
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                if let Some(input) = state.take_login_fallback_input() {
-                    return InputAction::SubmitLoginFallback(input);
-                }
-                return InputAction::None;
-            }
-            (KeyCode::Backspace, KeyModifiers::NONE) => {
-                state.backspace_login_fallback();
-                return InputAction::None;
-            }
-            (KeyCode::Char(ch), modifiers)
-                if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
-            {
-                state.insert_login_fallback_char(ch);
-                return InputAction::None;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.login_picker.is_some() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Up, KeyModifiers::NONE) => {
-                state.login_picker_up(login_picker_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Down, KeyModifiers::NONE) => {
-                state.login_picker_down(login_picker_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                let mode = state.login_picker.as_ref().map(|picker| picker.mode);
-                if let Some(provider_id) = state.selected_login_provider_id() {
-                    state.close_login_picker();
-                    return if mode == Some(super::state::AuthPickerMode::Logout) {
-                        InputAction::SelectLogoutProvider(provider_id)
-                    } else {
-                        InputAction::SelectLoginProvider(provider_id)
-                    };
-                }
-                return InputAction::None;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.close_login_picker();
-                return InputAction::None;
-            }
-            _ => return InputAction::None,
-        }
-    }
-
-    if state.model_picker.is_some() {
-        match (key.code, key.modifiers) {
-            (KeyCode::Up, KeyModifiers::NONE) => {
-                state.model_picker_up(model_picker_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Down, KeyModifiers::NONE) => {
-                state.model_picker_down(model_picker_viewport.visible_rows as usize);
-                return InputAction::None;
-            }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                if let Some(model_id) = state.selected_model_picker_id() {
-                    state.close_model_picker();
-                    return InputAction::SelectModel(model_id);
-                }
-                return InputAction::None;
-            }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
-                state.close_model_picker();
-                return InputAction::None;
-            }
-            _ => return InputAction::None,
-        }
+    let modal_viewports = super::input_modal::ModalKeyViewports {
+        system_prompt: system_prompt_viewport,
+        login_picker: login_picker_viewport,
+        model_picker: model_picker_viewport,
+        sessions_modal: sessions_modal_viewport,
+        skills_modal: skills_modal_viewport,
+    };
+    if let Some(action) = super::input_modal::handle_modal_key(key, state, modal_viewports) {
+        return action;
     }
 
     if state.running_prompt_cancelable()
@@ -1018,7 +801,10 @@ mod tests {
             ),
             InputAction::OpenLoginUrl
         ));
-        assert_eq!(state.active_login.as_ref().unwrap().fallback_input, "");
+        assert_eq!(
+            state.modals.active_login.as_ref().unwrap().fallback_input,
+            ""
+        );
     }
 
     #[test]
@@ -1030,7 +816,10 @@ mod tests {
             handle_key(key(KeyCode::Char('c')), &mut state),
             InputAction::None
         ));
-        assert_eq!(state.active_login.as_ref().unwrap().fallback_input, "c");
+        assert_eq!(
+            state.modals.active_login.as_ref().unwrap().fallback_input,
+            "c"
+        );
     }
 
     #[test]
@@ -1565,7 +1354,7 @@ mod tests {
         assert_eq!(state.transcript_scroll, 2);
         assert_eq!(state.detail_scroll, 3);
         assert_eq!(state.help_scroll, 4);
-        assert!(state.system_prompt_modal.is_none());
+        assert!(state.modals.system_prompt_modal.is_none());
     }
 
     #[test]
@@ -1874,7 +1663,7 @@ mod tests {
         let action = handle_key(key(KeyCode::Esc), &mut state);
 
         assert!(matches!(action, InputAction::None));
-        assert!(state.login_picker.is_none());
+        assert!(state.modals.login_picker.is_none());
     }
 
     #[test]
@@ -1896,14 +1685,14 @@ mod tests {
                 InputAction::None
             ));
         }
-        let picker = state.login_picker.as_ref().unwrap();
+        let picker = state.modals.login_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 11);
         assert_eq!(picker.scroll, 2);
         assert!(matches!(
             handle_key(key(KeyCode::Up), &mut state),
             InputAction::None
         ));
-        let picker = state.login_picker.as_ref().unwrap();
+        let picker = state.modals.login_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 10);
         assert_eq!(picker.scroll, 2);
 
@@ -1912,7 +1701,7 @@ mod tests {
         assert!(
             matches!(action, InputAction::SelectLogoutProvider(provider) if provider == "provider-10")
         );
-        assert!(state.login_picker.is_none());
+        assert!(state.modals.login_picker.is_none());
     }
 
     #[test]
@@ -1943,7 +1732,7 @@ mod tests {
             ));
         }
 
-        let picker = state.login_picker.as_ref().unwrap();
+        let picker = state.modals.login_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 3);
         assert!(picker.selected >= picker.scroll);
         assert!(picker.selected < picker.scroll + 2);
@@ -1977,7 +1766,7 @@ mod tests {
             ));
         }
 
-        let picker = state.login_picker.as_ref().unwrap();
+        let picker = state.modals.login_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 3);
         assert!(picker.selected >= picker.scroll);
         assert!(picker.selected < picker.scroll + 2);
@@ -2368,7 +2157,7 @@ mod tests {
             handle_key(key(KeyCode::Enter), &mut state),
             InputAction::SelectModel(model) if model == "openai-codex/gpt-b"
         ));
-        assert!(state.model_picker.is_none());
+        assert!(state.modals.model_picker.is_none());
         assert_eq!(state.input, "/m");
     }
 
@@ -2404,7 +2193,7 @@ mod tests {
             ));
         }
 
-        let picker = state.model_picker.as_ref().unwrap();
+        let picker = state.modals.model_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 3);
         assert!(picker.selected >= picker.scroll);
         assert!(picker.selected < picker.scroll + 2);
@@ -2546,10 +2335,132 @@ mod tests {
             ));
         }
 
-        let modal = state.skills_modal.as_ref().unwrap();
+        let modal = state.modals.skills_modal.as_ref().unwrap();
         assert_eq!(modal.selected, 3);
         assert!(modal.selected >= modal.scroll);
         assert!(modal.selected < modal.scroll + 2);
+    }
+
+    #[test]
+    fn logout_confirmation_keys_confirm_cancel_and_own_input() {
+        let mut state = MissionControlState::default();
+        state.input = "draft".to_string();
+        state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Enter), &mut state),
+            InputAction::ConfirmLogout(provider) if provider == "openai-codex"
+        ));
+        assert!(state.modals.logout_confirmation.is_none());
+        assert_eq!(state.input, "draft");
+
+        state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
+        assert_eq!(
+            handle_key(key(KeyCode::Esc), &mut state),
+            InputAction::CancelLogout
+        );
+        assert!(state.modals.logout_confirmation.is_none());
+        assert_eq!(state.input, "draft");
+    }
+
+    #[test]
+    fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
+        let mut state = MissionControlState::default();
+        state.input = "draft".to_string();
+        state.open_custom_provider_replacement_confirmation(
+            "custom-local".to_string(),
+            "Old Local".to_string(),
+            "New Local".to_string(),
+            "https://example.test".to_string(),
+            Some("LOCAL_API_KEY".to_string()),
+        );
+
+        assert_eq!(
+            handle_key(key(KeyCode::Enter), &mut state),
+            InputAction::ConfirmCustomProviderReplacement
+        );
+        assert!(
+            state
+                .modals
+                .custom_provider_replacement_confirmation
+                .is_some()
+        );
+        assert_eq!(state.input, "draft");
+
+        assert_eq!(
+            handle_key(key(KeyCode::Esc), &mut state),
+            InputAction::CancelCustomProviderReplacement
+        );
+        assert!(
+            state
+                .modals
+                .custom_provider_replacement_confirmation
+                .is_none()
+        );
+        assert_eq!(state.input, "draft");
+    }
+
+    #[test]
+    fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
+        let mut state = MissionControlState::default();
+        state.input = "draft".to_string();
+        state.start_custom_provider_setup();
+
+        assert_eq!(
+            handle_key(key(KeyCode::Char('L')), &mut state),
+            InputAction::None
+        );
+        assert_eq!(
+            state.modals.custom_provider_setup.as_ref().unwrap().label,
+            "L".to_string()
+        );
+        assert_eq!(state.input, "draft");
+        assert_eq!(
+            handle_key(key(KeyCode::Backspace), &mut state),
+            InputAction::None
+        );
+        assert_eq!(
+            state.modals.custom_provider_setup.as_ref().unwrap().label,
+            ""
+        );
+        assert_eq!(
+            handle_key(key(KeyCode::Enter), &mut state),
+            InputAction::SubmitCustomProviderSetupStep
+        );
+        assert_eq!(
+            handle_key(key(KeyCode::Esc), &mut state),
+            InputAction::CancelLogin
+        );
+        assert!(state.modals.custom_provider_setup.is_some());
+        assert_eq!(state.input, "draft");
+    }
+
+    #[test]
+    fn modal_priority_prefers_session_picker_over_later_modals() {
+        let mut state = MissionControlState::default();
+        state.open_skills_modal(
+            vec![crate::tui::state::SkillToggleRow {
+                name: "skill-a".to_string(),
+                enabled: true,
+            }],
+            1,
+        );
+        state.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "session-a".to_string(),
+                label: "session-a".to_string(),
+                is_current: false,
+            }],
+            1,
+        );
+
+        assert!(matches!(
+            handle_key(key(KeyCode::Enter), &mut state),
+            InputAction::SelectSession(session) if session == "session-a"
+        ));
+        assert!(!state.session_picker_visible());
+        assert!(state.skills_modal_visible());
+        assert!(state.modals.skills_modal.as_ref().unwrap().rows[0].enabled);
     }
 
     #[test]

@@ -135,12 +135,12 @@ mod tests {
         let request = provider.request.lock().unwrap().clone().unwrap();
         assert_eq!(request.model, "title-model");
         assert!(
-            request.messages[0]
+            request.messages()[0]
                 .content
                 .contains("maximum 50 characters")
         );
-        assert!(request.messages[1].content.len() < 2200);
-        assert!(request.tool_results.is_empty());
+        assert!(request.messages()[1].content.len() < 2200);
+        assert!(request.tool_results().is_empty());
         assert!(!request.tools_enabled());
     }
 }

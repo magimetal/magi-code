@@ -258,10 +258,7 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
     pub(super) session_persistence: &'a mut SessionPersistence<'run>,
 }
 
-pub(super) fn run_tool_lifecycle(
-    run: ToolLifecycleRun<'_, '_, '_>,
-) -> anyhow::Result<Vec<ProviderToolResult>> {
-    let mut next_request_tool_results = Vec::new();
+pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::Result<()> {
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
@@ -303,8 +300,7 @@ pub(super) fn run_tool_lifecycle(
                 emit_hook_diagnostics(run.session_persistence, run.output_sink, &hook_diagnostics)?;
                 let summary = tool_display_summary(&call, &tool_result);
                 emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
-                run.turn_state.append_tool_result(provider_result.clone());
-                next_request_tool_results.push(provider_result);
+                run.turn_state.append_tool_result(provider_result);
                 run.output.tool_results.push(tool_result.clone());
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
@@ -329,5 +325,5 @@ pub(super) fn run_tool_lifecycle(
             }
         }
     }
-    Ok(next_request_tool_results)
+    Ok(())
 }

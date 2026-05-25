@@ -41,6 +41,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use crate::cancellation::is_run_canceled;
 
+// Retained for crate-internal compatibility tests around text-delta callbacks;
+// normal CLI/TUI paths use `AgentOutputSink`.
 #[allow(dead_code)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
@@ -271,7 +273,8 @@ impl AgentSession {
         self
     }
 
-    // Compatibility wrapper used by external/simple callers; structured CLI uses output sinks.
+    // Retained for crate-internal compatibility tests around simple print-mode runs;
+    // structured CLI/TUI paths use output sinks.
     #[allow(dead_code)]
     pub fn run_print_with_tools<P: Provider + ?Sized>(
         &self,
@@ -284,7 +287,8 @@ impl AgentSession {
         self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
     }
 
-    // Compatibility wrapper for text-delta callbacks.
+    // Retained for crate-internal compatibility tests around text-delta callbacks;
+    // structured CLI/TUI paths use `run_print_with_tools_streaming_output`.
     #[allow(dead_code)]
     pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
         &self,
@@ -389,8 +393,7 @@ impl AgentSession {
             cancellation.check()?;
             let mut request_conversation = base_conversation.clone();
             request_conversation.extend(turn_state.request_items());
-            let mut request = self.request_from_conversation(request_conversation);
-            request.tool_results = turn_state.request_tool_results();
+            let request = self.request_from_conversation(request_conversation);
             self.ensure_request_context_fits(&request)?;
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ContextUsage {
@@ -442,7 +445,7 @@ impl AgentSession {
                 }
             }
 
-            let next_request_tool_results = run_tool_lifecycle(ToolLifecycleRun {
+            run_tool_lifecycle(ToolLifecycleRun {
                 tool_calls,
                 tools: run.tools,
                 hooks: run.hooks,
@@ -454,7 +457,7 @@ impl AgentSession {
                 output: &mut output,
                 session_persistence: &mut session_persistence,
             })?;
-            turn_state.finish_tool_iteration(next_request_tool_results);
+            turn_state.finish_tool_iteration();
             cancellation.check()?;
         }
         Ok(output)
@@ -529,7 +532,7 @@ impl AgentSession {
             Ok(None) => match cache.write(&ContextCacheEntry {
                 key: key.clone(),
                 token_estimate,
-                messages: request.messages.clone(),
+                messages: request.messages(),
                 input_material,
             }) {
                 Ok(()) => ("miss_write", None),

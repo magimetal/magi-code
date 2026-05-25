@@ -128,7 +128,7 @@ impl std::fmt::Debug for ToolRuntime {
 }
 
 impl ToolRuntime {
-    // Retained for compatibility with simple callers that construct the default,
+    // Retained for crate-internal tests and simple callers that construct the default,
     // cwd-scoped built-in tool runtime directly; production paths use
     // `new_with_settings` so settings-root guards stay explicit.
     #[allow(dead_code)]
@@ -191,8 +191,9 @@ impl ToolRuntime {
         })
     }
 
-    // Public compatibility helper for callers that do not have session/activity
-    // output context. The main runtime path remains `dispatch_with_context`.
+    // Retained for crate-internal tests and simple callers that do not have
+    // session/activity output context. The main runtime path remains
+    // `dispatch_with_context`.
     #[allow(dead_code)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
         self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
@@ -1307,9 +1308,11 @@ mod tests {
     fn bash_absolute_paths_are_allowed_by_default_and_rejected_when_disabled() {
         let (_temp, runtime) = runtime();
         assert!(
-            runtime
-                .preflight_bash_cwd_scope("cat /tmp/magi-code-marker")
-                .is_ok()
+            crate::shell_runtime::preflight_bash_cwd_scope(
+                "cat /tmp/magi-code-marker",
+                runtime.bash_absolute_paths,
+            )
+            .is_ok()
         );
 
         let restricted = ToolRuntime::new_with_settings(
@@ -1322,17 +1325,21 @@ mod tests {
             },
         )
         .unwrap();
-        let error = restricted
-            .preflight_bash_cwd_scope("cat /tmp/magi-code-marker")
-            .unwrap_err()
-            .to_string();
+        let error = crate::shell_runtime::preflight_bash_cwd_scope(
+            "cat /tmp/magi-code-marker",
+            restricted.bash_absolute_paths,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("tools.bash.absolute_paths"), "{error}");
         assert!(
-            restricted
-                .preflight_bash_cwd_scope("echo $HOME")
-                .unwrap_err()
-                .to_string()
-                .contains("denied shell expansion")
+            crate::shell_runtime::preflight_bash_cwd_scope(
+                "echo $HOME",
+                restricted.bash_absolute_paths,
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("denied shell expansion")
         );
     }
 

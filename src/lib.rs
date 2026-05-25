@@ -18,6 +18,7 @@ mod self_update;
 mod session_titles;
 pub mod sessions;
 mod shell;
+mod shell_runtime;
 pub mod skills;
 mod subagents;
 mod thinking;

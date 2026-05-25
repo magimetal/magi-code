@@ -2,13 +2,13 @@ use crate::{
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
     output::{is_credential_like_key, redact_sensitive_text},
     providers::ToolCall,
+    shell_runtime::{self, ShellStdin},
     tools::ToolResult,
 };
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,9 +17,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 
 const HOOK_MAX_STDIN_BYTES: usize = 1024 * 1024;
 
@@ -105,39 +102,6 @@ pub(crate) struct HookRuntime {
     bash_absolute_paths: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ShellInvocation {
-    program: &'static str,
-    args: &'static [&'static str],
-}
-
-#[cfg(unix)]
-fn shell_invocations() -> &'static [ShellInvocation] {
-    &[ShellInvocation {
-        program: "/bin/bash",
-        args: &["-lc"],
-    }]
-}
-
-#[cfg(windows)]
-fn shell_invocations() -> &'static [ShellInvocation] {
-    &[
-        ShellInvocation {
-            program: "pwsh",
-            args: &["-NoProfile", "-NonInteractive", "-Command"],
-        },
-        ShellInvocation {
-            program: "powershell.exe",
-            args: &["-NoProfile", "-NonInteractive", "-Command"],
-        },
-    ]
-}
-
-#[cfg(not(any(unix, windows)))]
-fn shell_invocations() -> &'static [ShellInvocation] {
-    &[]
-}
-
 impl HookRuntime {
     pub(crate) fn new(
         cwd: impl Into<PathBuf>,
@@ -195,7 +159,9 @@ impl HookRuntime {
                     return self.apply_policy(diagnostic, diagnostics);
                 }
             };
-            if let Err(error) = self.preflight_bash_cwd_scope(&hook.command) {
+            if let Err(error) =
+                shell_runtime::preflight_bash_cwd_scope(&hook.command, self.bash_absolute_paths)
+            {
                 let diagnostic = self.diagnostic(
                     phase,
                     call,
@@ -332,7 +298,7 @@ impl HookRuntime {
         let stderr_limit = hook
             .stderr_max_bytes
             .unwrap_or(self.settings.stderr_max_bytes);
-        let mut child = spawn_platform_shell(command, &self.cwd)?;
+        let mut child = shell_runtime::spawn_platform_shell(command, &self.cwd, ShellStdin::Piped)?;
         let stdout_pipe = child
             .stdout
             .take()
@@ -430,40 +396,6 @@ impl HookRuntime {
             stderr_truncated: stderr_truncated.load(Ordering::Relaxed),
             stdin_error,
         })
-    }
-
-    fn preflight_bash_cwd_scope(&self, command: &str) -> anyhow::Result<()> {
-        if let Some(denied) = command
-            .chars()
-            .find(|ch| matches!(ch, '$' | '~' | '`' | '{' | '}'))
-        {
-            anyhow::bail!(
-                "bash command rejected by cwd-scope preflight: denied shell expansion character '{denied}'"
-            );
-        }
-        for token in shell_like_tokens(command) {
-            if token == "cd" {
-                anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
-            }
-            if let Some(target) = token.strip_prefix("cd ")
-                && target != "."
-            {
-                anyhow::bail!("bash command rejected by cwd-scope preflight: unsafe cd target");
-            }
-            for word in token.split_whitespace() {
-                if has_parent_directory_component(word) {
-                    anyhow::bail!(
-                        "bash command rejected by cwd-scope preflight: parent-directory path component"
-                    );
-                }
-                if is_absolute_or_drive_qualified_path(word) && !self.bash_absolute_paths {
-                    anyhow::bail!(
-                        "bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)"
-                    );
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -625,76 +557,6 @@ fn summarize_value(key: &str, value: &Value) -> Value {
     json!({"redacted": true, "kind": kind, "bytes": bytes})
 }
 
-fn spawn_platform_shell(command: &str, cwd: &Path) -> io::Result<Child> {
-    try_shell_invocations(shell_invocations(), |invocation| {
-        let mut command_builder = Command::new(invocation.program);
-        command_builder
-            .args(invocation.args)
-            .arg(command)
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(unix)]
-        {
-            command_builder.process_group(0);
-        }
-        command_builder.spawn()
-    })
-}
-
-fn try_shell_invocations<T>(
-    invocations: &[ShellInvocation],
-    mut spawn: impl FnMut(&ShellInvocation) -> io::Result<T>,
-) -> io::Result<T> {
-    let mut last_not_found = None;
-    for invocation in invocations {
-        match spawn(invocation) {
-            Ok(child) => return Ok(child),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => last_not_found = Some(error),
-            Err(error) => return Err(error),
-        }
-    }
-    Err(last_not_found.unwrap_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "shell execution is unsupported on this platform",
-        )
-    }))
-}
-
-fn has_parent_directory_component(word: &str) -> bool {
-    let word = cwd_scope_path_candidate(word);
-    let normalized = word.replace('\\', "/");
-    normalized == ".."
-        || normalized.starts_with("../")
-        || normalized.contains("/../")
-        || normalized.ends_with("/..")
-}
-
-fn is_absolute_or_drive_qualified_path(word: &str) -> bool {
-    let word = cwd_scope_path_candidate(word);
-    word.starts_with('/') || word.starts_with('\\') || has_windows_drive_prefix(word)
-}
-
-fn cwd_scope_path_candidate(word: &str) -> &str {
-    word.trim_matches(['\'', '"'])
-}
-
-fn has_windows_drive_prefix(word: &str) -> bool {
-    let bytes = word.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-}
-
-fn shell_like_tokens(command: &str) -> Vec<String> {
-    command
-        .split([';', '|', '&', '<', '>', '(', ')', '`'])
-        .map(|token| token.trim_matches(['\'', '"', ',', ' ', '\t']))
-        .filter(|token| !token.is_empty())
-        .map(ToString::to_string)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -788,6 +650,41 @@ mod tests {
         let written = fs::read_to_string(temp.path().join("hook.json")).unwrap();
         assert!(written.contains("before_tool"));
         assert!(written.contains("read"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hook_runtime_rejects_cwd_escape_before_spawn() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker_name = format!(
+            "{}-hook-escape-marker",
+            temp.path().file_name().unwrap().to_string_lossy()
+        );
+        let marker = temp.path().parent().unwrap().join(&marker_name);
+        let _ = fs::remove_file(&marker);
+        let settings = HookSettings {
+            enabled: true,
+            before_tool: vec![HookDefinition {
+                label: Some("escape".into()),
+                command: format!("printf spawned > ../{marker_name}"),
+                failure_policy: Some(HookFailurePolicy::Warn),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
+        let outcome = runtime.run_before(&call("read", json!({"path":"file.txt"})));
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert_eq!(outcome.diagnostics[0].category, HookFailureCategory::Runner);
+        assert!(
+            outcome.diagnostics[0]
+                .message
+                .contains("cwd-scope preflight"),
+            "{}",
+            outcome.diagnostics[0].message
+        );
+        assert!(!marker.exists());
     }
 
     #[cfg(unix)]

@@ -393,37 +393,28 @@ fn run_one_subagent(
     let child_agent = match child_agent_for_task(&task, config) {
         Ok(agent) => agent,
         Err(error) => {
-            let result = failed_result(id, task, cwd, error.to_string());
-            emit_activity(
+            return finish_failed_subagent(
                 config,
-                ActivityEvent::Finished {
-                    id: task_activity_id,
-                    status: ActivityStatus::Failed,
-                    metadata: None,
-                },
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error.to_string(),
             );
-            return result;
         }
     };
     let session = match config.sessions_root.as_ref() {
         Some(root) => match SessionManager::new(root.join("subagents")).create() {
             Ok(session) => Some(session),
             Err(error) => {
-                let result = failed_result(
+                return finish_failed_subagent(
+                    config,
+                    task_activity_id,
                     id,
                     task,
                     cwd,
                     format!("subagent session creation failed: {error}"),
                 );
-                emit_activity(
-                    config,
-                    ActivityEvent::Finished {
-                        id: task_activity_id,
-                        status: ActivityStatus::Failed,
-                        metadata: None,
-                    },
-                );
-                return result;
             }
         },
         None => None,
@@ -435,16 +426,14 @@ fn run_one_subagent(
     {
         Ok(tools) => tools,
         Err(error) => {
-            let result = failed_result(id, task, cwd, error.to_string());
-            emit_activity(
+            return finish_failed_subagent(
                 config,
-                ActivityEvent::Finished {
-                    id: task_activity_id,
-                    status: ActivityStatus::Failed,
-                    metadata: None,
-                },
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error.to_string(),
             );
-            return result;
         }
     };
     let child_config = SubagentRunConfig {
@@ -511,15 +500,7 @@ fn run_one_subagent(
         }
         Err(error) => {
             child_sink.finish_assistant(ActivityStatus::Failed);
-            emit_activity(
-                config,
-                ActivityEvent::Finished {
-                    id: task_activity_id,
-                    status: ActivityStatus::Failed,
-                    metadata: None,
-                },
-            );
-            failed_result(id, task, cwd, error.to_string())
+            finish_failed_subagent(config, task_activity_id, id, task, cwd, error.to_string())
         }
     }
 }
@@ -671,6 +652,26 @@ fn subagent_prompt(id: &str, task: &SubagentTask) -> String {
         prompt.push('\n');
     }
     prompt
+}
+
+fn finish_failed_subagent(
+    config: &SubagentRunConfig,
+    task_activity_id: ActivityId,
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    error: String,
+) -> SubagentTaskResult {
+    let result = failed_result(id, task, cwd, error);
+    emit_activity(
+        config,
+        ActivityEvent::Finished {
+            id: task_activity_id,
+            status: ActivityStatus::Failed,
+            metadata: None,
+        },
+    );
+    result
 }
 
 fn failed_result(
@@ -893,8 +894,8 @@ mod tests {
             self.max_active.fetch_max(now, Ordering::SeqCst);
             thread::sleep(Duration::from_millis(20));
             self.active.fetch_sub(1, Ordering::SeqCst);
-            let user = request
-                .messages
+            let messages = request.messages();
+            let user = messages
                 .last()
                 .map(|m| m.content.as_str())
                 .unwrap_or_default();
@@ -946,7 +947,7 @@ mod tests {
             request: ProviderRequest,
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
-            let has_tool_result = !request.tool_results.is_empty();
+            let has_tool_result = !request.tool_results().is_empty();
             self.requests.lock().unwrap().push(request);
             if has_tool_result {
                 on_event(ProviderEvent::TextDelta("done".to_string()))?;
@@ -1019,7 +1020,7 @@ mod tests {
             request: ProviderRequest,
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
-            let has_tool_result = !request.tool_results.is_empty();
+            let has_tool_result = !request.tool_results().is_empty();
             self.requests.lock().unwrap().push(request);
             if has_tool_result {
                 on_event(ProviderEvent::TextDelta("nested rejected".to_string()))?;
@@ -1263,16 +1264,20 @@ mod tests {
         )
         .unwrap();
         let requests = provider.requests.lock().unwrap();
-        assert!(requests[0].messages[0].content.contains("AGENTS.md rules"));
-        assert!(requests[0].messages[0].content.contains("test-skill"));
-        assert!(!requests[0].messages[0].content.contains("disabled-skill"));
         assert!(
-            requests[0].messages[0]
+            requests[0].messages()[0]
+                .content
+                .contains("AGENTS.md rules")
+        );
+        assert!(requests[0].messages()[0].content.contains("test-skill"));
+        assert!(!requests[0].messages()[0].content.contains("disabled-skill"));
+        assert!(
+            requests[0].messages()[0]
                 .content
                 .contains("parallel_subagents")
         );
         assert!(
-            requests[0].messages[1]
+            requests[0].messages()[1]
                 .content
                 .contains("Agent label/persona: label")
         );
@@ -1305,15 +1310,15 @@ mod tests {
 
         assert_eq!(output.results[0].identity.as_deref(), Some("frontend-dev"));
         let requests = provider.requests.lock().unwrap();
-        let system = &requests[0].messages[0].content;
+        let system = &requests[0].messages()[0].content;
         assert!(system.contains("PROFILE BODY ONLY FOR FRONTEND"));
         assert!(
-            !requests[0].messages[1]
+            !requests[0].messages()[1]
                 .content
                 .contains("PROFILE BODY ONLY FOR FRONTEND")
         );
         assert!(
-            requests[0].messages[1]
+            requests[0].messages()[1]
                 .content
                 .contains("Agent label/persona: legacy label")
         );
@@ -1366,11 +1371,11 @@ mod tests {
         .unwrap();
 
         let requests = provider.requests.lock().unwrap();
-        let system = &requests[0].messages[0].content;
+        let system = &requests[0].messages()[0].content;
         assert!(system.contains("SUBAGENT IDENTITY BODY"), "{system}");
         assert!(!system.contains("PRIMARY AGENT SECRET BODY"), "{system}");
         assert!(
-            !requests[0].messages[1]
+            !requests[0].messages()[1]
                 .content
                 .contains("PRIMARY AGENT SECRET BODY")
         );
@@ -1403,7 +1408,7 @@ mod tests {
         .unwrap();
 
         let requests = provider.requests.lock().unwrap();
-        let system = &requests[0].messages[0].content;
+        let system = &requests[0].messages()[0].content;
         assert_eq!(system, &base_system_prompt);
         assert!(!system.contains("PROFILE BODY MUST NOT LEAK"));
         assert!(!system.contains("Discoverable subagent identities"));
@@ -1438,6 +1443,43 @@ mod tests {
                 .contains("identity 'missing' is unavailable")
         );
         assert!(provider.requests.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_subagent_emits_one_failed_task_finish() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "generic".into(),
+                    agent: None,
+                    identity: Some("missing".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.failed, 1);
+        assert!(provider.requests.lock().unwrap().is_empty());
+        let events = events.lock().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Failed, .. } if id.as_str() == "subagents/g1"))
+                .count(),
+            1
+        );
+        assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, status: ActivityStatus::Running, .. } if id.as_str() == "subagents/g1")));
     }
 
     #[test]
@@ -1797,9 +1839,12 @@ mod tests {
         .unwrap();
         assert_eq!(output.summary.completed, 1);
         let requests = provider.requests.lock().unwrap();
-        let nested_result = requests
+        let all_tool_results = requests
             .iter()
-            .flat_map(|request| request.tool_results.iter())
+            .flat_map(|request| request.tool_results())
+            .collect::<Vec<_>>();
+        let nested_result = all_tool_results
+            .iter()
             .find(|result| result.call_id == "nested_1")
             .expect("nested tool result");
         assert!(!nested_result.success);

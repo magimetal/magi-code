@@ -227,7 +227,7 @@ impl Provider for PostToolContinuationFailingProvider {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let is_continuation = !request.tool_results.is_empty();
+        let is_continuation = !request.tool_results().is_empty();
         self.requests.lock().unwrap().push(request);
         if is_continuation {
             anyhow::bail!("provider stream no semantic progress before timeout");
@@ -254,9 +254,9 @@ impl Provider for ParentSubagentProvider {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let is_tool_continuation = !request.tool_results.is_empty();
+        let is_tool_continuation = !request.tool_results().is_empty();
         let is_child = request
-            .messages
+            .messages()
             .last()
             .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
         self.requests.lock().unwrap().push(request);
@@ -480,10 +480,10 @@ fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() 
     assert_eq!(output.tool_results.len(), tool_call_count);
     assert!(output.tool_results.iter().all(|result| result.success));
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].tool_results.len(), tool_call_count);
+    assert_eq!(requests[1].tool_results().len(), tool_call_count);
     assert!(
         requests[1]
-            .tool_results
+            .tool_results()
             .iter()
             .any(|result| result.call_id == format!("call_{}", tool_call_count - 1))
     );
@@ -520,9 +520,9 @@ fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
     )));
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].tool_results.len(), 1);
-    assert_eq!(requests[1].tool_results[0].call_id, "call_final");
-    assert_eq!(requests[1].tool_results[0].output, "final tool text");
+    assert_eq!(requests[1].tool_results().len(), 1);
+    assert_eq!(requests[1].tool_results()[0].call_id, "call_final");
+    assert_eq!(requests[1].tool_results()[0].output, "final tool text");
     assert!(requests[1].conversation_items().iter().any(|item| matches!(
         item,
         ProviderConversationItem::ToolResult(result)
@@ -573,13 +573,13 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
         .iter()
         .find(|request| {
             request
-                .tool_results
+                .tool_results()
                 .iter()
                 .any(|result| result.call_id == "parent_subagents")
         })
         .expect("parent continuation with parallel_subagents result");
-    let result = parent_continuation
-        .tool_results
+    let parent_tool_results = parent_continuation.tool_results();
+    let result = parent_tool_results
         .iter()
         .find(|result| result.call_id == "parent_subagents")
         .unwrap();
@@ -747,7 +747,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
         .unwrap();
 
     let requests = provider.requests();
-    assert_eq!(requests[1].tool_results[0].output, "hello");
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
     assert!(!format!("{:?}", requests[1]).contains("hook-secret"));
     assert!(
         sink.outputs
@@ -805,11 +805,11 @@ fn before_hook_block_prevents_target_tool_dispatch() {
     assert!(!target.exists());
     let requests = provider.requests();
     assert!(
-        requests[1].tool_results[0]
+        requests[1].tool_results()[0]
             .output
             .contains("blocked by local before_tool hook policy")
     );
-    assert!(!requests[1].tool_results[0].output.contains("exit 9"));
+    assert!(!requests[1].tool_results()[0].output.contains("exit 9"));
 }
 
 #[cfg(unix)]
@@ -1850,9 +1850,9 @@ fn write_tool_start_event_precedes_result_and_provider_gets_raw_output() {
     assert!(start_position < result_position);
     assert_eq!(std::fs::read_to_string(target).unwrap(), "secret payload");
     let requests = provider.requests();
-    assert!(requests[1].tool_results[0].output.contains("wrote"));
-    assert!(!requests[1].tool_results[0].output.contains("RUNNING"));
-    assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    assert!(requests[1].tool_results()[0].output.contains("wrote"));
+    assert!(!requests[1].tool_results()[0].output.contains("RUNNING"));
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
 }
 
 #[test]
@@ -1894,7 +1894,7 @@ fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
     assert!(start_position < result_position);
     let requests = provider.requests();
     assert_eq!(
-        requests[1].tool_results[0].output,
+        requests[1].tool_results()[0].output,
         sink.outputs
             .iter()
             .find_map(|event| match event {
@@ -1903,8 +1903,8 @@ fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
             })
             .unwrap()
     );
-    assert!(!requests[1].tool_results[0].output.contains("RUNNING"));
-    assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    assert!(!requests[1].tool_results()[0].output.contains("RUNNING"));
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
 }
 
 #[test]
@@ -2034,7 +2034,7 @@ fn lifecycle_events_wrap_tool_result_without_persistence_or_provider_changes() {
     ));
 
     let requests = provider.requests();
-    assert_eq!(requests[1].tool_results[0].output, "hello");
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
     let event_types = session
         .read_events()
         .unwrap()
@@ -2116,7 +2116,7 @@ fn fallback_tool_result_uses_display_activity_id_without_provider_continuation_c
         Some(OutputEvent::ToolResult { call, .. }) if call.id == "turn-0/tool-0-read"
     ));
     let requests = provider.requests();
-    assert_eq!(requests[1].tool_results[0].call_id, "");
+    assert_eq!(requests[1].tool_results()[0].call_id, "");
 }
 
 #[test]
@@ -2149,16 +2149,16 @@ fn agent_continues_after_one_tool_result_and_records_session_events() {
     assert_eq!(output.tool_results[0].content, "hello");
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
-    assert!(requests[0].tool_results.is_empty());
-    assert_eq!(requests[1].response_items[0]["type"], "function_call");
-    assert_eq!(requests[1].response_items[0]["call_id"], "call_1");
+    assert!(requests[0].tool_results().is_empty());
+    assert_eq!(requests[1].response_items()[0]["type"], "function_call");
+    assert_eq!(requests[1].response_items()[0]["call_id"], "call_1");
     assert_eq!(
-        requests[1].response_items[1]["type"],
+        requests[1].response_items()[1]["type"],
         "function_call_output"
     );
-    assert_eq!(requests[1].response_items[1]["output"], "hello");
-    assert_eq!(requests[1].tool_results[0].call_id, "call_1");
-    assert_eq!(requests[1].tool_results[0].output, "hello");
+    assert_eq!(requests[1].response_items()[1]["output"], "hello");
+    assert_eq!(requests[1].tool_results()[0].call_id, "call_1");
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
 
     let event_types = session
         .read_events()
@@ -2210,9 +2210,9 @@ fn visible_tool_blocks_do_not_change_provider_continuation() {
     assert_eq!(output.tool_results[0].content, "hello");
     assert!(!output.tool_results[0].content.contains("TOOL START"));
     let requests = provider.requests();
-    assert_eq!(requests[1].tool_results[0].output, "hello");
-    assert_eq!(requests[1].response_items[1]["output"], "hello");
-    assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
+    assert_eq!(requests[1].response_items()[1]["output"], "hello");
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
 }
 
 #[test]
@@ -2295,10 +2295,10 @@ fn visible_tool_blocks_display_failures_and_preserve_raw_failure_content() {
     assert_eq!(output.tool_results.len(), 1);
     let requests = provider.requests();
     assert_eq!(
-        requests[1].tool_results[0].output,
+        requests[1].tool_results()[0].output,
         output.tool_results[0].content
     );
-    assert!(!requests[1].tool_results[0].output.contains("TOOL START"));
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
 }
 
 #[test]
@@ -2379,8 +2379,11 @@ fn agent_executes_parallel_subagents_tool_call_and_continues() {
     );
     let requests = provider.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].tool_results[0].call_id, "call_subagents");
-    assert_eq!(requests[1].tool_results[0].tool_name, "parallel_subagents");
+    assert_eq!(requests[1].tool_results()[0].call_id, "call_subagents");
+    assert_eq!(
+        requests[1].tool_results()[0].tool_name,
+        "parallel_subagents"
+    );
 }
 
 #[test]
@@ -2630,26 +2633,26 @@ fn agent_continues_past_former_provider_tool_budget() {
     let continuation_call_ids = requests
         .iter()
         .skip(1)
-        .map(|request| request.tool_results[0].call_id.as_str())
+        .map(|request| request.tool_results().last().unwrap().call_id.clone())
         .collect::<Vec<_>>();
     let expected_call_ids = (0..40)
         .map(|index| format!("call_{index}"))
         .collect::<Vec<_>>();
+    assert_eq!(continuation_call_ids, expected_call_ids);
     assert_eq!(
-        continuation_call_ids,
-        expected_call_ids
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
+        requests[32].tool_results().last().unwrap().call_id,
+        "call_31"
     );
-    assert_eq!(requests[32].tool_results[0].call_id, "call_31");
-    assert_eq!(requests[33].tool_results[0].call_id, "call_32");
-    assert!(requests[33].response_items.len() >= requests[32].response_items.len());
-    assert!(requests[33].response_items.iter().any(|item| {
+    assert_eq!(
+        requests[33].tool_results().last().unwrap().call_id,
+        "call_32"
+    );
+    assert!(requests[33].response_items().len() >= requests[32].response_items().len());
+    assert!(requests[33].response_items().iter().any(|item| {
         item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
             && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
     }));
-    assert!(requests[33].response_items.iter().any(|item| {
+    assert!(requests[33].response_items().iter().any(|item| {
         item.get("type").and_then(serde_json::Value::as_str) == Some("function_call_output")
             && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
     }));

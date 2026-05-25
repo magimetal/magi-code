@@ -950,7 +950,7 @@ mod tests {
             &mut state,
         );
         assert!(result.changed);
-        assert_eq!(state.session_picker.as_ref().unwrap().selected, 1);
+        assert_eq!(state.modals.session_picker.as_ref().unwrap().selected, 1);
         assert_eq!(state.transcript_scroll, 0);
     }
 
@@ -985,8 +985,8 @@ mod tests {
             &mut state,
         );
         assert!(!at_top.changed);
-        assert_eq!(state.session_picker.as_ref().unwrap().selected, 0);
-        assert_eq!(state.session_picker.as_ref().unwrap().scroll, 0);
+        assert_eq!(state.modals.session_picker.as_ref().unwrap().selected, 0);
+        assert_eq!(state.modals.session_picker.as_ref().unwrap().scroll, 0);
         assert_eq!(state.transcript_scroll, 0);
         assert_eq!(state.activity_scroll, 4);
         assert_eq!(state.detail_scroll, 5);
@@ -1004,7 +1004,7 @@ mod tests {
                 &mut state,
             );
         }
-        let picker = state.session_picker.as_ref().unwrap();
+        let picker = state.modals.session_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 2);
         assert_eq!(picker.scroll, 0);
         assert_eq!(state.transcript_scroll, 0);

@@ -7,7 +7,6 @@ use super::tool_continuation::{ToolCallFingerprint, function_call_item};
 #[derive(Debug, Default)]
 pub(super) struct AgentTurnState {
     current_turn_items: Vec<ProviderConversationItem>,
-    current_request_tool_results: Vec<ProviderToolResult>,
     current_assistant_segment: String,
     current_assistant_replay_pending: String,
     seen_tool_calls: HashSet<ToolCallFingerprint>,
@@ -18,10 +17,6 @@ pub(super) struct AgentTurnState {
 impl AgentTurnState {
     pub(super) fn request_items(&self) -> Vec<ProviderConversationItem> {
         self.current_turn_items.clone()
-    }
-
-    pub(super) fn request_tool_results(&self) -> Vec<ProviderToolResult> {
-        self.current_request_tool_results.clone()
     }
 
     pub(super) fn iteration(&self) -> usize {
@@ -81,11 +76,7 @@ impl AgentTurnState {
             .push(ProviderConversationItem::ToolResult(provider_result));
     }
 
-    pub(super) fn finish_tool_iteration(
-        &mut self,
-        next_request_tool_results: Vec<ProviderToolResult>,
-    ) {
-        self.current_request_tool_results = next_request_tool_results;
+    pub(super) fn finish_tool_iteration(&mut self) {
         self.current_assistant_segment.clear();
         self.current_assistant_replay_pending.clear();
         self.iteration += 1;

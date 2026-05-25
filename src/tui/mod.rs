@@ -5,6 +5,7 @@ mod clipboard;
 mod event_delivery;
 mod events;
 mod input;
+mod input_modal;
 mod keybindings;
 mod layout;
 mod mouse;
@@ -19,11 +20,17 @@ mod selection;
 mod session_commands;
 mod session_history;
 pub(crate) mod state;
+mod submit_command;
 mod terminal;
 mod theme;
 mod toast;
 mod transcript;
+mod worker;
 
+#[cfg(test)]
+use self::submit_command::{
+    is_new_session_command, is_quit_command, slash_command_token, unsupported_slash_command,
+};
 use self::{
     autocomplete_sources::{
         refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
@@ -38,13 +45,20 @@ use self::{
         apply_footer_context, execute_new_session_command, execute_switch_session_command,
         session_picker_rows,
     },
+    submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
+    worker::{
+        WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
+        send_completion,
+    },
 };
+#[cfg(test)]
+use crate::commands::BuiltInCommand;
 use crate::{
     agent_runner::{
         ProviderRunOptions, append_primary_agent_to_main_prompt,
         new_parent_agent_with_subagent_profiles, run_provider_once_streaming,
     },
-    commands::{BuiltInCommand, CommandRegistry},
+    commands::CommandRegistry,
     config::EffectiveConfig,
     instructions::InstructionFile,
     output::{ActivityEvent, ActivitySender, OutputEvent},
@@ -61,7 +75,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -104,69 +118,6 @@ pub(crate) enum TuiEvent {
         title: String,
     },
     UpdateCheck(UpdateCheckResult),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SubmitDecision {
-    Accept,
-    IgnoreEmpty,
-    RejectActive,
-}
-
-#[derive(Debug, Clone)]
-enum WorkerFinalEvent {
-    Done,
-    RunCanceled {
-        prompt: String,
-    },
-    Error(String),
-    LoginFinished {
-        provider_id: String,
-        result: Result<String, String>,
-    },
-}
-
-impl WorkerFinalEvent {
-    fn into_tui_event(self) -> TuiEvent {
-        match self {
-            Self::Done => TuiEvent::Done,
-            Self::RunCanceled { prompt } => TuiEvent::RunCanceled { prompt },
-            Self::Error(error) => TuiEvent::Error(error),
-            Self::LoginFinished {
-                provider_id,
-                result,
-            } => TuiEvent::LoginFinished {
-                provider_id,
-                result,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-struct WorkerOutcomeState {
-    final_event: Mutex<Option<WorkerFinalEvent>>,
-    final_event_sent: AtomicBool,
-}
-
-impl WorkerOutcomeState {
-    fn store_final_event(&self, event: Option<WorkerFinalEvent>) {
-        if let Ok(mut final_event) = self.final_event.lock() {
-            *final_event = event;
-        }
-    }
-
-    fn final_event(&self) -> Option<WorkerFinalEvent> {
-        self.final_event.lock().ok().and_then(|event| event.clone())
-    }
-
-    fn mark_final_event_sent(&self) {
-        self.final_event_sent.store(true, Ordering::SeqCst);
-    }
-
-    fn final_event_sent(&self) -> bool {
-        self.final_event_sent.load(Ordering::SeqCst)
-    }
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -289,44 +240,6 @@ fn drain_tui_events(
     result
 }
 
-fn apply_worker_final_event(state: &mut state::MissionControlState, event: WorkerFinalEvent) {
-    match event {
-        WorkerFinalEvent::Done => {
-            state.finish_assistant_streaming();
-            state.status = "run complete".to_string();
-        }
-        WorkerFinalEvent::RunCanceled { prompt } => {
-            state.finish_assistant_streaming();
-            let preview = crate::tui::transcript::sanitize_preview(&prompt);
-            state.mark_running_prompt_canceled();
-            state.record_canceled_transcript(&preview);
-            state.status = format!("canceled: {preview}");
-        }
-        WorkerFinalEvent::Error(error) => {
-            state.finish_assistant_streaming();
-            state.record_error_transcript(&error);
-            state.status = error;
-        }
-        WorkerFinalEvent::LoginFinished {
-            provider_id,
-            result,
-        } => match result {
-            Ok(message) => {
-                state.clear_active_login();
-                if state.provider == provider_id {
-                    state.provider_ready = true;
-                }
-                state.status = message;
-            }
-            Err(error) => {
-                state.clear_active_login();
-                state.record_error_transcript(&error);
-                state.status = error;
-            }
-        },
-    }
-}
-
 fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
     let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
@@ -366,27 +279,6 @@ fn auth_picker_visible_rows(terminal_area: ratatui::layout::Rect, has_notice: bo
     picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
 }
 
-fn send_completion(
-    sender: &Sender<TuiEvent>,
-    outcome: &WorkerOutcomeState,
-    final_event: Option<WorkerFinalEvent>,
-) {
-    outcome.store_final_event(final_event.clone());
-    if let Some(event) = final_event {
-        match send_critical(sender, event.into_tui_event()) {
-            Err(error) => {
-                let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-            }
-            _ => {
-                outcome.mark_final_event_sent();
-            }
-        }
-    }
-    if let Err(error) = send_critical(sender, TuiEvent::RunFinished) {
-        let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-    }
-}
-
 fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: F) -> JoinHandle<()>
 where
     F: FnOnce() -> UpdateCheckResult + Send + 'static,
@@ -401,135 +293,12 @@ where
     })
 }
 
-fn slash_command_token(prompt: &str) -> Option<&str> {
-    let trimmed = prompt.trim();
-    if !trimmed.starts_with('/') {
-        return None;
-    }
-    Some(
-        trimmed
-            .split_once(char::is_whitespace)
-            .map(|(command, _)| command)
-            .unwrap_or(trimmed),
-    )
-}
-
-fn slash_command_arg(prompt: &str) -> Option<&str> {
-    prompt
-        .trim()
-        .split_once(char::is_whitespace)
-        .map(|(_, arg)| arg.trim())
-        .filter(|arg| !arg.is_empty())
-}
-
-fn built_in_command_for_token(token: &str) -> Option<BuiltInCommand> {
-    let name = token.strip_prefix('/')?;
-    BuiltInCommand::ALL
-        .iter()
-        .copied()
-        .find(|command| command.name() == name)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum TuiSubmitCommand<'a> {
-    Login(Option<&'a str>),
-    Logout(Option<&'a str>),
-    Model(Option<&'a str>),
-    Skills,
-    Sessions(Option<&'a str>),
-    SystemPrompt,
-    New,
-    Quit,
-    Unsupported(&'a str),
-    None,
-}
-
-impl TuiSubmitCommand<'_> {
-    fn requires_idle(&self) -> bool {
-        matches!(
-            self,
-            Self::Login(_)
-                | Self::Logout(_)
-                | Self::Model(_)
-                | Self::Skills
-                | Self::Sessions(_)
-                | Self::New
-        )
-    }
-
-    fn active_run_error(&self) -> Option<&'static str> {
-        match self {
-            Self::Login(_) => Some("cannot start login while a prompt is running"),
-            Self::Logout(_) => Some("cannot logout while a prompt is running"),
-            Self::Model(_) => Some("cannot change model while a prompt is running"),
-            Self::Skills => Some("cannot manage skills while a prompt is running"),
-            Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
-            Self::New => Some("cannot start a new session while a prompt is running"),
-            Self::SystemPrompt | Self::Quit | Self::Unsupported(_) | Self::None => None,
-        }
-    }
-}
-
-fn tui_submit_command(prompt: &str) -> TuiSubmitCommand<'_> {
-    let Some(token) = slash_command_token(prompt) else {
-        return TuiSubmitCommand::None;
-    };
-    let arg = slash_command_arg(prompt);
-    match built_in_command_for_token(token) {
-        Some(BuiltInCommand::Login) => TuiSubmitCommand::Login(arg),
-        Some(BuiltInCommand::Logout) => TuiSubmitCommand::Logout(arg),
-        Some(BuiltInCommand::New) => TuiSubmitCommand::New,
-        Some(BuiltInCommand::Model) => TuiSubmitCommand::Model(arg),
-        Some(BuiltInCommand::SystemPrompt) => TuiSubmitCommand::SystemPrompt,
-        Some(BuiltInCommand::Skills) => TuiSubmitCommand::Skills,
-        Some(BuiltInCommand::Sessions) => TuiSubmitCommand::Sessions(arg),
-        Some(BuiltInCommand::Quit) => TuiSubmitCommand::Quit,
-        None => TuiSubmitCommand::Unsupported(token),
-    }
-}
-
-#[cfg(test)]
-fn is_new_session_command(prompt: &str) -> bool {
-    matches!(tui_submit_command(prompt), TuiSubmitCommand::New)
-}
-
-#[cfg(test)]
-fn is_quit_command(prompt: &str) -> bool {
-    matches!(tui_submit_command(prompt), TuiSubmitCommand::Quit)
-}
-
 fn codex_refresh_error_message(error: impl std::fmt::Display) -> String {
     let error = error.to_string();
     if error.contains("run /login openai-codex") {
         format!("openai-codex credential refresh failed: {error}")
     } else {
         format!("openai-codex credential refresh failed: {error}; run /login openai-codex")
-    }
-}
-
-#[cfg(test)]
-fn unsupported_slash_command(prompt: &str) -> Option<&str> {
-    match tui_submit_command(prompt) {
-        TuiSubmitCommand::Unsupported(command) => Some(command),
-        TuiSubmitCommand::Login(_)
-        | TuiSubmitCommand::Logout(_)
-        | TuiSubmitCommand::Model(_)
-        | TuiSubmitCommand::Skills
-        | TuiSubmitCommand::Sessions(_)
-        | TuiSubmitCommand::SystemPrompt
-        | TuiSubmitCommand::New
-        | TuiSubmitCommand::Quit
-        | TuiSubmitCommand::None => None,
-    }
-}
-
-fn submit_decision(active_run: bool, prompt: &str) -> SubmitDecision {
-    if prompt.trim().is_empty() {
-        SubmitDecision::IgnoreEmpty
-    } else if active_run {
-        SubmitDecision::RejectActive
-    } else {
-        SubmitDecision::Accept
     }
 }
 
@@ -586,14 +355,6 @@ struct MissionControlApp {
     events: Sender<TuiEvent>,
     active_run: bool,
     worker: Option<WorkerState>,
-}
-
-struct WorkerState {
-    handle: JoinHandle<()>,
-    cancel: Arc<AtomicBool>,
-    login_manual: Option<mpsc::Sender<String>>,
-    outcome: Arc<WorkerOutcomeState>,
-    outcome_reconciled: bool,
 }
 
 impl MissionControlApp {
@@ -752,18 +513,20 @@ impl MissionControlApp {
                                 wrap_width: area.width.max(1),
                             }
                         });
-                    let login_picker_viewport = state.login_picker.as_ref().and_then(|picker| {
-                        picker_viewport(render::auth_picker_list_area(
-                            last_area,
-                            picker.notice.is_some(),
-                        ))
-                    });
-                    let model_picker_viewport = state.model_picker.as_ref().and_then(|picker| {
-                        picker_viewport(render::model_picker_list_area(
-                            last_area,
-                            picker.notice.is_some(),
-                        ))
-                    });
+                    let login_picker_viewport =
+                        state.modals.login_picker.as_ref().and_then(|picker| {
+                            picker_viewport(render::auth_picker_list_area(
+                                last_area,
+                                picker.notice.is_some(),
+                            ))
+                        });
+                    let model_picker_viewport =
+                        state.modals.model_picker.as_ref().and_then(|picker| {
+                            picker_viewport(render::model_picker_list_area(
+                                last_area,
+                                picker.notice.is_some(),
+                            ))
+                        });
                     let sessions_modal_viewport =
                         picker_viewport(render::sessions_modal_list_area(last_area));
                     let skills_modal_viewport =
@@ -828,8 +591,11 @@ impl MissionControlApp {
                             self.submit_custom_provider_setup_step(&mut state);
                         }
                         input::InputAction::CopyLoginUrl => {
-                            if let Some(url) =
-                                state.active_login.as_ref().map(|login| login.url.clone())
+                            if let Some(url) = state
+                                .modals
+                                .active_login
+                                .as_ref()
+                                .map(|login| login.url.clone())
                             {
                                 apply_copy_request(
                                     &url,
@@ -841,6 +607,7 @@ impl MissionControlApp {
                         }
                         input::InputAction::OpenLoginUrl => {
                             state.status = match state
+                                .modals
                                 .active_login
                                 .as_ref()
                                 .map(|login| login.url.as_str())
@@ -855,7 +622,7 @@ impl MissionControlApp {
                             };
                         }
                         input::InputAction::CancelLogin => {
-                            if state.custom_provider_setup.is_some() {
+                            if state.modals.custom_provider_setup.is_some() {
                                 state.clear_custom_provider_setup();
                                 state.status =
                                     "custom provider setup cancelled; settings unchanged"
@@ -1673,7 +1440,7 @@ impl MissionControlApp {
     }
 
     fn submit_custom_provider_setup_step(&mut self, ui_state: &mut state::MissionControlState) {
-        let Some(setup) = ui_state.custom_provider_setup.clone() else {
+        let Some(setup) = ui_state.modals.custom_provider_setup.clone() else {
             ui_state.status = "no custom provider setup is active".to_string();
             return;
         };
@@ -1681,7 +1448,7 @@ impl MissionControlApp {
             state::CustomProviderSetupStep::Label => {
                 match crate::config::derive_custom_provider_id(&setup.label) {
                     Ok(provider_id) => {
-                        if let Some(active) = &mut ui_state.custom_provider_setup {
+                        if let Some(active) = &mut ui_state.modals.custom_provider_setup {
                             active.provider_id = Some(provider_id.clone());
                             active.step = state::CustomProviderSetupStep::BaseUrl;
                             active.error = None;
@@ -1698,7 +1465,7 @@ impl MissionControlApp {
             state::CustomProviderSetupStep::BaseUrl => {
                 match crate::config::normalize_custom_provider_base_url(&setup.base_url) {
                     Ok(base_url) => {
-                        if let Some(active) = &mut ui_state.custom_provider_setup {
+                        if let Some(active) = &mut ui_state.modals.custom_provider_setup {
                             active.base_url = base_url;
                             active.step = state::CustomProviderSetupStep::ApiKeyEnvVar;
                             active.error = None;
@@ -1778,7 +1545,11 @@ impl MissionControlApp {
     }
 
     fn confirm_custom_provider_replacement(&mut self, ui_state: &mut state::MissionControlState) {
-        let Some(confirmation) = ui_state.custom_provider_replacement_confirmation.clone() else {
+        let Some(confirmation) = ui_state
+            .modals
+            .custom_provider_replacement_confirmation
+            .clone()
+        else {
             ui_state.status = "no custom provider replacement pending".to_string();
             return;
         };
@@ -1952,7 +1723,7 @@ mod tests {
         let result = drain_tui_events(&receiver, &mut ui_state);
 
         assert!(result.changed);
-        let picker = ui_state.model_picker.as_ref().unwrap();
+        let picker = ui_state.modals.model_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 5);
         assert_eq!(picker.scroll, 4);
     }
@@ -2259,7 +2030,7 @@ mod tests {
 
         assert!(result.changed);
         assert!(!state.provider_ready);
-        assert!(state.active_login.is_none());
+        assert!(state.modals.active_login.is_none());
         assert_eq!(state.status, "OpenAI Codex configured");
     }
 
@@ -2442,7 +2213,7 @@ mod tests {
             test_area(),
         );
 
-        let modal = ui_state.system_prompt_modal.as_ref().unwrap();
+        let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
         assert!(!modal.content.trim().is_empty());
         assert!(modal.content.contains("Available built-in tools:"));
         assert!(modal.content.contains("## Subagent identities"));
@@ -2671,7 +2442,7 @@ mod tests {
         app.submit("/model".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(ui_state.status.contains("loading model catalogs"));
-        assert!(ui_state.model_picker.is_none());
+        assert!(ui_state.modals.model_picker.is_none());
         assert_eq!(ui_state.model, "test-model");
         assert!(receiver.try_recv().is_err());
         assert!(app.worker.is_none());
@@ -2687,23 +2458,33 @@ mod tests {
 
         app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
 
-        assert!(ui_state.custom_provider_setup.is_some());
+        assert!(ui_state.modals.custom_provider_setup.is_some());
         assert!(ui_state.status.contains("custom provider setup"));
         assert!(app.worker.is_none());
         assert!(!app.active_run);
-        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local AI".to_string();
-        app.submit_custom_provider_setup_step(&mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
-            "http://localhost:8080/v1".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .label = "Local AI".to_string();
         app.submit_custom_provider_setup_step(&mut ui_state);
         ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .base_url = "http://localhost:8080/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state
+            .modals
             .custom_provider_setup
             .as_mut()
             .unwrap()
             .api_key_env_var = "LOCAL_AI_KEY".to_string();
         app.submit_custom_provider_setup_step(&mut ui_state);
 
-        assert!(ui_state.custom_provider_setup.is_none());
+        assert!(ui_state.modals.custom_provider_setup.is_none());
         assert!(
             ui_state
                 .status
@@ -2725,14 +2506,23 @@ mod tests {
         let mut ui_state = state::MissionControlState::default();
 
         app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local Llama".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .label = "Local Llama".to_string();
         app.submit_custom_provider_setup_step(&mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
-            "http://localhost:11434/v1".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .base_url = "http://localhost:11434/v1".to_string();
         app.submit_custom_provider_setup_step(&mut ui_state);
         app.submit_custom_provider_setup_step(&mut ui_state);
 
-        assert!(ui_state.custom_provider_setup.is_none());
+        assert!(ui_state.modals.custom_provider_setup.is_none());
         assert!(ui_state.status.contains("API key not required"));
         assert!(!ui_state.status.contains("Set/export"));
         let settings = crate::config::read_settings(&app.config.paths).unwrap();
@@ -2756,13 +2546,28 @@ mod tests {
         .unwrap();
 
         app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local AI".to_string();
-        app.submit_custom_provider_setup_step(&mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().label = "New Local AI".to_string();
-        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
-            "http://localhost:9090/v1".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .label = "Local AI".to_string();
         app.submit_custom_provider_setup_step(&mut ui_state);
         ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .label = "New Local AI".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .base_url = "http://localhost:9090/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state
+            .modals
             .custom_provider_setup
             .as_mut()
             .unwrap()
@@ -2770,13 +2575,14 @@ mod tests {
         app.submit_custom_provider_setup_step(&mut ui_state);
 
         let confirmation = ui_state
+            .modals
             .custom_provider_replacement_confirmation
             .as_ref()
             .expect("duplicate custom provider should require replacement confirmation");
         assert_eq!(confirmation.provider_id, "local-ai");
         assert_eq!(confirmation.existing_label, "Old Local AI");
         assert_eq!(confirmation.label, "New Local AI");
-        assert!(ui_state.custom_provider_setup.is_some());
+        assert!(ui_state.modals.custom_provider_setup.is_some());
         assert!(ui_state.status.contains("already exists"));
         let settings = crate::config::read_settings(&app.config.paths).unwrap();
         let provider = settings.custom_providers.get("local-ai").unwrap();
@@ -2800,8 +2606,13 @@ mod tests {
             provider.api_key_env_var.as_deref(),
             Some("OLD_LOCAL_AI_KEY")
         );
-        assert!(ui_state.custom_provider_replacement_confirmation.is_none());
-        assert!(ui_state.custom_provider_setup.is_none());
+        assert!(
+            ui_state
+                .modals
+                .custom_provider_replacement_confirmation
+                .is_none()
+        );
+        assert!(ui_state.modals.custom_provider_setup.is_none());
     }
 
     #[test]
@@ -2820,13 +2631,28 @@ mod tests {
         .unwrap();
 
         app.start_login(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().label = "Local AI".to_string();
-        app.submit_custom_provider_setup_step(&mut ui_state);
-        ui_state.custom_provider_setup.as_mut().unwrap().label = "New Local AI".to_string();
-        ui_state.custom_provider_setup.as_mut().unwrap().base_url =
-            "http://localhost:9090/v1".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .label = "Local AI".to_string();
         app.submit_custom_provider_setup_step(&mut ui_state);
         ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .label = "New Local AI".to_string();
+        ui_state
+            .modals
+            .custom_provider_setup
+            .as_mut()
+            .unwrap()
+            .base_url = "http://localhost:9090/v1".to_string();
+        app.submit_custom_provider_setup_step(&mut ui_state);
+        ui_state
+            .modals
             .custom_provider_setup
             .as_mut()
             .unwrap()
@@ -2834,8 +2660,13 @@ mod tests {
         app.submit_custom_provider_setup_step(&mut ui_state);
         app.confirm_custom_provider_replacement(&mut ui_state);
 
-        assert!(ui_state.custom_provider_replacement_confirmation.is_none());
-        assert!(ui_state.custom_provider_setup.is_none());
+        assert!(
+            ui_state
+                .modals
+                .custom_provider_replacement_confirmation
+                .is_none()
+        );
+        assert!(ui_state.modals.custom_provider_setup.is_none());
         let settings = crate::config::read_settings(&app.config.paths).unwrap();
         let provider = settings.custom_providers.get("local-ai").unwrap();
         assert_eq!(provider.label, "New Local AI");
@@ -3085,7 +2916,7 @@ mod tests {
         app.logout_provider("local-ai", &mut ui_state);
 
         assert!(matches!(
-            ui_state.logout_confirmation.as_ref(),
+            ui_state.modals.logout_confirmation.as_ref(),
             Some(confirmation) if confirmation.provider_id == "local-ai"
         ));
         ui_state.close_logout_confirmation();
@@ -3129,7 +2960,7 @@ mod tests {
             test_area(),
         );
 
-        assert!(ui_state.logout_confirmation.is_some());
+        assert!(ui_state.modals.logout_confirmation.is_some());
         assert!(app.worker.is_none());
         assert!(!app.active_run);
         assert!(receiver.try_recv().is_err());
@@ -3191,7 +3022,7 @@ mod tests {
         );
 
         assert!(matches!(action, input::InputAction::None));
-        assert!(ui_state.login_picker.is_none());
+        assert!(ui_state.modals.login_picker.is_none());
         assert!(
             crate::config::read_auth(&app.config.paths)
                 .unwrap()
@@ -3246,7 +3077,7 @@ mod tests {
             receiver.try_recv().unwrap(),
             TuiEvent::Error(message) if message.contains("expected ident") || message.contains("key must be a string")
         ));
-        assert!(ui_state.logout_confirmation.is_none());
+        assert!(ui_state.modals.logout_confirmation.is_none());
     }
 
     #[cfg(unix)]
@@ -3277,7 +3108,7 @@ mod tests {
             receiver.try_recv().unwrap(),
             TuiEvent::Error(message) if message.contains("auth.json permissions must be private")
         ));
-        assert!(ui_state.logout_confirmation.is_none());
+        assert!(ui_state.modals.logout_confirmation.is_none());
     }
 
     #[test]
@@ -3320,7 +3151,7 @@ mod tests {
         app.remove_logout_provider(crate::providers::OPENAI_CODEX_PROVIDER, &mut ui_state);
         app.open_model_picker(&mut ui_state, test_area());
 
-        assert!(ui_state.model_picker.is_none());
+        assert!(ui_state.modals.model_picker.is_none());
         assert!(ui_state.status.contains("loading model catalogs"));
     }
 
@@ -3513,7 +3344,7 @@ mod tests {
 
         app.submit("/skills".to_string(), &mut ui_state, &receiver, test_area());
         assert!(ui_state.skills_modal_visible());
-        assert!(ui_state.skills_modal.as_ref().unwrap().rows[0].enabled);
+        assert!(ui_state.modals.skills_modal.as_ref().unwrap().rows[0].enabled);
 
         app.set_skill_enabled("review", false, &mut ui_state);
         assert!(!app.skills.skills.contains_key("review"));
@@ -3524,7 +3355,7 @@ mod tests {
 
         let mut fresh_state = state::MissionControlState::default();
         app.open_skills_modal(&mut fresh_state, test_area());
-        assert!(!fresh_state.skills_modal.as_ref().unwrap().rows[0].enabled);
+        assert!(!fresh_state.modals.skills_modal.as_ref().unwrap().rows[0].enabled);
     }
 
     #[test]
@@ -3552,7 +3383,10 @@ mod tests {
         );
 
         assert!(ui_state.session_picker_visible());
-        assert_eq!(ui_state.session_picker.as_ref().unwrap().rows.len(), 1);
+        assert_eq!(
+            ui_state.modals.session_picker.as_ref().unwrap().rows.len(),
+            1
+        );
         assert!(app.worker.is_none());
         assert!(!app.active_run);
         assert!(receiver.try_recv().is_err());

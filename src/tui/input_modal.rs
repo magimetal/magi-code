@@ -1,0 +1,314 @@
+use super::{
+    input::{InputAction, PickerViewport, SystemPromptViewport},
+    state::{AuthPickerMode, MissionControlState},
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ModalKeyViewports {
+    pub(super) system_prompt: SystemPromptViewport,
+    pub(super) login_picker: PickerViewport,
+    pub(super) model_picker: PickerViewport,
+    pub(super) sessions_modal: PickerViewport,
+    pub(super) skills_modal: PickerViewport,
+}
+
+pub(super) fn handle_modal_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewports: ModalKeyViewports,
+) -> Option<InputAction> {
+    if state.session_picker_visible() {
+        return Some(handle_session_picker_key(
+            key,
+            state,
+            viewports.sessions_modal,
+        ));
+    }
+
+    if state.skills_modal_visible() {
+        return Some(handle_skills_modal_key(key, state, viewports.skills_modal));
+    }
+
+    if state.system_prompt_modal_visible() {
+        return Some(handle_system_prompt_modal_key(
+            key,
+            state,
+            viewports.system_prompt,
+        ));
+    }
+
+    if state.modals.logout_confirmation.is_some() {
+        return Some(handle_logout_confirmation_key(key, state));
+    }
+
+    if state
+        .modals
+        .custom_provider_replacement_confirmation
+        .is_some()
+    {
+        return Some(handle_custom_provider_replacement_key(key, state));
+    }
+
+    if state.modals.custom_provider_setup.is_some() {
+        return Some(handle_custom_provider_setup_key(key, state));
+    }
+
+    if state.modals.active_login.is_some() {
+        return Some(handle_active_login_key(key, state));
+    }
+
+    if state.modals.login_picker.is_some() {
+        return Some(handle_login_picker_key(key, state, viewports.login_picker));
+    }
+
+    if state.modals.model_picker.is_some() {
+        return Some(handle_model_picker_key(key, state, viewports.model_picker));
+    }
+
+    None
+}
+
+fn handle_session_picker_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            state.session_picker_up(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            state.session_picker_down(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if let Some(session_id) = state.selected_session_id() {
+                state.close_session_picker();
+                InputAction::SelectSession(session_id)
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_session_picker();
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_skills_modal_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            state.skills_modal_up(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            state.skills_modal_down(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if let Some((name, enabled)) = state.toggle_selected_skill() {
+                InputAction::SetSkillEnabled { name, enabled }
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_skills_modal();
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_system_prompt_modal_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: SystemPromptViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc | KeyCode::Char('q'), KeyModifiers::NONE) => {
+            state.close_system_prompt_modal();
+        }
+        (KeyCode::Up, KeyModifiers::NONE | KeyModifiers::ALT) => {
+            state.scroll_system_prompt_up_by(1, viewport.visible_rows, viewport.wrap_width);
+        }
+        (KeyCode::Down, KeyModifiers::NONE | KeyModifiers::ALT) => {
+            state.scroll_system_prompt_down_by(1, viewport.visible_rows, viewport.wrap_width);
+        }
+        (KeyCode::PageUp, KeyModifiers::NONE) => {
+            state.scroll_system_prompt_up_by(
+                viewport.visible_rows,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+        }
+        (KeyCode::PageDown, KeyModifiers::NONE) => {
+            state.scroll_system_prompt_down_by(
+                viewport.visible_rows,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+        }
+        (KeyCode::Home, KeyModifiers::NONE) => {
+            state.scroll_system_prompt_up_by(u16::MAX, viewport.visible_rows, viewport.wrap_width);
+        }
+        (KeyCode::End, KeyModifiers::NONE) => {
+            state.scroll_system_prompt_down_by(
+                u16::MAX,
+                viewport.visible_rows,
+                viewport.wrap_width,
+            );
+        }
+        _ => {}
+    }
+    InputAction::None
+}
+
+fn handle_logout_confirmation_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if let Some(confirmation) = state.modals.logout_confirmation.clone() {
+                state.close_logout_confirmation();
+                InputAction::ConfirmLogout(confirmation.provider_id)
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_logout_confirmation();
+            InputAction::CancelLogout
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_custom_provider_replacement_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Enter, KeyModifiers::NONE) => InputAction::ConfirmCustomProviderReplacement,
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_custom_provider_replacement_confirmation();
+            InputAction::CancelCustomProviderReplacement
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_custom_provider_setup_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelLogin,
+        (KeyCode::Enter, KeyModifiers::NONE) => InputAction::SubmitCustomProviderSetupStep,
+        (KeyCode::Backspace, KeyModifiers::NONE) => {
+            state.backspace_custom_provider_setup();
+            InputAction::None
+        }
+        (KeyCode::Char(ch), modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            state.insert_custom_provider_setup_char(ch);
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_active_login_key(key: KeyEvent, state: &mut MissionControlState) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, KeyModifiers::NONE) => InputAction::CancelLogin,
+        (KeyCode::Char('y'), KeyModifiers::CONTROL) => InputAction::CopyLoginUrl,
+        (KeyCode::Char('o'), KeyModifiers::CONTROL) => InputAction::OpenLoginUrl,
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if let Some(input) = state.take_login_fallback_input() {
+                InputAction::SubmitLoginFallback(input)
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Backspace, KeyModifiers::NONE) => {
+            state.backspace_login_fallback();
+            InputAction::None
+        }
+        (KeyCode::Char(ch), modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            state.insert_login_fallback_char(ch);
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_login_picker_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            state.login_picker_up(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            state.login_picker_down(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            let mode = state.modals.login_picker.as_ref().map(|picker| picker.mode);
+            if let Some(provider_id) = state.selected_login_provider_id() {
+                state.close_login_picker();
+                if mode == Some(AuthPickerMode::Logout) {
+                    InputAction::SelectLogoutProvider(provider_id)
+                } else {
+                    InputAction::SelectLoginProvider(provider_id)
+                }
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_login_picker();
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_model_picker_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            state.model_picker_up(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            state.model_picker_down(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if let Some(model_id) = state.selected_model_picker_id() {
+                state.close_model_picker();
+                InputAction::SelectModel(model_id)
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_model_picker();
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}

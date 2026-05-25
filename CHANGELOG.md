@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-05-25
+
+### Changed
+
+- Completed accepted maintainability remediation by consolidating shared shell runtime and cwd preflight logic, reducing repeated subagent failure handling, splitting Mission Control modal/input/worker helpers, and tightening provider request invariants without intended runtime behavior changes.
+
+### Documentation
+
+- Added the accepted maintainability remediation implementation plan as a repo plan artifact.
+
 ## [0.15.1] - 2026-05-25
 
 ### Fixed

@@ -40,12 +40,12 @@ mod transcript_state;
 
 use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
+use modal::ModalState;
 pub(crate) use modal::{
-    ActiveLoginState, AuthPickerMode, CustomProviderReplacementConfirmationState,
-    CustomProviderSetupState, CustomProviderSetupStep, LoginPickerState, LoginProviderEntry,
-    LogoutConfirmationState, ModelPickerState, SessionPickerRow, SessionPickerState,
-    SkillToggleRow, SkillsModalState, SystemPromptModalState,
+    AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, SessionPickerRow, SkillToggleRow,
 };
+#[cfg(test)]
+pub(crate) use modal::{LoginPickerState, ModelPickerState, SessionPickerState, SkillsModalState};
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
 #[cfg(test)]
@@ -130,16 +130,7 @@ pub(crate) struct MissionControlState {
     pub(crate) autocomplete_dismissed_token: Option<String>,
     pub(crate) selection: Option<ActiveSelection>,
     pub(crate) toast: Option<ToastState>,
-    pub(crate) model_picker: Option<ModelPickerState>,
-    pub(crate) login_picker: Option<LoginPickerState>,
-    pub(crate) active_login: Option<ActiveLoginState>,
-    pub(crate) custom_provider_setup: Option<CustomProviderSetupState>,
-    pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
-    pub(crate) custom_provider_replacement_confirmation:
-        Option<CustomProviderReplacementConfirmationState>,
-    pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
-    pub(crate) skills_modal: Option<SkillsModalState>,
-    pub(crate) session_picker: Option<SessionPickerState>,
+    pub(crate) modals: ModalState,
     pub(crate) primary_agents: Vec<PrimaryAgentEntry>,
     pub(crate) selected_primary_agent: Option<usize>,
 }
@@ -872,9 +863,9 @@ impl MissionControlState {
         self.activity_follow_tail = false;
         self.detail_scroll = 0;
         self.help_scroll = 0;
-        self.system_prompt_modal = None;
-        self.skills_modal = None;
-        self.session_picker = None;
+        self.modals.system_prompt_modal = None;
+        self.modals.skills_modal = None;
+        self.modals.session_picker = None;
         self.selection = None;
         self.toast = None;
         self.clear_autocomplete();
@@ -1113,7 +1104,7 @@ impl MissionControlState {
         if self.footer_session_id.as_deref() == Some(session_id) {
             self.footer_session = label.clone();
         }
-        if let Some(picker) = &mut self.session_picker
+        if let Some(picker) = &mut self.modals.session_picker
             && let Some(row) = picker.rows.iter_mut().find(|row| row.id == session_id)
         {
             row.label = label;
@@ -1581,7 +1572,7 @@ mod tests {
         state.apply_session_title_update("session-abcdef12", "Friendly title");
 
         assert_eq!(state.footer_session, "Friendly title  [sess...ef12]");
-        let rows = &state.session_picker.as_ref().unwrap().rows;
+        let rows = &state.modals.session_picker.as_ref().unwrap().rows;
         assert_eq!(rows[0].label, "Friendly title  [sess...ef12]");
         assert_eq!(rows[1].label, "othe...er99");
     }
@@ -1606,7 +1597,7 @@ mod tests {
 
         assert_eq!(state.footer_session, "acti...ive1");
         assert_eq!(
-            state.session_picker.as_ref().unwrap().rows[0].label,
+            state.modals.session_picker.as_ref().unwrap().rows[0].label,
             "Old run title  [sess...le99]"
         );
     }
@@ -2820,7 +2811,7 @@ mod tests {
             token: "/s".into(),
         });
         state.open_session_picker(Vec::new(), 3);
-        let picker = state.session_picker.as_ref().unwrap();
+        let picker = state.modals.session_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 0);
         assert_eq!(picker.scroll, 0);
         assert_eq!(state.selected_session_id(), None);
@@ -2843,7 +2834,7 @@ mod tests {
         for _ in 0..3 {
             state.session_picker_down(2);
         }
-        let picker = state.session_picker.as_ref().unwrap();
+        let picker = state.modals.session_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 3);
         assert!(picker.selected >= picker.scroll);
         assert!(picker.selected < picker.scroll + 2);
@@ -2865,7 +2856,7 @@ mod tests {
         assert!(!state.session_picker_up(1));
         state.session_picker_down(1);
         assert!(!state.session_picker_down(1));
-        let picker = state.session_picker.as_ref().unwrap();
+        let picker = state.modals.session_picker.as_ref().unwrap();
         assert_eq!((picker.selected, picker.scroll), (1, 1));
     }
 
@@ -4512,11 +4503,11 @@ mod tests {
         };
 
         state.open_system_prompt_modal("one two three four five six".to_string());
-        assert_eq!(state.system_prompt_modal.as_ref().unwrap().scroll, 0);
+        assert_eq!(state.modals.system_prompt_modal.as_ref().unwrap().scroll, 0);
         state.scroll_system_prompt_down_by(10, 1, 5);
-        assert!(state.system_prompt_modal.as_ref().unwrap().scroll > 0);
+        assert!(state.modals.system_prompt_modal.as_ref().unwrap().scroll > 0);
         state.scroll_system_prompt_up_by(u16::MAX, 1, 5);
-        assert_eq!(state.system_prompt_modal.as_ref().unwrap().scroll, 0);
+        assert_eq!(state.modals.system_prompt_modal.as_ref().unwrap().scroll, 0);
         assert!(state.close_system_prompt_modal());
 
         assert_eq!(state.input, "draft");
