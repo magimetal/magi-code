@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added visible `skill` reference-file metadata in pending and completed CLI transcript output plus Mission Control transcript/activity detail surfaces.
 
+### Changed
+
+- Refactored agent session orchestration into focused provider stream, session persistence, tool lifecycle, and test modules while preserving runtime behavior.
+
 ### Fixed
 
 - Fixed local hook `fail` diagnostics so before-tool failures emit bounded local diagnostics, skip target tool dispatch, and avoid leaking hook output into provider requests.

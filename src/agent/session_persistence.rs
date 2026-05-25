@@ -1,0 +1,86 @@
+use super::{util::safe_error_message, AgentOutputSink};
+use crate::{
+    output::OutputEvent,
+    sessions::{
+        record_session_event, try_record_session_event, Session, SessionEventKind,
+        SessionReadDiagnostic,
+    },
+};
+use serde_json::Value;
+use std::path::Path;
+
+pub(super) struct SessionPersistence<'a> {
+    session: Option<&'a Session>,
+    cwd: &'a Path,
+    warning_emitted: bool,
+}
+
+impl<'a> SessionPersistence<'a> {
+    pub(super) fn new(session: Option<&'a Session>, cwd: &'a Path) -> Self {
+        Self {
+            session,
+            cwd,
+            warning_emitted: false,
+        }
+    }
+
+    pub(super) fn warn_once(
+        &mut self,
+        output_sink: &mut Option<&mut dyn AgentOutputSink>,
+        error: &anyhow::Error,
+    ) -> anyhow::Result<()> {
+        if self.warning_emitted {
+            return Ok(());
+        }
+        self.warning_emitted = true;
+        if let Some(sink) = output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: format!(
+                    "session persistence failed; future resume may be incomplete: {}",
+                    safe_error_message(error)
+                ),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn try_record(
+        &mut self,
+        kind: SessionEventKind,
+        payload: Value,
+        output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<()> {
+        if let Err(error) = try_record_session_event(self.session, self.cwd, kind, payload) {
+            self.warn_once(output_sink, &error)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_required(
+        &self,
+        kind: SessionEventKind,
+        payload: Value,
+    ) -> anyhow::Result<()> {
+        record_session_event(self.session, self.cwd, kind, payload)
+    }
+}
+
+pub(super) fn emit_replay_diagnostics(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    diagnostics: &[SessionReadDiagnostic],
+) -> anyhow::Result<()> {
+    if diagnostics.is_empty() {
+        return Ok(());
+    }
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::Diagnostic {
+            level: "warning".to_string(),
+            message: format!(
+                "session replay skipped {} unreadable JSONL line(s); continuing with valid session events only",
+                diagnostics.len()
+            ),
+        })?;
+    }
+    Ok(())
+}

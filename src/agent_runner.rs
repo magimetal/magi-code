@@ -1,5 +1,5 @@
 use crate::{
-    agent::AgentSession,
+    agent::{AgentSession, AgentSessionConfig},
     cancellation::AgentCancellation,
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
@@ -173,16 +173,17 @@ pub(crate) fn run_provider_once_streaming(
     );
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+    let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
+        .with_thinking_level(thinking_level)
+        .with_context_budget(context_budget)
+        .with_context_cache_dir(config.paths.cache.clone());
     let agent = AgentSession::new_with_prompt_dir(
         model.clone(),
         Some(&config.paths.prompts),
         instructions,
         skills,
     )?
-    .with_provider_id(selection.provider.clone())
-    .with_thinking_level(thinking_level)
-    .with_context_budget(context_budget.clone())
-    .with_context_cache_dir(config.paths.cache.clone());
+    .with_config(agent_config.clone());
     let parent_agent_for_provider = new_parent_agent_with_subagent_profiles(
         model.clone(),
         Some(&config.paths.prompts),
@@ -190,10 +191,7 @@ pub(crate) fn run_provider_once_streaming(
         skills,
         &subagent_profile_discovery,
     )?
-    .with_provider_id(selection.provider.clone())
-    .with_thinking_level(thinking_level)
-    .with_context_budget(context_budget)
-    .with_context_cache_dir(config.paths.cache.clone());
+    .with_config(agent_config);
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
         parent_agent_for_provider,
         options.selected_primary_agent.as_ref(),
