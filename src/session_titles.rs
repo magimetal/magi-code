@@ -1,4 +1,5 @@
 use crate::{
+    cancellation::AgentCancellation,
     config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
     providers::{ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection},
     sessions::{Session, latest_session_title, record_session_title, session_user_input_count},
@@ -23,6 +24,7 @@ pub(crate) struct SessionTitleJob {
     pub(crate) cwd: PathBuf,
     pub(crate) config: SessionTitleConfig,
     pub(crate) first_prompt: String,
+    pub(crate) cancellation: AgentCancellation,
     pub(crate) notifier: Option<SessionTitleNotifier>,
 }
 
@@ -31,14 +33,14 @@ pub(crate) fn should_start_title_generation(session: &Session) -> bool {
         && session_user_input_count(session).unwrap_or(0) == 1
 }
 
-pub(crate) fn spawn_background(job: SessionTitleJob) {
+pub(crate) fn spawn_background(job: SessionTitleJob) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         if let Ok(Some(update)) = generate_and_persist(job.clone())
             && let Some(notifier) = job.notifier
         {
             notifier(update);
         }
-    });
+    })
 }
 
 fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTitleUpdate>> {
@@ -49,10 +51,17 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
     )?;
     let selection = ProviderSelection::from_config(&config)?;
     let provider = crate::agent_runner::provider_from_selection(&config, &selection)?;
-    let Some(title) = generate_title(provider.as_ref(), &selection.model, &job.first_prompt)?
+    job.cancellation.check()?;
+    let Some(title) = generate_title_cancellable(
+        provider.as_ref(),
+        &selection.model,
+        &job.first_prompt,
+        &job.cancellation,
+    )?
     else {
         return Ok(None);
     };
+    job.cancellation.check()?;
     record_session_title(
         &job.session,
         &job.cwd,
@@ -66,11 +75,13 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
     }))
 }
 
-pub(crate) fn generate_title(
+pub(crate) fn generate_title_cancellable(
     provider: &dyn Provider,
     model: &str,
     first_prompt: &str,
+    cancellation: &AgentCancellation,
 ) -> anyhow::Result<Option<String>> {
+    cancellation.check()?;
     let bounded_context = first_prompt
         .chars()
         .take(TITLE_CONTEXT_MAX_CHARS)
@@ -87,12 +98,15 @@ pub(crate) fn generate_title(
         ],
     );
     let mut raw = String::new();
-    provider.stream(request, &mut |event| {
+    provider.stream_cancellable(request, cancellation, &mut |event| {
+        cancellation.check()?;
         if let ProviderEvent::TextDelta(delta) = event {
             raw.push_str(&delta);
         }
+        cancellation.check()?;
         Ok(())
     })?;
+    cancellation.check()?;
     Ok(crate::sessions::sanitize_session_title(&raw))
 }
 
@@ -100,7 +114,10 @@ pub(crate) fn generate_title(
 mod tests {
     use super::*;
     use crate::providers::ProviderRequest;
-    use std::sync::Mutex;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
 
     struct CapturingProvider {
         request: Mutex<Option<ProviderRequest>>,
@@ -128,9 +145,14 @@ mod tests {
             request: Mutex::new(None),
             deltas: vec!["  \"Fix parser bug\"\nextra"],
         };
-        let title = generate_title(&provider, "title-model", &"a".repeat(3000))
-            .unwrap()
-            .unwrap();
+        let title = generate_title_cancellable(
+            &provider,
+            "title-model",
+            &"a".repeat(3000),
+            &AgentCancellation::default(),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(title, "Fix parser bug extra");
         let request = provider.request.lock().unwrap().clone().unwrap();
         assert_eq!(request.model, "title-model");
@@ -142,5 +164,72 @@ mod tests {
         assert!(request.messages()[1].content.len() < 2200);
         assert!(request.tool_results().is_empty());
         assert!(!request.tools_enabled());
+    }
+
+    #[test]
+    fn cancelled_title_generation_does_not_stream_or_append_text() {
+        struct PanicProvider;
+
+        impl Provider for PanicProvider {
+            fn stream(
+                &self,
+                _request: ProviderRequest,
+                _on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+            ) -> anyhow::Result<()> {
+                panic!("stream should not run after cancellation");
+            }
+        }
+
+        let canceled = Arc::new(AtomicBool::new(true));
+        let error = generate_title_cancellable(
+            &PanicProvider,
+            "title-model",
+            "initial prompt",
+            &AgentCancellation::new(canceled),
+        )
+        .unwrap_err();
+
+        assert!(crate::cancellation::is_run_canceled(&error));
+    }
+
+    #[test]
+    fn title_generation_checks_cancellation_between_deltas() {
+        struct CancelAfterFirstDelta {
+            flag: Arc<AtomicBool>,
+        }
+
+        impl Provider for CancelAfterFirstDelta {
+            fn stream(
+                &self,
+                request: ProviderRequest,
+                on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+            ) -> anyhow::Result<()> {
+                self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+            }
+
+            fn stream_cancellable(
+                &self,
+                _request: ProviderRequest,
+                _cancellation: &AgentCancellation,
+                on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+            ) -> anyhow::Result<()> {
+                on_event(ProviderEvent::TextDelta("stale".to_string()))?;
+                self.flag.store(true, Ordering::SeqCst);
+                on_event(ProviderEvent::TextDelta(" title".to_string()))
+            }
+        }
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let error = generate_title_cancellable(
+            &CancelAfterFirstDelta {
+                flag: Arc::clone(&flag),
+            },
+            "title-model",
+            "initial prompt",
+            &AgentCancellation::new(flag),
+        )
+        .unwrap_err();
+
+        assert!(crate::cancellation::is_run_canceled(&error));
     }
 }

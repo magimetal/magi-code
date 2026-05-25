@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, io::Read, sync::Mutex, sync::mpsc, thread, time
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -156,10 +157,10 @@ fn provider_client_is_cached() -> bool {
 fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
-        // reqwest 0.12 blocking does not expose async ClientBuilder::read_timeout.
-        // Disable the blocking client's total request deadline so valid long-lived SSE
-        // streams are not capped. Idle reads are bounded by stream_reader_with_idle_timeout.
-        .timeout(None)
+        // Blocking reqwest does not expose a per-read timeout. Keep the local
+        // idle watchdog for responsive callers, and add a high wall-clock bound
+        // so abandoned stalled reads cannot live forever after caller timeout.
+        .timeout(PROVIDER_STREAM_WALL_TIMEOUT)
 }
 
 pub(crate) fn read_bounded_redacted_response_body<R>(reader: R) -> String

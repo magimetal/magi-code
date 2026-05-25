@@ -3,7 +3,13 @@ use crate::{
     output::{is_credential_like_key, redact_sensitive_text},
     providers::ToolCall,
     shell_runtime::{self, ShellStdin},
-    tools::ToolResult,
+    tools::{
+        ToolResult,
+        process::{
+            PIPE_READER_JOIN_TIMEOUT, combine_cleanup_warning, recv_pipe_reader_with_timeout,
+            recv_thread_completion_with_timeout, spawn_bounded_pipe_reader,
+        },
+    },
 };
 use serde_json::{Value, json};
 use std::{
@@ -314,17 +320,13 @@ impl HookRuntime {
 
         let stdout_truncated = Arc::new(AtomicBool::new(false));
         let stdout_flag = Arc::clone(&stdout_truncated);
-        let stdout_handle = thread::spawn(move || {
-            crate::tools::process::read_bounded_pipe(stdout_pipe, stdout_limit, stdout_flag)
-        });
+        let stdout_receiver = spawn_bounded_pipe_reader(stdout_pipe, stdout_limit, stdout_flag);
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_flag = Arc::clone(&stderr_truncated);
-        let stderr_handle = thread::spawn(move || {
-            crate::tools::process::read_bounded_pipe(stderr_pipe, stderr_limit, stderr_flag)
-        });
+        let stderr_receiver = spawn_bounded_pipe_reader(stderr_pipe, stderr_limit, stderr_flag);
         let (stdin_tx, stdin_rx) = mpsc::channel();
         let stdin_payload = stdin_json.as_bytes().to_vec();
-        let stdin_handle = thread::spawn(move || {
+        let _ = thread::spawn(move || {
             let mut stdin = stdin;
             let result = stdin.write_all(&stdin_payload).and_then(|_| stdin.flush());
             let _ = stdin_tx.send(result.map_err(|error| error.to_string()));
@@ -371,15 +373,41 @@ impl HookRuntime {
         {
             let _ = crate::tools::process::terminate_child_tree_and_wait(&mut child);
         }
-        let _ = stdin_handle.join();
+        let stdin_join_timed_out = if !stdin_done && stdin_error.is_none() {
+            match recv_thread_completion_with_timeout(&stdin_rx, PIPE_READER_JOIN_TIMEOUT) {
+                Some(Ok(())) => {
+                    stdin_done = true;
+                    false
+                }
+                Some(Err(error)) => {
+                    stdin_error = Some(error);
+                    false
+                }
+                None => true,
+            }
+        } else {
+            false
+        };
+        if stdin_join_timed_out && stdin_error.is_none() {
+            stdin_error = Some("hook stdin writer still blocked after cleanup".to_string());
+        }
         if !stdin_done && stdin_error.is_none() {
             match stdin_rx.try_recv() {
                 Ok(Ok(())) | Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {}
                 Ok(Err(error)) => stdin_error = Some(error),
             }
         }
-        let _stdout = stdout_handle.join().unwrap_or_default();
-        let _stderr = stderr_handle.join().unwrap_or_default();
+        let (_stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
+        let (_stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
+        let mut reader_warnings = Vec::new();
+        if stdout_reader_timed_out {
+            reader_warnings.push("stdout reader still blocked after cleanup");
+        }
+        if stderr_reader_timed_out {
+            reader_warnings.push("stderr reader still blocked after cleanup");
+        }
+        let cleanup_warning =
+            combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
         Ok(HookRun {
             exit_code: if timed_out {
                 None
@@ -394,6 +422,7 @@ impl HookRuntime {
             timed_out,
             stdout_truncated: stdout_truncated.load(Ordering::Relaxed),
             stderr_truncated: stderr_truncated.load(Ordering::Relaxed),
+            cleanup_warning,
             stdin_error,
         })
     }
@@ -406,6 +435,7 @@ struct HookRun {
     timed_out: bool,
     stdout_truncated: bool,
     stderr_truncated: bool,
+    cleanup_warning: Option<String>,
     stdin_error: Option<String>,
 }
 
@@ -417,6 +447,7 @@ impl HookRun {
             timed_out: false,
             stdout_truncated: false,
             stderr_truncated: false,
+            cleanup_warning: None,
             stdin_error: Some(error.to_string()),
         }
     }
@@ -426,12 +457,15 @@ impl HookRun {
             && !self.timed_out
             && !self.stdout_truncated
             && !self.stderr_truncated
+            && self.cleanup_warning.is_none()
             && self.stdin_error.is_none()
     }
 
     fn category(&self) -> HookFailureCategory {
         if self.stdin_error.is_some() {
             HookFailureCategory::Stdin
+        } else if self.cleanup_warning.is_some() {
+            HookFailureCategory::Runner
         } else if self.timed_out {
             HookFailureCategory::Timeout
         } else if self.stdout_truncated || self.stderr_truncated {
@@ -444,6 +478,12 @@ impl HookRun {
     fn sanitized_summary(&self) -> String {
         if let Some(error) = &self.stdin_error {
             return format!("stdin write failed: {}", redact_sensitive_text(error));
+        }
+        if let Some(warning) = &self.cleanup_warning {
+            return format!(
+                "hook cleanup incomplete: {}",
+                redact_sensitive_text(warning)
+            );
         }
         if self.timed_out {
             return "hook timed out".to_string();

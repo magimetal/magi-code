@@ -1382,7 +1382,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn ffgrep_rg_with_fake_binary_bounds_high_output_as_successful_truncation() {
+    fn ffgrep_rg_with_fake_binary_reports_cleanup_warning_as_failure() {
         let (temp, runtime) = runtime();
         let fake = temp.path().join("fake-rg");
         fs::write(
@@ -1397,11 +1397,18 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(start.elapsed() < Duration::from_secs(1));
-        assert!(result.success, "{}", result.content);
+        assert!(!result.success, "{}", result.content);
         assert_eq!(result.content.lines().count(), 5);
         assert_eq!(result.metadata["matches_returned"], 5);
         assert_eq!(result.metadata["truncated"], true);
         assert_eq!(result.metadata["timed_out"], false);
+        assert!(
+            result.metadata["cleanup_warning"]
+                .as_str()
+                .is_some_and(|warning| warning.contains("cleanup")),
+            "{}",
+            result.metadata["cleanup_warning"]
+        );
     }
 
     #[cfg(unix)]

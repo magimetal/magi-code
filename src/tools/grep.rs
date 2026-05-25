@@ -2,7 +2,10 @@ use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{DEFAULT_FFGREP_FALLBACK_LIMITS, FfgrepArgs, FfgrepFallbackLimits},
     contract::{metadata_key as meta, tool_name},
-    process::{CleanupOutcome, read_bounded_pipe, terminate_child_tree_and_wait},
+    process::{
+        CleanupOutcome, combine_cleanup_warning, recv_pipe_reader_with_timeout,
+        spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
+    },
 };
 use regex::Regex;
 use serde_json::json;
@@ -84,14 +87,12 @@ impl ToolRuntime {
         let stderr = child.stderr.take().expect("stderr piped");
         let stdout_truncated = Arc::new(AtomicBool::new(false));
         let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
-        let stdout_handle = thread::spawn(move || {
-            read_bounded_pipe(stdout, 64 * 1024, stdout_truncated_for_reader)
-        });
+        let stdout_receiver =
+            spawn_bounded_pipe_reader(stdout, 64 * 1024, stdout_truncated_for_reader);
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
-        let stderr_handle = thread::spawn(move || {
-            read_bounded_pipe(stderr, 16 * 1024, stderr_truncated_for_reader)
-        });
+        let stderr_receiver =
+            spawn_bounded_pipe_reader(stderr, 16 * 1024, stderr_truncated_for_reader);
         let timeout = Duration::from_secs(5);
         let start = Instant::now();
         let mut timed_out = false;
@@ -109,8 +110,17 @@ impl ToolRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        let stdout = stdout_handle.join().unwrap_or_default();
-        let stderr = stderr_handle.join().unwrap_or_default();
+        let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
+        let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
+        let mut reader_warnings = Vec::new();
+        if stdout_reader_timed_out {
+            reader_warnings.push("stdout reader still blocked after cleanup");
+        }
+        if stderr_reader_timed_out {
+            reader_warnings.push("stderr reader still blocked after cleanup");
+        }
+        let cleanup_warning =
+            combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
         let requested_limit = limit.unwrap_or(100);
         let lines = stdout.lines().take(requested_limit).collect::<Vec<_>>();
         let returned_lines = lines.len();
@@ -120,15 +130,20 @@ impl ToolRuntime {
         let intentional_local_truncation = locally_truncated && returned_lines > 0;
         Ok(Some(ToolResult {
             tool_name: tool_name::FFGREP.to_string(),
-            success: !timed_out
-                && (cleanup
+            success: ffgrep_rg_success(
+                timed_out,
+                stdout_reader_timed_out,
+                stderr_reader_timed_out,
+                cleanup_warning.as_deref(),
+                cleanup
                     .status
                     .as_ref()
-                    .is_some_and(|status| status.success())
-                    || cleanup.status.as_ref().and_then(|status| status.code()) == Some(1)
-                    || intentional_local_truncation),
+                    .is_some_and(|status| status.success()),
+                cleanup.status.as_ref().and_then(|status| status.code()),
+                intentional_local_truncation,
+            ),
             content,
-            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, (meta::CLEANUP_WARNING): cleanup.cleanup_warning}),
+            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, (meta::CLEANUP_WARNING): cleanup_warning}),
             display: ToolResultDisplay::default(),
         }))
     }
@@ -346,6 +361,22 @@ fn process_ffgrep_fallback_file(
     Ok(())
 }
 
+fn ffgrep_rg_success(
+    timed_out: bool,
+    stdout_reader_timed_out: bool,
+    stderr_reader_timed_out: bool,
+    cleanup_warning: Option<&str>,
+    status_success: bool,
+    status_code: Option<i32>,
+    intentional_local_truncation: bool,
+) -> bool {
+    !timed_out
+        && !stdout_reader_timed_out
+        && !stderr_reader_timed_out
+        && cleanup_warning.is_none()
+        && (status_success || status_code == Some(1) || intentional_local_truncation)
+}
+
 fn push_ffgrep_match(
     matches: &mut Vec<String>,
     cwd: &Path,
@@ -359,4 +390,26 @@ fn push_ffgrep_match(
         line_no,
         line
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ffgrep_rg_success;
+
+    #[test]
+    fn rg_cleanup_warning_fails_even_when_local_truncation_intentional() {
+        let success = ffgrep_rg_success(
+            false,
+            false,
+            false,
+            Some(
+                "process cleanup incomplete: process group still present after cleanup grace period",
+            ),
+            false,
+            None,
+            true,
+        );
+
+        assert!(!success);
+    }
 }

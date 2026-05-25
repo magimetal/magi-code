@@ -4,6 +4,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -11,7 +12,8 @@ use std::{
 
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const TERM_GRACE: Duration = Duration::from_millis(50);
-const KILL_GRACE: Duration = Duration::from_millis(200);
+const KILL_GRACE: Duration = Duration::from_millis(1000);
+pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone)]
 pub(crate) struct CleanupOutcome {
@@ -113,7 +115,42 @@ fn poll_process_group_exit(
 
 #[cfg(unix)]
 fn probe_process_group(pgid: u32) -> SignalResult {
-    signal_process_group("-0", pgid)
+    match signal_process_group("-0", pgid) {
+        SignalResult::Signaled => match process_group_has_live_members(pgid) {
+            Some(false) => SignalResult::NoSuchProcess,
+            Some(true) | None => SignalResult::Signaled,
+        },
+        other => other,
+    }
+}
+
+#[cfg(unix)]
+fn process_group_has_live_members(pgid: u32) -> Option<bool> {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-o", "pgid=", "-ax"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(process_statuses_have_live_member(
+        &String::from_utf8_lossy(&output.stdout),
+        pgid,
+    ))
+}
+
+#[cfg(unix)]
+fn process_statuses_have_live_member(ps_output: &str, pgid: u32) -> bool {
+    ps_output.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let Some(status) = fields.next() else {
+            return false;
+        };
+        let Some(process_group) = fields.next() else {
+            return false;
+        };
+        process_group.parse::<u32>().ok() == Some(pgid) && !status.starts_with('Z')
+    })
 }
 
 #[cfg(unix)]
@@ -195,6 +232,45 @@ pub(crate) fn read_bounded_pipe(
     String::from_utf8_lossy(&bytes).to_string()
 }
 
+pub(crate) fn spawn_bounded_pipe_reader(
+    pipe: impl Read + Send + 'static,
+    max_bytes: usize,
+    truncated: Arc<AtomicBool>,
+) -> mpsc::Receiver<String> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let _ = thread::spawn(move || {
+        let output = read_bounded_pipe(pipe, max_bytes, truncated);
+        let _ = sender.send(output);
+    });
+    receiver
+}
+
+pub(crate) fn recv_thread_completion_with_timeout<T>(
+    receiver: &mpsc::Receiver<T>,
+    timeout: Duration,
+) -> Option<T> {
+    receiver.recv_timeout(timeout).ok()
+}
+
+pub(crate) fn recv_pipe_reader_with_timeout(receiver: &mpsc::Receiver<String>) -> (String, bool) {
+    match recv_thread_completion_with_timeout(receiver, PIPE_READER_JOIN_TIMEOUT) {
+        Some(output) => (output, false),
+        None => (String::new(), true),
+    }
+}
+
+pub(crate) fn combine_cleanup_warning(
+    base: Option<&str>,
+    extra_warnings: &[&'static str],
+) -> Option<String> {
+    let mut warnings = Vec::new();
+    if let Some(base) = base.filter(|warning| !warning.is_empty()) {
+        warnings.push(base.to_string());
+    }
+    warnings.extend(extra_warnings.iter().map(|warning| (*warning).to_string()));
+    (!warnings.is_empty()).then(|| warnings.join("; "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +292,36 @@ mod tests {
 
         assert_eq!(output, "1234");
         assert!(truncated.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn recv_thread_completion_timeout_returns_without_joining_worker() {
+        let (_sender, receiver) = mpsc::sync_channel::<String>(1);
+        let start = Instant::now();
+
+        let result = recv_thread_completion_with_timeout(&receiver, Duration::from_millis(20));
+
+        assert!(result.is_none());
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn spawn_bounded_pipe_reader_reports_completion_over_channel() {
+        let truncated = Arc::new(AtomicBool::new(false));
+        let receiver = spawn_bounded_pipe_reader(Cursor::new(b"reader done"), 64, truncated);
+
+        let (output, timed_out) = recv_pipe_reader_with_timeout(&receiver);
+
+        assert_eq!(output, "reader done");
+        assert!(!timed_out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_group_status_parser_ignores_zombies() {
+        assert!(!process_statuses_have_live_member("Z 123\nZ+ 123\n", 123));
+        assert!(process_statuses_have_live_member("S 123\nZ 123\n", 123));
+        assert!(!process_statuses_have_live_member("S 456\n", 123));
     }
 
     #[cfg(unix)]

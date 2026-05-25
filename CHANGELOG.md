@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-05-25
+
+### Fixed
+
+- Hardened provider, session, title-generation, hook, bash, and ffgrep reliability by bounding stalled provider streams, serializing session JSONL appends, propagating cancellation into background title generation, and reporting incomplete tool/hook cleanup as failures instead of leaking helper threads or masking cleanup warnings.
+
 ## [0.15.2] - 2026-05-25
 
 ### Changed

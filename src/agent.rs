@@ -370,10 +370,11 @@ impl AgentSession {
             .map_err(|error| {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
             })?;
+        let mut title_handle = None;
         if let (Some(session), Some(job)) = (run.session, run.session_title_job.take())
             && crate::session_titles::should_start_title_generation(session)
         {
-            crate::session_titles::spawn_background(job);
+            title_handle = Some(crate::session_titles::spawn_background(job));
         }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
@@ -459,6 +460,12 @@ impl AgentSession {
             })?;
             turn_state.finish_tool_iteration();
             cancellation.check()?;
+        }
+        if title_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_finished())
+        {
+            let _ = title_handle.take().expect("checked title handle").join();
         }
         Ok(output)
     }

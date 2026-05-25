@@ -2,7 +2,10 @@ use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BashArgs},
     contract::{metadata_key as meta, tool_name},
-    process::{CleanupOutcome, read_bounded_pipe, terminate_child_tree_and_wait},
+    process::{
+        CleanupOutcome, combine_cleanup_warning, recv_pipe_reader_with_timeout,
+        spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
+    },
 };
 use crate::shell_runtime::{self, ShellStdin};
 use serde_json::json;
@@ -35,22 +38,18 @@ impl ToolRuntime {
             .ok_or_else(|| anyhow::anyhow!("bash stderr pipe unavailable"))?;
         let stdout_truncated = Arc::new(AtomicBool::new(false));
         let stdout_truncated_for_reader = Arc::clone(&stdout_truncated);
-        let stdout_handle = thread::spawn(move || {
-            read_bounded_pipe(
-                stdout_pipe,
-                BASH_STDOUT_MAX_BYTES,
-                stdout_truncated_for_reader,
-            )
-        });
+        let stdout_receiver = spawn_bounded_pipe_reader(
+            stdout_pipe,
+            BASH_STDOUT_MAX_BYTES,
+            stdout_truncated_for_reader,
+        );
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_truncated_for_reader = Arc::clone(&stderr_truncated);
-        let stderr_handle = thread::spawn(move || {
-            read_bounded_pipe(
-                stderr_pipe,
-                BASH_STDERR_MAX_BYTES,
-                stderr_truncated_for_reader,
-            )
-        });
+        let stderr_receiver = spawn_bounded_pipe_reader(
+            stderr_pipe,
+            BASH_STDERR_MAX_BYTES,
+            stderr_truncated_for_reader,
+        );
         let start = Instant::now();
         let mut timed_out = false;
         let cleanup = loop {
@@ -67,8 +66,17 @@ impl ToolRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        let stdout = stdout_handle.join().unwrap_or_default();
-        let stderr = stderr_handle.join().unwrap_or_default();
+        let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
+        let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
+        let mut reader_warnings = Vec::new();
+        if stdout_reader_timed_out {
+            reader_warnings.push("stdout reader still blocked after cleanup");
+        }
+        if stderr_reader_timed_out {
+            reader_warnings.push("stderr reader still blocked after cleanup");
+        }
+        let cleanup_warning =
+            combine_cleanup_warning(cleanup.cleanup_warning.as_deref(), &reader_warnings);
         let stdout_truncated = stdout_truncated.load(Ordering::Relaxed);
         let stderr_truncated = stderr_truncated.load(Ordering::Relaxed);
         let exit_code = if timed_out {
@@ -82,7 +90,7 @@ impl ToolRuntime {
                 "\n[output truncated: stdout limit {BASH_STDOUT_MAX_BYTES} bytes, stderr limit {BASH_STDERR_MAX_BYTES} bytes]"
             ));
         }
-        if let Some(cleanup_warning) = &cleanup.cleanup_warning {
+        if let Some(cleanup_warning) = &cleanup_warning {
             content.push_str("\n[");
             content.push_str(cleanup_warning);
             content.push(']');
@@ -96,9 +104,9 @@ impl ToolRuntime {
                 && !timed_out
                 && !stdout_truncated
                 && !stderr_truncated
-                && cleanup.cleanup_warning.is_none(),
+                && cleanup_warning.is_none(),
             content,
-            metadata: json!({(meta::EXIT_CODE): exit_code, (meta::TIMED_OUT): timed_out, (meta::STDOUT): stdout, (meta::STDERR): stderr, (meta::STDOUT_TRUNCATED): stdout_truncated, (meta::STDERR_TRUNCATED): stderr_truncated, (meta::STDOUT_LIMIT_BYTES): BASH_STDOUT_MAX_BYTES, (meta::STDERR_LIMIT_BYTES): BASH_STDERR_MAX_BYTES, (meta::CLEANUP_WARNING): cleanup.cleanup_warning}),
+            metadata: json!({(meta::EXIT_CODE): exit_code, (meta::TIMED_OUT): timed_out, (meta::STDOUT): stdout, (meta::STDERR): stderr, (meta::STDOUT_TRUNCATED): stdout_truncated, (meta::STDERR_TRUNCATED): stderr_truncated, (meta::STDOUT_LIMIT_BYTES): BASH_STDOUT_MAX_BYTES, (meta::STDERR_LIMIT_BYTES): BASH_STDERR_MAX_BYTES, (meta::CLEANUP_WARNING): cleanup_warning}),
             display: ToolResultDisplay::default(),
         })
     }

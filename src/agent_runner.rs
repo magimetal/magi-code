@@ -224,6 +224,7 @@ pub(crate) fn run_provider_once_streaming(
                     cwd: options.cwd.to_path_buf(),
                     config: title_config,
                     first_prompt: options.prompt.to_string(),
+                    cancellation: cancellation.clone(),
                     notifier: options.session_title_notifier.clone(),
                 })
         }

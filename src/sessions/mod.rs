@@ -4,10 +4,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::SystemTime,
 };
 use uuid::Uuid;
@@ -400,6 +401,35 @@ fn append_event_line_durably(
     Ok(())
 }
 
+static SESSION_APPEND_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+
+fn session_append_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
+    let key = normalize_session_append_lock_path(path);
+    let registry = SESSION_APPEND_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut locks = registry
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session append lock registry was poisoned"))?;
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return Ok(lock);
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    Ok(lock)
+}
+
+fn normalize_session_append_lock_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(file_name);
+    }
+    path.to_path_buf()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     id: String,
@@ -433,6 +463,10 @@ impl Session {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let append_lock = session_append_lock(&self.path)?;
+        let _append_guard = append_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -721,6 +755,51 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "user_input");
         assert_eq!(events[0].payload["text"], "hello");
+    }
+
+    #[test]
+    fn session_append_lock_is_shared_per_jsonl_path() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("session.jsonl");
+
+        let first = session_append_lock(&path).unwrap();
+        let second = session_append_lock(&path).unwrap();
+        let other = session_append_lock(&temp.path().join("other.jsonl")).unwrap();
+
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &other));
+    }
+
+    #[test]
+    fn concurrent_session_appends_remain_parseable_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let mut handles = Vec::new();
+        for index in 0..24 {
+            let session = session.clone();
+            let cwd = temp.path().to_path_buf();
+            handles.push(std::thread::spawn(move || {
+                let event = SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_string(),
+                    cwd,
+                    json!({"index": index}),
+                );
+                session.append(&event).unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let tolerant = session.read_events_tolerant().unwrap();
+        assert!(
+            tolerant.diagnostics.is_empty(),
+            "{:?}",
+            tolerant.diagnostics
+        );
+        assert_eq!(tolerant.events.len(), 24);
     }
 
     #[test]
