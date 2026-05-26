@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `parallel_subagents` scheduler stalls by bounding child progress waits, propagating cooperative cancellation into timed-out subagent runs, and allowing extended child provider semantic-progress timeouts while preserving structured failed results.
+
+### Documentation
+
+- Added implementation plans for bounded subagent scheduler waits and post-tool-result timeout recovery, plus a Ratatui tachyonfx TUI effects skill reference.
+
 ## [0.16.0] - 2026-05-26
 
 ### Added

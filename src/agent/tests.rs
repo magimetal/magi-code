@@ -631,6 +631,7 @@ fn cancellation_before_start_skips_provider_request() {
                 output_sink: None,
                 cancellation: AgentCancellation::new(cancel),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap_err();
@@ -661,6 +662,7 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
                 output_sink: Some(&mut sink),
                 cancellation: AgentCancellation::new(cancel),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap_err();
@@ -691,6 +693,7 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
                 output_sink: None,
                 cancellation: AgentCancellation::new(cancel),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap_err();
@@ -742,6 +745,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
                 output_sink: Some(&mut sink),
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap();
@@ -798,6 +802,7 @@ fn before_hook_block_prevents_target_tool_dispatch() {
                 output_sink: None,
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap();
@@ -857,6 +862,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
                 output_sink: Some(&mut sink),
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap_err()
@@ -973,6 +979,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
                 output_sink: None,
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap_err()
@@ -1025,6 +1032,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
                 output_sink: None,
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
         .unwrap_err()

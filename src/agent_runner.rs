@@ -291,6 +291,7 @@ pub(crate) fn run_provider_once_streaming(
             output_sink: options.output_sink,
             cancellation,
             session_title_job: title_job,
+            semantic_progress_timeout: None,
         },
     )
 }

@@ -18,20 +18,36 @@ pub(crate) fn is_run_canceled(error: &anyhow::Error) -> bool {
     error.downcast_ref::<AgentRunCanceled>().is_some()
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct AgentCancellationHandle {
+    flag: Arc<AtomicBool>,
+}
+
+impl AgentCancellationHandle {
+    pub(crate) fn cancel(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AgentCancellation {
-    flag: Option<Arc<AtomicBool>>,
+    flags: Vec<Arc<AtomicBool>>,
 }
 
 impl AgentCancellation {
     pub(crate) fn new(flag: Arc<AtomicBool>) -> Self {
-        Self { flag: Some(flag) }
+        Self { flags: vec![flag] }
+    }
+
+    pub(crate) fn child_token(&self) -> (Self, AgentCancellationHandle) {
+        let child_flag = Arc::new(AtomicBool::new(false));
+        let mut flags = self.flags.clone();
+        flags.push(Arc::clone(&child_flag));
+        (Self { flags }, AgentCancellationHandle { flag: child_flag })
     }
 
     pub(crate) fn is_canceled(&self) -> bool {
-        self.flag
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        self.flags.iter().any(|flag| flag.load(Ordering::SeqCst))
     }
 
     pub(crate) fn check(&self) -> anyhow::Result<()> {

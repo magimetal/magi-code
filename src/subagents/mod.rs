@@ -2,7 +2,7 @@ pub(crate) mod profiles;
 
 use crate::{
     agent::{AgentOutputSink, AgentRunRequest, AgentSession},
-    cancellation::AgentCancellation,
+    cancellation::{AgentCancellation, AgentCancellationHandle},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,
@@ -20,14 +20,26 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering as AtomicOrdering},
+        mpsc,
+    },
     thread,
+    time::{Duration, Instant},
 };
 
 pub const MAX_SUBAGENT_TASKS: usize = 10;
 pub const DEFAULT_SUBAGENT_CONCURRENCY: usize = 4;
 pub const MAX_SUBAGENT_CONCURRENCY: usize = 4;
 pub const MAX_SUBAGENT_DEPTH: usize = 1;
+#[cfg(not(test))]
+const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_millis(40);
+
+const DEFAULT_SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const DEFAULT_SCHEDULER_STALL_AFTER: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +170,14 @@ pub fn run_parallel_subagents(
     args: ParallelSubagentsArgs,
     config: SubagentRunConfig,
 ) -> anyhow::Result<ParallelSubagentsOutput> {
+    run_parallel_subagents_with_wait(args, config, SchedulerWaitConfig::default())
+}
+
+fn run_parallel_subagents_with_wait(
+    args: ParallelSubagentsArgs,
+    config: SubagentRunConfig,
+    wait: SchedulerWaitConfig,
+) -> anyhow::Result<ParallelSubagentsOutput> {
     if config.depth >= MAX_SUBAGENT_DEPTH {
         anyhow::bail!("parallel_subagents nesting limit reached");
     }
@@ -184,8 +204,10 @@ pub fn run_parallel_subagents(
             },
         );
     }
-    let result =
-        SubagentScheduler::new(args.tasks, concurrency, config.clone(), batch_id.clone())?.run();
+    let mut scheduler =
+        SubagentScheduler::new(args.tasks, concurrency, config.clone(), batch_id.clone())?;
+    scheduler.wait = wait;
+    let result = scheduler.run();
     if synthetic_batch {
         emit_activity(
             &config,
@@ -203,23 +225,120 @@ pub fn run_parallel_subagents(
     result
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct PreparedSubagentTask {
     index: usize,
     id: String,
     task: SubagentTask,
     cwd: PathBuf,
+    cancellation: AgentCancellation,
+    cancel_handle: AgentCancellationHandle,
 }
 
 type SharedTaskQueue = Arc<Mutex<std::vec::IntoIter<PreparedSubagentTask>>>;
+#[cfg(test)]
 type SharedTaskResults = Arc<Mutex<Vec<Option<SubagentTaskResult>>>>;
+
+#[derive(Clone, Copy)]
+struct SchedulerWaitConfig {
+    poll_interval: Duration,
+    stall_after: Duration,
+}
+
+impl Default for SchedulerWaitConfig {
+    fn default() -> Self {
+        Self {
+            poll_interval: DEFAULT_SCHEDULER_POLL_INTERVAL,
+            stall_after: DEFAULT_SCHEDULER_STALL_AFTER,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct TaskActivityFinisher {
+    finished: Arc<AtomicBool>,
+}
+
+impl TaskActivityFinisher {
+    fn new() -> Self {
+        Self {
+            finished: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn finish(&self, config: &SubagentRunConfig, id: ActivityId, status: ActivityStatus) {
+        if !self.finished.swap(true, AtomicOrdering::SeqCst) {
+            emit_activity(
+                config,
+                ActivityEvent::Finished {
+                    id,
+                    status,
+                    metadata: None,
+                },
+            );
+        }
+    }
+}
+
+struct SchedulerTaskState {
+    prepared: PreparedSubagentTask,
+    session_id: Option<String>,
+    session_path: Option<PathBuf>,
+    last_progress: Option<Instant>,
+    completed: bool,
+    finisher: TaskActivityFinisher,
+    cancel_handle: AgentCancellationHandle,
+}
+
+enum WorkerEvent {
+    TaskStarted {
+        index: usize,
+    },
+    TaskSession {
+        index: usize,
+        session_id: String,
+        session_path: PathBuf,
+    },
+    TaskProgress {
+        index: usize,
+        at: Instant,
+    },
+    TaskFinished {
+        index: usize,
+        result: SubagentTaskResult,
+    },
+    WorkerFailed(String),
+}
+
+struct SchedulerTaskReporter {
+    index: usize,
+    sender: mpsc::Sender<WorkerEvent>,
+}
+
+impl SchedulerTaskReporter {
+    fn progress(&self) {
+        let _ = self.sender.send(WorkerEvent::TaskProgress {
+            index: self.index,
+            at: Instant::now(),
+        });
+    }
+
+    fn session(&self, session_id: String, session_path: PathBuf) {
+        let _ = self.sender.send(WorkerEvent::TaskSession {
+            index: self.index,
+            session_id,
+            session_path,
+        });
+    }
+}
 
 struct SubagentScheduler {
     queue: SharedTaskQueue,
-    results: SharedTaskResults,
+    states: Vec<SchedulerTaskState>,
     concurrency: usize,
     config: SubagentRunConfig,
     batch_id: ActivityId,
+    wait: SchedulerWaitConfig,
 }
 
 impl SubagentScheduler {
@@ -238,83 +357,290 @@ impl SubagentScheduler {
                     task.cwd.as_deref(),
                     config.parent_tools.parallel_subagents_absolute_paths(),
                 )?;
+                let (cancellation, cancel_handle) = config.cancellation.child_token();
                 Ok(PreparedSubagentTask {
                     index,
                     id: format!("g{}", index + 1),
                     task,
                     cwd,
+                    cancellation,
+                    cancel_handle,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
 
+        let states = prepared
+            .iter()
+            .cloned()
+            .map(|prepared| {
+                let cancel_handle = prepared.cancel_handle.clone();
+                SchedulerTaskState {
+                    prepared,
+                    session_id: None,
+                    session_path: None,
+                    last_progress: None,
+                    completed: false,
+                    finisher: TaskActivityFinisher::new(),
+                    cancel_handle,
+                }
+            })
+            .collect();
+
         Ok(Self {
             concurrency,
-            results: Arc::new(Mutex::new(vec![None; prepared.len()])),
+            states,
             queue: Arc::new(Mutex::new(prepared.into_iter())),
             config,
             batch_id,
+            wait: SchedulerWaitConfig::default(),
         })
     }
 
-    fn run(self) -> anyhow::Result<ParallelSubagentsOutput> {
-        let mut workers = Vec::new();
-
+    fn run(mut self) -> anyhow::Result<ParallelSubagentsOutput> {
+        let (sender, receiver) = mpsc::channel();
         for _ in 0..self.concurrency {
-            workers.push(Self::spawn_worker(
+            Self::spawn_worker(
                 Arc::clone(&self.queue),
-                Arc::clone(&self.results),
                 self.config.clone(),
                 self.batch_id.clone(),
-            ));
+                sender.clone(),
+                self.states
+                    .iter()
+                    .map(|state| state.finisher.clone())
+                    .collect(),
+            );
         }
+        drop(sender);
 
+        let mut results = vec![None; self.states.len()];
+        let mut remaining = self.states.len();
         let mut worker_error = None;
-        for worker in workers {
-            let result = match worker.join() {
-                Ok(result) => result,
-                Err(_) => Err(anyhow::anyhow!("subagent worker panicked")),
-            };
-            if let Err(error) = result
-                && worker_error.is_none()
-            {
-                worker_error = Some(error);
+        let mut observed_stall = false;
+
+        while remaining > 0 {
+            self.config.cancellation.check()?;
+            match receiver.recv_timeout(self.wait.poll_interval) {
+                Ok(event) => {
+                    if let Err(error) = self.apply_worker_event(event, &mut results, &mut remaining)
+                        && worker_error.is_none()
+                    {
+                        worker_error = Some(error);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            observed_stall |= self.fail_stalled_tasks(&mut results, &mut remaining)?;
+            if observed_stall && self.no_active_unfinished_tasks() {
+                self.fail_unstarted_tasks(&mut results, &mut remaining)?;
             }
         }
+
         self.config.cancellation.check()?;
         if let Some(error) = worker_error {
             return Err(error);
         }
-
-        let results = Self::finish_results(self.results)?;
+        let results = results
+            .into_iter()
+            .enumerate()
+            .map(|(index, result)| {
+                result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(output_from_results(results))
     }
 
     fn spawn_worker(
         queue: SharedTaskQueue,
-        results: SharedTaskResults,
         config: SubagentRunConfig,
         batch_id: ActivityId,
-    ) -> thread::JoinHandle<anyhow::Result<()>> {
-        thread::spawn(move || Self::run_worker(queue, results, config, batch_id))
+        sender: mpsc::Sender<WorkerEvent>,
+        finishers: Vec<TaskActivityFinisher>,
+    ) {
+        thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Self::run_worker(queue, config, batch_id, sender.clone(), finishers)
+            }));
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    let _ = sender.send(WorkerEvent::WorkerFailed(error.to_string()));
+                }
+                Err(_) => {
+                    let _ = sender.send(WorkerEvent::WorkerFailed(
+                        "subagent worker panicked".to_string(),
+                    ));
+                }
+            }
+        });
     }
 
     fn run_worker(
         queue: SharedTaskQueue,
-        results: SharedTaskResults,
         config: SubagentRunConfig,
         batch_id: ActivityId,
+        sender: mpsc::Sender<WorkerEvent>,
+        finishers: Vec<TaskActivityFinisher>,
     ) -> anyhow::Result<()> {
         loop {
             config.cancellation.check()?;
             let Some(prepared) = Self::next_task(&queue)? else {
                 break;
             };
-            let result =
-                run_one_subagent(prepared.id, prepared.task, prepared.cwd, &config, &batch_id);
-            Self::record_result(&results, prepared.index, result)?;
+            if prepared.cancellation.is_canceled() {
+                continue;
+            }
+            let index = prepared.index;
+            let _ = sender.send(WorkerEvent::TaskStarted { index });
+            let reporter = SchedulerTaskReporter {
+                index,
+                sender: sender.clone(),
+            };
+            let result = run_one_subagent(
+                prepared.id,
+                prepared.task,
+                prepared.cwd,
+                &config,
+                prepared.cancellation,
+                &batch_id,
+                Some(reporter),
+                finishers[index].clone(),
+            );
+            let _ = sender.send(WorkerEvent::TaskFinished { index, result });
             config.cancellation.check()?;
         }
         Ok(())
+    }
+
+    fn apply_worker_event(
+        &mut self,
+        event: WorkerEvent,
+        results: &mut [Option<SubagentTaskResult>],
+        remaining: &mut usize,
+    ) -> anyhow::Result<()> {
+        match event {
+            WorkerEvent::TaskStarted { index } => {
+                let state = self.state_mut(index)?;
+                state.last_progress = Some(Instant::now());
+            }
+            WorkerEvent::TaskSession {
+                index,
+                session_id,
+                session_path,
+            } => {
+                let state = self.state_mut(index)?;
+                state.session_id = Some(session_id);
+                state.session_path = Some(session_path);
+                state.last_progress = Some(Instant::now());
+            }
+            WorkerEvent::TaskProgress { index, at } => {
+                self.state_mut(index)?.last_progress = Some(at);
+            }
+            WorkerEvent::TaskFinished { index, result } => {
+                let state = self.state_mut(index)?;
+                if !state.completed {
+                    state.completed = true;
+                    results[index] = Some(result);
+                    *remaining = remaining.saturating_sub(1);
+                }
+            }
+            WorkerEvent::WorkerFailed(error) => return Err(anyhow::anyhow!(error)),
+        }
+        Ok(())
+    }
+
+    fn fail_stalled_tasks(
+        &mut self,
+        results: &mut [Option<SubagentTaskResult>],
+        remaining: &mut usize,
+    ) -> anyhow::Result<bool> {
+        let mut failed_any = false;
+        let now = Instant::now();
+        for index in 0..self.states.len() {
+            let Some(last_progress) = self.states[index].last_progress else {
+                continue;
+            };
+            if self.states[index].completed
+                || now.duration_since(last_progress) < self.wait.stall_after
+            {
+                continue;
+            }
+            let elapsed = now.duration_since(last_progress);
+            let error = format!(
+                "subagent stalled with no activity for {}",
+                format_duration(elapsed)
+            );
+            self.fail_task(index, error, results, remaining)?;
+            failed_any = true;
+        }
+        Ok(failed_any)
+    }
+
+    fn fail_unstarted_tasks(
+        &mut self,
+        results: &mut [Option<SubagentTaskResult>],
+        remaining: &mut usize,
+    ) -> anyhow::Result<()> {
+        for index in 0..self.states.len() {
+            if self.states[index].completed || self.states[index].last_progress.is_some() {
+                continue;
+            }
+            self.fail_task(
+                index,
+                "subagent did not start before scheduler workers stalled".to_string(),
+                results,
+                remaining,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn no_active_unfinished_tasks(&self) -> bool {
+        self.states
+            .iter()
+            .filter(|state| !state.completed)
+            .all(|state| state.last_progress.is_none())
+    }
+
+    fn fail_task(
+        &mut self,
+        index: usize,
+        error: String,
+        results: &mut [Option<SubagentTaskResult>],
+        remaining: &mut usize,
+    ) -> anyhow::Result<()> {
+        let config = self.config.clone();
+        let batch_id = self.batch_id.clone();
+        let state = self.state_mut(index)?;
+        if state.completed {
+            return Ok(());
+        }
+        state.completed = true;
+        state.cancel_handle.cancel();
+        let task_activity_id = ActivityId::new(format!(
+            "{}/{}",
+            batch_id.as_str(),
+            state.prepared.id.as_str()
+        ));
+        state
+            .finisher
+            .finish(&config, task_activity_id, ActivityStatus::Failed);
+        results[index] = Some(failed_result_with_session(
+            state.prepared.id.clone(),
+            state.prepared.task.clone(),
+            state.prepared.cwd.clone(),
+            state.session_id.clone(),
+            state.session_path.clone(),
+            error,
+        ));
+        *remaining = remaining.saturating_sub(1);
+        Ok(())
+    }
+
+    fn state_mut(&mut self, index: usize) -> anyhow::Result<&mut SchedulerTaskState> {
+        self.states
+            .get_mut(index)
+            .ok_or_else(|| anyhow::anyhow!("subagent task index out of bounds: {index}"))
     }
 
     fn next_task(queue: &SharedTaskQueue) -> anyhow::Result<Option<PreparedSubagentTask>> {
@@ -324,6 +650,7 @@ impl SubagentScheduler {
             .map(|mut queue| queue.next())
     }
 
+    #[cfg(test)]
     fn record_result(
         results: &SharedTaskResults,
         index: usize,
@@ -339,6 +666,7 @@ impl SubagentScheduler {
         Ok(())
     }
 
+    #[cfg(test)]
     fn finish_results(results: SharedTaskResults) -> anyhow::Result<Vec<SubagentTaskResult>> {
         Arc::try_unwrap(results)
             .map_err(|_| anyhow::anyhow!("subagent results still shared"))?
@@ -377,7 +705,10 @@ fn run_one_subagent(
     task: SubagentTask,
     cwd: PathBuf,
     config: &SubagentRunConfig,
+    cancellation: AgentCancellation,
     batch_id: &ActivityId,
+    reporter: Option<SchedulerTaskReporter>,
+    finisher: TaskActivityFinisher,
 ) -> SubagentTaskResult {
     let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
     emit_activity(
@@ -400,6 +731,8 @@ fn run_one_subagent(
                 task,
                 cwd,
                 error.to_string(),
+                &finisher,
+                None,
             );
         }
     };
@@ -414,11 +747,17 @@ fn run_one_subagent(
                     task,
                     cwd,
                     format!("subagent session creation failed: {error}"),
+                    &finisher,
+                    None,
                 );
             }
         },
         None => None,
     };
+    if let (Some(reporter), Some(session)) = (&reporter, &session) {
+        reporter.session(session.id().to_string(), session.path().to_path_buf());
+        reporter.progress();
+    }
     let prompt = subagent_prompt(&id, &task);
     let mut tools = match config
         .parent_tools
@@ -433,6 +772,8 @@ fn run_one_subagent(
                 task,
                 cwd,
                 error.to_string(),
+                &finisher,
+                session.as_ref(),
             );
         }
     };
@@ -441,7 +782,7 @@ fn run_one_subagent(
         provider: Arc::clone(&config.provider),
         parent_tools: tools.clone(),
         parent_cwd: cwd.clone(),
-        cancellation: config.cancellation.clone(),
+        cancellation: cancellation.clone(),
         profiles: config.profiles.clone(),
         sessions_root: config.sessions_root.clone(),
         depth: config.depth + 1,
@@ -459,6 +800,9 @@ fn run_one_subagent(
         activity_sender: config.activity_sender.clone(),
         assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
         assistant_started: false,
+        progress_reporter: reporter
+            .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
+        cancellation: cancellation.clone(),
     };
     let run_result = child_agent.run_print_with_tools_streaming_output_cancellable(
         config.provider.as_ref(),
@@ -469,21 +813,15 @@ fn run_one_subagent(
             session: session.as_ref(),
             cwd: &cwd,
             output_sink: Some(&mut child_sink),
-            cancellation: config.cancellation.clone(),
+            cancellation,
             session_title_job: None,
+            semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
         },
     );
     match run_result {
         Ok(output) => {
             child_sink.finish_assistant(ActivityStatus::Success);
-            emit_activity(
-                config,
-                ActivityEvent::Finished {
-                    id: task_activity_id,
-                    status: ActivityStatus::Success,
-                    metadata: None,
-                },
-            );
+            finisher.finish(config, task_activity_id, ActivityStatus::Success);
             SubagentTaskResult {
                 id,
                 status: SubagentStatus::Completed,
@@ -500,7 +838,16 @@ fn run_one_subagent(
         }
         Err(error) => {
             child_sink.finish_assistant(ActivityStatus::Failed);
-            finish_failed_subagent(config, task_activity_id, id, task, cwd, error.to_string())
+            finish_failed_subagent(
+                config,
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error.to_string(),
+                &finisher,
+                session.as_ref(),
+            )
         }
     }
 }
@@ -547,6 +894,8 @@ struct SubagentActivitySink {
     activity_sender: Option<ActivitySender>,
     assistant_id: ActivityId,
     assistant_started: bool,
+    progress_reporter: Option<Arc<dyn Fn() + Send + Sync>>,
+    cancellation: AgentCancellation,
 }
 
 impl SubagentActivitySink {
@@ -563,6 +912,9 @@ impl SubagentActivitySink {
 
 impl AgentOutputSink for SubagentActivitySink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        if self.cancellation.is_canceled() {
+            return Ok(());
+        }
         if !self.assistant_started {
             self.assistant_started = true;
             self.activity_event(ActivityEvent::Started {
@@ -580,6 +932,9 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if self.cancellation.is_canceled() {
+            return Ok(());
+        }
         match event {
             OutputEvent::ToolStarted { .. } => Ok(()),
             OutputEvent::ToolResult {
@@ -615,6 +970,12 @@ impl AgentOutputSink for SubagentActivitySink {
     }
 
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        if self.cancellation.is_canceled() {
+            return Ok(());
+        }
+        if let Some(progress) = &self.progress_reporter {
+            progress();
+        }
         if let Some(sender) = &self.activity_sender {
             sender(event);
         }
@@ -661,23 +1022,37 @@ fn finish_failed_subagent(
     task: SubagentTask,
     cwd: PathBuf,
     error: String,
+    finisher: &TaskActivityFinisher,
+    session: Option<&crate::sessions::Session>,
 ) -> SubagentTaskResult {
-    let result = failed_result(id, task, cwd, error);
-    emit_activity(
-        config,
-        ActivityEvent::Finished {
-            id: task_activity_id,
-            status: ActivityStatus::Failed,
-            metadata: None,
-        },
+    let result = failed_result_with_session(
+        id,
+        task,
+        cwd,
+        session.map(|session| session.id().to_string()),
+        session.map(|session| session.path().to_path_buf()),
+        error,
     );
+    finisher.finish(config, task_activity_id, ActivityStatus::Failed);
     result
 }
 
+#[cfg(test)]
 fn failed_result(
     id: String,
     task: SubagentTask,
     cwd: PathBuf,
+    error: String,
+) -> SubagentTaskResult {
+    failed_result_with_session(id, task, cwd, None, None, error)
+}
+
+fn failed_result_with_session(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    session_id: Option<String>,
+    session_path: Option<PathBuf>,
     error: String,
 ) -> SubagentTaskResult {
     SubagentTaskResult {
@@ -687,12 +1062,16 @@ fn failed_result(
         agent: task.agent,
         identity: task.identity,
         cwd,
-        session_id: None,
-        session_path: None,
+        session_id,
+        session_path,
         changed_files: Vec::new(),
         output: String::new(),
         error: Some(error),
     }
+}
+
+fn format_duration(duration: Duration) -> String {
+    format!("{:.3}s", duration.as_secs_f64())
 }
 
 fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> {
@@ -765,6 +1144,8 @@ mod tests {
             activity_sender: Some(sender),
             assistant_id: ActivityId::new("task-g1/assistant"),
             assistant_started: false,
+            progress_reporter: None,
+            cancellation: AgentCancellation::default(),
         };
         let call = ToolCall {
             id: "child_tool".to_string(),
@@ -816,6 +1197,8 @@ mod tests {
             activity_sender: Some(sender),
             assistant_id: ActivityId::new("task-g1/assistant"),
             assistant_started: false,
+            progress_reporter: None,
+            cancellation: AgentCancellation::default(),
         };
         let call = ToolCall {
             id: "child_edit".to_string(),
@@ -982,6 +1365,76 @@ mod tests {
         requests: Mutex<Vec<ProviderRequest>>,
     }
 
+    struct StallingAfterToolResultProvider {
+        requests: Mutex<Vec<ProviderRequest>>,
+        saw_continuation: AtomicBool,
+        saw_cancellation: AtomicBool,
+        attempted_post_cancel_event: AtomicBool,
+        unblock: AtomicBool,
+    }
+
+    impl StallingAfterToolResultProvider {
+        fn new() -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                saw_continuation: AtomicBool::new(false),
+                saw_cancellation: AtomicBool::new(false),
+                attempted_post_cancel_event: AtomicBool::new(false),
+                unblock: AtomicBool::new(false),
+            }
+        }
+
+        fn unblock(&self) {
+            self.unblock.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Provider for StallingAfterToolResultProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+        }
+
+        fn stream_cancellable(
+            &self,
+            request: ProviderRequest,
+            cancellation: &AgentCancellation,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            let has_tool_result = !request.tool_results().is_empty();
+            self.requests.lock().unwrap().push(request);
+            if has_tool_result {
+                self.saw_continuation.store(true, Ordering::SeqCst);
+                while !self.unblock.load(Ordering::SeqCst) {
+                    if cancellation.is_canceled() {
+                        self.saw_cancellation.store(true, Ordering::SeqCst);
+                        self.attempted_post_cancel_event
+                            .store(true, Ordering::SeqCst);
+                        on_event(ProviderEvent::ToolCall(ToolCall {
+                            id: "bash_after_cancel".to_string(),
+                            name: "bash".to_string(),
+                            arguments: json!({"command":"printf unsafe","timeout":5}),
+                        }))?;
+                        return Ok(());
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                on_event(ProviderEvent::Done)?;
+            } else {
+                on_event(ProviderEvent::ToolCall(ToolCall {
+                    id: "bash_stall_1".to_string(),
+                    name: "bash".to_string(),
+                    arguments: json!({"command":"printf 'child bash ok'","timeout":5}),
+                }))?;
+                on_event(ProviderEvent::Done)?;
+            }
+            Ok(())
+        }
+    }
+
     impl ChildCancelingProvider {
         fn new(cancel: Arc<AtomicBool>) -> Self {
             Self {
@@ -1034,6 +1487,116 @@ mod tests {
             on_event(ProviderEvent::Done)?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn parallel_subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(StallingAfterToolResultProvider::new());
+        let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.sessions_root = Some(temp.path().join("sessions"));
+        cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+        let output = run_parallel_subagents_with_wait(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![
+                    SubagentTask {
+                        intent: "run bash then stall".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                    SubagentTask {
+                        intent: "must not start after sibling stall".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                ],
+            },
+            cfg,
+            SchedulerWaitConfig {
+                poll_interval: Duration::from_millis(10),
+                stall_after: Duration::from_millis(80),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.total, 2);
+        assert_eq!(output.summary.completed, 0);
+        assert_eq!(output.summary.failed, 2);
+        let result = &output.results[0];
+        assert_eq!(result.status, SubagentStatus::Failed);
+        assert!(
+            result
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("stalled with no activity"),
+            "{:?}",
+            result.error
+        );
+        let session_path = result.session_path.as_ref().expect("child session path");
+        assert!(session_path.exists());
+        assert_eq!(output.results[1].status, SubagentStatus::Failed);
+        assert!(output.results[1].session_path.is_none());
+        assert!(
+            output.results[1]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("did not start before scheduler workers stalled")
+        );
+
+        assert!(provider.saw_continuation.load(Ordering::SeqCst));
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let continuation_results = requests[1].tool_results();
+        assert_eq!(continuation_results.len(), 1);
+        assert_eq!(continuation_results[0].call_id, "bash_stall_1");
+        assert!(continuation_results[0].success);
+        assert!(continuation_results[0].output.contains("child bash ok"));
+        drop(requests);
+
+        let session_jsonl = std::fs::read_to_string(session_path).unwrap();
+        assert!(session_jsonl.contains("tool_call"), "{session_jsonl}");
+        assert!(session_jsonl.contains("tool_result"), "{session_jsonl}");
+        assert!(session_jsonl.contains("bash_stall_1"), "{session_jsonl}");
+        assert!(session_jsonl.contains("child bash ok"), "{session_jsonl}");
+
+        let events = events.lock().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Failed, .. } if id.as_str() == "subagents/g1"))
+                .count(),
+            1
+        );
+        assert!(events.iter().any(|event| matches!(event, ActivityEvent::FinalPreview { id, status: Some(ActivityStatus::Success), .. } if id.as_str() == "bash_stall_1")));
+        assert!(!events.iter().any(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str() == "bash_after_cancel")));
+        drop(events);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while !provider.saw_cancellation.load(Ordering::SeqCst)
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(provider.saw_cancellation.load(Ordering::SeqCst));
+        assert!(provider.attempted_post_cancel_event.load(Ordering::SeqCst));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(provider.requests.lock().unwrap().len(), 2);
+        let session_jsonl_after_cancel = std::fs::read_to_string(session_path).unwrap();
+        assert!(
+            !session_jsonl_after_cancel.contains("bash_after_cancel"),
+            "{session_jsonl_after_cancel}"
+        );
+        provider.unblock();
     }
 
     #[test]
@@ -1110,6 +1673,7 @@ mod tests {
 
     #[test]
     fn scheduler_mutex_poisoning_returns_errors() {
+        let (cancellation, cancel_handle) = AgentCancellation::default().child_token();
         let task = PreparedSubagentTask {
             index: 0,
             id: "g1".to_string(),
@@ -1121,6 +1685,8 @@ mod tests {
                 cwd: None,
             },
             cwd: PathBuf::from("."),
+            cancellation,
+            cancel_handle,
         };
         let queue: SharedTaskQueue = Arc::new(Mutex::new(vec![task].into_iter()));
         let poisoned_queue = Arc::clone(&queue);
@@ -1598,7 +2164,7 @@ mod tests {
                     cwd: None,
                 }],
             },
-            config(provider, temp.path()),
+            config(provider.clone(), temp.path()),
         )
         .unwrap();
 
@@ -1608,6 +2174,14 @@ mod tests {
             "made by child"
         );
         assert_eq!(output.results[0].changed_files, vec![changed_file]);
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.semantic_progress_timeout()
+                    == Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT))
+        );
     }
 
     #[test]

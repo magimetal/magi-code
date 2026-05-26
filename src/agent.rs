@@ -37,7 +37,10 @@ use crate::{
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub(crate) use crate::cancellation::is_run_canceled;
 
@@ -86,6 +89,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) output_sink: Option<&'sink mut dyn AgentOutputSink>,
     pub(crate) cancellation: AgentCancellation,
     pub(crate) session_title_job: Option<crate::session_titles::SessionTitleJob>,
+    pub(crate) semantic_progress_timeout: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -346,6 +350,7 @@ impl AgentSession {
                 output_sink,
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
+                semantic_progress_timeout: None,
             },
         )
     }
@@ -359,7 +364,7 @@ impl AgentSession {
         cancellation.check()?;
         let initial_conversation = self.build_initial_conversation(run.prompt, run.session)?;
         let base_conversation = initial_conversation.conversation;
-        let initial_request = self.request_from_conversation(base_conversation.clone());
+        let initial_request = self.request_from_conversation(base_conversation.clone(), None);
         self.ensure_request_context_fits(&initial_request)?;
         let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
         if let Err(error) = self.record_context_cache(&initial_request, run.session, run.cwd) {
@@ -394,7 +399,8 @@ impl AgentSession {
             cancellation.check()?;
             let mut request_conversation = base_conversation.clone();
             request_conversation.extend(turn_state.request_items());
-            let request = self.request_from_conversation(request_conversation);
+            let request =
+                self.request_from_conversation(request_conversation, run.semantic_progress_timeout);
             self.ensure_request_context_fits(&request)?;
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ContextUsage {
@@ -494,9 +500,14 @@ impl AgentSession {
     fn request_from_conversation(
         &self,
         conversation: Vec<ProviderConversationItem>,
+        semantic_progress_timeout: Option<Duration>,
     ) -> ProviderRequest {
-        ProviderRequest::from_conversation(self.model.clone(), conversation)
-            .with_thinking_level(self.thinking_level)
+        let request = ProviderRequest::from_conversation(self.model.clone(), conversation)
+            .with_thinking_level(self.thinking_level);
+        match semantic_progress_timeout {
+            Some(timeout) => request.with_semantic_progress_timeout(timeout),
+            None => request,
+        }
     }
 
     fn ensure_request_context_fits(&self, request: &ProviderRequest) -> anyhow::Result<()> {

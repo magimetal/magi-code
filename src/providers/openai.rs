@@ -113,10 +113,14 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
         cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        let semantic_progress_timeout = request
+            .semantic_progress_timeout()
+            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
         stream_with_transport(
             &self.transport,
             self.build_http_request(&request),
             cancellation,
+            semantic_progress_timeout,
             on_event,
         )
     }
@@ -197,8 +201,17 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
         cancellation: &AgentCancellation,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        let semantic_progress_timeout = request
+            .semantic_progress_timeout()
+            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
         let http_request = self.build_http_request(&request)?;
-        stream_with_transport(&self.transport, http_request, cancellation, on_event)
+        stream_with_transport(
+            &self.transport,
+            http_request,
+            cancellation,
+            semantic_progress_timeout,
+            on_event,
+        )
     }
 }
 
@@ -218,11 +231,18 @@ fn stream_with_transport<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let mut last_retryable_error = None;
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
-        match stream_attempt(transport, http_request.clone(), cancellation, on_event) {
+        match stream_attempt(
+            transport,
+            http_request.clone(),
+            cancellation,
+            semantic_progress_timeout,
+            on_event,
+        ) {
             Ok(()) => return Ok(()),
             Err(attempt_error)
                 if !attempt_error.made_semantic_progress
@@ -256,6 +276,7 @@ fn stream_attempt<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
     let mut parser = StreamParser::default();
@@ -267,7 +288,7 @@ fn stream_attempt<T: HttpTransport>(
         if outcome.semantic_progress {
             made_semantic_progress = true;
             last_semantic_progress = Instant::now();
-        } else if last_semantic_progress.elapsed() >= PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT {
+        } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
             return Err(crate::providers::error::ProviderError::stream_terminal(
                 "provider stream no semantic progress before timeout",
             )
@@ -891,6 +912,7 @@ mod tests {
             &transport,
             request,
             &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
             &mut |_| Ok(()),
         )
         .unwrap_err()

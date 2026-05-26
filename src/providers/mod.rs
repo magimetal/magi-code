@@ -310,6 +310,37 @@ mod tests {
     }
 
     #[test]
+    fn provider_no_progress_timeout_can_be_extended_per_request() {
+        let transport = SlowChunkTransport::new(
+            vec![
+                ": keepalive\n\n",
+                "\n\n",
+                "data: {\"delta\":\"ok\"}\n\n",
+                "data: [DONE]\n\n",
+            ],
+            Duration::from_millis(12),
+        );
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let mut events = Vec::new();
+
+        provider
+            .stream(
+                ProviderRequest::new("codex-test", vec![])
+                    .with_semantic_progress_timeout(Duration::from_millis(40)),
+                &mut |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert_eq!(events[0], ProviderEvent::TextDelta("ok".to_string()));
+        assert!(events.contains(&ProviderEvent::Done));
+    }
+
+    #[test]
     fn provider_no_progress_timeout_resets_on_pending_tool_argument_delta() {
         let transport = SlowChunkTransport::new(
             vec![

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -121,6 +122,7 @@ pub struct ProviderRequest {
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
+    semantic_progress_timeout: Option<Duration>,
 }
 
 impl ProviderRequest {
@@ -235,6 +237,15 @@ impl ProviderRequest {
         self
     }
 
+    pub(crate) fn with_semantic_progress_timeout(mut self, timeout: Duration) -> Self {
+        self.semantic_progress_timeout = Some(timeout);
+        self
+    }
+
+    pub(crate) fn semantic_progress_timeout(&self) -> Option<Duration> {
+        self.semantic_progress_timeout
+    }
+
     fn from_messages(
         model: impl Into<String>,
         messages: Vec<ChatMessage>,
@@ -258,6 +269,7 @@ impl ProviderRequest {
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
+            semantic_progress_timeout: None,
         }
     }
 
