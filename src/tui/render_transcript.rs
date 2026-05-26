@@ -24,7 +24,7 @@ use ratatui::{
 };
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let mut block = themed_block("", state.focus_input).title(transcript_title(state));
+    let mut block = themed_block("", state.is_transcript_focused()).title(transcript_title(state));
     let inner = block.inner(area);
     let text_area = pane_text_area(inner);
     let visible_rows = text_area.height;
@@ -33,7 +33,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         block = block.title(
             padded_title_text(
                 context_usage_title(context_usage.current_tokens, context_usage.max_tokens),
-                MATRIX_GREEN.title(state.focus_input),
+                MATRIX_GREEN.title(state.is_transcript_focused()),
             )
             .alignment(Alignment::Right),
         );
@@ -43,8 +43,11 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
     }
     if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
         block = block.title_bottom(
-            padded_title_text(scroll_label, MATRIX_GREEN.title(state.focus_input))
-                .alignment(Alignment::Right),
+            padded_title_text(
+                scroll_label,
+                MATRIX_GREEN.title(state.is_transcript_focused()),
+            )
+            .alignment(Alignment::Right),
         );
     }
     frame.render_widget(block, area);
@@ -58,13 +61,19 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
 }
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
-    let title_style = MATRIX_GREEN.title(state.focus_input);
+    let title_style = MATRIX_GREEN.title(state.is_transcript_focused());
     let Some(prompt) = state.running_prompt_text() else {
-        return padded_title_text("Transcript", title_style);
+        return padded_title_text("Transcript (Alt-1)", title_style);
     };
     let prompt = elide_border_prompt(prompt, 80);
-    let mut spans = vec![Span::styled(" Transcript · ".to_string(), title_style)];
-    spans.push(Span::styled(prompt, MATRIX_GREEN.accent(state.focus_input)));
+    let mut spans = vec![Span::styled(
+        " Transcript (Alt-1) · ".to_string(),
+        title_style,
+    )];
+    spans.push(Span::styled(
+        prompt,
+        MATRIX_GREEN.accent(state.is_transcript_focused()),
+    ));
     spans.push(Span::styled(" ".to_string(), title_style));
     Line::from(spans)
 }
@@ -74,7 +83,7 @@ fn transcript_status_title(state: &MissionControlState) -> Option<Line<'static>>
         return None;
     }
 
-    let title_style = MATRIX_GREEN.title(state.focus_input);
+    let title_style = MATRIX_GREEN.title(state.is_transcript_focused());
     let hint_style = Style::new()
         .fg(MATRIX_GREEN.green_dim)
         .bg(MATRIX_GREEN.background)
@@ -141,7 +150,7 @@ pub(super) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'
         state.transcript_cache.borrow_mut().rendered_entries.clear();
         return vec![Line::from(Span::styled(
             "Transcript will appear here. Type a prompt below.",
-            MATRIX_GREEN.dim(state.focus_input),
+            MATRIX_GREEN.dim(state.is_transcript_focused()),
         ))];
     }
 
@@ -160,7 +169,9 @@ pub(super) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'
         }
         if transcript_entry_kind(entry) == Some("you") {
             if user_turn_seen {
-                lines.push(transcript_turn_separator_line(state.focus_input));
+                lines.push(transcript_turn_separator_line(
+                    state.is_transcript_focused(),
+                ));
             }
             user_turn_seen = true;
         }
@@ -171,7 +182,7 @@ pub(super) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'
             .as_ref()
             .filter(|cached| {
                 cached.entry == *entry
-                    && cached.active == state.focus_input
+                    && cached.active == state.is_transcript_focused()
                     && cached.label_override == label_override
             })
             .map(|cached| cached.lines.clone());
@@ -180,12 +191,12 @@ pub(super) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'
             append_transcript_entry_lines(
                 &mut entry_lines,
                 entry,
-                state.focus_input,
+                state.is_transcript_focused(),
                 label_override,
             );
             cache.rendered_entries[index] = Some(CachedTranscriptEntry {
                 entry: entry.clone(),
-                active: state.focus_input,
+                active: state.is_transcript_focused(),
                 label_override,
                 lines: entry_lines.clone(),
             });
@@ -205,7 +216,7 @@ pub(super) fn uncached_transcript_lines(state: &MissionControlState) -> Vec<Line
     {
         let text = state.transcript_visual_text();
         let base = if state.transcript.is_empty() {
-            MATRIX_GREEN.dim(state.focus_input)
+            MATRIX_GREEN.dim(state.is_transcript_focused())
         } else {
             MATRIX_GREEN.pane()
         };
@@ -215,7 +226,7 @@ pub(super) fn uncached_transcript_lines(state: &MissionControlState) -> Vec<Line
     if state.transcript.is_empty() {
         return vec![Line::from(Span::styled(
             "Transcript will appear here. Type a prompt below.",
-            MATRIX_GREEN.dim(state.focus_input),
+            MATRIX_GREEN.dim(state.is_transcript_focused()),
         ))];
     }
 
@@ -228,14 +239,21 @@ pub(super) fn uncached_transcript_lines(state: &MissionControlState) -> Vec<Line
         }
         if transcript_entry_kind(entry) == Some("you") {
             if user_turn_seen {
-                lines.push(transcript_turn_separator_line(state.focus_input));
+                lines.push(transcript_turn_separator_line(
+                    state.is_transcript_focused(),
+                ));
             }
             user_turn_seen = true;
         }
         let label_override = active_assistant_index
             .filter(|active_index| *active_index == index)
             .map(|_| "✦ Assistant …");
-        append_transcript_entry_lines(&mut lines, entry, state.focus_input, label_override);
+        append_transcript_entry_lines(
+            &mut lines,
+            entry,
+            state.is_transcript_focused(),
+            label_override,
+        );
     }
     lines
 }
@@ -452,7 +470,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert!(text.contains("Transcript · inspect repo"));
+        assert!(text.contains("Transcript (Alt-1) · inspect repo"));
         assert!(!text.contains("(alt-c to cancel)"));
     }
 
@@ -490,7 +508,7 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect::<String>();
-        assert_eq!(idle, " Transcript ");
+        assert_eq!(idle, " Transcript (Alt-1) ");
 
         let mut state = MissionControlState {
             status: "running prompt…".to_string(),
@@ -524,7 +542,7 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Transcript · inspect").expect("top title");
+        let title = find_text(buffer, "Transcript (Alt-1) · inspect").expect("top title");
         let status = find_text(buffer, "running prompt…").expect("bottom status");
         let hint = find_text(buffer, "(alt-c to cancel)").expect("bottom hint");
 

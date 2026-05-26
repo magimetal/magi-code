@@ -56,7 +56,17 @@ use transcript_state::transcript_tool_metadata_part;
 use transcript_state::{is_transient_status_error, transcript_tool_metadata, transcript_tool_row};
 
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
-const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 5;
+#[cfg(test)]
+const KEYBOARD_DETAIL_SCROLL_ROWS: u16 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TuiFocusPane {
+    Transcript,
+    ActivityTree,
+    ActivityDetail,
+    #[default]
+    Prompt,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum TuiLayoutMode {
@@ -102,7 +112,8 @@ pub(crate) struct MissionControlState {
     pub(crate) pending_tool_result_context_usage: bool,
     pub(crate) selected: usize,
     pub(crate) input: String,
-    pub(crate) focus_input: bool,
+    pub(crate) focus_pane: TuiFocusPane,
+    pub(crate) last_standalone_alt: Option<Instant>,
     pub(crate) prompt_cursor_visible: bool,
     pub(crate) prompt_cursor: usize,
     pub(crate) prompt_scroll: u16,
@@ -158,6 +169,50 @@ impl MissionControlState {
 
     pub(crate) fn focus_transcript_layout(&mut self) {
         self.layout_mode = TuiLayoutMode::TranscriptFocused;
+    }
+
+    pub(crate) fn is_prompt_focused(&self) -> bool {
+        self.focus_pane == TuiFocusPane::Prompt
+    }
+
+    pub(crate) fn is_transcript_focused(&self) -> bool {
+        self.focus_pane == TuiFocusPane::Transcript
+    }
+
+    pub(crate) fn is_activity_tree_focused(&self) -> bool {
+        self.focus_pane == TuiFocusPane::ActivityTree
+    }
+
+    pub(crate) fn is_activity_detail_focused(&self) -> bool {
+        self.focus_pane == TuiFocusPane::ActivityDetail
+    }
+
+    pub(crate) fn focus_prompt(&mut self) {
+        self.focus_pane = TuiFocusPane::Prompt;
+        self.prompt_cursor_visible = true;
+    }
+
+    pub(crate) fn focus_transcript(&mut self) {
+        self.focus_pane = TuiFocusPane::Transcript;
+        self.prompt_cursor_visible = false;
+    }
+
+    pub(crate) fn focus_activity_tree(&mut self) {
+        self.focus_pane = TuiFocusPane::ActivityTree;
+        self.prompt_cursor_visible = false;
+    }
+
+    pub(crate) fn focus_activity_detail(&mut self) {
+        self.focus_pane = TuiFocusPane::ActivityDetail;
+        self.prompt_cursor_visible = false;
+    }
+
+    pub(crate) fn clear_pending_standalone_alt(&mut self) {
+        self.last_standalone_alt = None;
+    }
+
+    pub(crate) fn arm_standalone_alt(&mut self, now: Instant) {
+        self.last_standalone_alt = Some(now);
     }
 
     pub(crate) fn invalidate_transcript_cache(&self) {
@@ -315,13 +370,16 @@ impl MissionControlState {
 
     pub(crate) fn apply_update_check_result(&mut self, result: UpdateCheckResult, now: Instant) {
         if let UpdateCheckResult::Available(notice) = result {
-            let message = format!(
-                "Update available: {} ({}). Run: {}",
-                notice.tag, notice.version, notice.command
-            );
+            let message = format!("Update available: {}", notice.tag);
             self.update_notice = Some(message.clone());
-            self.status = message.clone();
-            self.toast = Some(ToastState::new(message, ToastSeverity::Success, now));
+            self.toast = Some(ToastState::new(
+                format!(
+                    "Update available: {} ({}). Run: {}",
+                    notice.tag, notice.version, notice.command
+                ),
+                ToastSeverity::Success,
+                now,
+            ));
         }
     }
 
@@ -565,12 +623,14 @@ impl MissionControlState {
         self.detail_render_scroll(visible_rows, wrap_width) != before
     }
 
+    #[cfg(test)]
     pub(crate) fn scroll_detail_up(&mut self) {
         self.detail_scroll = self
             .detail_scroll
             .saturating_sub(KEYBOARD_DETAIL_SCROLL_ROWS);
     }
 
+    #[cfg(test)]
     pub(crate) fn scroll_detail_down(&mut self) {
         self.detail_scroll = self
             .detail_scroll
@@ -689,7 +749,7 @@ impl MissionControlState {
     pub(crate) fn prompt_text(&self) -> String {
         prompt::prompt_text(
             &self.input,
-            self.focus_input,
+            self.is_prompt_focused(),
             self.prompt_cursor,
             self.prompt_cursor_visible,
         )
@@ -709,7 +769,7 @@ impl MissionControlState {
             visual_row,
             usize::from(column),
             wrap_width,
-            (self.focus_input && self.prompt_cursor_visible).then_some(self.prompt_cursor),
+            (self.is_prompt_focused() && self.prompt_cursor_visible).then_some(self.prompt_cursor),
         );
         TextPosition::new(byte, visual_row, usize::from(column))
     }
@@ -722,8 +782,7 @@ impl MissionControlState {
     ) {
         self.prompt_cursor = prompt::clamped_byte_index(&self.input, byte);
         self.prompt_target_column = None;
-        self.focus_input = true;
-        self.prompt_cursor_visible = true;
+        self.focus_prompt();
         prompt::ensure_cursor_visible(
             &self.input,
             self.prompt_cursor,
@@ -995,7 +1054,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn toggle_prompt_cursor(&mut self) {
-        if !self.focus_input {
+        if !self.is_prompt_focused() {
             self.prompt_cursor_visible = false;
         } else if self.input.is_empty() {
             self.prompt_cursor_visible = !self.prompt_cursor_visible;
@@ -1408,7 +1467,7 @@ mod tests {
     fn layout_mode_defaults_and_switches_without_touching_display_state() {
         let mut state = MissionControlState {
             input: "draft".to_string(),
-            focus_input: false,
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
             prompt_cursor: 3,
             transcript_scroll: 4,
             activity_scroll: 5,
@@ -1422,7 +1481,7 @@ mod tests {
         state.focus_activity_layout();
         assert_eq!(state.layout_mode, TuiLayoutMode::ActivityFocused);
         assert_eq!(state.input, "draft");
-        assert!(!state.focus_input);
+        assert!(state.is_activity_tree_focused());
         assert_eq!(state.prompt_cursor, 3);
         assert_eq!(state.transcript_scroll, 4);
         assert_eq!(state.activity_scroll, 5);
@@ -1433,12 +1492,41 @@ mod tests {
         state.focus_transcript_layout();
         assert_eq!(state.layout_mode, TuiLayoutMode::TranscriptFocused);
         assert_eq!(state.input, "draft");
-        assert!(!state.focus_input);
+        assert!(state.is_activity_tree_focused());
         assert_eq!(state.prompt_cursor, 3);
         assert_eq!(state.transcript_scroll, 4);
         assert_eq!(state.activity_scroll, 5);
         assert_eq!(state.detail_scroll, 6);
         assert!(state.show_help);
+    }
+
+    #[test]
+    fn pane_focus_defaults_and_switches_without_touching_display_state() {
+        let mut state = MissionControlState {
+            input: "draft".to_string(),
+            prompt_cursor: 3,
+            transcript_scroll: 4,
+            activity_scroll: 5,
+            detail_scroll: 6,
+            prompt_cursor_visible: false,
+            ..Default::default()
+        };
+
+        assert!(state.is_prompt_focused());
+        state.focus_transcript();
+        assert!(state.is_transcript_focused());
+        state.focus_activity_tree();
+        assert!(state.is_activity_tree_focused());
+        state.focus_activity_detail();
+        assert!(state.is_activity_detail_focused());
+        state.focus_prompt();
+        assert!(state.is_prompt_focused());
+        assert!(state.prompt_cursor_visible);
+        assert_eq!(state.input, "draft");
+        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.transcript_scroll, 4);
+        assert_eq!(state.activity_scroll, 5);
+        assert_eq!(state.detail_scroll, 6);
     }
 
     fn assert_all_picker_clamps(
@@ -2957,7 +3045,7 @@ mod tests {
             detail_scroll: 5,
             help_scroll: 6,
             status: "keep status".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             show_help: true,
             autocomplete: Some(AutocompleteState {
                 candidates: vec![AutocompleteCandidate::slash_command(
@@ -3009,7 +3097,7 @@ mod tests {
         assert!(!state.autocomplete_visible());
         assert!(state.autocomplete_dismissed_token.is_none());
         assert_eq!(state.status, "keep status");
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
         assert!(state.show_help);
     }
 
@@ -3527,7 +3615,7 @@ mod tests {
     #[test]
     fn prompt_cursor_toggle_only_blinks_when_prompt_focused_and_empty() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -3540,7 +3628,7 @@ mod tests {
         state.toggle_prompt_cursor();
         assert!(state.prompt_cursor_visible);
 
-        state.focus_input = false;
+        state.focus_activity_tree();
         state.toggle_prompt_cursor();
         assert!(!state.prompt_cursor_visible);
     }
@@ -3549,7 +3637,7 @@ mod tests {
     fn prompt_text_renders_cursor_only_when_focused_and_visible() {
         let mut state = MissionControlState {
             input: "abcd".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             prompt_cursor: 2,
             ..Default::default()
@@ -3560,11 +3648,11 @@ mod tests {
         assert_eq!(state.prompt_text(), "abcd");
         assert_eq!(state.prompt_visual_rows(3), 2);
 
-        state.focus_input = false;
+        state.focus_activity_tree();
         state.prompt_cursor_visible = true;
         assert_eq!(state.prompt_text(), "abcd");
 
-        state.focus_input = true;
+        state.focus_prompt();
         state.input.clear();
         state.prompt_cursor = 0;
         state.prompt_cursor_visible = false;
@@ -3577,7 +3665,7 @@ mod tests {
     fn prompt_cell_mapping_accounts_for_visible_cursor_before_text() {
         let state = MissionControlState {
             input: "abcd".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             prompt_cursor: 1,
             ..Default::default()
@@ -3600,7 +3688,7 @@ mod tests {
     fn prompt_visible_rows_grow_to_five_and_then_tail_scroll() {
         let state = MissionControlState {
             input: "x".repeat(16),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -3610,7 +3698,7 @@ mod tests {
 
         let state = MissionControlState {
             input: "x".repeat(64),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -3676,7 +3764,7 @@ mod tests {
     fn prompt_visual_rows_count_explicit_newlines_and_trailing_empty_row() {
         let state = MissionControlState {
             input: "ab\ncd\n".to_string(),
-            focus_input: false,
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
             ..Default::default()
         };
 

@@ -399,7 +399,7 @@ impl MissionControlApp {
             model: self.state.model.clone(),
             provider_ready: self.state.auth_state.is_ready(),
             thinking_level: self.config.thinking_level,
-            focus_input: true,
+            focus_pane: state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -506,6 +506,14 @@ impl MissionControlApp {
                                 wrap_width: text_area.width.max(1),
                             }
                         });
+                    let detail_viewport = layout.pane_area(render::TuiPane::Detail).map(|area| {
+                        let text_area =
+                            render::content_text_area_for_pane(render::TuiPane::Detail, area);
+                        input::DetailViewport {
+                            visible_rows: text_area.height.max(1),
+                            wrap_width: text_area.width.max(1),
+                        }
+                    });
                     let system_prompt_viewport =
                         render::system_prompt_text_area(last_area).map(|area| {
                             input::SystemPromptViewport {
@@ -537,6 +545,7 @@ impl MissionControlApp {
                         input::KeyViewports {
                             prompt: prompt_viewport,
                             transcript: transcript_viewport,
+                            detail: detail_viewport,
                             system_prompt: system_prompt_viewport,
                             login_picker: login_picker_viewport,
                             model_picker: model_picker_viewport,
@@ -1909,9 +1918,13 @@ mod tests {
         assert!(result.changed);
         let notice = state.update_notice.as_deref().unwrap();
         assert!(notice.contains("Update available: v0.9.1"), "{notice}");
-        assert!(notice.contains("--tag v0.9.1 --locked --force"), "{notice}");
-        assert_eq!(state.status, notice);
-        assert!(state.toast.is_some());
+        assert!(
+            !notice.contains("--tag v0.9.1 --locked --force"),
+            "{notice}"
+        );
+        assert!(state.status.is_empty());
+        let toast = state.toast.as_ref().expect("toast");
+        assert!(toast.message.contains("--tag v0.9.1 --locked --force"));
         assert!(state.transcript.is_empty());
     }
 

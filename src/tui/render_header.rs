@@ -1,6 +1,6 @@
 use super::{
     input,
-    render::{header_block, overlay_block, pane_text_area, render_overlay_fill},
+    render::{overlay_block, render_overlay_fill},
 };
 use crate::{
     tui::{state::MissionControlState, theme::MATRIX_GREEN},
@@ -15,26 +15,20 @@ use ratatui::{
 };
 
 pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let focus = if state.focus_input {
-        "prompt"
-    } else {
-        "activity"
-    };
-    let block = header_block(state.focus_input);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
+    let mut spans = vec![Span::styled(
+        format!("  MAGI-CODE v{CURRENT_VERSION}"),
+        MATRIX_GREEN.title(true).add_modifier(Modifier::BOLD),
+    )];
+    if let Some(update_notice) = state.update_notice.as_deref() {
+        spans.push(Span::styled(" · ", MATRIX_GREEN.muted(true)));
+        spans.push(Span::styled(
+            update_notice.to_string(),
+            MATRIX_GREEN.accent(true),
+        ));
+    }
     frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                format!("MAGI-CODE v{CURRENT_VERSION}"),
-                MATRIX_GREEN.accent(true).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" · TAB focus: ", MATRIX_GREEN.muted(true)),
-            Span::styled(focus, MATRIX_GREEN.accent(true)),
-        ]))
-        .style(MATRIX_GREEN.pane()),
-        text_area,
+        Paragraph::new(Line::from(spans)).style(MATRIX_GREEN.pane()),
+        area,
     );
 }
 
@@ -70,9 +64,6 @@ fn footer_left_text(state: &MissionControlState) -> String {
     {
         parts.push(branch.to_string());
     }
-    if let Some(update_notice) = state.update_notice.as_deref() {
-        parts.push(update_notice.to_string());
-    }
     parts.join(" - ")
 }
 
@@ -81,23 +72,20 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn render_header_text(focus_input: bool) -> String {
-        let backend = TestBackend::new(80, 3);
+    fn render_header_lines(state: MissionControlState) -> Vec<String> {
+        let backend = TestBackend::new(80, 1);
         let mut terminal = Terminal::new(backend).unwrap();
-        let state = MissionControlState {
-            focus_input,
-            ..Default::default()
-        };
         terminal
-            .draw(|frame| draw_header(frame, Rect::new(0, 0, 80, 3), &state))
+            .draw(|frame| draw_header(frame, Rect::new(0, 0, 80, 1), &state))
             .unwrap();
-        terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
+        let buffer = terminal.backend().buffer();
+        (0..1)
+            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
             .collect()
+    }
+
+    fn render_header_text(state: MissionControlState) -> String {
+        render_header_lines(state).join("\n")
     }
 
     fn render_status_text(state: MissionControlState) -> String {
@@ -134,23 +122,39 @@ mod tests {
     }
 
     #[test]
-    fn header_renders_version_and_prompt_focus() {
-        let text = render_header_text(true);
+    fn header_renders_plain_version_without_focus_indicator() {
+        let lines = render_header_lines(MissionControlState::default());
+        let text = lines.join("\n");
         assert!(
-            text.contains(&format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))),
+            lines[0].starts_with(&format!("  MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))),
             "{text}"
         );
-        assert!(text.contains("TAB focus: prompt"), "{text}");
+        assert!(!text.contains("TAB focus"), "{text}");
+        assert!(!text.contains('╭'), "{text}");
+        assert!(!text.contains('╰'), "{text}");
     }
 
     #[test]
-    fn header_renders_version_and_activity_focus() {
-        let text = render_header_text(false);
-        assert!(
-            text.contains(&format!("MAGI-CODE v{}", env!("CARGO_PKG_VERSION"))),
-            "{text}"
-        );
-        assert!(text.contains("TAB focus: activity"), "{text}");
+    fn header_renders_concise_update_notice() {
+        let text = render_header_text(MissionControlState {
+            update_notice: Some("Update available: v9.9.9".to_string()),
+            ..Default::default()
+        });
+        assert!(text.contains("MAGI-CODE"), "{text}");
+        assert!(text.contains("Update available: v9.9.9"), "{text}");
+        assert!(!text.contains("Run:"), "{text}");
+    }
+
+    #[test]
+    fn status_omits_update_notice() {
+        let text = render_status_text(MissionControlState {
+            footer_session: "session".to_string(),
+            footer_cwd: "/repo".to_string(),
+            update_notice: Some("Update available: v9.9.9".to_string()),
+            ..Default::default()
+        });
+        assert!(text.contains("Sess: session"), "{text}");
+        assert!(!text.contains("Update available"), "{text}");
     }
 }
 

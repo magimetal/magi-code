@@ -16,19 +16,19 @@ use ratatui::{
 };
 
 pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = prompt_block(state.focus_input)
+    let block = prompt_block(state.is_prompt_focused())
         .title(prompt_agent_title(state))
         .title(
             padded_title_text(
                 "(enter) Submit - (shift-enter) Newline",
-                MATRIX_GREEN.muted(state.focus_input),
+                MATRIX_GREEN.muted(state.is_prompt_focused()),
             )
             .alignment(Alignment::Right),
         )
         .title_bottom(
             padded_title_text(
                 prompt_metadata_title(state),
-                MATRIX_GREEN.muted(state.focus_input),
+                MATRIX_GREEN.muted(state.is_prompt_focused()),
             )
             .alignment(Alignment::Right),
         );
@@ -51,13 +51,14 @@ fn prompt_lines(state: &MissionControlState) -> Vec<Line<'static>> {
         .as_ref()
         .filter(|selection| selection.pane == TuiPane::Prompt)
         .and_then(|selection| selection.byte_range());
-    let cursor = (state.focus_input && state.prompt_cursor_visible).then_some(state.prompt_cursor);
+    let cursor =
+        (state.is_prompt_focused() && state.prompt_cursor_visible).then_some(state.prompt_cursor);
     lines_with_selection_and_cursor(
         &state.input,
         selection,
         cursor,
         prompt_style,
-        state.focus_input,
+        state.is_prompt_focused(),
     )
 }
 
@@ -66,7 +67,7 @@ fn lines_with_selection_and_cursor(
     selection: Option<(usize, usize)>,
     cursor: Option<usize>,
     base_style: Style,
-    focus_input: bool,
+    prompt_focused: bool,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut line_start = 0usize;
@@ -78,7 +79,7 @@ fn lines_with_selection_and_cursor(
             selection,
             cursor,
             base_style,
-            focus_input,
+            prompt_focused,
         ));
         line_start += segment.len();
     }
@@ -89,7 +90,7 @@ fn lines_with_selection_and_cursor(
             selection,
             cursor,
             base_style,
-            focus_input,
+            prompt_focused,
         ));
     }
     lines
@@ -101,7 +102,7 @@ fn line_with_selection_and_cursor(
     selection: Option<(usize, usize)>,
     cursor: Option<usize>,
     base_style: Style,
-    focus_input: bool,
+    prompt_focused: bool,
 ) -> Line<'static> {
     let line_end = line_start + line.len();
     let mut points = vec![line_start, line_end];
@@ -123,7 +124,7 @@ fn line_with_selection_and_cursor(
             let _ = cursor;
             spans.push(Span::styled(
                 PROMPT_CURSOR_GLYPH.to_string(),
-                MATRIX_GREEN.cursor(focus_input),
+                MATRIX_GREEN.cursor(prompt_focused),
             ));
         }
         if start < end {
@@ -142,7 +143,7 @@ fn line_with_selection_and_cursor(
     if cursor == Some(line_end) {
         spans.push(Span::styled(
             PROMPT_CURSOR_GLYPH.to_string(),
-            MATRIX_GREEN.cursor(focus_input),
+            MATRIX_GREEN.cursor(prompt_focused),
         ));
     }
     Line::from(spans)
@@ -156,16 +157,19 @@ fn prompt_block(active: bool) -> Block<'static> {
 
 fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
     Line::from(vec![
-        Span::styled(" ", MATRIX_GREEN.title(state.focus_input)),
-        Span::styled("Prompt", MATRIX_GREEN.title(state.focus_input)),
+        Span::styled(" ", MATRIX_GREEN.title(state.is_prompt_focused())),
+        Span::styled(
+            "Prompt (Alt Alt)",
+            MATRIX_GREEN.title(state.is_prompt_focused()),
+        ),
         Span::styled(
             format!(
                 " - (shift-tab) Agent: {}",
                 state.selected_primary_agent_name()
             ),
-            MATRIX_GREEN.muted(state.focus_input),
+            MATRIX_GREEN.muted(state.is_prompt_focused()),
         ),
-        Span::styled(" ", MATRIX_GREEN.muted(state.focus_input)),
+        Span::styled(" ", MATRIX_GREEN.muted(state.is_prompt_focused())),
     ])
 }
 

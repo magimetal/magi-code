@@ -1,8 +1,9 @@
 use super::{
     keybindings::{KeyContext, TuiAction, action_for_key, help_text as keybindings_help_text},
-    state::{AutocompleteCandidate, MissionControlState},
+    state::{AutocompleteCandidate, MissionControlState, TuiFocusPane},
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, ModifierKeyCode};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PromptViewport {
@@ -26,6 +27,21 @@ pub(crate) struct TranscriptViewport {
 }
 
 impl TranscriptViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+            wrap_width: self.wrap_width.max(1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DetailViewport {
+    pub(crate) visible_rows: u16,
+    pub(crate) wrap_width: u16,
+}
+
+impl DetailViewport {
     fn safe(self) -> Self {
         Self {
             visible_rows: self.visible_rows.max(1),
@@ -68,6 +84,11 @@ const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
 };
 
 const DEFAULT_TRANSCRIPT_VIEWPORT: TranscriptViewport = TranscriptViewport {
+    visible_rows: 1,
+    wrap_width: 80,
+};
+
+const DEFAULT_DETAIL_VIEWPORT: DetailViewport = DetailViewport {
     visible_rows: 1,
     wrap_width: 80,
 };
@@ -132,6 +153,7 @@ pub(crate) fn handle_key_with_viewport(
 pub(crate) struct KeyViewports {
     pub(crate) prompt: Option<PromptViewport>,
     pub(crate) transcript: Option<TranscriptViewport>,
+    pub(crate) detail: Option<DetailViewport>,
     pub(crate) system_prompt: Option<SystemPromptViewport>,
     pub(crate) login_picker: Option<PickerViewport>,
     pub(crate) model_picker: Option<PickerViewport>,
@@ -145,7 +167,24 @@ pub(crate) fn handle_key_with_all_viewports(
     viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
-    handle_key_inner(key, state, viewports, autocomplete_candidates)
+    handle_key_inner_at(
+        key,
+        state,
+        viewports,
+        autocomplete_candidates,
+        Instant::now(),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn handle_key_at(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewports: KeyViewports,
+    autocomplete_candidates: &[AutocompleteCandidate],
+    now: Instant,
+) -> InputAction {
+    handle_key_inner_at(key, state, viewports, autocomplete_candidates, now)
 }
 
 #[cfg(test)]
@@ -156,7 +195,7 @@ pub(crate) fn handle_key_with_viewports(
     transcript_viewport: Option<TranscriptViewport>,
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
-    handle_key_inner(
+    handle_key_inner_at(
         key,
         state,
         KeyViewports {
@@ -165,6 +204,7 @@ pub(crate) fn handle_key_with_viewports(
             ..KeyViewports::default()
         },
         autocomplete_candidates,
+        Instant::now(),
     )
 }
 
@@ -203,7 +243,7 @@ fn handle_paste_inner(
 }
 
 fn prompt_accepts_paste(state: &MissionControlState) -> bool {
-    state.focus_input
+    state.is_prompt_focused()
         && !state.session_picker_visible()
         && !state.skills_modal_visible()
         && !state.system_prompt_modal_visible()
@@ -218,11 +258,12 @@ fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && state.modals.model_picker.is_none()
 }
 
-fn handle_key_inner(
+fn handle_key_inner_at(
     key: KeyEvent,
     state: &mut MissionControlState,
     viewports: KeyViewports,
     autocomplete_candidates: &[AutocompleteCandidate],
+    now: Instant,
 ) -> InputAction {
     if key.kind == KeyEventKind::Release {
         return InputAction::None;
@@ -233,6 +274,7 @@ fn handle_key_inner(
         .transcript
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
+    let detail_viewport = viewports.detail.unwrap_or(DEFAULT_DETAIL_VIEWPORT).safe();
     let system_prompt_viewport = viewports
         .system_prompt
         .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
@@ -262,8 +304,24 @@ fn handle_key_inner(
         skills_modal: skills_modal_viewport,
     };
     if let Some(action) = super::input_modal::handle_modal_key(key, state, modal_viewports) {
+        state.clear_pending_standalone_alt();
         return action;
     }
+
+    if is_standalone_alt_key(key) {
+        if state
+            .last_standalone_alt
+            .is_some_and(|last| now.duration_since(last) <= DOUBLE_ALT_WINDOW)
+        {
+            state.focus_prompt();
+            state.show_help = false;
+            state.clear_pending_standalone_alt();
+        } else {
+            state.arm_standalone_alt(now);
+        }
+        return InputAction::None;
+    }
+    state.clear_pending_standalone_alt();
 
     if state.running_prompt_cancelable()
         && key.code == KeyCode::Char('c')
@@ -272,7 +330,7 @@ fn handle_key_inner(
         return InputAction::CancelRunningPrompt;
     }
 
-    if state.focus_input && state.autocomplete_visible() {
+    if state.is_prompt_focused() && state.autocomplete_visible() {
         match (key.code, key.modifiers) {
             (KeyCode::Tab | KeyCode::Enter, KeyModifiers::NONE) => {
                 state.accept_autocomplete(viewport.visible_rows, viewport.wrap_width);
@@ -294,25 +352,36 @@ fn handle_key_inner(
         }
     }
 
-    let active_context = if state.focus_input {
-        KeyContext::Prompt
-    } else {
-        KeyContext::Activity
+    let active_context = match state.focus_pane {
+        TuiFocusPane::Prompt => KeyContext::Prompt,
+        TuiFocusPane::Transcript => KeyContext::Transcript,
+        TuiFocusPane::ActivityTree => KeyContext::ActivityTree,
+        TuiFocusPane::ActivityDetail => KeyContext::ActivityDetail,
     };
 
-    if state.focus_input && key.code == KeyCode::Enter && shifted_enter_modifiers(key.modifiers) {
+    if state.is_prompt_focused()
+        && key.code == KeyCode::Enter
+        && shifted_enter_modifiers(key.modifiers)
+    {
         let result = apply_action(
             TuiAction::InsertPromptNewline,
             state,
             viewport,
             transcript_viewport,
+            detail_viewport,
         );
         refresh_autocomplete_after_key(state, autocomplete_candidates);
         return result;
     }
 
     if let Some(action) = action_for_key(key, active_context) {
-        let result = apply_action(action, state, viewport, transcript_viewport);
+        let result = apply_action(
+            action,
+            state,
+            viewport,
+            transcript_viewport,
+            detail_viewport,
+        );
         if !matches!(
             action,
             TuiAction::ScrollTranscriptUp
@@ -325,7 +394,7 @@ fn handle_key_inner(
         return result;
     }
 
-    if state.focus_input {
+    if state.is_prompt_focused() {
         match key.code {
             KeyCode::Backspace if key.modifiers == KeyModifiers::NONE => {
                 state.backspace_prompt_char(viewport.visible_rows, viewport.wrap_width);
@@ -348,14 +417,26 @@ fn handle_key_inner(
     InputAction::None
 }
 
+const DOUBLE_ALT_WINDOW: Duration = Duration::from_millis(500);
+
 fn refresh_autocomplete_after_key(
     state: &mut MissionControlState,
     candidates: &[AutocompleteCandidate],
 ) {
-    if state.focus_input {
+    if state.is_prompt_focused() {
         state.recompute_autocomplete(candidates);
     } else {
         state.hide_autocomplete();
+    }
+}
+
+fn is_standalone_alt_key(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Null => key.modifiers == KeyModifiers::ALT,
+        KeyCode::Modifier(ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt) => {
+            key.modifiers == KeyModifiers::ALT
+        }
+        _ => false,
     }
 }
 
@@ -368,6 +449,7 @@ fn apply_action(
     state: &mut MissionControlState,
     prompt_viewport: PromptViewport,
     transcript_viewport: TranscriptViewport,
+    detail_viewport: DetailViewport,
 ) -> InputAction {
     let has_activity = !state.visible_nodes().is_empty();
     match action {
@@ -399,17 +481,12 @@ fn apply_action(
             state.clear_prompt_input();
         }
         TuiAction::FocusPrompt => {
-            state.focus_input = true;
-            state.prompt_cursor_visible = true;
+            state.focus_prompt();
             state.show_help = false;
         }
-        TuiAction::FocusActivity => state.focus_input = false,
-        TuiAction::ToggleFocus => {
-            state.focus_input = !state.focus_input;
-            if state.focus_input {
-                state.prompt_cursor_visible = true;
-            }
-        }
+        TuiAction::FocusTranscript => state.focus_transcript(),
+        TuiAction::FocusActivityTree => state.focus_activity_tree(),
+        TuiAction::FocusActivityDetail => state.focus_activity_detail(),
         TuiAction::CyclePrimaryAgent => {
             let before = state.selected_primary_agent_id().map(ToString::to_string);
             state.cycle_primary_agent();
@@ -490,18 +567,26 @@ fn apply_action(
         TuiAction::SelectRunning if has_activity => {
             select_status(state, crate::output::ActivityStatus::Running)
         }
-        TuiAction::ScrollDetailUp => state.scroll_detail_up(),
-        TuiAction::ScrollDetailDown => state.scroll_detail_down(),
+        TuiAction::ScrollDetailUp => {
+            state.scroll_detail_up_by(1, detail_viewport.visible_rows, detail_viewport.wrap_width);
+        }
+        TuiAction::ScrollDetailDown => {
+            state.scroll_detail_down_by(
+                1,
+                detail_viewport.visible_rows,
+                detail_viewport.wrap_width,
+            );
+        }
         TuiAction::ScrollTranscriptUp => {
             state.scroll_transcript_up_by(
-                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
+                1,
                 transcript_viewport.visible_rows,
                 transcript_viewport.wrap_width,
             );
         }
         TuiAction::ScrollTranscriptDown => {
             state.scroll_transcript_down_by(
-                crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS,
+                1,
                 transcript_viewport.visible_rows,
                 transcript_viewport.wrap_width,
             );
@@ -583,7 +668,7 @@ mod tests {
 
     fn state_with_parent_and_child() -> MissionControlState {
         let mut state = MissionControlState {
-            focus_input: false,
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
             ..Default::default()
         };
         let parent = ActivityId::new("parent");
@@ -608,7 +693,7 @@ mod tests {
     #[test]
     fn typed_chars_enter_prompt_by_default_and_enter_submits() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         assert!(matches!(
@@ -630,7 +715,7 @@ mod tests {
     #[test]
     fn key_release_events_do_not_edit_prompt() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             input: "ab".to_string(),
             prompt_cursor: 2,
             ..Default::default()
@@ -660,7 +745,7 @@ mod tests {
     #[test]
     fn question_mark_is_prompt_text_not_help() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         assert!(matches!(
@@ -674,7 +759,7 @@ mod tests {
     #[test]
     fn unmodified_command_letters_are_prompt_text_not_actions() {
         let mut state = state_with_activity();
-        state.focus_input = true;
+        state.focus_prompt();
         for ch in ['h', 'l', 'e', 'c', 'f', 'r', '?'] {
             assert!(matches!(
                 handle_key(key(KeyCode::Char(ch)), &mut state),
@@ -701,7 +786,7 @@ mod tests {
 
         let mut state = MissionControlState {
             input: "/quit".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         assert!(matches!(
@@ -713,7 +798,7 @@ mod tests {
     #[test]
     fn modifier_bindings_trigger_activity_actions() {
         let mut state = state_with_activity();
-        state.focus_input = false;
+        state.focus_activity_tree();
         assert_eq!(state.selected, 0);
 
         assert!(matches!(
@@ -754,9 +839,165 @@ mod tests {
     }
 
     #[test]
+    fn alt_number_focuses_panes_without_side_effects() {
+        let mut state = state_with_activity();
+        state.focus_prompt();
+        state.input = "draft".to_string();
+        state.prompt_cursor = 3;
+        state.transcript_scroll = 4;
+        state.activity_scroll = 5;
+        state.detail_scroll = 6;
+        let selected = state.selected;
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert_eq!(state.input, "draft");
+        assert_eq!(state.prompt_cursor, 3);
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.activity_scroll, 5);
+        assert_eq!(state.detail_scroll, 6);
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert!(state.is_activity_tree_focused());
+        assert_eq!(state.transcript_scroll, 4);
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert!(state.is_activity_detail_focused());
+        assert_eq!(state.selected, selected);
+    }
+
+    #[test]
+    fn double_alt_accepts_crossterm_standalone_left_and_right_alt_modifier_keys() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let left_alt = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::LeftAlt),
+            KeyModifiers::ALT,
+        );
+        let right_alt = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::RightAlt),
+            KeyModifiers::ALT,
+        );
+
+        assert_eq!(
+            handle_key_at(left_alt, &mut state, KeyViewports::default(), &[], first),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_alt.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                right_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
+    fn double_alt_focuses_prompt_within_timing_window() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let standalone_alt = modified_key(KeyCode::Null, KeyModifiers::ALT);
+
+        assert_eq!(
+            handle_key_at(
+                standalone_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first
+            ),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_alt.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                standalone_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
+    fn double_alt_times_out_and_does_not_hijack_escape() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let standalone_alt = modified_key(KeyCode::Null, KeyModifiers::ALT);
+
+        handle_key_at(
+            standalone_alt,
+            &mut state,
+            KeyViewports::default(),
+            &[],
+            first,
+        );
+        handle_key_at(
+            standalone_alt,
+            &mut state,
+            KeyViewports::default(),
+            &[],
+            first + Duration::from_millis(600),
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_alt.is_some());
+
+        handle_key_at(
+            key(KeyCode::Esc),
+            &mut state,
+            KeyViewports::default(),
+            &[],
+            first + Duration::from_millis(650),
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
     fn focus_bindings_do_not_require_printable_hotkeys() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         assert!(matches!(
@@ -766,12 +1007,12 @@ mod tests {
             ),
             InputAction::None
         ));
-        assert!(!state.focus_input);
+        assert!(state.is_activity_tree_focused());
         assert!(matches!(
             handle_key(key(KeyCode::Esc), &mut state),
             InputAction::None
         ));
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
     }
 
     #[test]
@@ -859,14 +1100,14 @@ mod tests {
         assert_eq!(
             action_for_key(
                 modified_key(KeyCode::Up, KeyModifiers::ALT),
-                KeyContext::Activity
+                KeyContext::ActivityDetail
             ),
             Some(TuiAction::ScrollDetailUp)
         );
         assert_eq!(
             action_for_key(
                 modified_key(KeyCode::Down, KeyModifiers::ALT),
-                KeyContext::Activity
+                KeyContext::ActivityDetail
             ),
             Some(TuiAction::ScrollDetailDown)
         );
@@ -891,14 +1132,14 @@ mod tests {
         assert_eq!(
             action_for_key(
                 modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
-                KeyContext::Activity
+                KeyContext::ActivityTree
             ),
             Some(TuiAction::FocusActivityLayout)
         );
         assert_eq!(
             action_for_key(
                 modified_key(KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT),
-                KeyContext::Activity
+                KeyContext::ActivityTree
             ),
             Some(TuiAction::FocusTranscriptLayout)
         );
@@ -923,14 +1164,14 @@ mod tests {
         assert_eq!(
             action_for_key(
                 modified_key(KeyCode::Right, KeyModifiers::ALT),
-                KeyContext::Activity
+                KeyContext::ActivityTree
             ),
             Some(TuiAction::FocusActivityLayout)
         );
         assert_eq!(
             action_for_key(
                 modified_key(KeyCode::Left, KeyModifiers::ALT),
-                KeyContext::Activity
+                KeyContext::ActivityTree
             ),
             Some(TuiAction::FocusTranscriptLayout)
         );
@@ -940,7 +1181,7 @@ mod tests {
     fn ctrl_shift_left_right_switch_layout_without_changing_prompt_activity_or_scroll_state() {
         let candidates = autocomplete_candidates();
         let mut state = state_with_activity();
-        state.focus_input = true;
+        state.focus_prompt();
         state.input = "/q".to_string();
         state.prompt_cursor = 2;
         state.prompt_scroll = 3;
@@ -981,7 +1222,7 @@ mod tests {
         assert_eq!(state.activity_scroll, 5);
         assert_eq!(state.detail_scroll, 6);
         assert_eq!(state.selected, 0);
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
         assert_eq!(state.autocomplete, autocomplete_before);
     }
 
@@ -1069,6 +1310,28 @@ mod tests {
     }
 
     #[test]
+    fn active_modals_ignore_pane_focus_shortcuts() {
+        let pane_focus_key = modified_key(KeyCode::Char('1'), KeyModifiers::ALT);
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        state.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "session-a".into(),
+                label: "session-a".into(),
+                is_current: false,
+            }],
+            1,
+        );
+
+        handle_key(pane_focus_key, &mut state);
+
+        assert!(state.is_prompt_focused());
+        assert!(state.session_picker_visible());
+    }
+
+    #[test]
     fn left_and_right_collapse_and_expand_selected_activity() {
         let mut state = state_with_parent_and_child();
         assert_eq!(state.visible_nodes().len(), 2);
@@ -1116,15 +1379,15 @@ mod tests {
     }
 
     #[test]
-    fn alt_up_down_scroll_detail_like_page_keys() {
+    fn alt_up_down_scroll_detail_when_detail_focused() {
         let mut state = state_with_activity();
-        state.focus_input = false;
+        state.focus_activity_detail();
 
         assert!(matches!(
             handle_key(modified_key(KeyCode::Down, KeyModifiers::ALT), &mut state),
             InputAction::None
         ));
-        assert_eq!(state.detail_scroll, 5);
+        assert_eq!(state.detail_scroll, 1);
 
         assert!(matches!(
             handle_key(modified_key(KeyCode::Up, KeyModifiers::ALT), &mut state),
@@ -1136,9 +1399,9 @@ mod tests {
     #[test]
     fn changing_activity_selection_resets_detail_scroll() {
         let mut state = state_with_activity();
-        state.focus_input = false;
+        state.focus_activity_tree();
         state.scroll_detail_down();
-        assert_eq!(state.detail_scroll, 5);
+        assert_eq!(state.detail_scroll, 1);
 
         assert!(matches!(
             handle_key(key(KeyCode::Down), &mut state),
@@ -1162,7 +1425,7 @@ mod tests {
     #[test]
     fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
         let mut state = MissionControlState {
-            focus_input: false,
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
             input: "draft stays".to_string(),
             prompt_cursor: "draft stays".len(),
             transcript: vec!["you: existing".to_string()],
@@ -1211,7 +1474,7 @@ mod tests {
     #[test]
     fn prompt_arrows_move_cursor_not_activity_selection_when_prompt_focused() {
         let mut state = state_with_activity();
-        state.focus_input = true;
+        state.focus_prompt();
         state.input = "abcd".to_string();
         state.prompt_cursor = 2;
 
@@ -1231,7 +1494,7 @@ mod tests {
     #[test]
     fn activity_arrows_still_control_activity_when_activity_focused() {
         let mut state = state_with_activity();
-        state.focus_input = false;
+        state.focus_activity_tree();
 
         assert!(matches!(
             handle_key_with_viewport(key(KeyCode::Down), &mut state, None, &[]),
@@ -1245,7 +1508,7 @@ mod tests {
     fn prompt_typing_backspace_delete_edit_at_cursor() {
         let mut state = MissionControlState {
             input: "ac🙂".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: 1,
             ..Default::default()
         };
@@ -1275,7 +1538,7 @@ mod tests {
     #[test]
     fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
         let mut state = state_with_activity();
-        state.focus_input = true;
+        state.focus_prompt();
         state.input = "line one\nline two".to_string();
         state.prompt_cursor = state.input.len();
         state.prompt_scroll = 1;
@@ -1333,11 +1596,107 @@ mod tests {
     }
 
     #[test]
+    fn transcript_focus_plain_up_down_scrolls_transcript_only() {
+        let mut state = state_with_activity();
+        state.focus_transcript();
+        state.input = "alpha\nbeta\ngamma".to_string();
+        state.prompt_cursor = "alpha\nbeta".len();
+        state.detail_scroll = 2;
+        state.selected = 1;
+        for line in 0..10 {
+            state.transcript.push(format!("assistant: line {line}"));
+        }
+        let viewports = KeyViewports {
+            prompt: Some(PromptViewport {
+                visible_rows: 2,
+                wrap_width: 80,
+            }),
+            transcript: Some(TranscriptViewport {
+                visible_rows: 3,
+                wrap_width: 80,
+            }),
+            detail: Some(DetailViewport {
+                visible_rows: 2,
+                wrap_width: 80,
+            }),
+            ..KeyViewports::default()
+        };
+        let selected = state.selected;
+        let prompt_cursor = state.prompt_cursor;
+        let detail_scroll = state.detail_scroll;
+
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert_eq!(state.transcript_scroll, 1);
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.prompt_cursor, prompt_cursor);
+        assert_eq!(state.detail_scroll, detail_scroll);
+
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.prompt_cursor, prompt_cursor);
+        assert_eq!(state.detail_scroll, detail_scroll);
+    }
+
+    #[test]
+    fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
+        let mut state = state_with_activity();
+        state.focus_activity_detail();
+        state.input = "alpha\nbeta\ngamma".to_string();
+        state.prompt_cursor = "alpha\nbeta".len();
+        state.transcript_scroll = 3;
+        state.selected = 1;
+        let viewports = KeyViewports {
+            prompt: Some(PromptViewport {
+                visible_rows: 2,
+                wrap_width: 80,
+            }),
+            transcript: Some(TranscriptViewport {
+                visible_rows: 3,
+                wrap_width: 80,
+            }),
+            detail: Some(DetailViewport {
+                visible_rows: 1,
+                wrap_width: 8,
+            }),
+            ..KeyViewports::default()
+        };
+        assert!(state.detail_scroll_overflow(1, 8) > 0);
+        let selected = state.selected;
+        let prompt_cursor = state.prompt_cursor;
+        let transcript_scroll = state.transcript_scroll;
+
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert_eq!(state.detail_scroll, 1);
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.prompt_cursor, prompt_cursor);
+        assert_eq!(state.transcript_scroll, transcript_scroll);
+
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Up), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert_eq!(state.detail_scroll, 0);
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.prompt_cursor, prompt_cursor);
+        assert_eq!(state.transcript_scroll, transcript_scroll);
+    }
+
+    #[test]
     fn prompt_plain_arrows_move_cursor_without_scrolling_other_panes() {
         let mut state = MissionControlState {
             input: "alpha\nbeta\ngamma".to_string(),
             prompt_cursor: "alpha\nbeta".len(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             transcript_scroll: 2,
             detail_scroll: 3,
             help_scroll: 4,
@@ -1365,7 +1724,7 @@ mod tests {
     #[test]
     fn prompt_alt_up_down_scroll_transcript_not_prompt_or_detail_when_prompt_focused() {
         let mut state = state_with_activity();
-        state.focus_input = true;
+        state.focus_prompt();
         state.input = "x".repeat(30);
         state.prompt_cursor = 0;
         for line in 0..10 {
@@ -1390,13 +1749,10 @@ mod tests {
             ),
             InputAction::None
         ));
-        assert_eq!(
-            state.transcript_scroll,
-            crate::tui::state::MOUSE_WHEEL_SCROLL_ROWS
-        );
+        assert_eq!(state.transcript_scroll, 1);
         assert_eq!(state.prompt_scroll, 0);
         assert_eq!(state.detail_scroll, 0);
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
 
         assert!(matches!(
             handle_key_with_viewports(
@@ -1416,7 +1772,7 @@ mod tests {
     #[test]
     fn prompt_alt_up_down_transcript_scroll_clamps_at_boundaries() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         for line in 0..6 {
@@ -1484,7 +1840,7 @@ mod tests {
         let candidates = autocomplete_candidates();
         let mut state = MissionControlState {
             input: "/q".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: 2,
             prompt_scroll: 2,
             prompt_target_column: Some(7),
@@ -1528,7 +1884,7 @@ mod tests {
         assert_eq!(state.prompt_cursor, 2);
         assert_eq!(state.prompt_scroll, 2);
         assert_eq!(state.prompt_target_column, Some(7));
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
         assert_eq!(state.autocomplete, autocomplete_before);
         assert_eq!(state.autocomplete_dismissed_token, dismissed_before);
     }
@@ -1537,7 +1893,7 @@ mod tests {
     fn shift_enter_inserts_newline_at_cursor_and_plain_enter_submits_multiline_prompt() {
         let mut state = MissionControlState {
             input: "helloworld".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: "hello".len(),
             ..Default::default()
         };
@@ -1564,7 +1920,7 @@ mod tests {
     fn shifted_enter_with_extra_modifier_bits_inserts_newline_without_submitting() {
         let mut state = MissionControlState {
             input: "helloworld".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: "hello".len(),
             ..Default::default()
         };
@@ -1586,7 +1942,7 @@ mod tests {
     fn prompt_paste_multiline_inserts_newlines_without_submitting() {
         let mut state = MissionControlState {
             input: "alphaomega".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: "alpha".len(),
             ..Default::default()
         };
@@ -1603,7 +1959,7 @@ mod tests {
     fn submit_after_middle_insertion_returns_canonical_text_and_resets_editor_state() {
         let mut state = MissionControlState {
             input: "ac".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: 1,
             prompt_scroll: 1,
             ..Default::default()
@@ -1625,7 +1981,7 @@ mod tests {
     fn quit_submits_as_exit_even_when_cursor_is_not_at_end() {
         let mut state = MissionControlState {
             input: "/quit".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: 1,
             ..Default::default()
         };
@@ -1640,7 +1996,7 @@ mod tests {
     fn quit_with_trailing_args_submits_as_exit() {
         let mut state = MissionControlState {
             input: "/quit extra".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor: "/quit extra".len(),
             ..Default::default()
         };
@@ -1784,7 +2140,7 @@ mod tests {
             model: "gpt-5".to_string(),
             input: "draft".to_string(),
             prompt_cursor: "draft".len(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Default);
@@ -1873,7 +2229,7 @@ mod tests {
             provider: "local-ai".to_string(),
             model: "gpt-5".to_string(),
             input: "draft".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
@@ -1906,7 +2262,7 @@ mod tests {
         }
         assert!(help.contains("type normally"));
         assert!(help.contains("arrows move the cursor"));
-        assert!(help.contains("Alt-Up/Alt-Down scrolls transcript"));
+        assert!(help.contains("with Transcript focused, Up/Down scroll transcript"));
         assert!(help.contains("Ctrl-Shift-Right uses activity-focused columns"));
         assert!(help.contains("Alt-Right/Alt-Left remain secondary aliases"));
         assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));
@@ -1940,11 +2296,11 @@ mod tests {
     }
 
     #[test]
-    fn autocomplete_tab_accepts_when_visible_and_tab_toggles_focus_when_hidden() {
+    fn autocomplete_tab_accepts_when_visible_and_tab_is_noop_when_hidden() {
         let mut state = MissionControlState {
             input: "/n".to_string(),
             prompt_cursor: 2,
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&autocomplete_candidates());
@@ -1954,13 +2310,13 @@ mod tests {
             InputAction::None
         ));
         assert_eq!(state.input, "/new");
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
 
         assert!(matches!(
             handle_key(key(KeyCode::Tab), &mut state),
             InputAction::None
         ));
-        assert!(!state.focus_input);
+        assert!(state.is_prompt_focused());
     }
 
     #[test]
@@ -1968,7 +2324,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "/n".to_string(),
             prompt_cursor: 2,
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&autocomplete_candidates());
@@ -1979,7 +2335,7 @@ mod tests {
             InputAction::None
         ));
         assert_eq!(state.input, "/new");
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
     }
 
     #[test]
@@ -1987,7 +2343,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "/q".to_string(),
             prompt_cursor: 2,
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&autocomplete_candidates());
@@ -2018,7 +2374,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "/n".to_string(),
             prompt_cursor: 2,
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             show_help: true,
             ..Default::default()
         };
@@ -2029,21 +2385,21 @@ mod tests {
         ));
         assert!(!state.autocomplete_visible());
         assert!(state.show_help);
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
 
-        state.focus_input = false;
+        state.focus_activity_tree();
         assert!(matches!(
             handle_key(key(KeyCode::Esc), &mut state),
             InputAction::None
         ));
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
         assert!(!state.show_help);
     }
 
     #[test]
     fn autocomplete_recomputes_and_hides_after_prompt_edits() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         assert!(matches!(
@@ -2077,7 +2433,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "check @tuiinp".to_string(),
             prompt_cursor: "check @tuiinp".len(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
@@ -2089,7 +2445,7 @@ mod tests {
         ));
 
         assert_eq!(state.input, "check @src/tui/input.rs ");
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
     }
 
     #[test]
@@ -2098,7 +2454,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "please use $rust".to_string(),
             prompt_cursor: "please use $rust".len(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&candidates);
@@ -2110,7 +2466,7 @@ mod tests {
         ));
 
         assert_eq!(state.input, "please use $rust-dev ");
-        assert!(state.focus_input);
+        assert!(state.is_prompt_focused());
     }
 
     #[test]
@@ -2118,7 +2474,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "please use $rust-dev".to_string(),
             prompt_cursor: "please use $rust-dev".len(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
 
@@ -2135,7 +2491,7 @@ mod tests {
             provider: "openai-codex".to_string(),
             model: "gpt-a".to_string(),
             input: "/m".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.autocomplete = Some(crate::tui::state::AutocompleteState {
@@ -2471,7 +2827,7 @@ mod tests {
     #[test]
     fn alt_c_cancels_running_prompt_without_editing_prompt() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             input: "draft".to_string(),
             prompt_cursor: 5,
             ..Default::default()
@@ -2508,7 +2864,7 @@ mod tests {
     #[test]
     fn alt_c_idle_prompt_focus_does_not_mutate_prompt_or_submit() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             input: "draft".to_string(),
             prompt_cursor: 5,
             ..Default::default()
@@ -2599,13 +2955,13 @@ mod primary_agent_input_tests {
     }
 
     #[test]
-    fn tui_tab_still_toggles_focus() {
+    fn tui_tab_does_not_toggle_focus() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         handle_key(key(KeyCode::Tab, KeyModifiers::NONE), &mut state);
-        assert!(!state.focus_input);
+        assert!(state.is_prompt_focused());
     }
 
     #[test]

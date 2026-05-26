@@ -719,12 +719,6 @@ pub(super) fn themed_block(title: impl Into<String>, active: bool) -> Block<'sta
         .style(MATRIX_GREEN.app())
 }
 
-pub(super) fn header_block(active: bool) -> Block<'static> {
-    bordered_block()
-        .border_style(MATRIX_GREEN.border(active))
-        .style(MATRIX_GREEN.app())
-}
-
 pub(super) fn overlay_block(title: &'static str) -> Block<'static> {
     bordered_block()
         .border_style(MATRIX_GREEN.border_alt().fg(MATRIX_GREEN.green))
@@ -778,11 +772,8 @@ pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner:
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
-    if matches!(pane, TuiPane::Status) {
+    if matches!(pane, TuiPane::Status | TuiPane::Header) {
         return area;
-    }
-    if matches!(pane, TuiPane::Header) {
-        return pane_text_area(header_block(false).inner(area));
     }
     let block_inner = inset_when_space_allows(area, 1, 1);
     match pane {
@@ -875,7 +866,7 @@ mod tests {
     #[test]
     fn render_skill_autocomplete_popup_title_and_rows() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             input: "$ru".to_string(),
             prompt_cursor: 3,
             ..Default::default()
@@ -1117,9 +1108,9 @@ mod tests {
     }
 
     #[test]
-    fn render_header_keeps_top_border_without_blank_leading_row() {
+    fn render_header_uses_plain_top_line_without_border() {
         let state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         let backend = TestBackend::new(100, 20);
@@ -1130,10 +1121,14 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
         assert_eq!(layout.header.y, 0);
-        assert_eq!(layout.header.height, 3);
-        assert_eq!(buffer[(layout.header.x, layout.header.y)].symbol(), "╭");
-        assert_eq!(header.1, layout.header.y + 1);
-        assert_eq!(buffer[(layout.header.x, layout.header.y + 2)].symbol(), "╰");
+        assert_eq!(layout.header.height, 1);
+        assert_eq!(header.0, layout.header.x + 2);
+        assert_eq!(header.1, layout.header.y);
+        assert_eq!(layout.transcript.y, layout.header.y + layout.header.height);
+        assert_eq!(layout.transcript.y, 1);
+        assert_ne!(buffer[(layout.header.x, layout.header.y)].symbol(), "╭");
+        assert_ne!(buffer[(layout.header.x, layout.header.y)].symbol(), "╰");
+        assert!(find_text(buffer, "Transcript").is_some());
     }
 
     #[test]
@@ -1667,7 +1662,7 @@ mod tests {
     fn render_shows_block_prompt_cursor_when_prompt_focused() {
         let mut state = MissionControlState {
             input: "hello".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -1685,7 +1680,7 @@ mod tests {
         assert!(find_text(blink_off_buffer, "hello").is_some());
         assert!(find_text(blink_off_buffer, "█").is_none());
 
-        state.focus_input = false;
+        state.focus_activity_tree();
         state.prompt_cursor_visible = true;
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let activity_focus_buffer = terminal.backend().buffer();
@@ -1697,7 +1692,7 @@ mod tests {
     fn render_places_prompt_cursor_at_logical_position() {
         let state = MissionControlState {
             input: "abcd".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             prompt_cursor: 2,
             ..Default::default()
@@ -1719,7 +1714,7 @@ mod tests {
     fn render_prompt_preserves_explicit_newlines_with_cursor_styling() {
         let state = MissionControlState {
             input: "ALPHA\nBETA".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             prompt_cursor: "ALPHA\nBE".len(),
             ..Default::default()
@@ -1750,7 +1745,7 @@ mod tests {
     fn render_prompt_can_show_start_after_cursor_auto_reveal() {
         let mut state = MissionControlState {
             input: format!("HEAD{}TAIL", "x".repeat(130)),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             prompt_cursor: 0,
             ..Default::default()
@@ -1813,7 +1808,7 @@ mod tests {
     fn layout_grows_prompt_to_five_wrapped_rows() {
         let mut state = MissionControlState {
             input: "x".repeat(28),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -1829,7 +1824,7 @@ mod tests {
     fn render_prompt_tails_overflow_after_five_wrapped_rows() {
         let mut state = MissionControlState {
             input: format!("HEAD{}TAIL", "x".repeat(130)),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -1912,7 +1907,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "/n".to_string(),
             prompt_cursor: 2,
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&[
@@ -1976,7 +1971,7 @@ mod tests {
         let mut state = MissionControlState {
             status: "ready".to_string(),
             input: "scan".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -2001,7 +1996,7 @@ mod tests {
         assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
 
         let status = find_text(buffer, "ready").unwrap();
-        assert_eq!(buffer[status].fg, MATRIX_GREEN.green_bright);
+        assert_eq!(buffer[status].fg, MATRIX_GREEN.green_muted);
         assert_eq!(buffer[status].bg, MATRIX_GREEN.background);
     }
 
@@ -2009,7 +2004,7 @@ mod tests {
     fn render_focus_group_controls_pane_borders() {
         let mut state = MissionControlState {
             input: "ready".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -2044,7 +2039,7 @@ mod tests {
         );
         assert_eq!(
             buffer[(layout.transcript.x, layout.transcript.y)].fg,
-            MATRIX_GREEN.green_bright
+            MATRIX_GREEN.border_dark
         );
         assert_eq!(
             buffer[(layout.prompt.x, layout.prompt.y)].fg,
@@ -2059,7 +2054,7 @@ mod tests {
             MATRIX_GREEN.border_dark
         );
 
-        state.focus_input = false;
+        state.focus_activity_tree();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let transcript_text = find_text(buffer, "transcript-active").unwrap();
@@ -2071,10 +2066,6 @@ mod tests {
         assert_eq!(buffer[activity_text].bg, MATRIX_GREEN.selection);
         assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-        assert_eq!(
-            buffer[(layout.header.x, layout.header.y)].fg,
-            MATRIX_GREEN.border_dark
-        );
         assert_eq!(
             buffer[(layout.transcript.x, layout.transcript.y)].fg,
             MATRIX_GREEN.border_dark
@@ -2089,15 +2080,60 @@ mod tests {
         );
         assert_eq!(
             buffer[(layout.detail.x, layout.detail.y)].fg,
-            MATRIX_GREEN.green_bright
+            MATRIX_GREEN.border_dark
         );
+    }
+
+    #[test]
+    fn active_style_tracks_exact_focused_pane() {
+        let mut state = MissionControlState::default();
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        for (focus, expected) in [
+            (
+                crate::tui::state::TuiFocusPane::Transcript,
+                TuiPane::Transcript,
+            ),
+            (
+                crate::tui::state::TuiFocusPane::ActivityTree,
+                TuiPane::ActivityTree,
+            ),
+            (
+                crate::tui::state::TuiFocusPane::ActivityDetail,
+                TuiPane::Detail,
+            ),
+            (crate::tui::state::TuiFocusPane::Prompt, TuiPane::Prompt),
+        ] {
+            state.focus_pane = focus;
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
+            for (pane, area) in [
+                (TuiPane::Transcript, layout.transcript),
+                (TuiPane::ActivityTree, layout.activity_tree),
+                (TuiPane::Detail, layout.detail),
+                (TuiPane::Prompt, layout.prompt),
+            ] {
+                let expected_fg = if pane == expected {
+                    MATRIX_GREEN.green_bright
+                } else {
+                    MATRIX_GREEN.border_dark
+                };
+                assert_eq!(
+                    buffer[(area.x, area.y)].fg,
+                    expected_fg,
+                    "{focus:?} {pane:?}"
+                );
+            }
+        }
     }
 
     #[test]
     fn render_pane_borders_use_rounded_corners_and_padded_titles() {
         let state = MissionControlState {
             status: "Recent action/status".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             provider_ready: true,
             provider: "provider".to_string(),
             model: "model".to_string(),
@@ -2110,7 +2146,6 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
 
         for area in [
-            layout.header,
             layout.transcript,
             layout.activity_tree,
             layout.detail,
@@ -2120,16 +2155,18 @@ mod tests {
         }
 
         let transcript = rendered_text_in_area(buffer, layout.transcript);
-        assert!(transcript.contains(" Transcript "));
+        assert!(transcript.contains(" Transcript (Alt-1) "));
         assert!(transcript.contains(" Recent action/status "));
         assert!(
-            rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree (0) ")
+            rendered_text_in_area(buffer, layout.activity_tree)
+                .contains(" Activity Tree (Alt-2) · 0 ")
         );
         assert!(
-            rendered_text_in_area(buffer, layout.detail).contains(" Selected Activity Detail ")
+            rendered_text_in_area(buffer, layout.detail)
+                .contains(" Selected Activity Detail (Alt-3) ")
         );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
-        assert!(prompt.contains(" Prompt - (shift-tab) Agent: None "));
+        assert!(prompt.contains(" Prompt (Alt Alt) - (shift-tab) Agent: None "));
         assert!(prompt.contains(" (enter) Submit - (shift-enter) Newline "));
         let prompt_help = find_text_in_area(
             buffer,
@@ -2150,7 +2187,7 @@ mod tests {
     fn render_pane_background_stays_base_inside_borders() {
         let state = MissionControlState {
             input: "ready".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
@@ -2174,7 +2211,7 @@ mod tests {
     #[test]
     fn render_pane_background_uses_base_across_inner_area() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.transcript = vec!["padded transcript".to_string()];
@@ -2220,7 +2257,7 @@ mod tests {
     #[test]
     fn render_pane_text_uses_horizontal_padding_and_border_only_vertical() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.transcript = vec!["padded transcript".to_string()];
@@ -2293,7 +2330,7 @@ mod tests {
     #[test]
     fn render_activity_status_kind_and_selection_styles() {
         let mut state = MissionControlState {
-            focus_input: false,
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
             ..Default::default()
         };
         let cases = [
@@ -2389,7 +2426,7 @@ mod tests {
         let mut state = MissionControlState {
             input: "/".to_string(),
             prompt_cursor: 1,
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.recompute_autocomplete(&[
@@ -2486,16 +2523,16 @@ mod primary_agent_render_tests {
     #[test]
     fn render_prompt_shows_agent_none_by_default() {
         let state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        assert!(rendered(&state).contains("Prompt - (shift-tab) Agent: None"));
+        assert!(rendered(&state).contains("Prompt (Alt Alt) - (shift-tab) Agent: None"));
     }
 
     #[test]
     fn render_prompt_shows_selected_primary_agent_name() {
         let mut state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         state.set_primary_agents(vec![PrimaryAgentEntry {
@@ -2505,13 +2542,13 @@ mod primary_agent_render_tests {
             prompt: String::new(),
         }]);
         state.cycle_primary_agent();
-        assert!(rendered(&state).contains("Prompt - (shift-tab) Agent: TARS"));
+        assert!(rendered(&state).contains("Prompt (Alt Alt) - (shift-tab) Agent: TARS"));
     }
 
     #[test]
     fn render_prompt_agent_label_uses_muted_non_bold_style() {
         let state = MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         let backend = TestBackend::new(100, 20);

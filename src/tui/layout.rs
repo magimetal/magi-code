@@ -60,7 +60,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(1),
             Constraint::Min(8),
             Constraint::Length(prompt_height),
             Constraint::Length(1),
@@ -120,6 +120,17 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_reserves_single_header_text_row() {
+        let state = MissionControlState::default();
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+
+        assert_eq!(layout.header.y, 0);
+        assert_eq!(layout.header.height, 1);
+        assert_eq!(layout.transcript.y, 1);
+        assert_eq!(layout.activity_tree.y, 1);
+    }
 
     #[test]
     fn selected_activity_detail_gets_taller_activity_pane() {

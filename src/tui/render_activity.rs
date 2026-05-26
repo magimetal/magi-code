@@ -15,10 +15,10 @@ use ratatui::{
 };
 
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let activity_focused = !state.focus_input;
+    let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
     let block = themed_block(
-        format!("Activity Tree ({})", state.nodes.len()),
+        format!("Activity Tree (Alt-2) · {}", state.nodes.len()),
         activity_focused,
     );
     let inner = block.inner(area);
@@ -83,7 +83,8 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
 }
 
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let block = themed_block("Selected Activity Detail", !state.focus_input);
+    let active = state.is_activity_detail_focused();
+    let block = themed_block("Selected Activity Detail (Alt-3)", active);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);

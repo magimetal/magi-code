@@ -9,6 +9,10 @@ use crossterm::{
 };
 use std::io;
 
+const ENHANCED_KEYBOARD_FLAGS: KeyboardEnhancementFlags =
+    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        .union(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TerminalOp {
     EnableRawMode,
@@ -43,7 +47,7 @@ impl TerminalOps for CrosstermTerminalOps {
             .map_err(Into::into),
             TerminalOp::EnableEnhancedKeyboard => execute!(
                 io::stdout(),
-                PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+                PushKeyboardEnhancementFlags(ENHANCED_KEYBOARD_FLAGS)
             )
             .map_err(Into::into),
             TerminalOp::DisableEnhancedKeyboard => {
@@ -159,6 +163,17 @@ mod tests {
         fn enhanced_keyboard_supported(&self) -> bool {
             self.enhanced_keyboard_supported
         }
+    }
+
+    #[test]
+    fn enhanced_keyboard_flags_request_all_keys_as_escape_codes_for_standalone_alt() {
+        assert!(
+            ENHANCED_KEYBOARD_FLAGS.contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        );
+        assert!(
+            ENHANCED_KEYBOARD_FLAGS
+                .contains(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)
+        );
     }
 
     #[test]

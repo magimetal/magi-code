@@ -133,8 +133,8 @@ pub(crate) fn handle_mouse_event(
             })
             .map(|(row, _, text_area)| {
                 let selection_changed = state.clear_selection();
-                let focus_changed = state.focus_input;
-                state.focus_input = false;
+                let focus_changed = !state.is_activity_tree_focused();
+                state.focus_activity_tree();
                 let activity_changed = state.click_activity_tree_row(row, text_area.height.max(1));
                 MouseHandlingResult::changed(selection_changed || focus_changed || activity_changed)
             })
@@ -659,7 +659,7 @@ mod tests {
     fn mouse_activity_tree_click_selects_and_second_click_toggles() {
         let area = ratatui::layout::Rect::new(0, 0, 100, 30);
         let mut state = state::MissionControlState {
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         let parent = crate::output::ActivityId::new("parent");
@@ -702,7 +702,7 @@ mod tests {
             area,
             &mut state,
         ));
-        assert!(!state.focus_input);
+        assert!(state.is_activity_tree_focused());
         assert_eq!(state.selected_activity_id(), Some(sibling.clone()));
         assert!(state.expanded.contains(&parent));
 
@@ -751,7 +751,7 @@ mod tests {
         let area = ratatui::layout::Rect::new(0, 0, 100, 30);
         let mut state = state::MissionControlState {
             input: "hello world".to_string(),
-            focus_input: true,
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
         let prompt = render::layout_for(area, &state)

@@ -10,32 +10,36 @@ Use the opt-in ratatui Mission Control interface, activity tree, transcript, mod
 
 `magi-code --tui` launches the opt-in Mission Control interface. It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print`.
 
-Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The prompt border displays the active provider/model and current effective `Thinking` level; the footer omits provider/model/thinking duplication. The header displays the running package version as `MAGI-CODE vX.Y.Z` before the focus indicator. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, it shows a non-modal update notice with this command form:
+Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The prompt border displays the active provider/model and current effective `Thinking` level; the footer omits provider/model/thinking duplication. The header is a plain top line showing `MAGI-CODE vX.Y.Z`. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, the header shows concise update copy such as `MAGI-CODE vX.Y.Z · Update available: vA.B.C`.
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+magi-code --update
 ```
 
-The update check is Mission Control-only, ignores prereleases and `main`, does not use provider credentials or API keys, and network/rate-limit/malformed-response failures are non-fatal and may be silent. `magi-code --update` remains a separate explicit user action that runs the authenticated SSH Cargo install path documented above.
+The update check is Mission Control-only, ignores prereleases and `main`, does not use provider credentials or API keys, and network/rate-limit/malformed-response failures are non-fatal and may be silent. `magi-code --update` remains a separate explicit user action that runs the authenticated SSH Cargo install path documented in the release guide. Update availability is not duplicated in the footer/status line.
 
 `write` calls appear in the transcript and activity tree as `writing` while running, then reconcile to success or failure when the tool completes. `edit` calls appear in the transcript and activity tree while running, then reconcile to success or failure when the tool completes. Completed successful `edit` activities show a readable applied unified-diff-style preview in the Selected Activity Detail pane only. When tool-call hooks are enabled and `hooks.show_in_tui` is `true`, matching before/after hooks appear as child activity rows under the related tool with running, success, or failure status plus sanitized phase/label/tool metadata; default `false` keeps successful hook runs quiet. Typing `/` as the first prompt character opens slash-command suggestions for `/login`, `/logout`, `/model`, `/skills`, `/sessions`, `/system-prompt`, `/new`, and `/quit`. Typing `@` anywhere in the prompt opens fuzzy file-tag suggestions for regular files under the active working directory; accepted suggestions insert slash-normalized relative tags such as `@src/lib.rs`. Typing `$` anywhere in the prompt opens fuzzy skill-tag suggestions for enabled discovered skills; accepted suggestions insert literal tags such as `$rust-dev`. Skill tags are prompt text only: they do not auto-load skills or add provider/session metadata.
 
-Useful controls:
+## Controls
 
-| Control | Behavior |
+| Key | Behavior |
 | --- | --- |
-| `Enter` | Submit prompt. |
-| `Shift-Enter` | Insert newline. |
+| `Enter` | Submit prompt when Prompt is focused. Accept autocomplete when suggestions are visible. |
+| `Shift-Enter` | Insert newline in prompt. |
 | `Ctrl-C` | Clear input, or exit when input is empty. |
 | `Ctrl-D` | Exit. |
-| `Tab` | Toggle prompt/activity focus. |
+| `Alt-1` | Focus Transcript. Plain `Up` / `Down` scroll transcript. |
+| `Alt-2` | Focus Activity Tree. Plain `Up` / `Down` move activity selection. |
+| `Alt-3` | Focus Selected Activity Detail. Plain `Up` / `Down` scroll selected detail. |
+| `Alt Alt` | Focus Prompt when the terminal delivers standalone Alt key events twice within the timing window. Terminal-dependent; `Esc` remains a compatibility prompt-focus alias. |
+| `Tab` | Accept autocomplete suggestions only when autocomplete is visible. No normal pane focus cycling. |
 | `Shift-Tab` | Cycle primary-agent selection (`None`, then discovered profiles). |
 | `Alt-T` | Cycle the active model's thinking level and persist it. Unsupported providers/models show a diagnostic and keep provider defaults. |
-| `Ctrl-T` | Focus the activity tree. |
+| `Ctrl-T` | Compatibility alias: focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `F1` | Toggle help. |
-| `Up` / `Down` | Navigate prompt suggestions, model/session/skill/provider modals, or activity selection depending on focus. Prompt suggestions include slash commands at the first character, `@filename` file tags anywhere in the prompt, and `$skill-name` enabled skill tags anywhere in the prompt. File-tag autocomplete is cwd-scoped, bounded, includes non-ignored dotfiles, and respects `.gitignore` by default; set `"file_autocomplete_respects_gitignore": false` in `settings.json` to include ignored files. Skill-tag autocomplete uses the current enabled-skill set from `/skills` and inserts literal prompt text only. |
+| `Up` / `Down` | Route by focused pane or active modal/autocomplete: prompt cursor, transcript scroll, activity selection, selected detail scroll, suggestions, or picker rows. |
 | `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` instead requests cancellation of that active prompt and does not submit editor text. |
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
 

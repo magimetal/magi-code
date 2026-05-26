@@ -6,9 +6,23 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-05-26
+
+### Added
+
+- Added Mission Control pane-level focus shortcuts with `Alt-1` transcript focus, `Alt-2` activity-tree focus, `Alt-3` selected-detail focus, and terminal-dependent double-Alt prompt focus.
+
+### Changed
+
+- Changed Mission Control to use a borderless one-line header with version and update notice text, pane title shortcut labels, focused-pane arrow-key routing, and Tab reserved for autocomplete acceptance instead of pane focus toggling.
+
 ### Fixed
 
 - Fixed pending `write` tool display so CLI transcripts and Mission Control activity surfaces show `writing` while file content is being written, before reconciling to success or failure.
+
+### Documentation
+
+- Documented PRD-0046 TUI header/focus behavior, updated Mission Control controls guidance, and refreshed release/update notice wording.
 
 ## [0.16.2] - 2026-05-26
 

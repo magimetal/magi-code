@@ -13,12 +13,12 @@ pub(crate) struct PromptEdit<'a> {
 
 pub(crate) fn prompt_text(
     input: &str,
-    focus_input: bool,
+    prompt_focused: bool,
     prompt_cursor: usize,
     prompt_cursor_visible: bool,
 ) -> String {
     let mut prompt = input.to_string();
-    if focus_input && prompt_cursor_visible {
+    if prompt_focused && prompt_cursor_visible {
         let cursor = clamp_char_boundary(&prompt, prompt_cursor);
         prompt.insert(cursor, PROMPT_CURSOR_GLYPH);
     }

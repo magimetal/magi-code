@@ -89,7 +89,13 @@ Do not tag from a dirty working tree. Do not create a release tag while `CHANGEL
 
 ## Update-check behavior
 
-Mission Control (`magi-code --tui`) checks for updates once on startup in a best-effort background path. It discovers the latest immutable public stable release from GitHub Releases, compares it with the version embedded by Cargo, and displays the authenticated SSH Git install command for a newer stable tag:
+Mission Control (`magi-code --tui`) checks for updates once on startup in a best-effort background path. It discovers the latest immutable public stable release from GitHub Releases, compares it with the version embedded by Cargo, and shows a concise header notice for a newer stable tag, for example `MAGI-CODE vX.Y.Z · Update available: vA.B.C`. Use the explicit updater for the install action:
+
+```sh
+magi-code --update
+```
+
+The updater runs the Cargo install equivalent of:
 
 ```sh
 cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
