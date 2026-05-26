@@ -1,0 +1,46 @@
+# Instructions, prompts, skills, and primary agents
+
+[Feature docs index](README.md) · [Repository README](../../README.md)
+
+## Purpose
+
+Customize instruction discovery, runtime prompt fragments, primary-agent profiles, and skill discovery/autocomplete.
+
+## Details
+
+Instruction files are discovered from:
+
+- `~/.mc/AGENTS.md`
+- `AGENTS.md` in the active working directory
+
+Instruction precedence:
+
+```text
+product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < current user prompt
+```
+
+Runtime prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`. Supported variables are `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, and `{{LIST_SUBAGENTS}}` in `subagents.md`.
+
+Primary-agent profiles live under `~/.mc/primary-agents/*.md` or `$MC_HOME/primary-agents/*.md`. The filename stem is the stable id and must use only ASCII letters, digits, `_`, or `-`. Each UTF-8 Markdown profile uses frontmatter with non-empty `name` and `description`, followed by a non-empty prompt body:
+
+```md
+---
+name: TARS
+description: Deadpan tactical engineering assistant.
+---
+You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.
+```
+
+Mission Control restores a valid `selected_primary_agent` id from `~/.mc/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
+
+Skills are discovered from these roots:
+
+- `~/.mc/skills/<skill-name>/SKILL.md`
+- active-working-directory `.agents/skills/<skill-name>/SKILL.md`
+- `~/.agents/skills/<skill-name>/SKILL.md`
+
+Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
+
+---
+
+[Back to feature docs](README.md) · [Back to repository README](../../README.md)

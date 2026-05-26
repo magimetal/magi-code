@@ -1,0 +1,166 @@
+# Configuration
+
+[Feature docs index](README.md) · [Repository README](../../README.md)
+
+## Purpose
+
+Configure local runtime state, settings precedence, non-secret options, provider/model defaults, context limits, autocomplete, session titles, and auth-record boundaries.
+
+## Details
+
+Runtime state lives under `~/.mc` by default. Set `MC_HOME` to isolate runs for tests or separate profiles:
+
+```sh
+MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
+```
+
+Important paths:
+
+| Path | Purpose |
+| --- | --- |
+| `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
+| `~/.mc/AGENTS.md` | User-level instructions. |
+| `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
+| `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
+| `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
+| `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
+| `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
+| `~/.mc/sessions` | JSONL session artifacts. |
+| `~/.mc/state` | Runtime state. |
+
+Configuration precedence:
+
+1. CLI flags: `--provider`, `--model`, `--api-key`.
+2. Environment variables: `MC_PROVIDER`, `MC_MODEL`, `NO_COLOR`, `MC_API_KEY`.
+3. `~/.mc/settings.json` for non-secret settings and provider-keyed `~/.mc/auth.json` for credentials.
+4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
+
+### Example `~/.mc/settings.json`
+
+```json
+{
+  "provider": "openai-codex",
+  "model": "gpt-5.5",
+  "thinking_level": "default",
+  "no_color": false,
+  "file_autocomplete_respects_gitignore": true,
+  "session_titles": {
+    "enabled": false,
+    "provider": "local-provider",
+    "model": "small-title-model"
+  },
+  "context": {
+    "enabled": true,
+    "max_tokens": 128000,
+    "reserve_tokens": 16384,
+    "keep_recent_tokens": 20000
+  },
+  "tools": {
+    "read": { "absolute_paths": true },
+    "edit": { "absolute_paths": true },
+    "write": { "absolute_paths": true },
+    "ffgrep": { "absolute_paths": true },
+    "bash": { "absolute_paths": true },
+    "parallel_subagents": { "absolute_paths": true }
+  },
+  "hooks": {
+    "enabled": false,
+    "payload": "redacted",
+    "timeout_seconds": 5,
+    "stdout_max_bytes": 8192,
+    "stderr_max_bytes": 8192,
+    "failure_policy": "warn",
+    "before_tool": [
+      {
+        "label": "audit-before",
+        "command": "./scripts/magi-hook-before.sh",
+        "include_tools": ["bash", "write"]
+      }
+    ],
+    "after_tool": [
+      {
+        "label": "audit-after",
+        "command": "./scripts/magi-hook-after.sh",
+        "failure_policy": "ignore"
+      }
+    ]
+  },
+  "custom_providers": {
+    "local-provider": {
+      "label": "Local Provider",
+      "base_url": "http://localhost:11434/v1"
+    },
+    "hosted-provider": {
+      "label": "Hosted Provider",
+      "base_url": "https://provider.example/v1",
+      "api_key_env_var": "HOSTED_PROVIDER_API_KEY"
+    }
+  },
+  "disabled_skills": ["example-skill-name"],
+  "selected_primary_agent": "tars"
+}
+```
+
+Notes:
+
+- `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. In v1, explicit reasoning effort is sent only for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`). Unsupported models and custom providers safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
+- `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
+- When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
+- Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
+- `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
+- `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
+- `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
+- `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
+- `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
+- `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
+- API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
+
+## Settings, env vars, and auth records
+
+| Environment variable | `settings.json` field | `auth.json` field/source | Classification |
+| --- | --- | --- | --- |
+| `MC_PROVIDER` | `provider` | None | Non-secret runtime option. |
+| `MC_MODEL` | `model` | None | Non-secret runtime option. |
+| `NO_COLOR` | `no_color` | None | Non-secret styling option; env presence overrides settings. |
+| `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
+| `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
+| Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
+| `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
+| Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
+| Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
+| Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
+
+Search tool setup uses environment only:
+
+```sh
+EXA_API_KEY=<EXA_API_KEY> magi-code --print "Use web_search for current Rust release notes, cite sources."
+```
+
+`EXA_API_KEY` is never a `settings.json` or `auth.json` field. Search tools never reuse `OPENAI_API_KEY`, `MC_API_KEY`, provider OAuth tokens, bearer headers, or custom-provider keys.
+
+For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:
+
+```json
+{
+  "openai-codex": {
+    "type": "oauth",
+    "access": "<CODEX_ACCESS_TOKEN>",
+    "refresh": "<OPTIONAL_REFRESH_TOKEN>",
+    "expires": 1999999999,
+    "accountId": "<CHATGPT_ACCOUNT_ID>"
+  }
+}
+```
+
+Codex model discovery uses this OAuth auth path. It does not use `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, or custom-provider credentials.
+
+## Related docs
+
+- [Tool-call bash hooks](tool-call-hooks.md)
+- [Provider authentication](provider-authentication.md)
+- [Tools and safety model](tools-and-safety.md)
+
+---
+
+[Back to feature docs](README.md) · [Back to repository README](../../README.md)

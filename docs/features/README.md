@@ -1,0 +1,28 @@
+# Feature documentation
+
+[Repository README](../../README.md)
+
+Comprehensive user-facing feature docs for `magi-code`. README stays as overview; these files hold detailed behavior, examples, contracts, and troubleshooting.
+
+## Feature map
+
+| Feature doc | Covers |
+| --- | --- |
+| [Installation and updates](installation-and-updates.md) | Requirements, quick start, Cargo/source installs, GitHub installs, self-update, aliases. |
+| [Configuration](configuration.md) | `MC_HOME`, `settings.json`, precedence, context settings, session titles, autocomplete, env/auth boundaries. |
+| [Provider authentication](provider-authentication.md) | Custom OpenAI-compatible providers and OpenAI Codex OAuth login/logout. |
+| [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces. |
+| [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls. |
+| [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, context budget failure, local cache keys/catalogs. |
+| [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md) | AGENTS.md precedence, prompt overrides, skill roots, primary-agent profiles. |
+| [Tools and safety model](tools-and-safety.md) | Built-in tool contracts, visibility, path/symlink boundaries, search-tool credential model. |
+| [Tool-call bash hooks](tool-call-hooks.md) | Before/after hook settings, payloads, failure policies, script examples, privacy. |
+| [Parallel subagents](parallel-subagents.md) | Delegation limits, concurrency, inherited context, identity profiles. |
+| [Troubleshooting](troubleshooting.md) | Build/launch, auth/provider, session/context/skill fixes. |
+| [Security notes](security.md) | Credential handling, update credential boundary, auth-file permissions, shell limits. |
+
+## Maintainer notes
+
+- Keep feature docs user-facing. Governance stays in [PRDs](../prd/) and [ADRs](../adr/).
+- Do not add real API keys, OAuth tokens, refresh tokens, account ids, bearer headers, auth codes, or credential output to examples.
+- When behavior changes, update README overview plus the relevant feature doc in the same change.

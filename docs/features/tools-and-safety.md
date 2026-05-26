@@ -1,0 +1,57 @@
+# Tools and safety model
+
+[Feature docs index](README.md) · [Repository README](../../README.md)
+
+## Purpose
+
+Review built-in tool contracts, visibility, path boundaries, mutation limits, search credentials, and shell-safety expectations.
+
+## Details
+
+The model can request these built-in tools:
+
+| Tool | Contract |
+| --- | --- |
+| `read` | Read a scoped UTF-8 text file up to 1 MiB with optional 1-based line offset and maximum line limit of 2,000. |
+| `bash` / `shell` | Run a non-interactive command in the active working directory with conservative cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
+| `edit` | Apply up to 64 exact unique non-overlapping text replacements to a UTF-8 file up to 1 MiB. |
+| `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
+| `ffgrep` | Search with ripgrep when available, otherwise a Rust regex walker. |
+| `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
+| `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
+| `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
+| `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
+
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `skill` calls that load a reference file show the requested relative reference path in transcript/tool info and Mission Control activity metadata while running and after completion. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+
+```text
+--- TOOL START: read ---
+STATUS: success
+PATH: README.md
+OUTPUT:
+<tool output>
+--- TOOL END: read ---
+```
+
+Safety boundaries:
+
+- Tool calls and effects are represented in the session transcript.
+- Relative paths are resolved from the active working directory and cannot escape it. `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
+- `read` and `ffgrep` are read-only.
+- `edit` and `write` reject final symlink mutation targets and enforce size/count limits.
+- Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
+- `bash` / `shell` runs through the host shell and is not an OS sandbox.
+- `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
+- `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
+- Search outputs are bounded: EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and provider-visible tool output 48 KiB with explicit `[truncated]` markers.
+- Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
+- File mutations are coordinated by per-file mutation locks.
+
+## Related docs
+
+- [Tool-call bash hooks](tool-call-hooks.md)
+- [Parallel subagents](parallel-subagents.md)
+
+---
+
+[Back to feature docs](README.md) · [Back to repository README](../../README.md)
