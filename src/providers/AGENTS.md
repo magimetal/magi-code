@@ -9,7 +9,7 @@ Provider boundary for ChatGPT Codex OAuth transport and configured OpenAI-compat
 |------|------------|----------|
 | Public seam/tests | `mod.rs` | Provider constants, schema/body tests, exported request/event types. |
 | Provider impls | `openai.rs` | Auth headers, Codex Responses bodies, custom chat-completions bodies, account-id extraction. |
-| Selection/request data | `request.rs` | Provider readiness and agent-to-provider structs. |
+| Selection/request data | `request.rs` | Provider readiness, conversation items, tool mode, thinking level. |
 | SSE parsing | `stream.rs` | Responses and chat-completions text/tool/usage events plus terminal `Done`. |
 | HTTP transport | `transport.rs` | Blocking reqwest, UTF-8 chunk buffering, failed-body redaction. |
 | Error policy | `error.rs` | Retryable vs terminal upstream failures. |

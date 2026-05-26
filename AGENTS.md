@@ -4,28 +4,29 @@
 
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-05-23
-**Commit:** e5a928e
+**Generated:** 2026-05-26
+**Commit:** 795e612
 **Branch:** main
 
 ## OVERVIEW
-Rust 2021 local CLI coding-agent crate. Ships one binary, `magi-code`; library `magi_code` exposes `run_from_env()` plus limited compatibility modules while provider/tool/TUI/subagent internals stay crate-private.
+Rust 2024 local CLI coding-agent crate. Ships one Cargo binary, `magi-code`; library `magi_code` exposes `run_from_env()` plus compatibility modules while provider/tool/TUI/subagent internals stay crate-private.
 
 ## STRUCTURE
 ```text
 ./
 ├── src/                  # blocking runtime; read src/AGENTS.md before code edits
-│   ├── cli/              # Clap/env/settings/auth/session mode routing; child doc
-│   ├── config/           # MC_HOME, settings.json, auth.json, custom providers; child doc
-│   ├── providers/        # Codex/custom transport, request bodies, SSE parsing; child doc
-│   ├── rendering/        # deterministic Markdown/code/diff terminal projection; child doc
-│   ├── tools/            # bounded built-in tool runtime and safety guards; child doc
+│   ├── agent/            # turn-state helpers under src/agent.rs; child doc
+│   ├── cli/              # Clap/env/settings/auth/session routing; child doc
+│   ├── config/           # MC_HOME, settings.json, auth.json, providers; child doc
+│   ├── providers/        # Codex/custom transports, requests, SSE; child doc
+│   ├── rendering/        # Markdown/code/diff terminal projection; child doc
+│   ├── tools/            # bounded built-in tool runtime and guards; child doc
 │   └── tui/              # optional Mission Control ratatui UI; child doc
 ├── docs/                 # PRD/ADR/RFC/plans governance; child doc
-├── prompts/              # bundled runtime prompt fragments
+├── prompts/              # runtime prompt fragments: system/tools/subagents/skills
 ├── config/               # example non-secret settings
 ├── tests/foundation.rs   # public-surface integration regressions
-├── Cargo.toml            # lib `magi_code`, bin `magi-code`
+├── Cargo.toml            # lib `magi_code`, bin `magi-code`, Rust 2024
 └── README.md             # user CLI/auth/session/tool contract
 ```
 
@@ -33,13 +34,13 @@ Rust 2021 local CLI coding-agent crate. Ships one binary, `magi-code`; library `
 | Task | Location | Notes |
 |------|----------|-------|
 | Entrypoint | `src/lib.rs`, `src/bin/magi-code.rs` | Binary enters through `run_from_env()`. No in-repo short alias bin. |
-| CLI modes/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Read both child docs before user-visible flag/auth work. |
-| Agent turn | `src/agent.rs`, `src/agent_runner.rs`, `src/agent/` | Prompt/context assembly, provider stream, tool continuation, cancellation. |
+| CLI modes/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Read child docs before user-visible flag/auth work. |
+| Agent turn | `src/agent.rs`, `src/agent_runner.rs`, `src/agent/` | Prompt assembly, provider stream, tool continuation, cancellation. |
 | Providers | `src/providers/` | Read child doc before request/SSE/auth endpoint edits. |
 | Tools/skills/subagents | `src/tools/`, `src/skills/`, `src/subagents/`, `src/tool_display.rs` | Read tools child doc before safety/schema/display changes. |
 | Mission Control | `src/tui/` | Read child doc before ratatui state/render/input changes. |
-| Rendering | `src/rendering/`, TUI render modules | Shared terminal projection; read child doc. |
-| Sessions/context/cache | `src/sessions/`, `src/context/`, `src/persistence.rs`, `src/session_titles.rs` | JSONL, full structured replay, cache keys, atomic writes. |
+| Rendering | `src/rendering/`, `src/tui/render_*` | Shared terminal projection; read rendering child doc. |
+| Sessions/context/cache | `src/sessions/`, `src/context/`, `src/persistence.rs`, `src/session_titles.rs` | JSONL, structured replay, cache keys, atomic writes. |
 | Prompt/profile docs | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/`, `src/primary_agents.rs` | Runtime prompt fragments and profile discovery. |
 | Governance | `docs/` | PRD index through 0041; ADR index through 0023. |
 
@@ -85,6 +86,6 @@ cargo run --bin magi-code -- --help
 ```
 
 ## NOTES
-- Generated child docs: `docs/`, `src/`, `src/cli/`, `src/config/`, `src/providers/`, `src/rendering/`, `src/tools/`, `src/tui/`.
-- Live OAuth/provider/model-catalog smoke tests need credentials and network; default verification should stay credential-free.
+- Generated child docs: `docs/`, `src/`, `src/agent/`, `src/cli/`, `src/config/`, `src/providers/`, `src/rendering/`, `src/tools/`, `src/tui/`.
+- Live OAuth/provider/model-catalog smoke tests need credentials and network; default verification stays credential-free.
 - `rg` is optional at runtime but expected for fastest `ffgrep` validation path.

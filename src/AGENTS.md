@@ -11,7 +11,7 @@ src/
 ├── bin/magi-code.rs      # only shipped Cargo binary
 ├── cli/                  # read child doc before flag/auth/mode changes
 ├── config/               # read child doc before settings/auth/path changes
-├── agent.rs agent/       # prompt assembly, structured replay, continuation helpers
+├── agent.rs agent/       # read child doc before turn/tool/session replay changes
 ├── agent_runner.rs       # provider-turn runner used by CLI and TUI
 ├── providers/            # read child doc before transport/auth/SSE edits
 ├── tools/                # read child doc before mutation/shell/schema edits

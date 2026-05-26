@@ -5,7 +5,7 @@
 # src/cli KNOWLEDGE BASE
 
 ## OVERVIEW
-CLI boundary for Clap/env/settings/auth/session mode selection. It routes into self-update, one-shot print, classic shell, or TUI; provider transport, tool execution, session persistence, and TUI worker semantics stay outside this directory.
+CLI boundary for Clap/env/settings/auth/session mode selection. Routes into self-update, one-shot print, classic shell, or TUI; provider transport, tools, sessions, and TUI worker semantics stay outside this directory.
 
 ## WHERE TO LOOK
 | Need | Start Here | Contract |
@@ -14,13 +14,13 @@ CLI boundary for Clap/env/settings/auth/session mode selection. It routes into s
 | One-shot output | `print.rs` | Script-safe streaming, visible tool blocks, no duplicate final output. |
 | Interactive shell | `interactive.rs` | Slash-command loop, login/logout/model/new diagnostics. |
 | Diagnostics | `diagnostics.rs` | Recoverable config/auth errors should be actionable. |
-| Config/auth details | `../config/`, `../login.rs`, `../model_catalog.rs` | CLI selects; these modules own schema and provider auth rules. |
+| Config/auth details | `../config/`, `../login.rs`, `../model_catalog.rs` | CLI selects; schema and provider auth rules live there. |
 | Binary entry | `../lib.rs`, `../bin/magi-code.rs` | `run_from_env()` is the only shipped binary path. |
 
 ## CONVENTIONS
 - Keep CLI as orchestration glue; do not move provider transport, tool execution, session persistence, or TUI worker logic here.
 - User-visible flags, slash-command behavior, auth flow, update flow, and limitations need README plus foundation or module tests.
-- Preserve script-safe output in print mode; do not mix status chatter into machine-readable paths.
+- Preserve script-safe output in print mode; no status chatter in machine-readable paths.
 - Config/auth failures should return clear diagnostics, not panics.
 - Keep `CliArgs` as documented user surface; avoid hidden env-only behavior.
 - `--update` is standalone: no session, provider, model, key, TUI, print, or prompt combination.

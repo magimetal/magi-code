@@ -31,7 +31,7 @@ docs/
 - ADRs are `Accepted` on creation; material reversals require a new ADR and old status `Superseded by ADR-XXXX`.
 - Status changes require document body and README index row to agree.
 - Cross-link PRDs and ADRs when product scope and architecture decision cover same work.
-- Recent product surface spans primary agents, absolute-path tool settings, hooks, session titles, self-update, file/skill autocomplete, thinking level, and full structured history replay.
+- Current completed product surface includes primary agents, tool absolute-path settings, hooks, session titles, self-update, file/skill autocomplete, thinking level, and full structured history replay.
 
 ## ANTI-PATTERNS
 - Do not duplicate source/build/provider/TUI rules here; this file is governance-only.

@@ -78,7 +78,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         .split(root[1]);
     let activity = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
         .split(body[1]);
     TuiLayout {
         header: root[0],
@@ -115,4 +115,24 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
         && column < area.x.saturating_add(area.width)
         && row >= area.y
         && row < area.y.saturating_add(area.height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_activity_detail_gets_taller_activity_pane() {
+        let state = MissionControlState::default();
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+
+        assert!(layout.detail.height > layout.activity_tree.height);
+        assert_eq!(
+            layout
+                .activity_tree
+                .y
+                .saturating_add(layout.activity_tree.height),
+            layout.detail.y
+        );
+    }
 }

@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.15.4] - 2026-05-26
+
+### Changed
+
+- Rebalanced the Mission Control activity tree and selected activity detail layout so selected details get more vertical space while preserving pane adjacency.
+
+### Documentation
+
+- Refreshed generated AGENTS knowledge-base guidance for the current Rust 2024 crate structure and added the generated `src/agent` child guide.
+
 ## [0.15.3] - 2026-05-25
 
 ### Fixed

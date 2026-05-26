@@ -2,14 +2,14 @@
 # src/config KNOWLEDGE BASE
 
 ## OVERVIEW
-Runtime configuration boundary. Resolves `MC_HOME`, settings/auth files, CLI/env precedence, provider credentials, custom providers, tool settings, hooks, skills disablement, thinking level, and selected primary agent.
+Runtime configuration boundary. Resolves `MC_HOME`, settings/auth files, CLI/env precedence, provider credentials, custom providers, tool settings, hooks, disabled skills, thinking level, session-title settings, and selected primary agent.
 
 ## STRUCTURE
 ```text
 src/config/
 ├── mod.rs                    # EffectiveConfig facade and public re-exports
-├── settings.rs               # settings.json schema, preserving unknown top-level fields
-├── auth.rs                   # auth.json schema, provider-keyed credential resolution
+├── settings.rs               # settings.json schema, unknown top-level preservation
+├── auth.rs                   # auth.json schema, provider-keyed credentials
 ├── custom_provider_config.rs # provider id/base URL/env-var validation
 ├── hooks.rs                  # hook settings schema and validation
 └── paths.rs                  # McPaths and runtime directory creation
@@ -28,7 +28,7 @@ src/config/
 ## CONVENTIONS
 - `settings.json` stores non-secret configuration only; credentials belong in `auth.json` or provider-specific env vars.
 - `openai-codex` readiness requires OAuth credential with access token and account id path; API-key overrides are not accepted for it.
-- Custom providers read only their configured `api_key_env_var`; no fallback to `OPENAI_API_KEY`, `MC_API_KEY`, or CLI key when provider metadata says otherwise.
+- Custom providers read only configured `api_key_env_var`; no fallback to `OPENAI_API_KEY`, `MC_API_KEY`, or CLI key when provider metadata says otherwise.
 - Settings updates must preserve unknown top-level fields unless intentionally removing a known managed field.
 - Add/adjust config tests when changing precedence, defaults, validation, serialization, or auth safety.
 

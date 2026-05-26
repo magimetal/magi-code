@@ -7,8 +7,8 @@ Opt-in Mission Control ratatui layer. Displays transcript, activity tree/detail,
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| App lifecycle | `mod.rs`, `terminal.rs` | `run_tui`, worker thread, terminal guard cleanup. |
-| Display state | `state.rs`, `activity.rs`, `transcript.rs` | Reducer state is display-only. |
+| App lifecycle | `mod.rs`, `worker.rs`, `terminal.rs` | `run_tui`, worker thread, terminal guard cleanup. |
+| Display state | `state.rs`, `state/`, `activity.rs`, `transcript.rs` | Reducer state is display-only. |
 | Input/keymap | `input.rs`, `keybindings.rs`, `prompt.rs`, `selection.rs`, `clipboard.rs`, `mouse.rs` | Prompt editing, selection/copy, navigation, cancellation. |
 | Rendering | `render.rs`, `render_*`, `layout.rs`, `theme.rs`, `toast.rs` | Pane geometry, status/help text, Matrix style. |
 | Events/backpressure | `events.rs`, `event_delivery.rs`, `mod.rs` | Critical events use timeout; high-volume deltas may drop. |
