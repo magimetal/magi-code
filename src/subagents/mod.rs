@@ -496,16 +496,16 @@ impl SubagentScheduler {
                 index,
                 sender: sender.clone(),
             };
-            let result = run_one_subagent(
-                prepared.id,
-                prepared.task,
-                prepared.cwd,
-                &config,
-                prepared.cancellation,
-                &batch_id,
-                Some(reporter),
-                finishers[index].clone(),
-            );
+            let result = run_one_subagent(SubagentRunInput {
+                id: prepared.id,
+                task: prepared.task,
+                cwd: prepared.cwd,
+                config: &config,
+                cancellation: prepared.cancellation,
+                batch_id: &batch_id,
+                reporter: Some(reporter),
+                finisher: finishers[index].clone(),
+            });
             let _ = sender.send(WorkerEvent::TaskFinished { index, result });
             config.cancellation.check()?;
         }
@@ -700,16 +700,28 @@ fn output_from_results(results: Vec<SubagentTaskResult>) -> ParallelSubagentsOut
     }
 }
 
-fn run_one_subagent(
+struct SubagentRunInput<'a> {
     id: String,
     task: SubagentTask,
     cwd: PathBuf,
-    config: &SubagentRunConfig,
+    config: &'a SubagentRunConfig,
     cancellation: AgentCancellation,
-    batch_id: &ActivityId,
+    batch_id: &'a ActivityId,
     reporter: Option<SchedulerTaskReporter>,
     finisher: TaskActivityFinisher,
-) -> SubagentTaskResult {
+}
+
+fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
+    let SubagentRunInput {
+        id,
+        task,
+        cwd,
+        config,
+        cancellation,
+        batch_id,
+        reporter,
+        finisher,
+    } = input;
     let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
     emit_activity(
         config,
@@ -724,32 +736,32 @@ fn run_one_subagent(
     let child_agent = match child_agent_for_task(&task, config) {
         Ok(agent) => agent,
         Err(error) => {
-            return finish_failed_subagent(
+            return finish_failed_subagent(FailedSubagentInput {
                 config,
                 task_activity_id,
                 id,
                 task,
                 cwd,
-                error.to_string(),
-                &finisher,
-                None,
-            );
+                error: error.to_string(),
+                finisher: &finisher,
+                session: None,
+            });
         }
     };
     let session = match config.sessions_root.as_ref() {
         Some(root) => match SessionManager::new(root.join("subagents")).create() {
             Ok(session) => Some(session),
             Err(error) => {
-                return finish_failed_subagent(
+                return finish_failed_subagent(FailedSubagentInput {
                     config,
                     task_activity_id,
                     id,
                     task,
                     cwd,
-                    format!("subagent session creation failed: {error}"),
-                    &finisher,
-                    None,
-                );
+                    error: format!("subagent session creation failed: {error}"),
+                    finisher: &finisher,
+                    session: None,
+                });
             }
         },
         None => None,
@@ -765,16 +777,16 @@ fn run_one_subagent(
     {
         Ok(tools) => tools,
         Err(error) => {
-            return finish_failed_subagent(
+            return finish_failed_subagent(FailedSubagentInput {
                 config,
                 task_activity_id,
                 id,
                 task,
                 cwd,
-                error.to_string(),
-                &finisher,
-                session.as_ref(),
-            );
+                error: error.to_string(),
+                finisher: &finisher,
+                session: session.as_ref(),
+            });
         }
     };
     let child_config = SubagentRunConfig {
@@ -838,16 +850,16 @@ fn run_one_subagent(
         }
         Err(error) => {
             child_sink.finish_assistant(ActivityStatus::Failed);
-            finish_failed_subagent(
+            finish_failed_subagent(FailedSubagentInput {
                 config,
                 task_activity_id,
                 id,
                 task,
                 cwd,
-                error.to_string(),
-                &finisher,
-                session.as_ref(),
-            )
+                error: error.to_string(),
+                finisher: &finisher,
+                session: session.as_ref(),
+            })
         }
     }
 }
@@ -1015,25 +1027,29 @@ fn subagent_prompt(id: &str, task: &SubagentTask) -> String {
     prompt
 }
 
-fn finish_failed_subagent(
-    config: &SubagentRunConfig,
+struct FailedSubagentInput<'a> {
+    config: &'a SubagentRunConfig,
     task_activity_id: ActivityId,
     id: String,
     task: SubagentTask,
     cwd: PathBuf,
     error: String,
-    finisher: &TaskActivityFinisher,
-    session: Option<&crate::sessions::Session>,
-) -> SubagentTaskResult {
+    finisher: &'a TaskActivityFinisher,
+    session: Option<&'a crate::sessions::Session>,
+}
+
+fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> SubagentTaskResult {
     let result = failed_result_with_session(
-        id,
-        task,
-        cwd,
-        session.map(|session| session.id().to_string()),
-        session.map(|session| session.path().to_path_buf()),
-        error,
+        input.id,
+        input.task,
+        input.cwd,
+        input.session.map(|session| session.id().to_string()),
+        input.session.map(|session| session.path().to_path_buf()),
+        input.error,
     );
-    finisher.finish(config, task_activity_id, ActivityStatus::Failed);
+    input
+        .finisher
+        .finish(input.config, input.task_activity_id, ActivityStatus::Failed);
     result
 }
 

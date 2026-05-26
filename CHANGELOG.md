@@ -6,13 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-05-26
+
 ### Fixed
 
+- Fixed session replay recovery so failed or oversized historical turns are skipped without leaking raw content, while retaining safe committed history and the latest pending user input.
+- Fixed historical replay size pressure by compacting oversized retained tool-result output before provider request construction.
 - Fixed `parallel_subagents` scheduler stalls by bounding child progress waits, propagating cooperative cancellation into timed-out subagent runs, and allowing extended child provider semantic-progress timeouts while preserving structured failed results.
 
 ### Documentation
 
-- Added implementation plans for bounded subagent scheduler waits and post-tool-result timeout recovery, plus a Ratatui tachyonfx TUI effects skill reference.
+- Added implementation plans for session replay poisoned-turn recovery, bounded subagent scheduler waits, and post-tool-result timeout recovery, plus a Ratatui tachyonfx TUI effects skill reference.
 
 ## [0.16.0] - 2026-05-26
 
