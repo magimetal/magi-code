@@ -66,6 +66,7 @@ Configuration precedence:
   },
   "hooks": {
     "enabled": false,
+    "show_in_tui": false,
     "payload": "redacted",
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,
@@ -112,6 +113,7 @@ Notes:
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
+- `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hooks: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
@@ -129,6 +131,7 @@ Notes:
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
 | Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
+| Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
 Search tool setup uses environment only:

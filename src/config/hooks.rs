@@ -11,6 +11,8 @@ pub struct HookSettings {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
+    pub show_in_tui: bool,
+    #[serde(default)]
     pub payload: HookPayloadMode,
     #[serde(default = "default_hook_timeout_seconds")]
     pub timeout_seconds: u64,
@@ -30,6 +32,7 @@ impl Default for HookSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            show_in_tui: false,
             payload: HookPayloadMode::Redacted,
             timeout_seconds: HOOK_DEFAULT_TIMEOUT_SECONDS,
             stdout_max_bytes: HOOK_DEFAULT_OUTPUT_MAX_BYTES,
@@ -223,6 +226,8 @@ impl<'de> Deserialize<'de> for HookSettings {
             #[serde(default)]
             enabled: bool,
             #[serde(default)]
+            show_in_tui: bool,
+            #[serde(default)]
             payload: HookPayloadMode,
             #[serde(default = "default_hook_timeout_seconds")]
             timeout_seconds: u64,
@@ -240,6 +245,7 @@ impl<'de> Deserialize<'de> for HookSettings {
         let raw = RawHookSettings::deserialize(deserializer)?;
         let settings = HookSettings {
             enabled: raw.enabled,
+            show_in_tui: raw.show_in_tui,
             payload: raw.payload,
             timeout_seconds: raw.timeout_seconds,
             stdout_max_bytes: raw.stdout_max_bytes,

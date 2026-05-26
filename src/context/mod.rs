@@ -954,6 +954,7 @@ mod tests {
         let session = manager.create().unwrap();
         for event_type in [
             "hook_diagnostic",
+            "hook_lifecycle",
             "context_cache",
             "session_title",
             "diagnostic",
@@ -1239,6 +1240,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn provider_session_context_excludes_hook_lifecycle() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let marker = "HOOK_LIFECYCLE_PROVIDER_LEAK_MARKER";
+        session
+            .append(&SessionEvent::new(
+                "hook_lifecycle",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({
+                    "phase":"before_tool",
+                    "label": marker,
+                    "target_tool":"bash",
+                    "status":"success",
+                    "policy":"warn",
+                    "target_ran": false
+                }),
+            ))
+            .unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"provider-visible continuity"}),
+            ))
+            .unwrap();
+
+        let recent =
+            recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let replay_material = conversation_cache_material("p", "m", "sys", &replay.items);
+
+        for provider_context in [recent, replay_material] {
+            assert!(provider_context.contains("provider-visible continuity"));
+            assert!(!provider_context.contains(marker));
+            assert!(!provider_context.contains("hook_lifecycle"));
+        }
+    }
     #[test]
     fn historical_summary_events_do_not_change_recent_context() {
         let temp = TempDir::new().unwrap();

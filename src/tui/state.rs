@@ -1770,6 +1770,73 @@ mod tests {
     }
 
     #[test]
+    fn hook_activity_child_rows_attach_without_overriding_successful_tool() {
+        let mut state = MissionControlState::default();
+        let tool = ActivityId::new("tool-1");
+        let hook = ActivityId::new("tool-1/before_tool-hook-0");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: tool.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash test"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: hook.clone(),
+            parent_id: Some(tool.clone()),
+            kind: ActivityKind::Hook,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata {
+                label: "before_tool hook audit on bash".to_string(),
+                detail: Some("before_tool hook audit for tool bash running".to_string()),
+                fields: vec![
+                    ("phase".to_string(), "before_tool".to_string()),
+                    ("hook_label".to_string(), "audit".to_string()),
+                    ("target_tool".to_string(), "bash".to_string()),
+                    ("status".to_string(), "running".to_string()),
+                    ("policy".to_string(), "warn".to_string()),
+                ],
+            },
+        });
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: hook.clone(),
+            status: ActivityStatus::Failed,
+            metadata: Some(ActivityMetadata {
+                label: "before_tool hook audit on bash".to_string(),
+                detail: Some(
+                    "before_tool hook audit for tool bash failed category=exit policy=warn"
+                        .to_string(),
+                ),
+                fields: vec![
+                    ("phase".to_string(), "before_tool".to_string()),
+                    ("hook_label".to_string(), "audit".to_string()),
+                    ("target_tool".to_string(), "bash".to_string()),
+                    ("status".to_string(), "failed".to_string()),
+                    ("policy".to_string(), "warn".to_string()),
+                    ("category".to_string(), "exit".to_string()),
+                ],
+            }),
+        });
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: tool.clone(),
+            status: ActivityStatus::Success,
+            metadata: Some(ActivityMetadata::new("bash test")),
+        });
+
+        assert_eq!(state.children.get(&tool).unwrap(), &vec![hook.clone()]);
+        assert_eq!(
+            state.nodes.get(&tool).unwrap().status,
+            ActivityStatus::Success
+        );
+        assert_eq!(state.nodes.get(&hook).unwrap().kind, ActivityKind::Hook);
+        state.selected = 1;
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("type: hook"), "{detail}");
+        assert!(detail.contains("phase: before_tool"), "{detail}");
+        assert!(detail.contains("category: exit"), "{detail}");
+    }
+
+    #[test]
     fn activity_detail_cache_updates_after_selected_node_changes() {
         let mut state = MissionControlState::default();
         for label in ["first", "second"] {

@@ -1,6 +1,9 @@
 use crate::{
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
-    output::{is_credential_like_key, redact_sensitive_text},
+    output::{
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
+        ToolDispatchContext, is_credential_like_key, redact_sensitive_text,
+    },
     providers::ToolCall,
     shell_runtime::{self, ShellStdin},
     tools::{
@@ -13,6 +16,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    error::Error,
+    fmt,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
@@ -25,6 +30,7 @@ use std::{
 };
 
 const HOOK_MAX_STDIN_BYTES: usize = 1024 * 1024;
+const HOOK_LIFECYCLE_MESSAGE_MAX_CHARS: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HookPhase {
@@ -62,6 +68,119 @@ impl HookFailureCategory {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookLifecycleStatus {
+    Started,
+    Success,
+    Failed,
+}
+
+impl HookLifecycleStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Success => "success",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HookLifecycleRecord {
+    pub(crate) phase: HookPhase,
+    pub(crate) target_tool: String,
+    pub(crate) status: HookLifecycleStatus,
+    pub(crate) policy: HookFailurePolicy,
+    pub(crate) label: String,
+    pub(crate) category: Option<HookFailureCategory>,
+    pub(crate) target_ran: bool,
+    pub(crate) tool_call_id: Option<String>,
+    pub(crate) activity_id: Option<String>,
+    pub(crate) hook_index: usize,
+    pub(crate) elapsed_ms: Option<u128>,
+    pub(crate) message: Option<String>,
+}
+
+impl HookLifecycleRecord {
+    fn started(
+        phase: HookPhase,
+        call: &ToolCall,
+        hook: &HookDefinition,
+        hook_index: usize,
+        context: Option<&ToolDispatchContext>,
+        target_ran: bool,
+        default_policy: HookFailurePolicy,
+    ) -> Self {
+        let activity_id = Some(hook_activity_id(
+            context.and_then(|context| context.parent_activity_id.as_ref()),
+            phase,
+            call,
+            hook_index,
+        ))
+        .map(|id| id.as_str().to_string());
+        let tool_call_id = (!call.id.trim().is_empty()).then(|| redact_sensitive_text(&call.id));
+        Self {
+            phase,
+            target_tool: redact_sensitive_text(&call.name),
+            status: HookLifecycleStatus::Started,
+            policy: hook.failure_policy.unwrap_or(default_policy),
+            label: redact_sensitive_text(&hook.effective_label()),
+            category: None,
+            target_ran,
+            tool_call_id,
+            activity_id,
+            hook_index,
+            elapsed_ms: None,
+            message: None,
+        }
+    }
+
+    fn success(mut self, elapsed_ms: Option<u128>) -> Self {
+        self.status = HookLifecycleStatus::Success;
+        self.elapsed_ms = elapsed_ms;
+        self
+    }
+
+    fn failed(mut self, diagnostic: &HookDiagnostic, elapsed_ms: Option<u128>) -> Self {
+        self.status = HookLifecycleStatus::Failed;
+        self.category = Some(diagnostic.category.clone());
+        self.policy = diagnostic.policy;
+        self.elapsed_ms = elapsed_ms;
+        self.message = Some(bounded_lifecycle_message(&diagnostic.sanitized_message()));
+        self
+    }
+
+    pub(crate) fn to_session_payload(&self) -> Value {
+        json!({
+            "phase": self.phase.as_str(),
+            "label": self.label,
+            "target_tool": self.target_tool,
+            "status": self.status.as_str(),
+            "policy": self.policy.as_str(),
+            "category": self.category.as_ref().map(HookFailureCategory::as_str),
+            "target_ran": self.target_ran,
+            "tool_call_id": self.tool_call_id,
+            "activity_id": self.activity_id,
+            "hook_index": self.hook_index,
+            "elapsed_ms": self.elapsed_ms,
+            "message": self.message,
+        })
+    }
+}
+
+fn bounded_lifecycle_message(message: &str) -> String {
+    let redacted = redact_sensitive_text(message);
+    let mut chars = redacted.chars();
+    let truncated: String = chars
+        .by_ref()
+        .take(HOOK_LIFECYCLE_MESSAGE_MAX_CHARS)
+        .collect();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HookDiagnostic {
     pub(crate) phase: HookPhase,
@@ -79,6 +198,29 @@ impl HookDiagnostic {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct HookPolicyError {
+    diagnostic: HookDiagnostic,
+}
+
+impl HookPolicyError {
+    pub(crate) fn new(diagnostic: HookDiagnostic) -> Self {
+        Self { diagnostic }
+    }
+
+    pub(crate) fn parent_safe_summary(&self) -> &'static str {
+        "child subagent stopped by local hook policy; inspect child session JSONL for local hook details"
+    }
+}
+
+impl fmt::Display for HookPolicyError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.diagnostic.sanitized_message())
+    }
+}
+
+impl Error for HookPolicyError {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HookAction {
     Continue,
@@ -90,14 +232,156 @@ pub(crate) enum HookAction {
 pub(crate) struct HookOutcome {
     pub(crate) action: HookAction,
     pub(crate) diagnostics: Vec<HookDiagnostic>,
+    pub(crate) lifecycle_records: Vec<HookLifecycleRecord>,
 }
 
 impl HookOutcome {
-    fn continue_with(diagnostics: Vec<HookDiagnostic>) -> Self {
+    fn continue_with(
+        diagnostics: Vec<HookDiagnostic>,
+        lifecycle_records: Vec<HookLifecycleRecord>,
+    ) -> Self {
         Self {
             action: HookAction::Continue,
             diagnostics,
+            lifecycle_records,
         }
+    }
+}
+
+#[derive(Clone)]
+struct HookActivityTarget {
+    id: ActivityId,
+    parent_id: Option<ActivityId>,
+    sender: ActivitySender,
+    policy: HookFailurePolicy,
+    label: String,
+}
+
+fn hook_activity_id(
+    parent_id: Option<&ActivityId>,
+    phase: HookPhase,
+    call: &ToolCall,
+    index: usize,
+) -> ActivityId {
+    let phase = phase.as_str();
+    if let Some(parent_id) = parent_id {
+        return ActivityId::new(format!("{}/{phase}-hook-{index}", parent_id.as_str()));
+    }
+    let call_key = if call.id.trim().is_empty() {
+        call.name.as_str()
+    } else {
+        call.id.as_str()
+    };
+    ActivityId::new(format!("hook/{call_key}/{phase}/{index}"))
+}
+
+fn emit_hook_activity_started(
+    activity: &Option<HookActivityTarget>,
+    phase: HookPhase,
+    call: &ToolCall,
+) {
+    if let Some(activity) = activity {
+        (activity.sender)(ActivityEvent::Started {
+            id: activity.id.clone(),
+            parent_id: activity.parent_id.clone(),
+            kind: ActivityKind::Hook,
+            status: ActivityStatus::Running,
+            metadata: hook_activity_metadata(
+                phase,
+                call,
+                &activity.label,
+                ActivityStatus::Running,
+                None,
+                activity.policy,
+            ),
+        });
+    }
+}
+
+fn emit_hook_activity_success(
+    activity: &Option<HookActivityTarget>,
+    phase: HookPhase,
+    call: &ToolCall,
+) {
+    if let Some(activity) = activity {
+        (activity.sender)(ActivityEvent::Finished {
+            id: activity.id.clone(),
+            status: ActivityStatus::Success,
+            metadata: Some(hook_activity_metadata(
+                phase,
+                call,
+                &activity.label,
+                ActivityStatus::Success,
+                None,
+                activity.policy,
+            )),
+        });
+    }
+}
+
+fn emit_hook_activity_failed(
+    activity: &Option<HookActivityTarget>,
+    phase: HookPhase,
+    call: &ToolCall,
+    diagnostic: &HookDiagnostic,
+) {
+    if let Some(activity) = activity {
+        (activity.sender)(ActivityEvent::Finished {
+            id: activity.id.clone(),
+            status: ActivityStatus::Failed,
+            metadata: Some(hook_activity_metadata(
+                phase,
+                call,
+                &activity.label,
+                ActivityStatus::Failed,
+                Some(diagnostic.category.as_str()),
+                diagnostic.policy,
+            )),
+        });
+    }
+}
+
+fn hook_activity_metadata(
+    phase: HookPhase,
+    call: &ToolCall,
+    label: &str,
+    status: ActivityStatus,
+    category: Option<&str>,
+    policy: HookFailurePolicy,
+) -> ActivityMetadata {
+    let label = redact_sensitive_text(label);
+    let tool_name = redact_sensitive_text(&call.name);
+    let status_text = match status {
+        ActivityStatus::Queued => "queued",
+        ActivityStatus::Running => "running",
+        ActivityStatus::Success => "success",
+        ActivityStatus::Failed => "failed",
+        ActivityStatus::Canceled => "canceled",
+    };
+    let mut fields = vec![
+        ("phase".to_string(), phase.as_str().to_string()),
+        ("hook_label".to_string(), label.clone()),
+        ("target_tool".to_string(), tool_name.clone()),
+        ("status".to_string(), status_text.to_string()),
+        ("policy".to_string(), policy.as_str().to_string()),
+    ];
+    if let Some(category) = category {
+        fields.push(("category".to_string(), category.to_string()));
+    }
+    let mut detail = format!(
+        "{} hook '{}' for tool '{}' {}",
+        phase.as_str(),
+        label,
+        tool_name,
+        status_text
+    );
+    if let Some(category) = category {
+        detail.push_str(&format!(" category={category} policy={}", policy.as_str()));
+    }
+    ActivityMetadata {
+        label: format!("{} hook {label} on {tool_name}", phase.as_str()),
+        detail: Some(redact_sensitive_text(&detail)),
+        fields,
     }
 }
 
@@ -122,17 +406,35 @@ impl HookRuntime {
         })
     }
 
+    pub(crate) fn clone_for_cwd(&self, cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
+        Self::new(cwd, self.settings.clone(), self.bash_absolute_paths)
+    }
+
     pub(crate) fn is_inert(&self) -> bool {
         !self.settings.enabled
             || (self.settings.before_tool.is_empty() && self.settings.after_tool.is_empty())
     }
 
+    #[cfg(test)]
     pub(crate) fn run_before(&self, call: &ToolCall) -> HookOutcome {
-        self.run_phase(HookPhase::Before, call, None)
+        self.run_phase(HookPhase::Before, call, None, None)
     }
 
-    pub(crate) fn run_after(&self, call: &ToolCall, result: &ToolResult) -> HookOutcome {
-        self.run_phase(HookPhase::After, call, Some(result))
+    pub(crate) fn run_before_with_activity(
+        &self,
+        call: &ToolCall,
+        context: &ToolDispatchContext,
+    ) -> HookOutcome {
+        self.run_phase(HookPhase::Before, call, None, Some(context))
+    }
+
+    pub(crate) fn run_after_with_activity(
+        &self,
+        call: &ToolCall,
+        result: &ToolResult,
+        context: &ToolDispatchContext,
+    ) -> HookOutcome {
+        self.run_phase(HookPhase::After, call, Some(result), Some(context))
     }
 
     fn run_phase(
@@ -140,16 +442,34 @@ impl HookRuntime {
         phase: HookPhase,
         call: &ToolCall,
         result: Option<&ToolResult>,
+        context: Option<&ToolDispatchContext>,
     ) -> HookOutcome {
         if self.is_inert() {
-            return HookOutcome::continue_with(Vec::new());
+            return HookOutcome::continue_with(Vec::new(), Vec::new());
         }
         let hooks = match phase {
             HookPhase::Before => &self.settings.before_tool,
             HookPhase::After => &self.settings.after_tool,
         };
         let mut diagnostics = Vec::new();
-        for hook in hooks.iter().filter(|hook| hook.matches_tool(&call.name)) {
+        let mut lifecycle_records = Vec::new();
+        for (index, hook) in hooks
+            .iter()
+            .enumerate()
+            .filter(|(_, hook)| hook.matches_tool(&call.name))
+        {
+            let activity = self.hook_activity(context, phase, call, hook, index);
+            let started_record = HookLifecycleRecord::started(
+                phase,
+                call,
+                hook,
+                index,
+                context,
+                result.is_some(),
+                self.settings.failure_policy,
+            );
+            lifecycle_records.push(started_record.clone());
+            emit_hook_activity_started(&activity, phase, call);
             let payload = build_payload(&self.cwd, phase, hook, call, result, &self.settings);
             let payload_text = match serde_json::to_string(&payload) {
                 Ok(text) => text,
@@ -162,7 +482,9 @@ impl HookRuntime {
                         result.is_some(),
                         format!("hook payload serialization failed: {error}"),
                     );
-                    return self.apply_policy(diagnostic, diagnostics);
+                    lifecycle_records.push(started_record.failed(&diagnostic, None));
+                    emit_hook_activity_failed(&activity, phase, call, &diagnostic);
+                    return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
                 }
             };
             if let Err(error) =
@@ -176,18 +498,25 @@ impl HookRuntime {
                     result.is_some(),
                     format!("hook command rejected: {error}"),
                 );
+                lifecycle_records.push(started_record.failed(&diagnostic, None));
+                emit_hook_activity_failed(&activity, phase, call, &diagnostic);
                 let policy = hook.failure_policy.unwrap_or(self.settings.failure_policy);
                 match policy {
                     HookFailurePolicy::Ignore => {}
                     HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                     HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                        return self.apply_policy(diagnostic, diagnostics);
+                        return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
                     }
                 }
                 continue;
             }
+            let run_started = Instant::now();
             match self.run_command(&hook.command, &payload_text, hook) {
-                Ok(run) if run.success() => {}
+                Ok(run) if run.success() => {
+                    lifecycle_records
+                        .push(started_record.success(Some(run_started.elapsed().as_millis())));
+                    emit_hook_activity_success(&activity, phase, call);
+                }
                 Ok(run) => {
                     let diagnostic = self.diagnostic(
                         phase,
@@ -197,12 +526,16 @@ impl HookRuntime {
                         result.is_some(),
                         run.sanitized_summary(),
                     );
+                    lifecycle_records.push(
+                        started_record.failed(&diagnostic, Some(run_started.elapsed().as_millis())),
+                    );
+                    emit_hook_activity_failed(&activity, phase, call, &diagnostic);
                     let policy = hook.failure_policy.unwrap_or(self.settings.failure_policy);
                     match policy {
                         HookFailurePolicy::Ignore => {}
                         HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                         HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                            return self.apply_policy(diagnostic, diagnostics);
+                            return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
                         }
                     }
                 }
@@ -215,38 +548,68 @@ impl HookRuntime {
                         result.is_some(),
                         format!("hook runner failed: {error}"),
                     );
+                    lifecycle_records.push(
+                        started_record.failed(&diagnostic, Some(run_started.elapsed().as_millis())),
+                    );
+                    emit_hook_activity_failed(&activity, phase, call, &diagnostic);
                     let policy = hook.failure_policy.unwrap_or(self.settings.failure_policy);
                     match policy {
                         HookFailurePolicy::Ignore => {}
                         HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                         HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                            return self.apply_policy(diagnostic, diagnostics);
+                            return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
                         }
                     }
                 }
             }
         }
-        HookOutcome::continue_with(diagnostics)
+        HookOutcome::continue_with(diagnostics, lifecycle_records)
+    }
+
+    fn hook_activity(
+        &self,
+        context: Option<&ToolDispatchContext>,
+        phase: HookPhase,
+        call: &ToolCall,
+        hook: &HookDefinition,
+        index: usize,
+    ) -> Option<HookActivityTarget> {
+        if !self.settings.show_in_tui {
+            return None;
+        }
+        let context = context?;
+        let sender = context.activity_sender.as_ref()?.clone();
+        let id = hook_activity_id(context.parent_activity_id.as_ref(), phase, call, index);
+        Some(HookActivityTarget {
+            id,
+            parent_id: context.parent_activity_id.clone(),
+            sender,
+            policy: hook.failure_policy.unwrap_or(self.settings.failure_policy),
+            label: hook.effective_label(),
+        })
     }
 
     fn apply_policy(
         &self,
         diagnostic: HookDiagnostic,
         mut diagnostics: Vec<HookDiagnostic>,
+        lifecycle_records: Vec<HookLifecycleRecord>,
     ) -> HookOutcome {
         match diagnostic.policy {
-            HookFailurePolicy::Ignore => HookOutcome::continue_with(diagnostics),
+            HookFailurePolicy::Ignore => HookOutcome::continue_with(diagnostics, lifecycle_records),
             HookFailurePolicy::Warn => {
                 diagnostics.push(diagnostic);
-                HookOutcome::continue_with(diagnostics)
+                HookOutcome::continue_with(diagnostics, lifecycle_records)
             }
             HookFailurePolicy::Block => HookOutcome {
                 action: HookAction::Block(diagnostic),
                 diagnostics,
+                lifecycle_records,
             },
             HookFailurePolicy::Fail => HookOutcome {
                 action: HookAction::Fail(diagnostic),
                 diagnostics,
+                lifecycle_records,
             },
         }
     }
@@ -611,6 +974,74 @@ mod tests {
         }
     }
 
+    fn collect_activity_context() -> (
+        ToolDispatchContext,
+        Arc<std::sync::Mutex<Vec<ActivityEvent>>>,
+    ) {
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        let sender: ActivitySender = Arc::new(move |event| {
+            captured.lock().unwrap().push(event);
+        });
+        (
+            ToolDispatchContext::new(Some(ActivityId::new("tool-parent")), Some(sender)),
+            events,
+        )
+    }
+
+    fn hook_event_count(events: &Arc<std::sync::Mutex<Vec<ActivityEvent>>>) -> usize {
+        events.lock().unwrap().len()
+    }
+
+    #[test]
+    fn hook_activity_metadata_is_typed_sanitized_and_excludes_payloads() {
+        let secret = "sk-hookSecret123456";
+        let call = call(
+            "bash",
+            json!({
+                "command": format!("echo {secret}"),
+                "stdout": "hidden stdout",
+                "stderr": "hidden stderr",
+                "api_key": secret
+            }),
+        );
+
+        let metadata = hook_activity_metadata(
+            HookPhase::Before,
+            &call,
+            &format!("audit {secret}"),
+            ActivityStatus::Failed,
+            Some("exit"),
+            HookFailurePolicy::Warn,
+        );
+        let debug = format!("{metadata:?}");
+
+        assert!(metadata.label.contains("before_tool hook"));
+        assert!(
+            metadata
+                .fields
+                .iter()
+                .any(|(key, value)| key == "phase" && value == "before_tool")
+        );
+        assert!(
+            metadata
+                .fields
+                .iter()
+                .any(|(key, value)| key == "target_tool" && value == "bash")
+        );
+        assert!(
+            metadata
+                .fields
+                .iter()
+                .any(|(key, value)| key == "category" && value == "exit")
+        );
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains(secret));
+        assert!(!debug.contains("hidden stdout"));
+        assert!(!debug.contains("hidden stderr"));
+        assert!(!debug.contains("echo"));
+    }
+
     #[test]
     fn redacted_payload_omits_sensitive_fields_and_command_bodies() {
         let settings = HookSettings::default();
@@ -690,6 +1121,87 @@ mod tests {
         let written = fs::read_to_string(temp.path().join("hook.json")).unwrap();
         assert!(written.contains("before_tool"));
         assert!(written.contains("read"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cloned_hook_runtime_uses_child_cwd_not_parent_cwd() {
+        let parent = tempfile::TempDir::new().unwrap();
+        let child = tempfile::TempDir::new().unwrap();
+        let settings = HookSettings {
+            enabled: true,
+            before_tool: vec![HookDefinition {
+                label: Some("capture".into()),
+                command: "cat > hook.json".into(),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let parent_runtime = HookRuntime::new(parent.path(), settings, true).unwrap();
+        let child_runtime = parent_runtime.clone_for_cwd(child.path()).unwrap();
+
+        let outcome = child_runtime.run_before(&call("read", json!({"path":"file.txt"})));
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert!(!parent.path().join("hook.json").exists());
+        let written = fs::read_to_string(child.path().join("hook.json")).unwrap();
+        assert!(written.contains(&child.path().canonicalize().unwrap().display().to_string()));
+        assert!(!written.contains(&parent.path().canonicalize().unwrap().display().to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cloned_hook_runtime_preserves_bash_absolute_path_policy() {
+        let parent = tempfile::TempDir::new().unwrap();
+        let child = tempfile::TempDir::new().unwrap();
+        let settings = HookSettings {
+            enabled: true,
+            before_tool: vec![HookDefinition {
+                label: Some("absolute".into()),
+                command: "printf nope > /tmp/magi-code-hook-absolute-policy-marker".into(),
+                failure_policy: Some(HookFailurePolicy::Warn),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let runtime = HookRuntime::new(parent.path(), settings, false)
+            .unwrap()
+            .clone_for_cwd(child.path())
+            .unwrap();
+
+        let outcome = runtime.run_before(&call("read", json!({"path":"file.txt"})));
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert_eq!(outcome.diagnostics.len(), 1);
+        assert_eq!(outcome.diagnostics[0].category, HookFailureCategory::Runner);
+        assert!(outcome.diagnostics[0].message.contains("absolute path"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cloned_inert_hook_runtime_produces_no_records() {
+        let parent = tempfile::TempDir::new().unwrap();
+        let child = tempfile::TempDir::new().unwrap();
+        let settings = HookSettings {
+            enabled: false,
+            before_tool: vec![HookDefinition {
+                label: Some("disabled".into()),
+                command: "cat > should-not-exist".into(),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let runtime = HookRuntime::new(parent.path(), settings, true)
+            .unwrap()
+            .clone_for_cwd(child.path())
+            .unwrap();
+
+        let outcome = runtime.run_before(&call("read", json!({"path":"file.txt"})));
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert!(outcome.diagnostics.is_empty());
+        assert!(outcome.lifecycle_records.is_empty());
+        assert!(!child.path().join("should-not-exist").exists());
     }
 
     #[cfg(unix)]
@@ -844,5 +1356,269 @@ mod tests {
         assert!(matches!(outcome.action, HookAction::Continue));
         assert_eq!(outcome.diagnostics[0].category, HookFailureCategory::Stdin);
         assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hook_activity_is_quiet_when_disabled_or_hidden() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (context, events) = collect_activity_context();
+        let call = call("read", json!({"path":"file.txt"}));
+        let hook = HookDefinition {
+            label: Some("quiet".into()),
+            command: "true".into(),
+            ..HookDefinition::default()
+        };
+
+        let hidden = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                show_in_tui: false,
+                before_tool: vec![hook.clone()],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let outcome = hidden.run_before_with_activity(&call, &context);
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert_eq!(hook_event_count(&events), 0);
+
+        let disabled = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: false,
+                show_in_tui: true,
+                before_tool: vec![hook],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let outcome = disabled.run_before_with_activity(&call, &context);
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert_eq!(hook_event_count(&events), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn visible_successful_hooks_emit_start_and_success_without_diagnostic() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (context, events) = collect_activity_context();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                show_in_tui: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("audit-before".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                after_tool: vec![HookDefinition {
+                    label: Some("audit-after".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let call = call("read", json!({"path":"file.txt"}));
+        let result = ToolResult {
+            tool_name: "read".to_string(),
+            success: true,
+            content: "ok".to_string(),
+            metadata: json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        };
+
+        let before = runtime.run_before_with_activity(&call, &context);
+        let after = runtime.run_after_with_activity(&call, &result, &context);
+        assert!(before.diagnostics.is_empty());
+        assert!(after.diagnostics.is_empty());
+        assert_eq!(before.lifecycle_records.len(), 2);
+        assert_eq!(
+            before.lifecycle_records[0].status,
+            HookLifecycleStatus::Started
+        );
+        assert_eq!(
+            before.lifecycle_records[1].status,
+            HookLifecycleStatus::Success
+        );
+        assert_eq!(after.lifecycle_records.len(), 2);
+        assert_eq!(
+            after.lifecycle_records[0].status,
+            HookLifecycleStatus::Started
+        );
+        assert_eq!(
+            after.lifecycle_records[1].status,
+            HookLifecycleStatus::Success
+        );
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 4);
+        assert!(matches!(
+            &events[0],
+            ActivityEvent::Started {
+                parent_id: Some(parent_id),
+                kind: ActivityKind::Hook,
+                status: ActivityStatus::Running,
+                metadata,
+                ..
+            } if parent_id.as_str() == "tool-parent"
+                && metadata.fields.iter().any(|(key, value)| key == "phase" && value == "before_tool")
+        ));
+        assert!(matches!(
+            &events[1],
+            ActivityEvent::Finished {
+                status: ActivityStatus::Success,
+                metadata: Some(metadata),
+                ..
+            } if metadata.fields.iter().any(|(key, value)| key == "status" && value == "success")
+        ));
+        assert!(matches!(
+            &events[2],
+            ActivityEvent::Started { metadata, .. }
+                if metadata.fields.iter().any(|(key, value)| key == "phase" && value == "after_tool")
+        ));
+        assert!(matches!(
+            &events[3],
+            ActivityEvent::Finished {
+                status: ActivityStatus::Success,
+                ..
+            }
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hidden_successful_hooks_emit_lifecycle_without_activity_or_diagnostic() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (context, events) = collect_activity_context();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                show_in_tui: false,
+                before_tool: vec![HookDefinition {
+                    label: Some("audit-before".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+
+        let outcome =
+            runtime.run_before_with_activity(&call("read", json!({"path":"file.txt"})), &context);
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert!(outcome.diagnostics.is_empty());
+        assert_eq!(hook_event_count(&events), 0);
+        assert_eq!(outcome.lifecycle_records.len(), 2);
+        assert_eq!(
+            outcome.lifecycle_records[0].status,
+            HookLifecycleStatus::Started
+        );
+        assert_eq!(
+            outcome.lifecycle_records[1].status,
+            HookLifecycleStatus::Success
+        );
+        assert_eq!(outcome.lifecycle_records[1].label, "audit-before");
+        assert_eq!(outcome.lifecycle_records[1].target_tool, "read");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_hook_lifecycle_records_policy_and_sanitized_message() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let secret = "sk-hookSecret123456";
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                show_in_tui: false,
+                before_tool: vec![HookDefinition {
+                    label: Some(format!("audit {secret}")),
+                    command: "exit 9".into(),
+                    failure_policy: Some(HookFailurePolicy::Ignore),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+
+        let outcome =
+            runtime.run_before(&call("bash", json!({"command": format!("echo {secret}")})));
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert!(outcome.diagnostics.is_empty());
+        assert_eq!(outcome.lifecycle_records.len(), 2);
+        let failed = &outcome.lifecycle_records[1];
+        assert_eq!(failed.status, HookLifecycleStatus::Failed);
+        assert_eq!(failed.policy, HookFailurePolicy::Ignore);
+        assert_eq!(failed.category, Some(HookFailureCategory::Exit));
+        let payload = failed.to_session_payload();
+        let payload_text = payload.to_string();
+        assert!(payload_text.contains("<redacted>"));
+        assert!(!payload_text.contains(secret));
+        assert!(payload.get("command").is_none());
+        assert!(payload.get("stdout").is_none());
+        assert!(payload.get("stderr").is_none());
+        assert!(payload.get("request").is_none());
+        assert!(payload.get("result").is_none());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn visible_failed_hook_emits_failed_activity_with_category_and_policy() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (context, events) = collect_activity_context();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                show_in_tui: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("failer".into()),
+                    command: "exit 7".into(),
+                    failure_policy: Some(HookFailurePolicy::Warn),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+
+        let outcome =
+            runtime.run_before_with_activity(&call("read", json!({"path":"file.txt"})), &context);
+        assert_eq!(outcome.diagnostics.len(), 1);
+        assert!(matches!(outcome.action, HookAction::Continue));
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            ActivityEvent::Started {
+                kind: ActivityKind::Hook,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &events[1],
+            ActivityEvent::Finished {
+                status: ActivityStatus::Failed,
+                metadata: Some(metadata),
+                ..
+            } if metadata.fields.iter().any(|(key, value)| key == "category" && value == "exit")
+                && metadata.fields.iter().any(|(key, value)| key == "policy" && value == "warn")
+        ));
     }
 }

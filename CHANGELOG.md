@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-05-26
+
+### Added
+
+- Added opt-in Mission Control hook lifecycle visibility with `hooks.show_in_tui`, showing sanitized before/after hook running, success, and failure rows without changing hook execution or provider-visible tool results.
+- Added local-only `hook_lifecycle` session records so hook start/success/failure history can be replayed in Mission Control without rerunning hooks or exposing hook internals to providers.
+- Added inherited hook execution for child `parallel_subagents` runs, preserving parent hook coverage while writing child hook records only to child session JSONL.
+
+### Documentation
+
+- Documented hook TUI visibility, session-persisted hook activity, subagent hook inheritance, Python hook command usage, local-only replay boundaries, and related PRD/ADR governance updates.
+
 ## [0.16.1] - 2026-05-26
 
 ### Fixed

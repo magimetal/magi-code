@@ -3,6 +3,7 @@ pub(crate) mod profiles;
 use crate::{
     agent::{AgentOutputSink, AgentRunRequest, AgentSession},
     cancellation::{AgentCancellation, AgentCancellationHandle},
+    hooks::{HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,
@@ -142,6 +143,7 @@ pub struct SubagentRunConfig {
     pub depth: usize,
     pub parent_activity_id: Option<ActivityId>,
     pub activity_sender: Option<ActivitySender>,
+    pub inherited_hooks: Option<HookRuntime>,
 }
 
 pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
@@ -800,6 +802,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         depth: config.depth + 1,
         parent_activity_id: Some(task_activity_id.clone()),
         activity_sender: config.activity_sender.clone(),
+        inherited_hooks: config.inherited_hooks.clone(),
     };
     tools = tools.with_parallel_subagents(move |arguments, context| {
         let mut config = child_config.clone();
@@ -807,6 +810,24 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         config.activity_sender = context.activity_sender;
         dispatch_parallel_subagents(arguments, config)
     });
+    let child_hooks = match config.inherited_hooks.as_ref() {
+        Some(hooks) => match hooks.clone_for_cwd(&cwd) {
+            Ok(hooks) => Some(hooks),
+            Err(error) => {
+                return finish_failed_subagent(FailedSubagentInput {
+                    config,
+                    task_activity_id,
+                    id,
+                    task,
+                    cwd,
+                    error: format!("subagent inherited hook setup failed: {error}"),
+                    finisher: &finisher,
+                    session: session.as_ref(),
+                });
+            }
+        },
+        None => None,
+    };
     let mut child_sink = SubagentActivitySink {
         parent_id: task_activity_id.clone(),
         activity_sender: config.activity_sender.clone(),
@@ -821,7 +842,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         AgentRunRequest {
             prompt: &prompt,
             tools: Some(&tools),
-            hooks: None,
+            hooks: child_hooks.as_ref(),
             session: session.as_ref(),
             cwd: &cwd,
             output_sink: Some(&mut child_sink),
@@ -850,6 +871,10 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         }
         Err(error) => {
             child_sink.finish_assistant(ActivityStatus::Failed);
+            let error = error.downcast_ref::<HookPolicyError>().map_or_else(
+                || error.to_string(),
+                |hook_error| hook_error.parent_safe_summary().to_string(),
+            );
             finish_failed_subagent(FailedSubagentInput {
                 config,
                 task_activity_id,
@@ -1137,6 +1162,7 @@ fn resolve_child_cwd(
 mod tests {
     use super::*;
     use crate::{
+        config::{HookDefinition, HookFailurePolicy, HookSettings},
         instructions::{InstructionFile, InstructionSourceKind},
         providers::{ProviderEvent, ProviderRequest, ToolCall},
         skills::{Skill, SkillDiscovery, filter_enabled_skills},
@@ -1325,6 +1351,7 @@ mod tests {
             depth: 0,
             parent_activity_id: None,
             activity_sender: None,
+            inherited_hooks: None,
         }
     }
 
@@ -1355,6 +1382,40 @@ mod tests {
                     id: "write_1".to_string(),
                     name: "write".to_string(),
                     arguments: json!({"path":"child.txt","content":"made by child"}),
+                }))?;
+            }
+            on_event(ProviderEvent::Done)?;
+            Ok(())
+        }
+    }
+
+    struct PolicyToolProvider {
+        requests: Mutex<Vec<ProviderRequest>>,
+    }
+
+    impl PolicyToolProvider {
+        fn new() -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for PolicyToolProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            let has_tool_result = !request.tool_results().is_empty();
+            self.requests.lock().unwrap().push(request);
+            if has_tool_result {
+                on_event(ProviderEvent::TextDelta("child done".to_string()))?;
+            } else {
+                on_event(ProviderEvent::ToolCall(ToolCall {
+                    id: "write_policy_1".to_string(),
+                    name: "write".to_string(),
+                    arguments: json!({"path":"policy.txt","content":"target ran"}),
                 }))?;
             }
             on_event(ProviderEvent::Done)?;
@@ -1584,6 +1645,10 @@ mod tests {
         assert!(session_jsonl.contains("tool_result"), "{session_jsonl}");
         assert!(session_jsonl.contains("bash_stall_1"), "{session_jsonl}");
         assert!(session_jsonl.contains("child bash ok"), "{session_jsonl}");
+        assert!(
+            !session_jsonl.contains("hook_lifecycle"),
+            "child subagent tool calls with inherited_hooks=None should not run hooks: {session_jsonl}"
+        );
 
         let events = events.lock().unwrap();
         assert_eq!(
@@ -1830,6 +1895,7 @@ mod tests {
             depth: 0,
             parent_activity_id: None,
             activity_sender: None,
+            inherited_hooks: None,
         };
         run_parallel_subagents(
             ParallelSubagentsArgs {
@@ -2198,6 +2264,262 @@ mod tests {
                 .all(|request| request.semantic_progress_timeout()
                     == Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_hooks_run_child_write_with_child_cwd_and_session_only() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let child_dir = temp.path().join("child");
+        std::fs::create_dir(&child_dir).unwrap();
+        let provider = Arc::new(WritingProvider::new());
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("child-cwd-capture".into()),
+                    command: "cat > hook-payload.json".into(),
+                    include_tools: vec!["write".into()],
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut cfg = config(provider, temp.path());
+        cfg.sessions_root = Some(temp.path().join("sessions"));
+        cfg.inherited_hooks = Some(runtime);
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "write child file".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: Some(PathBuf::from("child")),
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.failed, 0);
+        assert!(!temp.path().join("hook-payload.json").exists());
+        let payload_text = std::fs::read_to_string(child_dir.join("hook-payload.json")).unwrap();
+        let payload: Value = serde_json::from_str(&payload_text).unwrap();
+        let expected_child_cwd = child_dir.canonicalize().unwrap().display().to_string();
+        assert_eq!(payload["cwd"].as_str(), Some(expected_child_cwd.as_str()));
+        let session_jsonl =
+            std::fs::read_to_string(output.results[0].session_path.as_ref().unwrap()).unwrap();
+        assert!(session_jsonl.contains("hook_lifecycle"), "{session_jsonl}");
+        assert!(
+            session_jsonl.contains("child-cwd-capture"),
+            "{session_jsonl}"
+        );
+        let parent_result_content = serde_json::to_string(&output).unwrap();
+        assert!(!parent_result_content.contains("hook_lifecycle"));
+        assert!(!parent_result_content.contains("child-cwd-capture"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absent_inherited_hooks_leave_child_session_without_hook_records() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(WritingProvider::new());
+        let mut cfg = config(provider, temp.path());
+        cfg.sessions_root = Some(temp.path().join("sessions"));
+        cfg.inherited_hooks = None;
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "write child file".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let session_jsonl =
+            std::fs::read_to_string(output.results[0].session_path.as_ref().unwrap()).unwrap();
+        assert!(!session_jsonl.contains("hook_lifecycle"), "{session_jsonl}");
+        assert!(
+            !session_jsonl.contains("hook_diagnostic"),
+            "{session_jsonl}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_hook_failure_policies_preserve_local_records_and_parent_safety() {
+        for (policy, target_runs, failed) in [
+            (HookFailurePolicy::Ignore, true, false),
+            (HookFailurePolicy::Warn, true, false),
+            (HookFailurePolicy::Block, false, false),
+            (HookFailurePolicy::Fail, false, true),
+        ] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let provider = Arc::new(PolicyToolProvider::new());
+            let runtime = HookRuntime::new(
+                temp.path(),
+                HookSettings {
+                    enabled: true,
+                    before_tool: vec![HookDefinition {
+                        label: Some("CHILD_HOOK_LABEL_LEAK_MARKER".into()),
+                        command:
+                            "printf CHILD_STDOUT_POISON; printf CHILD_STDERR_POISON >&2; exit 7"
+                                .into(),
+                        failure_policy: Some(policy),
+                        include_tools: vec!["write".into()],
+                        ..HookDefinition::default()
+                    }],
+                    ..HookSettings::default()
+                },
+                true,
+            )
+            .unwrap();
+            let mut cfg = config(provider.clone(), temp.path());
+            cfg.sessions_root = Some(temp.path().join("sessions"));
+            cfg.inherited_hooks = Some(runtime);
+
+            let output = run_parallel_subagents(
+                ParallelSubagentsArgs {
+                    concurrency: Some(1),
+                    tasks: vec![SubagentTask {
+                        intent: format!("policy {}", policy.as_str()),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    }],
+                },
+                cfg,
+            )
+            .unwrap();
+
+            assert_eq!(
+                output.results[0].status == SubagentStatus::Failed,
+                failed,
+                "{policy:?}"
+            );
+            assert_eq!(
+                temp.path().join("policy.txt").exists(),
+                target_runs,
+                "{policy:?}"
+            );
+            let session_jsonl =
+                std::fs::read_to_string(output.results[0].session_path.as_ref().unwrap()).unwrap();
+            assert!(
+                session_jsonl.contains("hook_lifecycle"),
+                "{policy:?}: {session_jsonl}"
+            );
+            assert!(
+                session_jsonl.contains("CHILD_HOOK_LABEL_LEAK_MARKER"),
+                "{policy:?}: {session_jsonl}"
+            );
+            if matches!(
+                policy,
+                HookFailurePolicy::Warn | HookFailurePolicy::Block | HookFailurePolicy::Fail
+            ) {
+                assert!(
+                    session_jsonl.contains("hook_diagnostic"),
+                    "{policy:?}: {session_jsonl}"
+                );
+            }
+            let parent_result_content = serde_json::to_string(&output).unwrap();
+            for marker in [
+                "CHILD_HOOK_LABEL_LEAK_MARKER",
+                "CHILD_STDOUT_POISON",
+                "CHILD_STDERR_POISON",
+                "hook_lifecycle",
+                "hook_diagnostic",
+            ] {
+                assert!(
+                    !parent_result_content.contains(marker),
+                    "{policy:?}: marker {marker} leaked in {parent_result_content}"
+                );
+            }
+            if policy == HookFailurePolicy::Fail {
+                assert_eq!(
+                    output.results[0].error.as_deref(),
+                    Some(
+                        "child subagent stopped by local hook policy; inspect child session JSONL for local hook details"
+                    )
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_hook_activity_is_local_only_and_respects_visibility_setting() {
+        for show_in_tui in [true, false] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let provider = Arc::new(WritingProvider::new());
+            let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
+            let captured = Arc::clone(&events);
+            let runtime = HookRuntime::new(
+                temp.path(),
+                HookSettings {
+                    enabled: true,
+                    show_in_tui,
+                    before_tool: vec![HookDefinition {
+                        label: Some("CHILD_TUI_HOOK_MARKER".into()),
+                        command: "true".into(),
+                        include_tools: vec!["write".into()],
+                        ..HookDefinition::default()
+                    }],
+                    ..HookSettings::default()
+                },
+                true,
+            )
+            .unwrap();
+            let mut cfg = config(provider, temp.path());
+            cfg.sessions_root = Some(temp.path().join("sessions"));
+            cfg.inherited_hooks = Some(runtime);
+            cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
+
+            let output = run_parallel_subagents(
+                ParallelSubagentsArgs {
+                    concurrency: Some(1),
+                    tasks: vec![SubagentTask {
+                        intent: "visible hook activity".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    }],
+                },
+                cfg,
+            )
+            .unwrap();
+
+            let session_jsonl =
+                std::fs::read_to_string(output.results[0].session_path.as_ref().unwrap()).unwrap();
+            assert!(session_jsonl.contains("hook_lifecycle"));
+            let has_hook_activity = events.lock().unwrap().iter().any(|event| {
+                matches!(
+                    event,
+                    ActivityEvent::Started {
+                        kind: ActivityKind::Hook,
+                        ..
+                    }
+                )
+            });
+            assert_eq!(has_hook_activity, show_in_tui);
+            let parent_result_content = serde_json::to_string(&output).unwrap();
+            assert!(!parent_result_content.contains("CHILD_TUI_HOOK_MARKER"));
+            assert!(!parent_result_content.contains("hook_lifecycle"));
+        }
     }
 
     #[test]

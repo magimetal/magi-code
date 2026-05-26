@@ -22,6 +22,7 @@ pub(crate) enum SessionEventKind {
     ToolCall,
     ToolResult,
     HookDiagnostic,
+    HookLifecycle,
     ContextCache,
     SessionTitle,
     Diagnostic,
@@ -37,6 +38,7 @@ impl SessionEventKind {
             Self::ToolCall => "tool_call",
             Self::ToolResult => "tool_result",
             Self::HookDiagnostic => "hook_diagnostic",
+            Self::HookLifecycle => "hook_lifecycle",
             Self::ContextCache => "context_cache",
             Self::SessionTitle => "session_title",
             Self::Diagnostic => "diagnostic",
@@ -52,6 +54,7 @@ impl SessionEventKind {
             "tool_call" => Some(Self::ToolCall),
             "tool_result" => Some(Self::ToolResult),
             "hook_diagnostic" => Some(Self::HookDiagnostic),
+            "hook_lifecycle" => Some(Self::HookLifecycle),
             "context_cache" => Some(Self::ContextCache),
             "session_title" => Some(Self::SessionTitle),
             "diagnostic" => Some(Self::Diagnostic),
@@ -62,7 +65,11 @@ impl SessionEventKind {
     pub(crate) const fn is_local_only(self) -> bool {
         matches!(
             self,
-            Self::HookDiagnostic | Self::ContextCache | Self::SessionTitle | Self::Diagnostic
+            Self::HookDiagnostic
+                | Self::HookLifecycle
+                | Self::ContextCache
+                | Self::SessionTitle
+                | Self::Diagnostic
         )
     }
 }
@@ -821,6 +828,27 @@ mod tests {
         );
         assert!(serialized.get("kind").is_none());
         assert_eq!(event.kind(), Some(SessionEventKind::UserInput));
+    }
+
+    #[test]
+    fn hook_lifecycle_event_kind_is_local_only() {
+        assert_eq!(SessionEventKind::HookLifecycle.as_str(), "hook_lifecycle");
+        assert_eq!(
+            SessionEventKind::parse("hook_lifecycle"),
+            Some(SessionEventKind::HookLifecycle)
+        );
+        assert!(SessionEventKind::HookLifecycle.is_local_only());
+        assert!(!SessionEventKind::ToolResult.is_local_only());
+        assert_eq!(
+            SessionEvent::new(
+                "future_event",
+                "safe".to_string(),
+                PathBuf::new(),
+                json!({})
+            )
+            .kind(),
+            None
+        );
     }
 
     #[test]

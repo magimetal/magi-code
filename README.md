@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.16.1" src="https://img.shields.io/badge/version-0.16.1-blue">
+  <img alt="Version 0.16.2" src="https://img.shields.io/badge/version-0.16.2-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -41,8 +41,8 @@
 | Provider support | `openai-codex` and configured OpenAI-compatible custom providers. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. | [Configuration](docs/features/configuration.md) |
 | Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
-| Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, and local cache entries. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
-| Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, and prompt-only subagent identity profiles. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Parallel subagents](docs/features/parallel-subagents.md) |
+| Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, local-only hook lifecycle history, and local cache entries. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
+| Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, prompt-only subagent identity profiles, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
 The crate builds one command-line binary: `magi-code`. If you prefer a shorter command, define your own shell alias such as `alias mc='magi-code'`; this repository does not ship an `mc` binary target.
 
@@ -131,7 +131,7 @@ Important local paths:
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
 | `~/.mc/sessions` | JSONL session artifacts. |
 
-Configuration precedence: CLI flags, environment variables, `~/.mc/settings.json` plus provider-keyed `~/.mc/auth.json`, then runtime defaults. See [Configuration](docs/features/configuration.md) for schema details and examples.
+Configuration precedence: CLI flags, environment variables, `~/.mc/settings.json` plus provider-keyed `~/.mc/auth.json`, then runtime defaults. Hook commands are shell command strings; Python scripts work when invoked shell-compatibly, such as `python3 scripts/magi-hooks/audit.py` or an executable shebang script. Hook lifecycle start/success/failure records persist as local-only session history when hooks run and sessions are enabled; inherited subagent hook records stay in child session JSONL and out of parent provider replay/results. Mission Control live hook success rows are opt-in via non-secret `hooks.show_in_tui: true` and remain off by default. See [Configuration](docs/features/configuration.md) for schema details and examples.
 
 ## Security essentials
 

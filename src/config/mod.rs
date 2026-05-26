@@ -428,6 +428,7 @@ mod tests {
     fn hook_settings_defaults_are_inert_redacted_and_warn() {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(!settings.hooks.enabled);
+        assert!(!settings.hooks.show_in_tui);
         assert_eq!(settings.hooks.payload, HookPayloadMode::Redacted);
         assert_eq!(settings.hooks.failure_policy, HookFailurePolicy::Warn);
         assert!(settings.hooks.before_tool.is_empty());
@@ -440,6 +441,7 @@ mod tests {
             r#"{
                 "hooks": {
                     "enabled": true,
+                    "show_in_tui": true,
                     "payload": "full",
                     "timeout_seconds": 10,
                     "stdout_max_bytes": 1024,
@@ -456,6 +458,7 @@ mod tests {
         )
         .unwrap();
         assert!(settings.hooks.enabled);
+        assert!(settings.hooks.show_in_tui);
         assert_eq!(settings.hooks.payload, HookPayloadMode::Full);
         assert_eq!(settings.hooks.failure_policy, HookFailurePolicy::Ignore);
         assert_eq!(
@@ -472,6 +475,21 @@ mod tests {
             settings.hooks.after_tool[0].failure_policy,
             Some(HookFailurePolicy::Fail)
         );
+    }
+
+    #[test]
+    fn hook_settings_show_in_tui_survives_when_hooks_are_disabled() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"hooks":{"enabled":false,"show_in_tui":true}}"#).unwrap();
+
+        assert!(!settings.hooks.enabled);
+        assert!(settings.hooks.show_in_tui);
+        assert!(settings.hooks.before_tool.is_empty());
+        assert!(settings.hooks.after_tool.is_empty());
+
+        let serialized = serde_json::to_value(&settings).unwrap();
+        assert_eq!(serialized["hooks"]["enabled"], false);
+        assert_eq!(serialized["hooks"]["show_in_tui"], true);
     }
 
     #[test]
@@ -501,7 +519,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"hooks":{"enabled":true,"before_tool":[{"label":"audit","command":"printf ok"}]}}"#,
+            r#"{"future_setting":true,"hooks":{"enabled":false,"show_in_tui":true,"before_tool":[{"label":"audit","command":"printf ok"}]}}"#,
         )
         .unwrap();
 
@@ -509,7 +527,8 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"], true);
-        assert_eq!(value["hooks"]["enabled"], true);
+        assert_eq!(value["hooks"]["enabled"], false);
+        assert_eq!(value["hooks"]["show_in_tui"], true);
         assert_eq!(value["hooks"]["before_tool"][0]["label"], "audit");
         assert_eq!(value["selected_primary_agent"], "tars_1");
     }

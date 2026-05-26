@@ -456,8 +456,6 @@ impl AgentSession {
                 tool_calls,
                 tools: run.tools,
                 hooks: run.hooks,
-                session: run.session,
-                cwd: run.cwd,
                 output_sink: &mut run.output_sink,
                 cancellation: &cancellation,
                 turn_state: &mut turn_state,

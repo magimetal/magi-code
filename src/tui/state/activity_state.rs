@@ -175,6 +175,7 @@ pub(super) fn bounded_transcript_label(value: &str, max_chars: usize) -> String 
 pub(super) fn activity_kind_text(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "tool",
+        ActivityKind::Hook => "hook",
         ActivityKind::SubagentBatch => "batch",
         ActivityKind::SubagentTask => "subagent",
         ActivityKind::Assistant => "assistant",
@@ -382,7 +383,9 @@ impl MissionControlState {
         while let Some(parent_id) = parent {
             let statuses = self.children.get(&parent_id).cloned().unwrap_or_default();
             let failed = statuses.iter().any(|child| {
-                self.nodes.get(child).map(|n| n.status) == Some(ActivityStatus::Failed)
+                self.nodes.get(child).is_some_and(|node| {
+                    node.kind != ActivityKind::Hook && node.status == ActivityStatus::Failed
+                })
             });
             if failed && let Some(node) = self.nodes.get_mut(&parent_id) {
                 node.status = ActivityStatus::Failed;

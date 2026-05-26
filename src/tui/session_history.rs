@@ -2,6 +2,7 @@ use super::state;
 use crate::{
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+        redact_sensitive_text,
     },
     providers::ToolCall,
     sessions::{SessionEvent, SessionEventKind},
@@ -13,6 +14,9 @@ pub(crate) fn hydrate_session_history(
     events: &[SessionEvent],
 ) {
     let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
+    let mut tool_activity_ids = std::collections::HashMap::<String, ActivityId>::new();
+    let mut hook_activity_sequence = 0usize;
+    let mut started_hooks = std::collections::HashSet::<ActivityId>::new();
     let mut pending_assistant_text = String::new();
     let mut flushed_assistant_text = String::new();
 
@@ -71,11 +75,13 @@ pub(crate) fn hydrate_session_history(
                 let Some(call) = session_event_tool_call(event) else {
                     continue;
                 };
+                let activity_id = ActivityId::new(history_tool_activity_id(&call));
                 if !call.id.trim().is_empty() {
+                    tool_activity_ids.insert(call.id.clone(), activity_id.clone());
                     tool_calls.insert(call.id.clone(), call.clone());
                 }
                 ui_state.apply_activity_event(ActivityEvent::Started {
-                    id: ActivityId::new(history_tool_activity_id(&call)),
+                    id: activity_id,
                     parent_id: None,
                     kind: ActivityKind::Tool,
                     status: ActivityStatus::Running,
@@ -97,6 +103,20 @@ pub(crate) fn hydrate_session_history(
                     result: Box::new(result),
                     summary: Box::new(summary),
                 });
+            }
+            Some(SessionEventKind::HookLifecycle) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                hydrate_hook_lifecycle_event(
+                    ui_state,
+                    event,
+                    &tool_activity_ids,
+                    &mut started_hooks,
+                    &mut hook_activity_sequence,
+                );
             }
             _ => {}
         }
@@ -154,6 +174,118 @@ fn session_event_tool_result(
     Some((call, result))
 }
 
+fn hydrate_hook_lifecycle_event(
+    ui_state: &mut state::MissionControlState,
+    event: &SessionEvent,
+    tool_activity_ids: &std::collections::HashMap<String, ActivityId>,
+    started_hooks: &mut std::collections::HashSet<ActivityId>,
+    hook_activity_sequence: &mut usize,
+) {
+    let payload = &event.payload;
+    let status = payload
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let id = payload
+        .get("activity_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(ActivityId::new)
+        .unwrap_or_else(|| {
+            *hook_activity_sequence = hook_activity_sequence.saturating_add(1);
+            ActivityId::new(format!("history/hook-lifecycle-{hook_activity_sequence}"))
+        });
+    let parent_id = payload
+        .get("tool_call_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|call_id| tool_activity_ids.get(call_id).cloned());
+    let metadata = hook_lifecycle_metadata(payload);
+    match status {
+        "started" => {
+            started_hooks.insert(id.clone());
+            ui_state.apply_activity_event(ActivityEvent::Started {
+                id,
+                parent_id,
+                kind: ActivityKind::Hook,
+                status: ActivityStatus::Running,
+                metadata,
+            });
+        }
+        "success" | "failed" | "blocked" | "ignored" => {
+            if !started_hooks.contains(&id) {
+                ui_state.apply_activity_event(ActivityEvent::Started {
+                    id: id.clone(),
+                    parent_id,
+                    kind: ActivityKind::Hook,
+                    status: ActivityStatus::Running,
+                    metadata: metadata.clone(),
+                });
+                started_hooks.insert(id.clone());
+            }
+            ui_state.apply_activity_event(ActivityEvent::Finished {
+                id,
+                status: if status == "success" {
+                    ActivityStatus::Success
+                } else {
+                    ActivityStatus::Failed
+                },
+                metadata: Some(metadata),
+            });
+        }
+        _ => {}
+    }
+}
+
+fn hook_lifecycle_metadata(payload: &serde_json::Value) -> ActivityMetadata {
+    let phase = sanitized_payload_str(payload, "phase").unwrap_or_else(|| "hook".to_string());
+    let label = sanitized_payload_str(payload, "label").unwrap_or_else(|| "hook".to_string());
+    let target_tool =
+        sanitized_payload_str(payload, "target_tool").unwrap_or_else(|| "unknown".to_string());
+    let status = sanitized_payload_str(payload, "status").unwrap_or_else(|| "unknown".to_string());
+    let policy = sanitized_payload_str(payload, "policy").unwrap_or_else(|| "warn".to_string());
+    let category = sanitized_payload_str(payload, "category");
+    let mut fields = vec![
+        ("phase".to_string(), phase.clone()),
+        ("hook_label".to_string(), label.clone()),
+        ("target_tool".to_string(), target_tool.clone()),
+        ("status".to_string(), status.clone()),
+        ("policy".to_string(), policy.clone()),
+    ];
+    if let Some(category) = &category {
+        fields.push(("category".to_string(), category.clone()));
+    }
+    if let Some(target_ran) = payload
+        .get("target_ran")
+        .and_then(serde_json::Value::as_bool)
+    {
+        fields.push(("target_ran".to_string(), target_ran.to_string()));
+    }
+    if let Some(elapsed_ms) = payload
+        .get("elapsed_ms")
+        .and_then(serde_json::Value::as_u64)
+    {
+        fields.push(("elapsed_ms".to_string(), elapsed_ms.to_string()));
+    }
+    let mut detail = format!("recorded {phase} hook '{label}' for tool '{target_tool}' {status}");
+    if let Some(category) = category {
+        detail.push_str(&format!(" category={category} policy={policy}"));
+    }
+    if let Some(message) = sanitized_payload_str(payload, "message") {
+        detail.push_str(&format!(": {message}"));
+    }
+    ActivityMetadata {
+        label: format!("{phase} hook {label} on {target_tool}"),
+        detail: Some(redact_sensitive_text(&detail)),
+        fields,
+    }
+}
+
+fn sanitized_payload_str(payload: &serde_json::Value, key: &str) -> Option<String> {
+    payload
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(redact_sensitive_text)
+}
 fn history_tool_activity_id(call: &ToolCall) -> String {
     if call.id.trim().is_empty() {
         format!("history/tool-{}", call.name)
@@ -239,5 +371,132 @@ mod tests {
         assert!(detail.contains("COMMAND: false"));
         assert!(detail.contains("OUTPUT:\nstderr: boom"));
         assert!(detail.contains("--- TOOL END: bash ---"));
+    }
+
+    #[test]
+    fn hydrate_session_history_hook_lifecycle_nests_under_tool() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "hook-session";
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "tool_call",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_bash","name":"bash","arguments":{"command":"true"}}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "hook_lifecycle",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({
+                    "phase":"before_tool",
+                    "label":"audit",
+                    "target_tool":"bash",
+                    "status":"started",
+                    "policy":"warn",
+                    "target_ran":false,
+                    "tool_call_id":"call_bash",
+                    "activity_id":"call_bash/before_tool-hook-0",
+                    "hook_index":0
+                }),
+            ),
+            crate::sessions::SessionEvent::new(
+                "hook_lifecycle",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({
+                    "phase":"before_tool",
+                    "label":"audit",
+                    "target_tool":"bash",
+                    "status":"success",
+                    "policy":"warn",
+                    "target_ran":false,
+                    "tool_call_id":"call_bash",
+                    "activity_id":"call_bash/before_tool-hook-0",
+                    "hook_index":0,
+                    "elapsed_ms":1
+                }),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events);
+
+        let hook_id = ActivityId::new("call_bash/before_tool-hook-0");
+        assert_eq!(
+            ui_state.nodes.get(&hook_id).unwrap().kind,
+            ActivityKind::Hook
+        );
+        assert_eq!(
+            ui_state.nodes.get(&hook_id).unwrap().parent_id,
+            Some(ActivityId::new("call_bash"))
+        );
+        assert_eq!(
+            ui_state.nodes.get(&hook_id).unwrap().status,
+            ActivityStatus::Success
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_hook_lifecycle_missing_correlation_is_root() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let event = crate::sessions::SessionEvent::new(
+            "hook_lifecycle",
+            "hook-session".to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({
+                "phase":"after_tool",
+                "label":"orphan",
+                "target_tool":"bash",
+                "status":"failed",
+                "policy":"warn",
+                "category":"exit",
+                "message":"failed without correlation"
+            }),
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &[event]);
+
+        assert_eq!(ui_state.roots.len(), 1);
+        let root = ui_state.roots[0].clone();
+        assert_eq!(ui_state.nodes.get(&root).unwrap().kind, ActivityKind::Hook);
+        assert_eq!(
+            ui_state.nodes.get(&root).unwrap().status,
+            ActivityStatus::Failed
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_hook_lifecycle_detail_is_sanitized() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let secret = "sk-hookSecret123456";
+        let event = crate::sessions::SessionEvent::new(
+            "hook_lifecycle",
+            "hook-session".to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({
+                "phase":"before_tool",
+                "label":format!("audit {secret}"),
+                "target_tool":"bash",
+                "status":"failed",
+                "policy":"warn",
+                "category":"exit",
+                "message":format!("Authorization: Bearer {secret}"),
+                "command":format!("echo {secret}"),
+                "stdout":secret,
+                "stderr":secret
+            }),
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &[event]);
+
+        let detail = ui_state.selected_activity_text();
+        assert!(detail.contains("<redacted>"));
+        assert!(!detail.contains(secret));
+        assert!(!detail.contains("echo"));
+        assert!(!detail.contains("stdout"));
+        assert!(!detail.contains("stderr"));
     }
 }

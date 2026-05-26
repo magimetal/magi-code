@@ -149,6 +149,7 @@ impl ActivityId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ActivityKind {
     Tool,
+    Hook,
     SubagentBatch,
     SubagentTask,
     Assistant,

@@ -259,6 +259,12 @@ pub(crate) fn run_provider_once_streaming(
     let bash_absolute_paths = settings.tools.bash.absolute_paths;
     let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, settings.tools)?
         .with_skills(skills);
+    let hooks = crate::hooks::HookRuntime::new(options.cwd, hook_settings, bash_absolute_paths)?;
+    let inherited_hooks = if hooks.is_inert() {
+        None
+    } else {
+        Some(hooks.clone())
+    };
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
         provider: Arc::clone(&provider),
@@ -272,6 +278,7 @@ pub(crate) fn run_provider_once_streaming(
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
+        inherited_hooks,
     };
     let tools = base_tools.with_parallel_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -279,7 +286,6 @@ pub(crate) fn run_provider_once_streaming(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_parallel_subagents(arguments, config)
     });
-    let hooks = crate::hooks::HookRuntime::new(options.cwd, hook_settings, bash_absolute_paths)?;
     parent_agent_for_provider.run_print_with_tools_streaming_output_cancellable(
         provider.as_ref(),
         crate::agent::AgentRunRequest {

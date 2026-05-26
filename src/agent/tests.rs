@@ -1,5 +1,9 @@
 use super::*;
-use crate::{output::ActivityStatus, providers::ProviderEvent, sessions::SessionEvent};
+use crate::{
+    output::{ActivityKind, ActivityStatus},
+    providers::ProviderEvent,
+    sessions::SessionEvent,
+};
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
@@ -44,6 +48,53 @@ impl AgentOutputSink for CapturingOutputSink {
 
     fn tool_block(&mut self, block: &str) -> anyhow::Result<()> {
         self.blocks.push(block.to_string());
+        Ok(())
+    }
+}
+
+struct ProbeActivitySink {
+    outputs: Vec<OutputEvent>,
+    activities: Vec<ActivityEvent>,
+    sender_events: Arc<Mutex<Vec<ActivityEvent>>>,
+    probe: Arc<dyn Fn(&ActivityEvent) + Send + Sync>,
+}
+
+impl ProbeActivitySink {
+    fn new(probe: impl Fn(&ActivityEvent) + Send + Sync + 'static) -> Self {
+        Self {
+            outputs: Vec::new(),
+            activities: Vec::new(),
+            sender_events: Arc::new(Mutex::new(Vec::new())),
+            probe: Arc::new(probe),
+        }
+    }
+}
+
+impl AgentOutputSink for ProbeActivitySink {
+    fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        self.outputs.push(event);
+        Ok(())
+    }
+
+    fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        self.activities.push(event);
+        Ok(())
+    }
+
+    fn activity_sender(&self) -> Option<ActivitySender> {
+        let events = Arc::clone(&self.sender_events);
+        let probe = Arc::clone(&self.probe);
+        Some(Arc::new(move |event| {
+            probe(&event);
+            events.lock().unwrap().push(event);
+        }))
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
         Ok(())
     }
 }
@@ -269,6 +320,48 @@ impl Provider for ParentSubagentProvider {
                 id: "parent_subagents".to_string(),
                 name: "parallel_subagents".to_string(),
                 arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
+            }))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct ParentSubagentHookFailureProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ParentSubagentHookFailureProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for ParentSubagentHookFailureProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let is_tool_continuation = !request.tool_results().is_empty();
+        let is_child = request
+            .messages()
+            .last()
+            .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
+        self.requests.lock().unwrap().push(request);
+        if is_tool_continuation {
+            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+        } else if is_child {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "child_write".to_string(),
+                name: "write".to_string(),
+                arguments: json!({"path":"child.txt","content":"child write"}),
+            }))?;
+        } else {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "parent_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"child hook fail"}],"concurrency":1}),
             }))?;
         }
         on_event(ProviderEvent::Done)?;
@@ -549,6 +642,7 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
         depth: 0,
         parent_activity_id: None,
         activity_sender: None,
+        inherited_hooks: None,
     };
     let tools = base_tools.with_parallel_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();
@@ -597,11 +691,116 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(ParentSubagentHookFailureProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("PARENT_PROVIDER_LEAK_MARKER".into()),
+                command: "printf CHILD_STDOUT_PROVIDER_POISON; printf CHILD_STDERR_PROVIDER_POISON >&2; exit 7".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Fail),
+                include_tools: vec!["write".into()],
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        sessions_root: Some(temp.path().join("sessions")),
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks: Some(hooks),
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let parent_continuation = requests
+        .iter()
+        .find(|request| {
+            request
+                .tool_results()
+                .iter()
+                .any(|result| result.call_id == "parent_subagents")
+        })
+        .expect("parent continuation with parallel_subagents result");
+    let result = parent_continuation
+        .tool_results()
+        .into_iter()
+        .find(|result| result.call_id == "parent_subagents")
+        .unwrap();
+    assert!(
+        result
+            .output
+            .contains("child subagent stopped by local hook policy"),
+        "{}",
+        result.output
+    );
+    for marker in [
+        "PARENT_PROVIDER_LEAK_MARKER",
+        "CHILD_STDOUT_PROVIDER_POISON",
+        "CHILD_STDERR_PROVIDER_POISON",
+        "hook_lifecycle",
+        "hook_diagnostic",
+    ] {
+        assert!(
+            !result.output.contains(marker),
+            "{marker} leaked: {}",
+            result.output
+        );
+        assert!(
+            !format!("{parent_continuation:?}").contains(marker),
+            "{marker} leaked in request"
+        );
+    }
+}
+
 fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
     ProviderEvent::ToolCall(ToolCall {
         id: id.to_string(),
         name: "write".to_string(),
         arguments: json!({"path": path, "content": content}),
+    })
+}
+
+fn bash_call(id: &str, command: &str) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_string(),
+        name: "bash".to_string(),
+        arguments: json!({"command": command}),
     })
 }
 
@@ -819,6 +1018,190 @@ fn before_hook_block_prevents_target_tool_dispatch() {
 
 #[cfg(unix)]
 #[test]
+fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let before_marker = temp.path().join("before_hook_started");
+    let after_observed = temp.path().join("after_observed_tool_done");
+    let before_marker_for_probe = before_marker.clone();
+    let after_observed_for_probe = after_observed.clone();
+    let temp_for_probe = temp.path().to_path_buf();
+    let mut sink = ProbeActivitySink::new(move |event| {
+        if let ActivityEvent::Started {
+            kind: ActivityKind::Hook,
+            metadata,
+            ..
+        } = event
+        {
+            let phase = metadata
+                .fields
+                .iter()
+                .find_map(|(key, value)| (key == "phase").then_some(value.as_str()));
+            if phase == Some("before_tool") {
+                std::fs::write(&before_marker_for_probe, "started").unwrap();
+            }
+            if phase == Some("after_tool") && temp_for_probe.join("tool_done").exists() {
+                std::fs::write(&after_observed_for_probe, "started after tool").unwrap();
+            }
+        }
+    });
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            bash_call(
+                "call_bash",
+                "cat before_hook_started > dispatch_saw_before_event; printf done > tool_done",
+            ),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            show_in_tui: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("before-visible".into()),
+                command: "true".into(),
+                ..crate::config::HookDefinition::default()
+            }],
+            after_tool: vec![crate::config::HookDefinition {
+                label: Some("after-visible".into()),
+                command: "true".into(),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "run bash",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("dispatch_saw_before_event")).unwrap(),
+        "started"
+    );
+    assert!(after_observed.exists());
+    let hook_events = sink.sender_events.lock().unwrap();
+    assert_eq!(hook_events.len(), 4);
+    assert!(matches!(
+        &hook_events[0],
+        ActivityEvent::Started { metadata, .. }
+            if metadata.fields.iter().any(|(key, value)| key == "phase" && value == "before_tool")
+    ));
+    assert!(matches!(
+        &hook_events[2],
+        ActivityEvent::Started { metadata, .. }
+            if metadata.fields.iter().any(|(key, value)| key == "phase" && value == "after_tool")
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            show_in_tui: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("successful".into()),
+                command: "true".into(),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let mut sink = ProbeActivitySink::new(|_| {});
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+            },
+        )
+        .unwrap();
+
+    assert!(sink.sender_events.lock().unwrap().iter().any(|event| {
+        matches!(
+            event,
+            ActivityEvent::Finished {
+                status: ActivityStatus::Success,
+                ..
+            }
+        )
+    }));
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::HookDiagnostic { .. }))
+    );
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .iter()
+        .map(|event| event.event_type.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec![
+            "user_input",
+            "tool_call",
+            "hook_lifecycle",
+            "hook_lifecycle",
+            "tool_result",
+            "assistant_output",
+        ]
+    );
+    assert!(
+        !event_types
+            .iter()
+            .any(|event_type| event_type == "hook_diagnostic")
+    );
+    assert_eq!(provider.requests()[1].tool_results()[0].output, "hello");
+}
+
+#[cfg(unix)]
+#[test]
 fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
     let temp = tempfile::TempDir::new().unwrap();
     let target = temp.path().join("blocked.txt");
@@ -898,7 +1281,13 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
             .iter()
             .map(|event| event.event_type.as_str())
             .collect::<Vec<_>>(),
-        vec!["user_input", "tool_call", "hook_diagnostic"]
+        vec![
+            "user_input",
+            "tool_call",
+            "hook_lifecycle",
+            "hook_lifecycle",
+            "hook_diagnostic",
+        ]
     );
     let hook_event = events
         .iter()

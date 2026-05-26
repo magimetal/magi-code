@@ -189,6 +189,7 @@ impl MissionControlTheme {
         };
         let fg = match kind {
             ActivityKind::Tool => self.green_bright,
+            ActivityKind::Hook => self.green_muted,
             ActivityKind::SubagentBatch => self.cyan_mint,
             ActivityKind::SubagentTask => self.mint,
             ActivityKind::Assistant => self.green_neon,

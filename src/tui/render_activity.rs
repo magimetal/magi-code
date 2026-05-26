@@ -123,6 +123,7 @@ fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
 fn kind_mark(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "⚙",
+        ActivityKind::Hook => "↪",
         ActivityKind::SubagentBatch => "▣",
         ActivityKind::SubagentTask => "◇",
         ActivityKind::Assistant => "✦",

@@ -13,12 +13,14 @@ Hooks are optional local shell commands that run immediately before or after bui
 Hook facts:
 
 - Disabled by default. No hook process starts unless `hooks.enabled` is `true` and at least one matching hook is configured.
+- Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
 - Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
-- Each hook receives one JSON payload on stdin and runs in the agent cwd.
+- Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
 - Hook stdout/stderr is local diagnostic material only. It is not sent to providers and cannot rewrite tool arguments or results.
 - Hook execution is separate from the provider-callable `bash` tool, so hooks do not recurse through tool calls.
-- Hook diagnostics are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
-- `parallel_subagents` is wrapped as one top-level tool call. Hooks do not automatically run inside child subagent sessions for each child tool call.
+- Hook diagnostics and hook lifecycle records are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
+- Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
+- `parallel_subagents` is wrapped as one top-level parent tool call. Parent hooks can match `parallel_subagents`. Child subagent tool calls automatically inherit the parent hook configuration when hooks are enabled and non-inert; child hook lifecycle/diagnostic records persist only in child session JSONL under `sessions/subagents/` and are excluded from parent provider replay and parent `parallel_subagents` results.
 
 ## Quick start
 
@@ -28,6 +30,7 @@ Add this to `~/.mc/settings.json`:
 {
   "hooks": {
     "enabled": true,
+    "show_in_tui": true,
     "payload": "redacted",
     "failure_policy": "warn",
     "before_tool": [
@@ -79,6 +82,7 @@ Global settings under `hooks`:
 | Field | Type | Default | Bounds / values | Meaning |
 | --- | --- | --- | --- | --- |
 | `enabled` | boolean | `false` | `true` or `false` | Master switch. `false` makes hooks inert. |
+| `show_in_tui` | boolean | `false` | `true` or `false` | Display-only Mission Control opt-in. Shows matching hook start/success/failure activity rows when hooks are enabled; does not enable hook execution. |
 | `payload` | string | `"redacted"` | `"redacted"`, `"full"` | Default payload mode for hooks. |
 | `timeout_seconds` | integer | `5` | `1` to `60` | Per-hook process timeout. Timeout is hook failure. |
 | `stdout_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stdout bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
@@ -109,6 +113,7 @@ Complete example:
 {
   "hooks": {
     "enabled": true,
+    "show_in_tui": true,
     "payload": "redacted",
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,
@@ -145,14 +150,38 @@ Complete example:
 For each provider-requested built-in tool call:
 
 1. magi-code records the tool call in the session.
-2. Matching `before_tool` hooks run in array order.
+2. Matching `before_tool` hooks run in array order. Each matching hook writes sanitized local-only `hook_lifecycle` `started` and terminal (`success` or `failed`) records when sessions are enabled.
 3. If all before hooks continue, target tool runs.
 4. magi-code records the tool result in the session.
-5. Matching `after_tool` hooks run in array order with both request and result payload fields.
+5. Matching `after_tool` hooks run in array order with both request and result payload fields. Each matching hook writes sanitized `hook_lifecycle` records after the tool result.
 6. Hook warnings are displayed locally and recorded as local-only `hook_diagnostic` session events.
 7. Provider continuation receives the normal tool result, or a sanitized blocked-tool result if a before hook blocked the tool.
 
+Session JSONL success order is `tool_call` → before-hook `hook_lifecycle` started/terminal → `tool_result` → after-hook `hook_lifecycle` started/terminal. Lifecycle persistence is best-effort local telemetry and never becomes provider-visible output. Inherited subagent hook records are written to the child session JSONL, not the parent session JSONL.
+
+`hook_lifecycle` payloads use an allowlist: `phase`, `label`, `target_tool`, `status`, `policy`, `category`, `target_ran`, `tool_call_id`, `activity_id`, `hook_index`, `elapsed_ms`, and `message`. They never store hook command text, hook stdin JSON, stdout, stderr, tool arguments, tool results, environment values, credentials, auth codes, bearer headers, or account ids.
+
 Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-limit`.
+
+### Mission Control visibility
+
+`hooks.show_in_tui` is an opt-in display setting for `magi-code --tui`:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "show_in_tui": true,
+    "before_tool": [
+      { "label": "audit", "command": "./scripts/magi-hooks/audit-jsonl.sh" }
+    ]
+  }
+}
+```
+
+When enabled, matching hooks appear live as child rows under the related tool activity with phase, label, target tool, running/success/failure status, and failure category/policy when relevant. Successful live hook rows do not create `hook_diagnostic` session JSONL and are not provider-visible. Inherited subagent hook rows may appear under the child task/tool activity; this is local Mission Control activity only and is not parent provider replay or parent tool-result material. If `hooks.enabled` is `false`, `show_in_tui` alone does nothing.
+
+Persisted `hook_lifecycle` history is independent of `hooks.show_in_tui`: resumed Mission Control session history displays recorded hook rows from JSONL without rerunning hook commands.
 
 ### Payloads
 
@@ -278,6 +307,31 @@ cd scripts && ./hook.sh
 
 Put complex logic inside scripts. The script body may use normal shell features; the restriction applies to the configured hook command string.
 
+Hooks are configured as shell command strings, not as a special script language. The command string runs through the host shell after preflight. Shell scripts are common but not required; Python works when invoked by a preflight-safe shell command.
+
+Python command examples:
+
+```text
+python3 scripts/magi-hooks/audit.py
+./scripts/magi-hooks/audit.py
+```
+
+For the executable form, put a shebang at the top of the script and mark it executable:
+
+```python
+#!/usr/bin/env python3
+import json
+import pathlib
+import sys
+
+payload = json.load(sys.stdin)
+pathlib.Path(".magi-hooks").mkdir(exist_ok=True)
+with open(".magi-hooks/python-hooks.jsonl", "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"phase": payload["phase"], "tool": payload["tool"]["name"]}) + "\n")
+```
+
+Configured command preflight still applies to the command string (`python3 scripts/magi-hooks/audit.py` or `./scripts/magi-hooks/audit.py`). Put complex logic inside the Python or shell script, not in the configured command.
+
 ### Script examples
 
 Audit every hook payload to local JSONL:
@@ -367,20 +421,24 @@ Include/exclude tools example:
 - Full mode is local only, but local scripts can write, print, forward, or leak what they receive. Use full mode only with scripts you control.
 - Hook diagnostics are sanitized before terminal display and before session persistence.
 - Hook stdout/stderr contents are not shown in diagnostics; failures report status/category with stdout/stderr suppressed.
-- Session JSONL may include local-only `hook_diagnostic` events. They are not replayed to providers during session continuation.
+- Session JSONL may include local-only `hook_diagnostic` events for warnings/failures and `hook_lifecycle` events for sanitized start/success/failure history. They are not replayed to providers during session continuation and are excluded from context/cache material.
+- Replayed Mission Control history reads persisted hook lifecycle rows from JSONL and does not rerun hook commands.
 - A `before_tool` block creates a provider-visible tool result saying the tool was blocked by local hook policy. Hook label and detailed script output are redacted from that result.
+- Inherited subagent hook internals stay in child session JSONL. Parent `parallel_subagents` output and parent provider continuation receive only child task summaries and sanitized hook-policy failure text.
+- Subagents may run concurrently, so inherited hook commands may also run concurrently in different child cwd values. Hook scripts that touch shared external files, sockets, or services must provide their own locking.
 
 ### Troubleshooting hooks
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Hook never runs | `hooks.enabled` is `false`, arrays are empty, or filters do not match tool name. | Enable hooks and check exact names in `include_tools` / `exclude_tools`. |
+| Hooks run but no successful live rows appear in Mission Control | `hooks.show_in_tui` is `false`, Mission Control is not active, or no matching hook ran. Session `hook_lifecycle` records still persist when hooks run and sessions are enabled. | Set `"show_in_tui": true` under `hooks` for live rows, keep `hooks.enabled: true`, and run `magi-code --tui`. |
 | Settings fail to load with `block` error | `after_tool` hook inherits or sets `failure_policy: "block"`. | Set that after hook to `ignore`, `warn`, or `fail`. |
 | Command rejected before spawn | Command string contains `$`, `~`, backticks, `{}`, `cd`, `..`, or disallowed absolute path. | Move logic into a script and configure a simple script path. |
 | Hook times out | Script exceeds `timeout_seconds` or waits for interactive input. | Read stdin once, avoid prompts, increase timeout up to `60`. |
 | Hook fails with `stdin` | Full payload exceeded 1 MiB or child closed stdin early. | Use redacted mode, narrow `include_tools`, or make script drain stdin. |
 | Hook fails with `output-limit` | Script printed more than stdout/stderr caps. | Write large logs to files; keep stdout/stderr short; raise cap up to `65536`. |
-| Script cannot find files | Hooks run in agent cwd, not necessarily the magi-code repository. | Use paths relative to the project where you launch `magi-code`, or reviewed absolute paths. |
+| Script cannot find files | Hooks run in the active agent cwd. Inherited subagent hooks run in the child task cwd. | Use paths relative to the task cwd, or reviewed absolute paths when policy permits. |
 | Script sees redacted content | Default payload mode is `redacted`. | Use per-hook `payload: "full"` only for trusted validators. |
 | Assistant did not see hook warning | Hook diagnostics are local-only. | Inspect terminal/TUI transcript or session JSONL; use block/fail policy when provider-visible behavior must change. |
 

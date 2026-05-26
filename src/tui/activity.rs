@@ -77,6 +77,7 @@ fn activity_status_label(status: ActivityStatus) -> &'static str {
 fn activity_kind_label(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "tool",
+        ActivityKind::Hook => "hook",
         ActivityKind::SubagentBatch => "subagent batch",
         ActivityKind::SubagentTask => "subagent task",
         ActivityKind::Assistant => "assistant",

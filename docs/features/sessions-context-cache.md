@@ -19,9 +19,11 @@ Default context budget:
 | `context.reserve_tokens` | `16384` |
 | `context.keep_recent_tokens` | `20000` (legacy; not used for active provider replay) |
 
-Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, session titles, and context-cache events is excluded.
+Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, hook lifecycle records, session titles, and context-cache events is excluded.
 
-No session history is silently summarized, recent-sliced, or truncated for provider requests. If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Current remediation: start a new session; explicit compaction is future work.
+Local-only event types include `hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`. `hook_lifecycle` records preserve sanitized hook start/success/failure history for local audit and Mission Control replay without rerunning hooks. They are excluded from provider replay, recent context helpers, context-budget accounting, and cache-key material. No session history is silently summarized, recent-sliced, or truncated for provider requests.
+
+If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Current remediation: start a new session; explicit compaction is future work.
 
 `context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 

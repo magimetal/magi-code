@@ -6,17 +6,16 @@ use super::{
 };
 use crate::{
     cancellation::AgentCancellation,
-    hooks::{HookAction, HookDiagnostic, HookRuntime},
+    hooks::{HookAction, HookDiagnostic, HookLifecycleRecord, HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus, OutputEvent,
         ToolDispatchContext, tool_display_summary,
     },
     providers::{ProviderToolResult, ToolCall},
-    sessions::{Session, SessionEventKind, try_record_session_event},
+    sessions::SessionEventKind,
     tools::{ToolResult, ToolResultDisplay, ToolRuntime},
 };
 use serde_json::json;
-use std::path::Path;
 
 pub(super) struct StartedToolActivity {
     pub(super) activity_id: ActivityId,
@@ -87,12 +86,9 @@ pub(super) enum ToolExecutionOutcome {
         provider_result: ProviderToolResult,
         tool_result: ToolResult,
         after_hook_failure: Option<HookDiagnostic>,
-        hook_diagnostics: Vec<HookDiagnostic>,
-        persistence_error: Option<anyhow::Error>,
     },
     BeforeHookFailed {
         diagnostic: HookDiagnostic,
-        hook_diagnostics: Vec<HookDiagnostic>,
     },
 }
 
@@ -116,19 +112,22 @@ pub(super) fn before_hook_failure_activity_result(
 pub(super) fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
-    session: Option<&Session>,
-    cwd: &Path,
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
     call: ToolCall,
     context: ToolDispatchContext,
 ) -> anyhow::Result<ToolExecutionOutcome> {
-    let mut diagnostics = Vec::new();
     if let Some(hooks) = hooks {
-        let outcome = hooks.run_before(&call);
-        diagnostics.extend(outcome.diagnostics);
+        let outcome = hooks.run_before_with_activity(&call, &context);
+        emit_hook_lifecycle_records(session_persistence, output_sink, &outcome.lifecycle_records)?;
+        let mut phase_diagnostics = outcome.diagnostics;
         match outcome.action {
-            HookAction::Continue => {}
+            HookAction::Continue => {
+                emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
+            }
             HookAction::Block(diagnostic) => {
-                diagnostics.push(diagnostic.clone());
+                phase_diagnostics.push(diagnostic.clone());
+                emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
                 let result = ToolResult {
                     tool_name: call.name.clone(),
                     success: false,
@@ -140,13 +139,11 @@ pub(super) fn execute_tool_call(
                     metadata: json!({"call_id": call.id.clone(), "hook_blocked": true}),
                     display: ToolResultDisplay::default(),
                 };
-                let persistence_error = try_record_session_event(
-                    session,
-                    cwd,
+                session_persistence.try_record(
                     SessionEventKind::ToolResult,
                     json!({"call_id": call.id.clone(), "result": result.clone()}),
-                )
-                .err();
+                    output_sink,
+                )?;
                 let provider_result = ProviderToolResult {
                     call_id: call.id,
                     tool_name: result.tool_name.clone(),
@@ -157,16 +154,12 @@ pub(super) fn execute_tool_call(
                     provider_result,
                     tool_result: result,
                     after_hook_failure: None,
-                    hook_diagnostics: diagnostics,
-                    persistence_error,
                 });
             }
             HookAction::Fail(diagnostic) => {
-                diagnostics.push(diagnostic.clone());
-                return Ok(ToolExecutionOutcome::BeforeHookFailed {
-                    diagnostic,
-                    hook_diagnostics: diagnostics,
-                });
+                phase_diagnostics.push(diagnostic.clone());
+                emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
+                return Ok(ToolExecutionOutcome::BeforeHookFailed { diagnostic });
             }
         }
     }
@@ -179,15 +172,13 @@ pub(super) fn execute_tool_call(
             metadata: json!({"call_id": call.id.clone()}),
             display: ToolResultDisplay::default(),
         },
-        |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context),
+        |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context.clone()),
     );
-    let persistence_error = try_record_session_event(
-        session,
-        cwd,
+    session_persistence.try_record(
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
-    )
-    .err();
+        output_sink,
+    )?;
     let provider_result = ProviderToolResult {
         call_id: call.id.clone(),
         tool_name: result.tool_name.clone(),
@@ -197,24 +188,39 @@ pub(super) fn execute_tool_call(
 
     let mut after_hook_failure = None;
     if let Some(hooks) = hooks {
-        let outcome = hooks.run_after(&call, &result);
-        diagnostics.extend(outcome.diagnostics);
+        let outcome = hooks.run_after_with_activity(&call, &result, &context);
+        emit_hook_lifecycle_records(session_persistence, output_sink, &outcome.lifecycle_records)?;
+        let mut phase_diagnostics = outcome.diagnostics;
         match outcome.action {
             HookAction::Continue => {}
             HookAction::Block(diagnostic) | HookAction::Fail(diagnostic) => {
-                diagnostics.push(diagnostic.clone());
+                phase_diagnostics.push(diagnostic.clone());
                 after_hook_failure = Some(diagnostic);
             }
         }
+        emit_hook_diagnostics(session_persistence, output_sink, &phase_diagnostics)?;
     }
 
     Ok(ToolExecutionOutcome::Dispatched {
         provider_result,
         tool_result: result,
         after_hook_failure,
-        hook_diagnostics: diagnostics,
-        persistence_error,
     })
+}
+
+pub(super) fn emit_hook_lifecycle_records(
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    records: &[HookLifecycleRecord],
+) -> anyhow::Result<()> {
+    for record in records {
+        session_persistence.try_record(
+            SessionEventKind::HookLifecycle,
+            record.to_session_payload(),
+            output_sink,
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn emit_hook_diagnostics(
@@ -249,8 +255,6 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
     pub(super) tool_calls: Vec<ToolCall>,
     pub(super) tools: Option<&'run ToolRuntime>,
     pub(super) hooks: Option<&'run HookRuntime>,
-    pub(super) session: Option<&'run Session>,
-    pub(super) cwd: &'run Path,
     pub(super) output_sink: &'a mut Option<&'sink mut dyn AgentOutputSink>,
     pub(super) cancellation: &'a AgentCancellation,
     pub(super) turn_state: &'a mut AgentTurnState,
@@ -281,8 +285,8 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
         let outcome = execute_tool_call(
             run.tools,
             run.hooks,
-            run.session,
-            run.cwd,
+            run.session_persistence,
+            run.output_sink,
             call.clone(),
             dispatch_context,
         )?;
@@ -291,13 +295,7 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
                 provider_result,
                 tool_result,
                 after_hook_failure,
-                hook_diagnostics,
-                persistence_error,
             } => {
-                if let Some(error) = persistence_error {
-                    run.session_persistence.warn_once(run.output_sink, &error)?;
-                }
-                emit_hook_diagnostics(run.session_persistence, run.output_sink, &hook_diagnostics)?;
                 let summary = tool_display_summary(&call, &tool_result);
                 emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
                 run.turn_state.append_tool_result(provider_result);
@@ -311,19 +309,446 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
                 }
 
                 if let Some(diagnostic) = after_hook_failure {
-                    anyhow::bail!(diagnostic.sanitized_message());
+                    return Err(HookPolicyError::new(diagnostic).into());
                 }
             }
-            ToolExecutionOutcome::BeforeHookFailed {
-                diagnostic,
-                hook_diagnostics,
-            } => {
-                emit_hook_diagnostics(run.session_persistence, run.output_sink, &hook_diagnostics)?;
+            ToolExecutionOutcome::BeforeHookFailed { diagnostic } => {
                 let local_result = before_hook_failure_activity_result(&call, &diagnostic);
                 emit_tool_finished(run.output_sink, activity.activity_id, &call, &local_result)?;
-                anyhow::bail!(diagnostic.sanitized_message());
+                return Err(HookPolicyError::new(diagnostic).into());
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::{HookDefinition, HookFailurePolicy, HookSettings},
+        hooks::HookRuntime,
+        sessions::SessionManager,
+    };
+    use serde_json::Value;
+
+    fn call(name: &str) -> ToolCall {
+        ToolCall {
+            id: "call_1".to_string(),
+            name: name.to_string(),
+            arguments: json!({}),
+        }
+    }
+
+    fn event_types(session: &crate::sessions::Session) -> Vec<String> {
+        session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hook_lifecycle_session_order_surrounds_tool_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                show_in_tui: false,
+                before_tool: vec![HookDefinition {
+                    label: Some("before".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                after_tool: vec![HookDefinition {
+                    label: Some("after".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = call("read");
+        session_persistence
+            .try_record(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+                &mut output_sink,
+            )
+            .unwrap();
+
+        let outcome = execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        assert!(matches!(outcome, ToolExecutionOutcome::Dispatched { .. }));
+        assert_eq!(
+            event_types(&session),
+            vec![
+                "tool_call",
+                "hook_lifecycle",
+                "hook_lifecycle",
+                "tool_result",
+                "hook_lifecycle",
+                "hook_lifecycle",
+            ]
+        );
+        let events = session.read_events().unwrap();
+        assert_eq!(events[1].payload["phase"], "before_tool");
+        assert_eq!(events[1].payload["status"], "started");
+        assert_eq!(events[2].payload["status"], "success");
+        assert_eq!(events[4].payload["phase"], "after_tool");
+        assert_eq!(events[4].payload["status"], "started");
+        assert_eq!(events[5].payload["status"], "success");
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.event_type == "hook_diagnostic")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn before_block_lifecycle_precedes_blocked_tool_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("block".into()),
+                    command: "exit 2".into(),
+                    failure_policy: Some(HookFailurePolicy::Block),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = call("bash");
+        session_persistence
+            .try_record(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+                &mut output_sink,
+            )
+            .unwrap();
+
+        execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        assert_eq!(
+            event_types(&session),
+            vec![
+                "tool_call",
+                "hook_lifecycle",
+                "hook_lifecycle",
+                "hook_diagnostic",
+                "tool_result",
+            ]
+        );
+        let events = session.read_events().unwrap();
+        assert_eq!(events[2].payload["status"], "failed");
+        assert_eq!(events[2].payload["policy"], "block");
+        assert!(
+            events[4].payload["result"]["metadata"]["hook_blocked"]
+                .as_bool()
+                .unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn before_fail_lifecycle_records_without_tool_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("fail".into()),
+                    command: "exit 2".into(),
+                    failure_policy: Some(HookFailurePolicy::Fail),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = call("bash");
+        session_persistence
+            .try_record(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+                &mut output_sink,
+            )
+            .unwrap();
+
+        let outcome = execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ToolExecutionOutcome::BeforeHookFailed { .. }
+        ));
+        assert_eq!(
+            event_types(&session),
+            vec![
+                "tool_call",
+                "hook_lifecycle",
+                "hook_lifecycle",
+                "hook_diagnostic",
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_fail_lifecycle_follows_original_tool_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("after-fail".into()),
+                    command: "exit 3".into(),
+                    failure_policy: Some(HookFailurePolicy::Fail),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = call("read");
+        session_persistence
+            .try_record(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+                &mut output_sink,
+            )
+            .unwrap();
+
+        let outcome = execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ToolExecutionOutcome::Dispatched {
+                after_hook_failure: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(
+            event_types(&session),
+            vec![
+                "tool_call",
+                "tool_result",
+                "hook_lifecycle",
+                "hook_lifecycle",
+                "hook_diagnostic",
+            ]
+        );
+        let events = session.read_events().unwrap();
+        assert_eq!(events[2].payload["phase"], "after_tool");
+        assert_eq!(events[3].payload["status"], "failed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_parallel_subagents_tool_can_record_lifecycle_without_provider_output_change() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("parent-only".into()),
+                    command: "true".into(),
+                    include_tools: vec!["parallel_subagents".into()],
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = ToolCall {
+            id: "subagents_1".to_string(),
+            name: "parallel_subagents".to_string(),
+            arguments: json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+        };
+
+        let outcome = execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("subagents_1")), None),
+        )
+        .unwrap();
+
+        let ToolExecutionOutcome::Dispatched {
+            provider_result, ..
+        } = outcome
+        else {
+            panic!("expected dispatched outcome");
+        };
+        assert_eq!(provider_result.tool_name, "parallel_subagents");
+        assert!(!provider_result.output.contains("hook_lifecycle"));
+        assert!(
+            session
+                .read_events()
+                .unwrap()
+                .iter()
+                .any(|event| event.event_type == "hook_lifecycle"
+                    && event.payload["target_tool"] == "parallel_subagents")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_session_records_no_hook_lifecycle_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("no-session".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(None, temp.path());
+        let mut output_sink = None;
+
+        execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call("read"),
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        assert!(!temp.path().join("sessions").exists());
+    }
+
+    fn lifecycle_payload_keys(payload: &Value) -> Vec<String> {
+        let mut keys = payload
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lifecycle_payload_uses_allowlisted_keys_only() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                before_tool: vec![HookDefinition {
+                    label: Some("audit".into()),
+                    command: "true".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let outcome = hooks.run_before(&call("bash"));
+        let payload = outcome.lifecycle_records[0].to_session_payload();
+
+        assert_eq!(
+            lifecycle_payload_keys(&payload),
+            vec![
+                "activity_id",
+                "category",
+                "elapsed_ms",
+                "hook_index",
+                "label",
+                "message",
+                "phase",
+                "policy",
+                "status",
+                "target_ran",
+                "target_tool",
+                "tool_call_id",
+            ]
+        );
+    }
 }

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-05-21
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0032](../prd/0032-configurable-tool-call-bash-hooks.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0020](0020-per-tool-absolute-path-settings-default-to-allowed.md); [`src/agent.rs`](../../src/agent.rs); [`src/tools/mod.rs`](../../src/tools/mod.rs); [`src/tools/bash.rs`](../../src/tools/bash.rs); [`src/config/mod.rs`](../../src/config/mod.rs)
+- **Related:** [PRD-0032](../prd/0032-configurable-tool-call-bash-hooks.md); [PRD-0043](../prd/0043-tui-hook-visibility.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0020](0020-per-tool-absolute-path-settings-default-to-allowed.md); [`src/agent.rs`](../../src/agent.rs); [`src/tools/mod.rs`](../../src/tools/mod.rs); [`src/tools/bash.rs`](../../src/tools/bash.rs); [`src/config/mod.rs`](../../src/config/mod.rs)
 - **Supersedes:** None
 
 ## Context
@@ -46,7 +46,7 @@ This is an architecture decision because hooks affect the tool execution pipelin
 
 Chosen: **Add a dedicated `HookRuntime` invoked around central tool dispatch**.
 
-`HookRuntime` should be configured from durable non-secret settings and called from the central orchestration path in or adjacent to `src/agent.rs::execute_tool_call`, before and after the existing `ToolRuntime` dispatch. It must not call the public `bash` tool to execute hook commands. Instead, it owns a small local process runner or shared lower-level process helper with hook-specific policy, bounds, and diagnostics.
+`HookRuntime` should be configured from durable non-secret settings and called from the central orchestration path in or adjacent to `src/agent.rs::execute_tool_call`, before and after the existing `ToolRuntime` dispatch. It must not call the public `bash` tool to execute hook commands. Instead, it owns a small local process runner or shared lower-level process helper with hook-specific policy, bounds, and diagnostics. Configured hooks are shell command strings run by the platform shell; Python is supported by invoking it shell-compatibly, for example `python3 scripts/magi-hooks/audit.py` or an executable `./scripts/magi-hooks/audit.py` with a shebang.
 
 Hooks receive a JSON document on stdin. The default payload is a redacted schema containing enough metadata for safe automation, such as hook phase, tool name, call id/activity id, cwd, timestamp, and redacted argument/result summaries. Full arguments, full tool results, command bodies, file contents, stdout/stderr, environment-derived values, OAuth/API-key-like strings, account ids, bearer headers, auth codes, and similar sensitive material must be omitted or replaced with redaction markers by default.
 
@@ -76,7 +76,7 @@ Hook stdout/stderr and diagnostics are local output/session diagnostics only. Th
 - **Hook runtime:** Execute configured commands directly through hook-specific process handling or a shared lower-level process helper, not through `ToolRuntime::dispatch("bash", ...)`. Pass hook data through stdin JSON and keep stdout/stderr bounded.
 - **Redaction:** Build a dedicated redacted payload constructor. Do not reuse debug formatting as a redaction boundary. Treat API keys, OAuth tokens, refresh tokens, bearer headers, auth codes, account ids, command bodies, file contents, and tool stdout/stderr as sensitive unless full payload mode is explicitly selected.
 - **Output/session diagnostics:** Surface hook start/finish/failure diagnostics locally without adding hook output to provider continuation messages. Session records may include hook diagnostic metadata only after redaction.
-- **Documentation:** Update README settings documentation when implemented, including defaults, examples, payload modes, failure policies, and the warning that full payloads are local but may contain secrets.
+- **Documentation:** Update README settings documentation when implemented, including defaults, examples, payload modes, failure policies, TUI visibility opt-in, and the warning that full payloads are local but may contain secrets. Clarify that hook commands run through the platform shell and may invoke Python through simple preflight-safe command strings.
 
 ## Verification
 

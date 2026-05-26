@@ -25,6 +25,7 @@
   },
   "hooks": {
     "enabled": false,
+    "show_in_tui": false,
     "payload": "redacted",
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,
