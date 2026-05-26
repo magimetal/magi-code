@@ -204,6 +204,28 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 meta::CONCURRENCY,
             );
         }
+        Some(ToolCapability::WebSearch) => {
+            push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
+            push_meta_value(
+                lines,
+                label::QUERY_COUNT,
+                &result.metadata,
+                meta::QUERY_COUNT,
+            );
+            push_meta_value(lines, label::RESULTS, &result.metadata, meta::TOTAL_RESULTS);
+            push_meta_value(
+                lines,
+                label::INCLUDE_CONTENT,
+                &result.metadata,
+                meta::INCLUDE_CONTENT,
+            );
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+        }
+        Some(ToolCapability::CodeSearch) => {
+            push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
+            push_meta_value(lines, label::RESULTS, &result.metadata, meta::RESULTS);
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+        }
         None => append_safe_scalar_arguments(lines, &call.arguments),
     }
 }
@@ -639,6 +661,42 @@ mod tests {
         );
         assert!(block.contains("<redacted>"));
         assert!(!block.contains(secret));
+    }
+
+    #[test]
+    fn search_tool_blocks_show_safe_query_and_result_metadata() {
+        let web = format_tool_block(
+            &call(
+                "web_search",
+                json!({"query":"rust", "includeContent": true}),
+            ),
+            &result(
+                "web_search",
+                true,
+                "# rust\nEXA_API_KEY=sk-webSecret123456",
+                json!({"query_count":1,"total_results":2,"include_content":true,"truncated":false}),
+            ),
+        );
+        assert!(web.contains("QUERY: rust"));
+        assert!(web.contains("QUERY_COUNT: 1"));
+        assert!(web.contains("RESULTS: 2"));
+        assert!(web.contains("INCLUDE_CONTENT: true"));
+        assert!(web.contains("TRUNCATED: false"));
+        assert!(web.contains("<redacted>"));
+        assert!(!web.contains("sk-webSecret"));
+
+        let code = format_tool_block(
+            &call("code_search", json!({"query":"reqwest timeout"})),
+            &result(
+                "code_search",
+                true,
+                "context",
+                json!({"results":3,"truncated":true}),
+            ),
+        );
+        assert!(code.contains("QUERY: reqwest timeout"));
+        assert!(code.contains("RESULTS: 3"));
+        assert!(code.contains("TRUNCATED: true"));
     }
 
     #[test]

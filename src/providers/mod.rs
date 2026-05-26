@@ -441,7 +441,7 @@ mod tests {
 
     fn assert_tool_schema_contract(tools: &Value) {
         let tools = tools.as_array().unwrap();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 9);
         assert_eq!(
             tools
                 .iter()
@@ -454,7 +454,9 @@ mod tests {
                 "write",
                 "ffgrep",
                 "skill",
-                "parallel_subagents"
+                "parallel_subagents",
+                "web_search",
+                "code_search"
             ]
         );
         for tool in tools {
@@ -511,6 +513,19 @@ mod tests {
         assert_eq!(
             tools[6]["parameters"]["properties"]["concurrency"]["maximum"],
             4
+        );
+        assert_eq!(
+            tools[7]["parameters"]["properties"]["queries"]["maxItems"],
+            5
+        );
+        assert_eq!(
+            tools[7]["parameters"]["properties"]["numResults"]["maximum"],
+            10
+        );
+        assert_eq!(tools[8]["parameters"]["required"], json!(["query"]));
+        assert_eq!(
+            tools[8]["parameters"]["properties"]["maxTokens"]["maximum"],
+            10_000
         );
     }
 

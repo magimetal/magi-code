@@ -2,6 +2,14 @@ use crate::subagents::{SubagentTask, profiles::validate_subagent_identity_id};
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 
+pub(crate) const WEB_SEARCH_MAX_QUERIES: usize = 5;
+pub(crate) const WEB_SEARCH_DEFAULT_RESULTS: u64 = 5;
+pub(crate) const WEB_SEARCH_MAX_RESULTS: u64 = 10;
+pub(crate) const WEB_SEARCH_MAX_DOMAINS: usize = 20;
+pub(crate) const CODE_SEARCH_DEFAULT_MAX_TOKENS: u64 = 5_000;
+pub(crate) const CODE_SEARCH_MIN_MAX_TOKENS: u64 = 1_000;
+pub(crate) const CODE_SEARCH_MAX_MAX_TOKENS: u64 = 10_000;
+
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
@@ -166,6 +174,197 @@ impl TryFrom<ParallelSubagentsArgs> for crate::subagents::ParallelSubagentsArgs 
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         Self::from_validated_parts(tasks, args.concurrency)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RecencyFilter {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebSearchArgs {
+    pub(crate) query: Option<String>,
+    pub(crate) queries: Option<Vec<String>>,
+    #[serde(rename = "numResults")]
+    pub(crate) num_results: Option<u64>,
+    #[serde(rename = "includeContent")]
+    pub(crate) include_content: Option<bool>,
+    #[serde(rename = "recencyFilter")]
+    pub(crate) recency_filter: Option<RecencyFilter>,
+    #[serde(rename = "domainFilter")]
+    pub(crate) domain_filter: Option<Vec<String>>,
+}
+
+impl WebSearchArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        let query = self.query.take().map(|query| query.trim().to_string());
+        let mut queries = self.queries.take().map(|queries| {
+            queries
+                .into_iter()
+                .map(|query| query.trim().to_string())
+                .collect::<Vec<_>>()
+        });
+        let query_non_empty = query.as_deref().is_some_and(|query| !query.is_empty());
+        let queries_non_empty = queries
+            .as_ref()
+            .is_some_and(|queries| queries.iter().any(|query| !query.is_empty()));
+        if query_non_empty && queries_non_empty {
+            let query_value = query.as_deref().unwrap_or_default();
+            let duplicate_single_query = queries
+                .as_ref()
+                .is_some_and(|queries| queries.len() == 1 && queries[0] == query_value);
+            if duplicate_single_query {
+                queries = None;
+            } else {
+                anyhow::bail!("provide either query or queries, not both");
+            }
+        }
+        if !query_non_empty && !queries_non_empty {
+            anyhow::bail!("web_search requires one non-empty query");
+        }
+        if let Some(query) = query.as_deref()
+            && query.len() > 512
+        {
+            anyhow::bail!("query must be at most 512 characters");
+        }
+        if let Some(queries) = queries.as_ref() {
+            if queries.len() > WEB_SEARCH_MAX_QUERIES {
+                anyhow::bail!("queries must contain at most {WEB_SEARCH_MAX_QUERIES} items");
+            }
+            for query in queries {
+                if query.is_empty() {
+                    anyhow::bail!("queries must not contain empty items");
+                }
+                if query.len() > 512 {
+                    anyhow::bail!("each query must be at most 512 characters");
+                }
+            }
+        }
+        if let Some(num_results) = self.num_results
+            && !(1..=WEB_SEARCH_MAX_RESULTS).contains(&num_results)
+        {
+            anyhow::bail!("numResults must be between 1 and {WEB_SEARCH_MAX_RESULTS}");
+        }
+        if let Some(domains) = self.domain_filter.take() {
+            if domains.len() > WEB_SEARCH_MAX_DOMAINS {
+                anyhow::bail!("domainFilter must contain at most {WEB_SEARCH_MAX_DOMAINS} domains");
+            }
+            let domains = domains
+                .into_iter()
+                .map(|domain| validate_domain_filter(domain.trim()))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            self.domain_filter = Some(domains);
+        }
+        self.query = query.filter(|query| !query.is_empty());
+        self.queries = queries;
+        Ok(self)
+    }
+
+    pub(crate) fn normalized_queries(&self) -> Vec<String> {
+        if let Some(query) = self.query.as_ref() {
+            return vec![query.clone()];
+        }
+        self.queries.clone().unwrap_or_default()
+    }
+
+    pub(crate) fn num_results(&self) -> u64 {
+        self.num_results.unwrap_or(WEB_SEARCH_DEFAULT_RESULTS)
+    }
+
+    pub(crate) fn include_content(&self) -> bool {
+        self.include_content.unwrap_or(false)
+    }
+}
+
+fn validate_domain_filter(domain: &str) -> anyhow::Result<String> {
+    let domain = domain.trim();
+    let Some(domain_without_prefix) = domain.strip_prefix('-') else {
+        return validate_domain_name(domain).map(|()| domain.to_string());
+    };
+    if domain_without_prefix.starts_with('-') {
+        anyhow::bail!("domainFilter exclusions may use only one leading '-'");
+    }
+    validate_domain_name(domain_without_prefix)?;
+    Ok(format!("-{domain_without_prefix}"))
+}
+
+fn validate_domain_name(domain: &str) -> anyhow::Result<()> {
+    if domain.is_empty() {
+        anyhow::bail!("domainFilter entries must not be empty");
+    }
+    if domain.len() > 253 {
+        anyhow::bail!("domainFilter entries must be at most 253 characters");
+    }
+    if domain.contains("://")
+        || domain.contains('/')
+        || domain.contains('\\')
+        || domain.contains(':')
+        || domain.chars().any(char::is_whitespace)
+    {
+        anyhow::bail!(
+            "domainFilter entries must be bare domains without schemes, ports, paths, or whitespace"
+        );
+    }
+    if domain.starts_with('.') || domain.ends_with('.') || domain.contains("..") {
+        anyhow::bail!("domainFilter entries must not contain empty labels");
+    }
+    for label in domain.split('.') {
+        if label.is_empty() {
+            anyhow::bail!("domainFilter entries must not contain empty labels");
+        }
+        if label.len() > 63 {
+            anyhow::bail!("domainFilter labels must be at most 63 characters");
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            anyhow::bail!("domainFilter labels must not start or end with '-'");
+        }
+        if !label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            anyhow::bail!(
+                "domainFilter entries must contain only ASCII letters, digits, dots, and hyphens"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CodeSearchArgs {
+    pub(crate) query: String,
+    #[serde(rename = "maxTokens")]
+    pub(crate) max_tokens: Option<u64>,
+}
+
+impl CodeSearchArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.query = self.query.trim().to_string();
+        if self.query.is_empty() {
+            anyhow::bail!("query must not be empty");
+        }
+        if self.query.len() > 512 {
+            anyhow::bail!("query must be at most 512 characters");
+        }
+        if let Some(max_tokens) = self.max_tokens
+            && !(CODE_SEARCH_MIN_MAX_TOKENS..=CODE_SEARCH_MAX_MAX_TOKENS).contains(&max_tokens)
+        {
+            anyhow::bail!(
+                "maxTokens must be between {CODE_SEARCH_MIN_MAX_TOKENS} and {CODE_SEARCH_MAX_MAX_TOKENS}"
+            );
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn max_tokens(&self) -> u64 {
+        self.max_tokens.unwrap_or(CODE_SEARCH_DEFAULT_MAX_TOKENS)
     }
 }
 

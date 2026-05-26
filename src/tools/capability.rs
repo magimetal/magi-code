@@ -1,8 +1,10 @@
 use super::{
     args::{
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, CODE_SEARCH_DEFAULT_MAX_TOKENS,
+        CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_MAX_COUNT,
         FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
-        FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+        FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
+        WEB_SEARCH_MAX_RESULTS,
     },
     contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
 };
@@ -18,9 +20,11 @@ pub enum ToolCapability {
     Ffgrep,
     Skill,
     ParallelSubagents,
+    WebSearch,
+    CodeSearch,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 7] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 9] = [
     ToolCapability::Read,
     ToolCapability::Bash,
     ToolCapability::Edit,
@@ -28,6 +32,8 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 7] = [
     ToolCapability::Ffgrep,
     ToolCapability::Skill,
     ToolCapability::ParallelSubagents,
+    ToolCapability::WebSearch,
+    ToolCapability::CodeSearch,
 ];
 
 impl ToolCapability {
@@ -40,6 +46,8 @@ impl ToolCapability {
             Self::Ffgrep => tool_name::FFGREP,
             Self::Skill => tool_name::SKILL,
             Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
+            Self::WebSearch => tool_name::WEB_SEARCH,
+            Self::CodeSearch => tool_name::CODE_SEARCH,
         }
     }
 
@@ -79,6 +87,12 @@ impl ToolCapability {
             }
             Self::ParallelSubagents => {
                 "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Task cwd values may be absolute by default and can be disabled in settings.json. Results are returned in input order with stable ids g1..gN."
+            }
+            Self::WebSearch => {
+                "Search current public web information through EXA. Use query for one search or queries for up to 5 batched searches; identical duplicate single query/query+queries input is normalized, divergent input is rejected. Supports optional result count, recency/domain filters, and bounded inline content."
+            }
+            Self::CodeSearch => {
+                "Search programming/API documentation, examples, GitHub discussions, and code-oriented sources through EXA. Returns bounded source/context output."
             }
         }
     }
@@ -188,6 +202,30 @@ impl ToolCapability {
                 },
                 "required": [arg_key::TASKS],
                 "additionalProperties": false
+            }),
+            Self::WebSearch => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512},
+                    (arg_key::QUERIES): {"type": "array", "minItems": 1, "maxItems": WEB_SEARCH_MAX_QUERIES, "items": {"type": "string", "minLength": 1, "maxLength": 512}},
+                    (arg_key::NUM_RESULTS): {"type": "integer", "minimum": 1, "maximum": WEB_SEARCH_MAX_RESULTS},
+                    (arg_key::INCLUDE_CONTENT): {"type": "boolean"},
+                    (arg_key::RECENCY_FILTER): {"type": "string", "enum": ["day", "week", "month", "year"]},
+                    (arg_key::DOMAIN_FILTER): {"type": "array", "maxItems": WEB_SEARCH_MAX_DOMAINS, "items": {"type": "string", "minLength": 1, "maxLength": 253}}
+                },
+                "additionalProperties": false,
+                "x-outputMaxBytes": 49152
+            }),
+            Self::CodeSearch => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512},
+                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": CODE_SEARCH_MIN_MAX_TOKENS, "maximum": CODE_SEARCH_MAX_MAX_TOKENS}
+                },
+                "required": [arg_key::QUERY],
+                "additionalProperties": false,
+                "x-defaultMaxTokens": CODE_SEARCH_DEFAULT_MAX_TOKENS,
+                "x-outputMaxBytes": 49152
             }),
         }
     }

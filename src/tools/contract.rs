@@ -14,6 +14,13 @@ pub(crate) mod arg_key {
     pub(crate) const TASKS: &str = "tasks";
     pub(crate) const IDENTITY: &str = "identity";
     pub(crate) const CONCURRENCY: &str = "concurrency";
+    pub(crate) const QUERY: &str = "query";
+    pub(crate) const QUERIES: &str = "queries";
+    pub(crate) const NUM_RESULTS: &str = "numResults";
+    pub(crate) const INCLUDE_CONTENT: &str = "includeContent";
+    pub(crate) const RECENCY_FILTER: &str = "recencyFilter";
+    pub(crate) const DOMAIN_FILTER: &str = "domainFilter";
+    pub(crate) const MAX_TOKENS: &str = "maxTokens";
 }
 
 pub(crate) mod display_label {
@@ -37,6 +44,11 @@ pub(crate) mod display_label {
     pub(crate) const TASK_IDS: &str = "TASK_IDS";
     pub(crate) const IDENTITIES: &str = "IDENTITIES";
     pub(crate) const CONCURRENCY: &str = "CONCURRENCY";
+    pub(crate) const QUERY: &str = "QUERY";
+    pub(crate) const QUERY_COUNT: &str = "QUERY_COUNT";
+    pub(crate) const RESULTS: &str = "RESULTS";
+    pub(crate) const INCLUDE_CONTENT: &str = "INCLUDE_CONTENT";
+    pub(crate) const TRUNCATED: &str = "TRUNCATED";
 }
 
 pub(crate) mod metadata_key {
@@ -71,6 +83,16 @@ pub(crate) mod metadata_key {
     pub(crate) const COMPLETED: &str = "completed";
     pub(crate) const FAILED: &str = "failed";
     pub(crate) const CONCURRENCY: &str = "concurrency";
+    pub(crate) const PROVIDER: &str = "provider";
+    pub(crate) const QUERY: &str = "query";
+    pub(crate) const QUERY_COUNT: &str = "query_count";
+    pub(crate) const TOTAL_RESULTS: &str = "total_results";
+    pub(crate) const RESULTS: &str = "results";
+    pub(crate) const INCLUDE_CONTENT: &str = "include_content";
+    pub(crate) const TIMEOUT: &str = "timeout";
+    pub(crate) const RATE_LIMITED: &str = "rate_limited";
+    pub(crate) const MAX_TOKENS: &str = "max_tokens";
+    pub(crate) const CHAR_BUDGET: &str = "char_budget";
 }
 
 pub(crate) mod summary_metadata_label {
@@ -97,6 +119,8 @@ pub(crate) mod tool_name {
     pub(crate) const FFGREP: &str = "ffgrep";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
+    pub(crate) const WEB_SEARCH: &str = "web_search";
+    pub(crate) const CODE_SEARCH: &str = "code_search";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];
@@ -107,4 +131,7 @@ pub(crate) const REDACTED_METADATA_KEYS: &[&str] = &[
     "newtext",
     "bearer",
     "credential",
+    "x-api-key",
+    "exa_api_key",
+    "exa-api-key",
 ];

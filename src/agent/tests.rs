@@ -1563,7 +1563,7 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 777,
+            max_tokens: 1_200,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -1586,7 +1586,7 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
         sink.outputs[1],
         OutputEvent::ContextUsage {
             current_tokens,
-            max_tokens: 777,
+            max_tokens: 1_200,
         } if current_tokens > 0
     ));
     assert!(matches!(
@@ -1609,7 +1609,7 @@ fn context_usage_emits_again_before_tool_continuation_request() {
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 888,
+            max_tokens: 1_200,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -1633,7 +1633,7 @@ fn context_usage_emits_again_before_tool_continuation_request() {
         .enumerate()
         .filter_map(|(index, event)| match event {
             OutputEvent::ContextUsage { max_tokens, .. } => {
-                assert_eq!(*max_tokens, 888);
+                assert_eq!(*max_tokens, 1_200);
                 Some(index)
             }
             _ => None,

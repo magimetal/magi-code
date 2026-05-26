@@ -11,12 +11,13 @@ mod args;
 mod bash;
 mod capability;
 pub(crate) mod contract;
+mod exa;
 mod fs;
 mod grep;
 pub(crate) mod process;
 mod skill;
 
-use args::{FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs};
+use args::{CodeSearchArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs, WebSearchArgs};
 pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::{ToolCapability, mvp_tool_definitions_json};
 
@@ -251,6 +252,12 @@ impl ToolRuntime {
                     .map(|runner| runner(arguments, context))
                     .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured"))
             }
+            ToolCapability::WebSearch => {
+                self.web_search(serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?)
+            }
+            ToolCapability::CodeSearch => {
+                self.code_search(serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?)
+            }
         }
     }
 }
@@ -261,7 +268,7 @@ mod tests {
     use crate::tools::args::{
         BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        FfgrepFallbackLimits,
+        FfgrepFallbackLimits, WebSearchArgs,
     };
     use serde_json::json;
     use std::{
@@ -1029,7 +1036,9 @@ mod tests {
                 "write",
                 "ffgrep",
                 "skill",
-                "parallel_subagents"
+                "parallel_subagents",
+                "web_search",
+                "code_search"
             ]
         );
         assert_eq!(
@@ -1039,7 +1048,7 @@ mod tests {
         assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
         let definitions = mvp_tool_definitions_json();
         let definitions = definitions.as_array().unwrap();
-        assert_eq!(definitions.len(), 7);
+        assert_eq!(definitions.len(), 9);
         assert!(
             !definitions
                 .iter()
@@ -1096,6 +1105,8 @@ mod tests {
                 contract::tool_name::FFGREP,
                 contract::tool_name::SKILL,
                 contract::tool_name::PARALLEL_SUBAGENTS,
+                contract::tool_name::WEB_SEARCH,
+                contract::tool_name::CODE_SEARCH,
             ]
         );
         assert_eq!(
@@ -1264,6 +1275,121 @@ mod tests {
         let skill = runtime.dispatch("skill", json!({"name":"test", "unexpected": true}));
         assert!(!skill.success);
         assert!(skill.content.contains("unknown field"), "{}", skill.content);
+
+        let web = runtime.dispatch("web_search", json!({"query":"rust", "unexpected": true}));
+        assert!(!web.success);
+        assert!(web.content.contains("unknown field"), "{}", web.content);
+
+        let code = runtime.dispatch("code_search", json!({"query":"rust", "unexpected": true}));
+        assert!(!code.success);
+        assert!(code.content.contains("unknown field"), "{}", code.content);
+    }
+
+    #[test]
+    fn web_search_schema_and_validation_are_bounded() {
+        let definitions = mvp_tool_definitions_json();
+        let web = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "web_search")
+            .unwrap();
+        assert_eq!(web["parameters"]["additionalProperties"], false);
+        assert_eq!(web["parameters"]["properties"]["queries"]["maxItems"], 5);
+        assert_eq!(web["parameters"]["properties"]["numResults"]["maximum"], 10);
+        assert_eq!(
+            web["parameters"]["properties"]["recencyFilter"]["enum"],
+            json!(["day", "week", "month", "year"])
+        );
+
+        let (_temp, runtime) = runtime();
+
+        let duplicate = serde_json::from_value::<WebSearchArgs>(json!({
+            "query":"Rust programming language official website",
+            "queries":["Rust programming language official website"],
+            "numResults":2,
+            "includeContent":false,
+            "recencyFilter":"year",
+            "domainFilter":[]
+        }))
+        .unwrap()
+        .validate()
+        .unwrap();
+        assert_eq!(
+            duplicate.normalized_queries(),
+            vec!["Rust programming language official website".to_string()]
+        );
+        assert!(duplicate.queries.is_none());
+
+        for args in [
+            json!({}),
+            json!({"query":"   "}),
+            json!({"query":"one", "queries":["two"]}),
+            json!({"queries":["one", "two", "three", "four", "five", "six"]}),
+            json!({"query":"one", "numResults":0}),
+            json!({"query":"one", "numResults":11}),
+            json!({"query":"one", "recencyFilter":"hour"}),
+            json!({"query":"one", "domainFilter":["https://example.com"]}),
+            json!({"query":"one", "domainFilter":["example.com/path"]}),
+            json!({"query":"one", "domainFilter":["example.com:443"]}),
+            json!({"query":"one", "domainFilter":[".example.com"]}),
+            json!({"query":"one", "domainFilter":["example.com."]}),
+            json!({"query":"one", "domainFilter":["example..com"]}),
+            json!({"query":"one", "domainFilter":["bad_domain.com"]}),
+            json!({"query":"one", "domainFilter":["*.example.com"]}),
+            json!({"query":"one", "domainFilter":["good.-bad.com"]}),
+            json!({"query":"one", "domainFilter":["bad-.example.com"]}),
+            json!({"query":"one", "domainFilter":[format!("{}.com", "a".repeat(64))]}),
+            json!({"query":"one", "domainFilter":["--example.com"]}),
+            json!({"query":"one", "domainFilter":["-"]}),
+        ] {
+            let result = runtime.dispatch("web_search", args);
+            assert!(!result.success, "accepted invalid args: {}", result.content);
+        }
+
+        let valid_domains = serde_json::from_value::<WebSearchArgs>(json!({
+            "query":"one",
+            "domainFilter":["example.com", "sub.example-123.com", "-old.example.com"]
+        }))
+        .unwrap()
+        .validate()
+        .unwrap();
+        assert_eq!(
+            valid_domains.domain_filter.unwrap(),
+            vec!["example.com", "sub.example-123.com", "-old.example.com"]
+        );
+    }
+
+    #[test]
+    fn code_search_schema_and_validation_are_bounded() {
+        let definitions = mvp_tool_definitions_json();
+        let code = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "code_search")
+            .unwrap();
+        assert_eq!(code["parameters"]["required"], json!(["query"]));
+        assert_eq!(code["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            code["parameters"]["properties"]["maxTokens"]["minimum"],
+            1000
+        );
+        assert_eq!(
+            code["parameters"]["properties"]["maxTokens"]["maximum"],
+            10000
+        );
+
+        let (_temp, runtime) = runtime();
+        for args in [
+            json!({}),
+            json!({"query":"   "}),
+            json!({"query":"rust", "maxTokens":999}),
+            json!({"query":"rust", "maxTokens":10001}),
+        ] {
+            let result = runtime.dispatch("code_search", args);
+            assert!(!result.success, "accepted invalid args: {}", result.content);
+        }
     }
 
     #[test]

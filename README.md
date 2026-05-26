@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.15.3" src="https://img.shields.io/badge/version-0.15.3-blue">
+  <img alt="Version 0.16.0" src="https://img.shields.io/badge/version-0.16.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="#provider-authentication"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -312,7 +312,7 @@ Hooks are optional local shell commands that run immediately before or after bui
 Hook facts:
 
 - Disabled by default. No hook process starts unless `hooks.enabled` is `true` and at least one matching hook is configured.
-- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, and `parallel_subagents`.
+- Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the agent cwd.
 - Hook stdout/stderr is local diagnostic material only. It is not sent to providers and cannot rewrite tool arguments or results.
 - Hook execution is separate from the provider-callable `bash` tool, so hooks do not recurse through tool calls.
@@ -397,7 +397,7 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `timeout_seconds` | integer | global `hooks.timeout_seconds` | Override timeout, `1` to `60`. |
 | `stdout_max_bytes` | integer | global `hooks.stdout_max_bytes` | Override stdout cap, `1` to `65536`. |
 | `stderr_max_bytes` | integer | global `hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. |
 
 Hard runtime limit: stdin JSON payload is capped at 1 MiB. If serialized hook input exceeds that cap, the hook fails before spawning.
@@ -693,9 +693,18 @@ Include/exclude tools example:
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
+| `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
 | Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
+
+Search tool setup uses environment only:
+
+```sh
+EXA_API_KEY=<EXA_API_KEY> magi-code --print "Use web_search for current Rust release notes, cite sources."
+```
+
+`EXA_API_KEY` is never a `settings.json` or `auth.json` field. Search tools never reuse `OPENAI_API_KEY`, `MC_API_KEY`, provider OAuth tokens, bearer headers, or custom-provider keys.
 
 For `openai-codex`, durable credentials belong only in provider-keyed OAuth records in `~/.mc/auth.json`, for example:
 
@@ -914,8 +923,10 @@ The model can request these built-in tools:
 | `ffgrep` | Search with ripgrep when available, otherwise a Rust regex walker. |
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
+| `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
+| `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. `skill` calls that load a reference file show the requested relative reference path in transcript/tool info and Mission Control activity metadata while running and after completion. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` and `edit` calls appear as soon as they start with `STATUS: running`, safe path/size or edit-count metadata, and then resolve with the final success/failure block. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `skill` calls that load a reference file show the requested relative reference path in transcript/tool info and Mission Control activity metadata while running and after completion. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
 --- TOOL START: read ---
@@ -935,6 +946,8 @@ Safety boundaries:
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
+- `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
+- Search outputs are bounded: EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and provider-visible tool output 48 KiB with explicit `[truncated]` markers.
 - Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 

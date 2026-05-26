@@ -66,7 +66,7 @@ fn assignment_regex() -> &'static Regex {
     REGEX.get_or_init(|| {
         Regex::new(
             r#"(?ix)
-            (?P<key>["']?\b(?:authorization|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id|code)\b["']?)
+            (?P<key>["']?\b(?:authorization|exa[_-]?api[_-]?key|api[_-]?key|key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id|code)\b["']?)
             (?P<sep>\s*[:=]\s*)
             (?P<value>"[^"]*"|'[^']*'|[^\s,;}]+)
             "#,
@@ -635,7 +635,12 @@ impl<W: Write> OutputRenderer for CliRenderer<'_, W> {
 
 pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDisplaySummary> {
     let should_show_pending = match ToolCapability::from_dispatch_name(&call.name) {
-        Some(ToolCapability::Write | ToolCapability::Edit) => true,
+        Some(
+            ToolCapability::Write
+            | ToolCapability::Edit
+            | ToolCapability::WebSearch
+            | ToolCapability::CodeSearch,
+        ) => true,
         Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::REFERENCE).is_some(),
         _ => false,
     };
@@ -724,6 +729,17 @@ fn tool_label(call: &ToolCall) -> String {
             .and_then(Value::as_array)
             .map(|tasks| format!("parallel_subagents · {}", task_count_label(tasks.len())))
             .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::WebSearch | ToolCapability::CodeSearch) => {
+            string_arg(&call.arguments, arg_key::QUERY)
+                .or_else(|| {
+                    call.arguments
+                        .get(arg_key::QUERIES)
+                        .and_then(Value::as_array)
+                        .map(|queries| format!("{} queries", queries.len()))
+                })
+                .map(|query| format!("{} {query}", call.name))
+                .unwrap_or_else(|| call.name.clone())
+        }
         None => call.name.clone(),
     }
 }
@@ -751,6 +767,19 @@ fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
                 metadata.push((summary_label::REFERENCE.to_string(), reference));
             }
         }
+        Some(ToolCapability::WebSearch) => {
+            if let Some(query_count) = call
+                .arguments
+                .get(arg_key::QUERIES)
+                .and_then(Value::as_array)
+                .map(|queries| queries.len())
+            {
+                metadata.push((meta::QUERY_COUNT.to_string(), query_count.to_string()));
+            } else {
+                metadata.push((meta::QUERY_COUNT.to_string(), "1".to_string()));
+            }
+        }
+        Some(ToolCapability::CodeSearch) => {}
         _ => {}
     }
     metadata
@@ -883,6 +912,52 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 &call.arguments,
                 &result.metadata,
                 meta::REFERENCE,
+            );
+        }
+        Some(ToolCapability::WebSearch) => {
+            push_meta(
+                &mut metadata,
+                meta::QUERY_COUNT,
+                &result.metadata,
+                meta::QUERY_COUNT,
+            );
+            push_meta(
+                &mut metadata,
+                meta::RESULTS,
+                &result.metadata,
+                meta::TOTAL_RESULTS,
+            );
+            push_meta(
+                &mut metadata,
+                meta::TRUNCATED,
+                &result.metadata,
+                meta::TRUNCATED,
+            );
+            push_meta(
+                &mut metadata,
+                meta::TIMEOUT,
+                &result.metadata,
+                meta::TIMEOUT,
+            );
+        }
+        Some(ToolCapability::CodeSearch) => {
+            push_meta(
+                &mut metadata,
+                meta::RESULTS,
+                &result.metadata,
+                meta::RESULTS,
+            );
+            push_meta(
+                &mut metadata,
+                meta::TRUNCATED,
+                &result.metadata,
+                meta::TRUNCATED,
+            );
+            push_meta(
+                &mut metadata,
+                meta::TIMEOUT,
+                &result.metadata,
+                meta::TIMEOUT,
             );
         }
         None => {}
@@ -1576,6 +1651,18 @@ mod tests {
     }
 
     #[test]
+    fn redact_sensitive_text_redacts_exa_api_key_assignments() {
+        let redacted = redact_sensitive_text(
+            "EXA_API_KEY=sk-exaSecret123456 x-api-key: sk-headerSecret123456",
+        );
+
+        assert!(redacted.contains("EXA_API_KEY=<redacted>"));
+        assert!(redacted.contains("x-api-key: <redacted>"));
+        assert!(!redacted.contains("sk-exaSecret"));
+        assert!(!redacted.contains("sk-headerSecret"));
+    }
+
+    #[test]
     fn redact_sensitive_text_redacts_oauth_token_keys() {
         let redacted = redact_sensitive_text(
             r#"access_token="sentinel-access" refresh_token='sentinel-refresh' id_token=sentinel-id"#,
@@ -1604,6 +1691,56 @@ mod tests {
         assert!(is_credential_like_key("access_token"));
         assert!(is_credential_like_key("api_key"));
         assert!(!is_credential_like_key("key"));
+    }
+
+    #[test]
+    fn search_summaries_show_queries_results_and_pending_state() {
+        let pending =
+            pending_tool_display_summary(&call("web_search", json!({"queries":["rust", "cargo"]})))
+                .unwrap();
+        assert_eq!(pending.label, "web_search 2 queries");
+        assert_eq!(
+            pending.metadata,
+            vec![("query_count".to_string(), "2".to_string())]
+        );
+
+        let web = tool_display_summary(
+            &call("web_search", json!({"query":"rust"})),
+            &result(
+                "web_search",
+                true,
+                "ok",
+                json!({"query_count":1,"total_results":2,"truncated":false,"timeout":false}),
+            ),
+        );
+        assert_eq!(web.label, "web_search rust");
+        assert_eq!(
+            web.metadata,
+            vec![
+                ("query_count".to_string(), "1".to_string()),
+                ("results".to_string(), "2".to_string()),
+                ("truncated".to_string(), "false".to_string()),
+                ("timeout".to_string(), "false".to_string()),
+            ]
+        );
+
+        let code = tool_display_summary(
+            &call("code_search", json!({"query":"reqwest timeout"})),
+            &result(
+                "code_search",
+                true,
+                "ok",
+                json!({"results":3,"truncated":true}),
+            ),
+        );
+        assert_eq!(code.label, "code_search reqwest timeout");
+        assert_eq!(
+            code.metadata,
+            vec![
+                ("results".to_string(), "3".to_string()),
+                ("truncated".to_string(), "true".to_string()),
+            ]
+        );
     }
 
     #[test]

@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-05-26
+
+### Added
+
+- Added EXA-backed `web_search` and `code_search` built-in tools with direct EXA REST `/search` transport, env-only `EXA_API_KEY` credential handling, bounded outputs, display metadata, and fake-server coverage.
+
+### Documentation
+
+- Documented EXA search tool setup, usage, bounds, direct REST/no MCP behavior, secret handling, PRD-0042 completion, ADR-0024, and the implementation plan.
+
 ## [0.15.4] - 2026-05-26
 
 ### Changed
