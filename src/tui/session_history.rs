@@ -84,7 +84,7 @@ pub(crate) fn hydrate_session_history(
                     id: activity_id,
                     parent_id: None,
                     kind: ActivityKind::Tool,
-                    status: ActivityStatus::Running,
+                    status: crate::output::pending_activity_status(&call),
                     metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
                 });
             }

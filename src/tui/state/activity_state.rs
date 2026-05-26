@@ -187,6 +187,7 @@ pub(super) fn activity_status_text(status: ActivityStatus) -> &'static str {
     match status {
         ActivityStatus::Queued => "queued",
         ActivityStatus::Running => "running",
+        ActivityStatus::Writing => "writing",
         ActivityStatus::Success => "completed",
         ActivityStatus::Failed => "failed",
         ActivityStatus::Canceled => "canceled",
@@ -569,7 +570,11 @@ impl MissionControlState {
             .count();
         let running = children.iter().find_map(|id| {
             let node = self.nodes.get(id)?;
-            (node.status == ActivityStatus::Running).then(|| node.metadata.label.clone())
+            matches!(
+                node.status,
+                ActivityStatus::Running | ActivityStatus::Writing
+            )
+            .then(|| node.metadata.label.clone())
         });
         match running {
             Some(label) => format!("{completed}/{total} complete · current: {label}"),

@@ -1171,10 +1171,11 @@ impl MissionControlState {
         let activity = pending_tool_display_summary(call)
             .map(|summary| {
                 let parts = transcript_tool_metadata(&summary);
+                let status = crate::output::tool_status_label(summary.status);
                 if parts.is_empty() {
-                    "running".to_string()
+                    status.to_string()
                 } else {
-                    format!("running · {}", parts.join(" · "))
+                    format!("{status} · {}", parts.join(" · "))
                 }
             })
             .unwrap_or_else(|| "starting".to_string());
@@ -2220,7 +2221,7 @@ mod tests {
 
         apply_tool_started(&mut state, call.clone(), "write file.txt");
         assert_eq!(state.transcript.len(), 1);
-        assert!(state.transcript[0].contains("tool: ⟳ write file.txt · running · 14 bytes"));
+        assert!(state.transcript[0].contains("tool: ⟳ write file.txt · writing · 14 bytes"));
         assert!(!state.transcript[0].contains("secret payload"));
 
         apply_tool_result(
@@ -2394,14 +2395,14 @@ mod tests {
     }
 
     #[test]
-    fn write_activity_node_starts_running_and_finishes_success_with_same_id() {
+    fn write_activity_node_starts_writing_and_finishes_success_with_same_id() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("call_write");
         state.apply_activity_event(ActivityEvent::Started {
             id: id.clone(),
             parent_id: None,
             kind: ActivityKind::Tool,
-            status: ActivityStatus::Running,
+            status: ActivityStatus::Writing,
             metadata: ActivityMetadata {
                 label: "write file.txt".to_string(),
                 detail: None,
@@ -2410,8 +2411,9 @@ mod tests {
         });
 
         assert_eq!(state.roots, vec![id.clone()]);
-        assert_eq!(state.nodes[&id].status, ActivityStatus::Running);
+        assert_eq!(state.nodes[&id].status, ActivityStatus::Writing);
         assert_eq!(state.nodes[&id].metadata.fields[0].1, "14");
+        assert!(state.selected_activity_text().contains("WRITING"));
 
         state.apply_activity_event(ActivityEvent::Finished {
             id: id.clone(),

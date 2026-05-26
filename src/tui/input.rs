@@ -525,7 +525,12 @@ fn apply_action(
 
 fn select_status(state: &mut MissionControlState, status: crate::output::ActivityStatus) {
     for (index, (_, id)) in state.visible_nodes().iter().enumerate() {
-        if state.nodes.get(id).map(|node| node.status) == Some(status) {
+        let selected = state.nodes.get(id).is_some_and(|node| {
+            node.status == status
+                || (status == crate::output::ActivityStatus::Running
+                    && node.status == crate::output::ActivityStatus::Writing)
+        });
+        if selected {
             if state.selected != index {
                 state.selected = index;
                 state.activity_follow_tail = index >= state.visible_nodes().len().saturating_sub(1);

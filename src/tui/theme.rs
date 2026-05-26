@@ -161,7 +161,7 @@ impl MissionControlTheme {
         };
         match status {
             ActivityStatus::Queued => Style::new().fg(self.green_dim).bg(bg),
-            ActivityStatus::Running => Style::new()
+            ActivityStatus::Running | ActivityStatus::Writing => Style::new()
                 .fg(self.green_bright)
                 .bg(bg)
                 .add_modifier(Modifier::BOLD),
