@@ -9,7 +9,7 @@ use crate::{
     hooks::{HookAction, HookDiagnostic, HookLifecycleRecord, HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus, OutputEvent,
-        ToolDispatchContext, tool_display_summary,
+        ToolDispatchContext, pending_activity_status, tool_display_summary,
     },
     providers::{ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
@@ -50,7 +50,7 @@ pub(super) fn emit_tool_started(
             id: activity_id.clone(),
             parent_id: parent_activity_id,
             kind: ActivityKind::Tool,
-            status: ActivityStatus::Running,
+            status: pending_activity_status(call),
             metadata,
         })?;
     }

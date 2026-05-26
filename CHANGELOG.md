@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed pending `write` tool display so CLI transcripts and Mission Control activity surfaces show `writing` while file content is being written, before reconciling to success or failure.
+
 ## [0.16.2] - 2026-05-26
 
 ### Added

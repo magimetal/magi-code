@@ -57,7 +57,7 @@ pub(crate) fn activity_detail_text(node: &ActivityNode) -> String {
 pub(crate) fn activity_status_mark(status: ActivityStatus) -> &'static str {
     match status {
         ActivityStatus::Queued => "○",
-        ActivityStatus::Running => "●",
+        ActivityStatus::Running | ActivityStatus::Writing => "●",
         ActivityStatus::Success => "✓",
         ActivityStatus::Failed => "✗",
         ActivityStatus::Canceled => "⊘",
@@ -68,6 +68,7 @@ fn activity_status_label(status: ActivityStatus) -> &'static str {
     match status {
         ActivityStatus::Queued => "QUEUED",
         ActivityStatus::Running => "RUNNING",
+        ActivityStatus::Writing => "WRITING",
         ActivityStatus::Success => "SUCCESS",
         ActivityStatus::Failed => "FAILED",
         ActivityStatus::Canceled => "CANCELED",

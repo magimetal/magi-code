@@ -129,6 +129,7 @@ pub(crate) struct ToolDisplaySummary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolStatus {
     Running,
+    Writing,
     Success,
     Failure,
 }
@@ -160,6 +161,7 @@ pub(crate) enum ActivityKind {
 pub(crate) enum ActivityStatus {
     Queued,
     Running,
+    Writing,
     Success,
     Failed,
     // Retained for TUI activity rendering/state tests; cancellation currently reports via errors.
@@ -255,7 +257,7 @@ pub(crate) fn output_mode(is_tty: bool, no_color: bool) -> OutputMode {
 
 fn unicode_mark(status: ToolStatus) -> &'static str {
     match status {
-        ToolStatus::Running => "⟳",
+        ToolStatus::Running | ToolStatus::Writing => "⟳",
         ToolStatus::Success => "✓",
         ToolStatus::Failure => "✗",
     }
@@ -264,6 +266,7 @@ fn unicode_mark(status: ToolStatus) -> &'static str {
 fn ascii_mark(status: ToolStatus) -> &'static str {
     match status {
         ToolStatus::Running => "RUNNING",
+        ToolStatus::Writing => "WRITING",
         ToolStatus::Success => "OK",
         ToolStatus::Failure => "FAIL",
     }
@@ -477,7 +480,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             return mark.to_string();
         }
         match summary.status {
-            ToolStatus::Running => format!("\x1b[33m{mark}\x1b[0m"),
+            ToolStatus::Running | ToolStatus::Writing => format!("\x1b[33m{mark}\x1b[0m"),
             ToolStatus::Success => format!("\x1b[32m{mark}\x1b[0m"),
             ToolStatus::Failure => format!("\x1b[31m{mark}\x1b[0m"),
         }
@@ -648,7 +651,7 @@ pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDispla
     if !should_show_pending {
         return None;
     }
-    let status = ToolStatus::Running;
+    let status = pending_tool_status(call);
     let metadata = pending_tool_metadata(call)
         .into_iter()
         .map(|(key, value)| (key, redact_sensitive_text(&value)))
@@ -666,7 +669,7 @@ pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDispla
 pub(crate) fn format_pending_tool_block(summary: &ToolDisplaySummary) -> String {
     let mut lines = Vec::new();
     lines.push(format!("--- TOOL START: {} ---", summary.tool_name));
-    lines.push("STATUS: running".to_string());
+    lines.push(format!("STATUS: {}", tool_status_label(summary.status)));
     lines.push(format!("LABEL: {}", summary.label));
     for (key, value) in &summary.metadata {
         lines.push(format!("{}: {}", key.to_ascii_uppercase(), value));
@@ -675,6 +678,33 @@ pub(crate) fn format_pending_tool_block(summary: &ToolDisplaySummary) -> String 
     let mut block = lines.join("\n");
     block.push('\n');
     block
+}
+
+pub(crate) fn tool_status_label(status: ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Running => "running",
+        ToolStatus::Writing => "writing",
+        ToolStatus::Success => "success",
+        ToolStatus::Failure => "failure",
+    }
+}
+
+pub(crate) fn pending_activity_status(call: &ToolCall) -> ActivityStatus {
+    match pending_tool_status(call) {
+        ToolStatus::Writing => ActivityStatus::Writing,
+        _ => ActivityStatus::Running,
+    }
+}
+
+fn pending_tool_status(call: &ToolCall) -> ToolStatus {
+    if matches!(
+        ToolCapability::from_dispatch_name(&call.name),
+        Some(ToolCapability::Write)
+    ) {
+        ToolStatus::Writing
+    } else {
+        ToolStatus::Running
+    }
 }
 
 pub(crate) fn tool_display_summary(call: &ToolCall, result: &ToolResult) -> ToolDisplaySummary {
@@ -1765,9 +1795,9 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(summary.status, ToolStatus::Running);
+        assert_eq!(summary.status, ToolStatus::Writing);
         assert_eq!(summary.unicode_mark, "⟳");
-        assert_eq!(summary.ascii_mark, "RUNNING");
+        assert_eq!(summary.ascii_mark, "WRITING");
         assert_eq!(summary.label, "write src/lib.rs");
         assert_eq!(
             summary.metadata,
@@ -1853,7 +1883,7 @@ mod tests {
             .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        let running = text.find("STATUS: running").unwrap();
+        let running = text.find("STATUS: writing").unwrap();
         let success = text.find("STATUS: success").unwrap();
         assert!(running < success);
         assert!(text.contains("LABEL: write file.txt"));
@@ -1917,7 +1947,7 @@ mod tests {
             .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("Tool · write\n  RUNNING write file.txt\n    bytes 14\n"));
+        assert!(text.contains("Tool · write\n  WRITING write file.txt\n    bytes 14\n"));
         assert!(!text.contains("secret payload"));
     }
 

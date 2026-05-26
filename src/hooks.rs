@@ -354,6 +354,7 @@ fn hook_activity_metadata(
     let status_text = match status {
         ActivityStatus::Queued => "queued",
         ActivityStatus::Running => "running",
+        ActivityStatus::Writing => "writing",
         ActivityStatus::Success => "success",
         ActivityStatus::Failed => "failed",
         ActivityStatus::Canceled => "canceled",

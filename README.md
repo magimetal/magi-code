@@ -40,7 +40,7 @@
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode for scripts, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | `openai-codex` and configured OpenAI-compatible custom providers. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. | [Configuration](docs/features/configuration.md) |
-| Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
+| Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
 | Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, local-only hook lifecycle history, and local cache entries. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, prompt-only subagent identity profiles, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
