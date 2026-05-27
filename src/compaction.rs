@@ -1,0 +1,632 @@
+use crate::{
+    agent::{estimate_provider_request_input_tokens, load_compact_prompt},
+    cancellation::AgentCancellation,
+    config::{AuthState, EffectiveConfig, McPaths, Settings, load_effective_provider_selection},
+    context::{ContextBudget, build_conversation_replay},
+    providers::{
+        ChatMessage, Provider, ProviderConversationItem, ProviderEvent, ProviderRequest,
+        ProviderSelection,
+    },
+    sessions::{Session, record_session_compaction, sanitize_compaction_summary},
+};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone)]
+pub(crate) struct CompactSessionJob {
+    pub(crate) active_config: EffectiveConfig,
+    pub(crate) settings: Settings,
+    pub(crate) session: Session,
+    pub(crate) cwd: PathBuf,
+    pub(crate) cancellation: AgentCancellation,
+    pub(crate) custom_instructions: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompactionResult {
+    pub(crate) session_id: String,
+    pub(crate) summary: String,
+    pub(crate) provider: String,
+    pub(crate) model: String,
+}
+
+pub(crate) fn compaction_success_message(result: &CompactionResult) -> String {
+    format!(
+        "compaction complete: session {}; older turns remain in JSONL history; future provider requests use summary boundary",
+        result.session_id
+    )
+}
+
+pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<CompactionResult>> {
+    let (active_provider, active_model) = active_compaction_defaults(&job.active_config);
+    let compaction_config = job
+        .settings
+        .compaction
+        .resolve_config(active_provider, active_model)
+        .map_err(|message| anyhow::anyhow!(crate::output::redact_sensitive_text(&message)))?;
+    let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
+    let selection = ProviderSelection::from_config(&provider_config)?;
+    let provider = crate::agent_runner::provider_from_selection(&provider_config, &selection)?;
+    let budget = job.settings.context.clone().unwrap_or_default();
+    compact_session_with_provider(CompactionProviderRun {
+        paths: &provider_config.paths,
+        session: &job.session,
+        cwd: &job.cwd,
+        provider_id: &selection.provider,
+        model: &selection.model,
+        provider: provider.as_ref(),
+        context_budget: &budget,
+        cancellation: &job.cancellation,
+        custom_instructions: job.custom_instructions.as_deref(),
+    })
+}
+
+pub(crate) fn refresh_active_auth_for_compaction_if_inherited(
+    active_config: &mut EffectiveConfig,
+    settings: &Settings,
+    current_auth_state: &AuthState,
+) -> anyhow::Result<Option<AuthState>> {
+    if !compaction_inherits_active_provider(settings) {
+        return Ok(None);
+    }
+    let auth_state = crate::login::refreshed_auth_state(&active_config.paths, current_auth_state)?;
+    active_config.auth = auth_state.credential().cloned();
+    Ok(Some(auth_state))
+}
+
+fn compaction_inherits_active_provider(settings: &Settings) -> bool {
+    settings.compaction.provider.is_none() && settings.compaction.model.is_none()
+}
+
+fn active_compaction_defaults(active_config: &EffectiveConfig) -> (&str, &str) {
+    (
+        active_config.provider_id(),
+        active_config
+            .model
+            .as_deref()
+            .unwrap_or(crate::providers::DEFAULT_CODEX_MODEL),
+    )
+}
+
+fn compaction_effective_config(
+    active_config: &EffectiveConfig,
+    compaction_config: &crate::config::CompactionConfig,
+) -> anyhow::Result<EffectiveConfig> {
+    let (active_provider, active_model) = active_compaction_defaults(active_config);
+    if compaction_config.provider == active_provider && compaction_config.model == active_model {
+        return Ok(active_config.clone());
+    }
+    load_effective_provider_selection(
+        active_config.paths.clone(),
+        &compaction_config.provider,
+        &compaction_config.model,
+    )
+}
+
+pub(crate) struct CompactionProviderRun<'a> {
+    pub(crate) paths: &'a McPaths,
+    pub(crate) session: &'a Session,
+    pub(crate) cwd: &'a Path,
+    pub(crate) provider_id: &'a str,
+    pub(crate) model: &'a str,
+    pub(crate) provider: &'a dyn Provider,
+    pub(crate) context_budget: &'a ContextBudget,
+    pub(crate) cancellation: &'a AgentCancellation,
+    pub(crate) custom_instructions: Option<&'a str>,
+}
+
+pub(crate) fn compact_session_with_provider(
+    run: CompactionProviderRun<'_>,
+) -> anyhow::Result<Option<CompactionResult>> {
+    run.cancellation.check()?;
+    let cutoff_event_count = run.session.read_events_tolerant()?.events.len();
+    let request =
+        build_compaction_request(run.paths, run.session, run.model, run.custom_instructions)?;
+    ensure_compaction_request_fits(&request, run.context_budget)?;
+    run.cancellation.check()?;
+
+    let mut raw_summary = String::new();
+    run.provider
+        .stream_cancellable(request, run.cancellation, &mut |event| {
+            run.cancellation.check()?;
+            if let ProviderEvent::TextDelta(delta) = event {
+                raw_summary.push_str(&delta);
+            }
+            run.cancellation.check()?;
+            Ok(())
+        })?;
+    run.cancellation.check()?;
+
+    let Some(summary) = sanitize_compaction_summary(&raw_summary) else {
+        return Ok(None);
+    };
+    record_session_compaction(
+        run.session,
+        run.cwd,
+        &summary,
+        run.provider_id,
+        run.model,
+        cutoff_event_count,
+    )?;
+    Ok(Some(CompactionResult {
+        session_id: run.session.id().to_string(),
+        summary,
+        provider: run.provider_id.to_string(),
+        model: run.model.to_string(),
+    }))
+}
+
+pub(crate) fn build_compaction_request(
+    paths: &McPaths,
+    session: &Session,
+    model: &str,
+    custom_instructions: Option<&str>,
+) -> anyhow::Result<ProviderRequest> {
+    let prompt = load_compact_prompt(Some(&paths.prompts))?;
+    let replay = build_conversation_replay(Some(session))?;
+    let mut conversation = Vec::with_capacity(replay.items.len() + 2);
+    conversation.push(ProviderConversationItem::Message(ChatMessage::system(
+        prompt,
+    )));
+    conversation.extend(replay.items);
+    let final_instruction = custom_instructions
+        .map(str::trim)
+        .filter(|instructions| !instructions.is_empty())
+        .map(|instructions| {
+            format!(
+                "Produce the compacted continuation summary now. Apply these user instructions for this compaction: {instructions}"
+            )
+        })
+        .unwrap_or_else(|| "Produce the compacted continuation summary now.".to_string());
+    conversation.push(ProviderConversationItem::Message(ChatMessage::user(
+        final_instruction,
+    )));
+    Ok(ProviderRequest::from_conversation_without_tools(
+        model.to_string(),
+        conversation,
+    ))
+}
+
+fn ensure_compaction_request_fits(
+    request: &ProviderRequest,
+    context_budget: &ContextBudget,
+) -> anyhow::Result<()> {
+    if !context_budget.enabled {
+        return Ok(());
+    }
+    let estimated_tokens = estimate_provider_request_input_tokens(request);
+    let threshold = context_budget.threshold_tokens();
+    if estimated_tokens <= threshold {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "compaction request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold} tokens (max_tokens={}, reserve_tokens={}); no checkpoint was written; choose a larger compaction model or start /new",
+        context_budget.max_tokens,
+        context_budget.reserve_tokens
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::{McPaths, ProviderCredential},
+        providers::ProviderToolResult,
+        sessions::{SessionEvent, SessionManager},
+    };
+    use serde_json::json;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex, atomic::AtomicBool},
+        time::{Duration, Instant},
+    };
+    use tempfile::TempDir;
+
+    struct CapturingProvider {
+        request: Mutex<Option<ProviderRequest>>,
+        deltas: Vec<&'static str>,
+        error: Option<&'static str>,
+    }
+
+    impl Provider for CapturingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            *self.request.lock().unwrap() = Some(request);
+            if let Some(error) = self.error {
+                anyhow::bail!(error);
+            }
+            for delta in &self.deltas {
+                on_event(ProviderEvent::TextDelta((*delta).to_string()))?;
+            }
+            on_event(ProviderEvent::Done)
+        }
+    }
+
+    fn append_event(session: &Session, cwd: &Path, event_type: &str, payload: serde_json::Value) {
+        session
+            .append(&SessionEvent::new(
+                event_type,
+                session.id().to_string(),
+                cwd.to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    }
+
+    fn start_sse_server(summary: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buffer = [0_u8; 4096];
+                        let _ = stream.read(&mut buffer);
+                        let payload =
+                            format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        break;
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    _ => break,
+                }
+            }
+        });
+        format!("http://{addr}/v1")
+    }
+
+    #[test]
+    fn compaction_request_uses_prompt_replay_tool_items_and_no_tools() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"inspect"}),
+        );
+        append_event(
+            &session,
+            temp.path(),
+            "tool_call",
+            json!({"id":"call_1","name":"read","arguments":{"path":"a.txt"}}),
+        );
+        append_event(
+            &session,
+            temp.path(),
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file text"}}),
+        );
+        append_event(
+            &session,
+            temp.path(),
+            "assistant_output",
+            json!({"text":"done"}),
+        );
+
+        let request = build_compaction_request(&paths, &session, "compact-model", None).unwrap();
+
+        assert_eq!(request.model, "compact-model");
+        assert!(!request.tools_enabled());
+        assert!(matches!(
+            &request.conversation_items()[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::System
+                    && message.content.contains("continuation-ready summary")
+        ));
+        assert!(request.conversation_items().iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("call_id").and_then(serde_json::Value::as_str) == Some("call_1")
+        )));
+        assert!(request.conversation_items().iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ToolResult(ProviderToolResult { output, .. }) if output == "file text"
+        )));
+    }
+
+    #[test]
+    fn compaction_persists_non_empty_summary_only_after_provider_success() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        let provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec![" summary ", "text "],
+            error: None,
+        };
+
+        let result = compact_session_with_provider(CompactionProviderRun {
+            paths: &paths,
+            session: &session,
+            cwd: temp.path(),
+            provider_id: "local",
+            model: "compact-model",
+            provider: &provider,
+            context_budget: &ContextBudget::default(),
+            cancellation: &AgentCancellation::default(),
+            custom_instructions: None,
+        })
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(result.summary, "summary text");
+        let events = session.read_events().unwrap();
+        assert_eq!(events.last().unwrap().event_type, "compaction");
+        assert_eq!(events.last().unwrap().payload["summary"], "summary text");
+        assert_eq!(events.last().unwrap().payload["provider"], "local");
+        assert_eq!(events.last().unwrap().payload["model"], "compact-model");
+        assert_eq!(events.last().unwrap().payload["cutoff_event_count"], 1);
+    }
+
+    #[test]
+    fn compaction_empty_summary_and_provider_error_do_not_write_checkpoint() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        let empty_provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec![" \n\t "],
+            error: None,
+        };
+
+        assert!(
+            compact_session_with_provider(CompactionProviderRun {
+                paths: &paths,
+                session: &session,
+                cwd: temp.path(),
+                provider_id: "local",
+                model: "compact-model",
+                provider: &empty_provider,
+                context_budget: &ContextBudget::default(),
+                cancellation: &AgentCancellation::default(),
+                custom_instructions: None,
+            })
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(session.read_events().unwrap().len(), 1);
+
+        let error_provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec![],
+            error: Some("provider failed"),
+        };
+        assert!(
+            compact_session_with_provider(CompactionProviderRun {
+                paths: &paths,
+                session: &session,
+                cwd: temp.path(),
+                provider_id: "local",
+                model: "compact-model",
+                provider: &error_provider,
+                context_budget: &ContextBudget::default(),
+                cancellation: &AgentCancellation::default(),
+                custom_instructions: None,
+            })
+            .is_err()
+        );
+        assert_eq!(session.read_events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn compaction_over_budget_fails_before_provider_and_checkpoint() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"x".repeat(1000)}),
+        );
+        let provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec!["summary"],
+            error: None,
+        };
+        let budget = ContextBudget {
+            enabled: true,
+            max_tokens: 4,
+            reserve_tokens: 1,
+            keep_recent_tokens: 1,
+        };
+
+        let error = compact_session_with_provider(CompactionProviderRun {
+            paths: &paths,
+            session: &session,
+            cwd: temp.path(),
+            provider_id: "local",
+            model: "compact-model",
+            provider: &provider,
+            context_budget: &budget,
+            cancellation: &AgentCancellation::default(),
+            custom_instructions: None,
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("compaction request is estimated"), "{error}");
+        assert!(provider.request.lock().unwrap().is_none());
+        assert_eq!(session.read_events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn compaction_cancellation_before_stream_does_not_call_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        let provider = CapturingProvider {
+            request: Mutex::new(None),
+            deltas: vec!["summary"],
+            error: None,
+        };
+        let canceled = Arc::new(AtomicBool::new(true));
+
+        let error = compact_session_with_provider(CompactionProviderRun {
+            paths: &paths,
+            session: &session,
+            cwd: temp.path(),
+            provider_id: "local",
+            model: "compact-model",
+            provider: &provider,
+            context_budget: &ContextBudget::default(),
+            cancellation: &AgentCancellation::new(canceled),
+            custom_instructions: None,
+        })
+        .unwrap_err();
+
+        assert!(crate::cancellation::is_run_canceled(&error));
+        assert!(provider.request.lock().unwrap().is_none());
+        assert_eq!(session.read_events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn compaction_active_auth_refresh_is_only_required_when_inheriting_active_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut active = EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("active-model".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths,
+        };
+        let current_auth = AuthState::Missing {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        let override_settings = Settings {
+            compaction: crate::config::CompactionSettings {
+                provider: Some("local-provider".to_string()),
+                model: Some("summary-model".to_string()),
+            },
+            ..Settings::default()
+        };
+
+        let skipped = refresh_active_auth_for_compaction_if_inherited(
+            &mut active,
+            &override_settings,
+            &current_auth,
+        )
+        .unwrap();
+
+        assert!(skipped.is_none());
+        assert!(active.auth.is_none());
+        let error = refresh_active_auth_for_compaction_if_inherited(
+            &mut active,
+            &Settings::default(),
+            &current_auth,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("missing OAuth auth for provider 'openai-codex'"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn compact_session_uses_compaction_override_without_active_auth() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let base_url = start_sse_server("override summary");
+        let settings = Settings {
+            compaction: crate::config::CompactionSettings {
+                provider: Some("local-provider".to_string()),
+                model: Some("summary-model".to_string()),
+            },
+            custom_providers: std::collections::BTreeMap::from([(
+                "local-provider".to_string(),
+                crate::config::make_custom_provider_config("Local", &base_url, "").unwrap(),
+            )]),
+            ..Settings::default()
+        };
+        crate::config::write_settings(&paths, &settings).unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(&session, temp.path(), "user_input", json!({"text":"work"}));
+        let active = EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("active-model".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths: paths.clone(),
+        };
+
+        let result = compact_session(CompactSessionJob {
+            active_config: active,
+            settings,
+            session: session.clone(),
+            cwd: temp.path().to_path_buf(),
+            cancellation: AgentCancellation::default(),
+            custom_instructions: None,
+        })
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(result.summary, "override summary");
+        assert_eq!(result.provider, "local-provider");
+        assert_eq!(result.model, "summary-model");
+        let events = session.read_events().unwrap();
+        assert_eq!(events.last().unwrap().payload["provider"], "local-provider");
+        assert_eq!(events.last().unwrap().payload["model"], "summary-model");
+    }
+
+    #[test]
+    fn compact_session_resolves_override_settings() {
+        let temp = TempDir::new().unwrap();
+        let active = EffectiveConfig {
+            provider: Some("local".to_string()),
+            model: Some("active-model".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::NoAuth),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let settings = Settings::default();
+
+        let config = settings
+            .compaction
+            .resolve_config(active.provider_id(), active.model.as_deref().unwrap())
+            .unwrap();
+
+        assert_eq!(config.provider, "local");
+        assert_eq!(config.model, "active-model");
+    }
+}

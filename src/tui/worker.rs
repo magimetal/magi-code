@@ -16,6 +16,9 @@ pub(super) enum WorkerFinalEvent {
         prompt: String,
     },
     Error(String),
+    CompactionFinished {
+        result: Result<Option<crate::compaction::CompactionResult>, String>,
+    },
     LoginFinished {
         provider_id: String,
         result: Result<String, String>,
@@ -28,6 +31,7 @@ impl WorkerFinalEvent {
             Self::Done => TuiEvent::Done,
             Self::RunCanceled { prompt } => TuiEvent::RunCanceled { prompt },
             Self::Error(error) => TuiEvent::Error(error),
+            Self::CompactionFinished { result } => TuiEvent::CompactionFinished { result },
             Self::LoginFinished {
                 provider_id,
                 result,
@@ -115,6 +119,19 @@ pub(super) fn apply_worker_final_event(
             state.record_error_transcript(&error);
             state.status = error;
         }
+        WorkerFinalEvent::CompactionFinished { result } => match result {
+            Ok(Some(result)) => {
+                state.status = crate::compaction::compaction_success_message(&result);
+            }
+            Ok(None) => {
+                state.status =
+                    "compaction produced empty summary; no checkpoint was written".to_string();
+            }
+            Err(error) => {
+                state.record_error_transcript(&error);
+                state.status = error;
+            }
+        },
         WorkerFinalEvent::LoginFinished {
             provider_id,
             result,

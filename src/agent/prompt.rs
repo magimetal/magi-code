@@ -9,10 +9,12 @@ use std::{fs, path::Path};
 const SYSTEM_FRAGMENT: &str = "system.md";
 const TOOLS_FRAGMENT: &str = "tools.md";
 const SKILLS_FRAGMENT: &str = "skills.md";
+const COMPACT_FRAGMENT: &str = "compact.md";
 
 const DEFAULT_SYSTEM_TEMPLATE: &str = include_str!("../../prompts/system.md");
 const DEFAULT_TOOLS_TEMPLATE: &str = include_str!("../../prompts/tools.md");
 const DEFAULT_SKILLS_TEMPLATE: &str = include_str!("../../prompts/skills.md");
+const DEFAULT_COMPACT_TEMPLATE: &str = include_str!("../../prompts/compact.md");
 
 pub(super) fn build_system_prompt(
     instructions: &[InstructionFile],
@@ -42,6 +44,17 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
         instructions,
         skills,
         subagents_section,
+    )
+}
+
+pub(crate) fn load_compact_prompt(prompt_dir: Option<&Path>) -> anyhow::Result<String> {
+    let values = TemplateValues {
+        tools_list: String::new(),
+        skills_list: String::new(),
+    };
+    render_fragment(
+        &load_fragment(prompt_dir, COMPACT_FRAGMENT, DEFAULT_COMPACT_TEMPLATE)?,
+        &values,
     )
 }
 
@@ -270,6 +283,39 @@ mod tests {
             tools: "TOOLS\n{{TOOLS_LIST}}",
             skills: "SKILLS\n{{SKILLS_LIST}}",
         }
+    }
+
+    #[test]
+    fn compact_prompt_uses_user_override_or_bundled_default() {
+        let bundled = load_compact_prompt(None).unwrap();
+        assert!(bundled.contains("continuation-ready summary"));
+        assert!(bundled.contains("Exclude credentials"));
+
+        let temp = TempDir::new().unwrap();
+        let prompt_dir = temp.path().join("prompts");
+        fs::create_dir_all(&prompt_dir).unwrap();
+        fs::write(prompt_dir.join("compact.md"), "USER COMPACT PROMPT").unwrap();
+
+        let overridden = load_compact_prompt(Some(&prompt_dir)).unwrap();
+
+        assert_eq!(overridden, "USER COMPACT PROMPT");
+    }
+
+    #[test]
+    fn compact_prompt_unreadable_override_is_actionable() {
+        let temp = TempDir::new().unwrap();
+        let prompt_dir = temp.path().join("prompts");
+        fs::create_dir_all(prompt_dir.join("compact.md")).unwrap();
+
+        let error = load_compact_prompt(Some(&prompt_dir))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("compact.md"), "{error}");
+        assert!(
+            error.contains(&prompt_dir.join("compact.md").display().to_string()),
+            "{error}"
+        );
     }
 
     #[test]

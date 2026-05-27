@@ -15,7 +15,8 @@ pub(crate) fn tui_autocomplete_candidates(
             matches!(
                 command.kind,
                 CommandKind::BuiltIn(
-                    BuiltInCommand::Login
+                    BuiltInCommand::Compact
+                        | BuiltInCommand::Login
                         | BuiltInCommand::Logout
                         | BuiltInCommand::New
                         | BuiltInCommand::Model
@@ -235,6 +236,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "compact",
                 "login",
                 "logout",
                 "model",

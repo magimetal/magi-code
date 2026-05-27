@@ -9,6 +9,7 @@ pub(super) enum SubmitDecision {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum TuiSubmitCommand<'a> {
+    Compact(Option<&'a str>),
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
@@ -25,7 +26,8 @@ impl TuiSubmitCommand<'_> {
     pub(super) fn requires_idle(&self) -> bool {
         matches!(
             self,
-            Self::Login(_)
+            Self::Compact(_)
+                | Self::Login(_)
                 | Self::Logout(_)
                 | Self::Model(_)
                 | Self::Skills
@@ -36,6 +38,7 @@ impl TuiSubmitCommand<'_> {
 
     pub(super) fn active_run_error(&self) -> Option<&'static str> {
         match self {
+            Self::Compact(_) => Some("cannot compact while a prompt is running"),
             Self::Login(_) => Some("cannot start login while a prompt is running"),
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
             Self::Model(_) => Some("cannot change model while a prompt is running"),
@@ -55,6 +58,7 @@ pub(super) fn tui_submit_command(prompt: &str) -> TuiSubmitCommand<'_> {
     match built_in_command_for_token(token) {
         Some(BuiltInCommand::Login) => TuiSubmitCommand::Login(arg),
         Some(BuiltInCommand::Logout) => TuiSubmitCommand::Logout(arg),
+        Some(BuiltInCommand::Compact) => TuiSubmitCommand::Compact(arg),
         Some(BuiltInCommand::New) => TuiSubmitCommand::New,
         Some(BuiltInCommand::Model) => TuiSubmitCommand::Model(arg),
         Some(BuiltInCommand::SystemPrompt) => TuiSubmitCommand::SystemPrompt,
@@ -118,7 +122,8 @@ pub(super) fn is_quit_command(prompt: &str) -> bool {
 pub(super) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     match tui_submit_command(prompt) {
         TuiSubmitCommand::Unsupported(command) => Some(command),
-        TuiSubmitCommand::Login(_)
+        TuiSubmitCommand::Compact(_)
+        | TuiSubmitCommand::Login(_)
         | TuiSubmitCommand::Logout(_)
         | TuiSubmitCommand::Model(_)
         | TuiSubmitCommand::Skills

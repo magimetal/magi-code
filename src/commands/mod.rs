@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 pub enum BuiltInCommand {
     Login,
     Logout,
+    Compact,
     New,
     Model,
     SystemPrompt,
@@ -13,9 +14,10 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Login,
         Self::Logout,
+        Self::Compact,
         Self::New,
         Self::Model,
         Self::SystemPrompt,
@@ -28,6 +30,7 @@ impl BuiltInCommand {
         match self {
             Self::Login => "login",
             Self::Logout => "logout",
+            Self::Compact => "compact",
             Self::New => "new",
             Self::Model => "model",
             Self::SystemPrompt => "system-prompt",
@@ -41,6 +44,7 @@ impl BuiltInCommand {
         match self {
             Self::Login => "connect OpenAI Codex or configure a custom provider",
             Self::Logout => "remove provider auth or custom provider metadata",
+            Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
             Self::Model => "select a provider-qualified model",
             Self::SystemPrompt => "show the current computed system prompt",
@@ -129,6 +133,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "compact",
                 "login",
                 "logout",
                 "model",
@@ -146,6 +151,10 @@ mod tests {
         assert_eq!(
             registry.get("/logout").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::Logout))
+        );
+        assert_eq!(
+            registry.get("/compact").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::Compact))
         );
         assert_eq!(
             registry.get("/new").map(|command| &command.kind),

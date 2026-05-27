@@ -25,6 +25,7 @@ pub(crate) enum SessionEventKind {
     HookLifecycle,
     ContextCache,
     SessionTitle,
+    Compaction,
     Diagnostic,
 }
 
@@ -41,6 +42,7 @@ impl SessionEventKind {
             Self::HookLifecycle => "hook_lifecycle",
             Self::ContextCache => "context_cache",
             Self::SessionTitle => "session_title",
+            Self::Compaction => "compaction",
             Self::Diagnostic => "diagnostic",
         }
     }
@@ -57,6 +59,7 @@ impl SessionEventKind {
             "hook_lifecycle" => Some(Self::HookLifecycle),
             "context_cache" => Some(Self::ContextCache),
             "session_title" => Some(Self::SessionTitle),
+            "compaction" => Some(Self::Compaction),
             "diagnostic" => Some(Self::Diagnostic),
             _ => None,
         }
@@ -276,6 +279,150 @@ pub fn record_session_title(
         cwd.to_path_buf(),
         serde_json::json!({"title": title, "provider": provider, "model": model}),
     ))
+}
+
+pub(crate) const COMPACTION_SCHEMA_VERSION: u64 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompactionCheckpoint {
+    pub(crate) summary: String,
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) cutoff_event_count: usize,
+    pub(crate) event_index: usize,
+}
+
+pub(crate) fn sanitize_compaction_summary(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_control() && !matches!(ch, '\n' | '\t') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let redacted = redact_sensitive_text(cleaned.trim());
+    if redacted.trim().is_empty() {
+        None
+    } else {
+        Some(redacted.trim().to_string())
+    }
+}
+
+pub(crate) fn record_session_compaction(
+    session: &Session,
+    cwd: &Path,
+    summary: &str,
+    provider: &str,
+    model: &str,
+    cutoff_event_count: usize,
+) -> anyhow::Result<()> {
+    let Some(summary) = sanitize_compaction_summary(summary) else {
+        anyhow::bail!("compaction summary is empty after sanitization");
+    };
+    let provider = provider.trim();
+    let model = model.trim();
+    if provider.is_empty() || model.is_empty() {
+        anyhow::bail!("compaction provider and model must be non-empty");
+    }
+    session.append(&SessionEvent::new_kind(
+        SessionEventKind::Compaction,
+        session.id().to_string(),
+        cwd.to_path_buf(),
+        serde_json::json!({
+            "schema_version": COMPACTION_SCHEMA_VERSION,
+            "summary": summary,
+            "provider": provider,
+            "model": model,
+            "cutoff_event_count": cutoff_event_count,
+        }),
+    ))
+}
+
+pub(crate) fn latest_valid_compaction_checkpoint(
+    session_id: &str,
+    events: &[SessionEvent],
+) -> (Option<CompactionCheckpoint>, Vec<String>) {
+    let mut diagnostics = Vec::new();
+    for (event_index, event) in events.iter().enumerate().rev() {
+        if event.kind() != Some(SessionEventKind::Compaction) {
+            continue;
+        }
+        match validate_compaction_checkpoint(session_id, event, event_index) {
+            Ok(checkpoint) => return (Some(checkpoint), diagnostics),
+            Err(message) => diagnostics.push(message),
+        }
+    }
+    (None, diagnostics)
+}
+
+fn validate_compaction_checkpoint(
+    session_id: &str,
+    event: &SessionEvent,
+    event_index: usize,
+) -> Result<CompactionCheckpoint, String> {
+    if event.session_id != session_id {
+        return Err(format!(
+            "ignored malformed compaction checkpoint at event_index={event_index}: session_id_mismatch"
+        ));
+    }
+    let schema_version = event
+        .payload
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            format!(
+                "ignored malformed compaction checkpoint at event_index={event_index}: missing_schema_version"
+            )
+        })?;
+    if schema_version != COMPACTION_SCHEMA_VERSION {
+        return Err(format!(
+            "ignored malformed compaction checkpoint at event_index={event_index}: unsupported_schema_version"
+        ));
+    }
+    let summary = event
+        .payload
+        .get("summary")
+        .and_then(Value::as_str)
+        .and_then(sanitize_compaction_summary)
+        .ok_or_else(|| {
+            format!(
+                "ignored malformed compaction checkpoint at event_index={event_index}: empty_summary"
+            )
+        })?;
+    let provider = required_non_blank_payload_string(event, "provider", event_index)?;
+    let model = required_non_blank_payload_string(event, "model", event_index)?;
+    let cutoff_event_count = event
+        .payload
+        .get("cutoff_event_count")
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| {
+            format!(
+                "ignored malformed compaction checkpoint at event_index={event_index}: missing_cutoff_event_count"
+            )
+        })?;
+    Ok(CompactionCheckpoint {
+        summary,
+        provider,
+        model,
+        cutoff_event_count,
+        event_index,
+    })
+}
+
+fn required_non_blank_payload_string(
+    event: &SessionEvent,
+    key: &str,
+    event_index: usize,
+) -> Result<String, String> {
+    event.payload.get(key).and_then(Value::as_str).map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+        .ok_or_else(|| format!("ignored malformed compaction checkpoint at event_index={event_index}: missing_{key}"))
 }
 
 pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
@@ -670,6 +817,116 @@ mod tests {
     use chrono::TimeZone;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[test]
+    fn compaction_checkpoint_appends_round_trip_and_redacts_summary() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        record_session_compaction(
+            &session,
+            temp.path(),
+            "summary with sk-testSecret123456",
+            "provider-a",
+            "model-a",
+            7,
+        )
+        .unwrap();
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "compaction");
+        assert_eq!(
+            events[0].payload["schema_version"],
+            COMPACTION_SCHEMA_VERSION
+        );
+        assert_eq!(events[0].payload["provider"], "provider-a");
+        assert_eq!(events[0].payload["model"], "model-a");
+        assert_eq!(events[0].payload["cutoff_event_count"], 7);
+        assert!(
+            !events[0].payload["summary"]
+                .to_string()
+                .contains("sk-testSecret")
+        );
+
+        let (checkpoint, diagnostics) = latest_valid_compaction_checkpoint(session.id(), &events);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let checkpoint = checkpoint.unwrap();
+        assert_eq!(checkpoint.provider, "provider-a");
+        assert_eq!(checkpoint.model, "model-a");
+        assert_eq!(checkpoint.cutoff_event_count, 7);
+        assert_eq!(checkpoint.event_index, 0);
+    }
+
+    #[test]
+    fn compaction_checkpoint_rejects_empty_summary() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+
+        let error = record_session_compaction(&session, temp.path(), " \n\t ", "p", "m", 0)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("empty"), "{error}");
+        assert!(session.read_events().unwrap().is_empty());
+    }
+
+    #[test]
+    fn latest_valid_compaction_falls_back_after_malformed_or_mismatched_latest() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let valid = SessionEvent::new_kind(
+            SessionEventKind::Compaction,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({
+                "schema_version": COMPACTION_SCHEMA_VERSION,
+                "summary":"valid summary",
+                "provider":"p",
+                "model":"m",
+                "cutoff_event_count": 1,
+            }),
+        );
+        let malformed = SessionEvent::new_kind(
+            SessionEventKind::Compaction,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"schema_version": COMPACTION_SCHEMA_VERSION, "summary":" "}),
+        );
+        let mismatched = SessionEvent::new_kind(
+            SessionEventKind::Compaction,
+            "other".to_string(),
+            temp.path().to_path_buf(),
+            json!({
+                "schema_version": COMPACTION_SCHEMA_VERSION,
+                "summary":"wrong session",
+                "provider":"p",
+                "model":"m",
+                "cutoff_event_count": 2,
+            }),
+        );
+
+        let (checkpoint, diagnostics) = latest_valid_compaction_checkpoint(
+            session.id(),
+            &[valid.clone(), malformed, mismatched],
+        );
+
+        assert_eq!(checkpoint.unwrap().summary, "valid summary");
+        assert_eq!(diagnostics.len(), 2);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|message| message.contains("session_id_mismatch"))
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|message| message.contains("empty_summary"))
+        );
+        assert!(!diagnostics.join("\n").contains("wrong session"));
+    }
 
     #[test]
     fn session_titles_sanitize_round_trip_and_latest_wins() {

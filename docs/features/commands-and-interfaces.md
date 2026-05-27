@@ -38,6 +38,7 @@ Interactive slash commands:
 | `/logout` | List logout-capable providers in classic shell; open a logout provider modal in Mission Control. |
 | `/logout openai-codex` | Remove local OpenAI Codex auth after confirmation/cancel handling. |
 | `/logout <custom-provider-id>` | Remove local custom provider metadata from settings after confirmation. |
+| `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
 | `/new` | Create and switch to a new session. |
 | `/model <provider>/<model-name>` | Validate against discovered or cached provider catalog, switch active provider/model, and persist settings. |
 | `/model` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. |
@@ -45,6 +46,8 @@ Interactive slash commands:
 | `/skills` | Open the Mission Control skill enable/disable modal; classic shell reports that it is TUI-only. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
+
+`/compact` is maintenance command, not chat input. It uses the active provider/model unless `settings.json` contains both non-blank `compaction.provider` and `compaction.model`, loads summary instructions from bundled `prompts/compact.md` or `~/.mc/prompts/compact.md`, runs without tools/tool definitions, and preserves historical tool call/result replay inside the compaction request. `/new` starts a fresh session; `/compact` keeps current session file and appends one checkpoint event.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 

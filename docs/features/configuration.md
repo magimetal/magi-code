@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, provider/model defaults, context limits, autocomplete, session titles, and auth-record boundaries.
+Configure local runtime state, settings precedence, non-secret options, provider/model defaults, compaction model overrides, context limits, autocomplete, session titles, and auth-record boundaries.
 
 ## Details
 
@@ -18,10 +18,10 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete/effects, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret provider, model, output, compaction, context, TUI autocomplete/effects, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
-| `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
+| `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
 | `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
 | `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
 | `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
@@ -52,6 +52,10 @@ Configuration precedence:
     "enabled": false,
     "provider": "local-provider",
     "model": "small-title-model"
+  },
+  "compaction": {
+    "provider": "local-provider",
+    "model": "small-summary-model"
   },
   "context": {
     "enabled": true,
@@ -112,6 +116,7 @@ Notes:
 - `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. Explicit reasoning effort is sent for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`) and for custom providers only when cached catalog metadata from an exact `models_dev_provider` namespace match explicitly marks reasoning effort as supported. Unsupported or unknown providers/models safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
 - `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Custom providers are enriched only when this exact namespace and the model id exist in `models.dev`; magi-code does not infer namespaces from labels, base URLs, or model prefixes. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
+- `compaction` is optional and non-secret. When absent, `/compact` inherits the active assistant provider/model for the current run. When present, both `compaction.provider` and `compaction.model` must be non-blank strings; setting only one field or leaving either blank fails locally before writing a checkpoint. Credentials stay in provider-keyed `auth.json` records or configured environment variables only; never store API keys, OAuth tokens, bearer headers, or custom-provider secret values under `compaction`.
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
@@ -142,6 +147,7 @@ Notes:
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
+| Compaction provider/model | `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Optional non-secret ids for `/compact`; absent settings inherit the active assistant provider/model, while partial or blank overrides fail locally. |
 | Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
 | TUI effects mode | `tui.effects` | None | Optional non-secret Mission Control display setting: `off`, `reduced`, `standard`, or `full`. Defaults to `standard`; `standard` includes activity completion flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal; `full` currently matches `standard` for shipped effects. |
 | Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |

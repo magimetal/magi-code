@@ -19,11 +19,15 @@ Default context budget:
 | `context.reserve_tokens` | `16384` |
 | `context.keep_recent_tokens` | `20000` (legacy; not used for active provider replay) |
 
-Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, hook lifecycle records, session titles, and context-cache events is excluded.
+Active session continuity replays full provider-visible JSONL history as ordered structured conversation records before the current user prompt until a valid `/compact` checkpoint exists. Prior user turns, assistant text, provider response items, tool calls, and tool results remain distinct; local telemetry such as hook diagnostics, hook lifecycle records, session titles, and context-cache events is excluded.
 
 Local-only event types include `hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`. `hook_lifecycle` records preserve sanitized hook start/success/failure history for local audit and Mission Control replay without rerunning hooks. They are excluded from provider replay, recent context helpers, context-budget accounting, and cache-key material. No session history is silently summarized, recent-sliced, or truncated for provider requests.
 
-If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Current remediation: start a new session; explicit compaction is future work.
+`/compact [custom instructions]` creates an explicit replay checkpoint for an active persisted session. The command sends the current provider-visible replay state to the selected compaction model with `prompts/compact.md`, no tool execution, and no tool definitions. On success, one append-only `compaction` event stores the sanitized summary plus non-secret provider/model metadata; raw earlier JSONL events remain on disk. Future provider requests include exactly the latest valid summary boundary plus provider-visible events after that checkpoint. Repeated compaction uses current replay state, so older raw turns are not resurrected. Sessions disabled with `--no-session` or missing an active session fail locally before provider dispatch.
+
+Compaction uses the active provider/model by default. To override, set both non-blank `compaction.provider` and `compaction.model` in `settings.json`; partial or blank override fails without writing a checkpoint. Use `/new` when you want a clean session instead of a summarized continuation boundary.
+
+If full assembled request exceeds `context.max_tokens - context.reserve_tokens` while `context.enabled` is `true`, the run fails locally before provider dispatch with estimated size, threshold, and remediation. Current remediation: run `/compact`, choose a larger compaction model, or start `/new`.
 
 `context.keep_recent_tokens` remains accepted for settings compatibility and bounded non-provider helper reads, but it no longer selects active provider-visible session history.
 

@@ -3,6 +3,7 @@ mod agent_runner;
 mod cancellation;
 mod cli;
 pub mod commands;
+mod compaction;
 pub mod config;
 pub mod context;
 mod hooks;

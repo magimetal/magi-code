@@ -24,6 +24,8 @@ pub struct Settings {
     pub context: Option<crate::context::ContextBudget>,
     #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
     pub session_titles: SessionTitleSettings,
+    #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
+    pub compaction: CompactionSettings,
     #[serde(
         default,
         skip_serializing_if = "crate::tools::ToolSettings::is_default"
@@ -52,6 +54,7 @@ impl Default for Settings {
             file_autocomplete_respects_gitignore: true,
             context: None,
             session_titles: SessionTitleSettings::default(),
+            compaction: CompactionSettings::default(),
             tools: crate::tools::ToolSettings::default(),
             hooks: HookSettings::default(),
             custom_providers: BTreeMap::new(),
@@ -125,6 +128,59 @@ impl TuiSettings {
 
 fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
     *value == TuiEffectMode::Standard
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompactionSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompactionConfig {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+}
+
+impl CompactionSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn resolve_config(
+        &self,
+        active_provider: &str,
+        active_model: &str,
+    ) -> Result<CompactionConfig, String> {
+        let provider = self.provider.as_deref().map(str::trim);
+        let model = self.model.as_deref().map(str::trim);
+        match (provider, model) {
+            (None, None) => Ok(CompactionConfig {
+                provider: non_blank_active(active_provider, "provider")?.to_string(),
+                model: non_blank_active(active_model, "model")?.to_string(),
+            }),
+            (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
+                Ok(CompactionConfig {
+                    provider: provider.to_string(),
+                    model: model.to_string(),
+                })
+            }
+            _ => Err("compaction.provider and compaction.model must either both be configured and non-blank, or both be omitted to inherit the active provider/model".to_string()),
+        }
+    }
+}
+
+fn non_blank_active<'a>(value: &'a str, field: &str) -> Result<&'a str, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        Err(format!(
+            "active assistant {field} is blank; set active provider/model or configure both compaction.provider and compaction.model"
+        ))
+    } else {
+        Ok(trimmed)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -295,6 +351,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     mutate(&mut settings);
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
+    let compaction = serde_json::to_value(&settings.compaction)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
     let tui = serde_json::to_value(&settings.tui)?;
     let thinking_level = serde_json::to_value(settings.thinking_level)?;
@@ -310,6 +367,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("session_titles");
     } else {
         object.insert("session_titles".to_string(), session_titles);
+    }
+    if settings.compaction.is_default() {
+        object.remove("compaction");
+    } else {
+        object.insert("compaction".to_string(), compaction);
     }
     if settings.hooks.is_default() {
         object.remove("hooks");

@@ -2,7 +2,10 @@ use crate::{
     ChatMessage, Usage,
     persistence::atomic_write,
     providers::{ProviderConversationItem, ProviderToolResult},
-    sessions::{Session, SessionEvent, SessionEventKind, SessionReadDiagnostic},
+    sessions::{
+        Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
+        latest_valid_compaction_checkpoint,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -300,15 +303,25 @@ pub(crate) fn build_conversation_replay(
     };
     let mut builder = ConversationReplayBuilder::default();
     let tolerant = session.read_events_tolerant()?;
-    for event in &tolerant.events {
+    let (checkpoint, mut replay_diagnostics) =
+        latest_valid_compaction_checkpoint(session.id(), &tolerant.events);
+    let start_index = checkpoint
+        .as_ref()
+        .map(|checkpoint| checkpoint.event_index + 1)
+        .unwrap_or(0);
+    if let Some(checkpoint) = checkpoint {
+        builder.push_compaction_summary(&checkpoint.summary);
+    }
+    for event in tolerant.events.iter().skip(start_index) {
         builder.push_event(event);
     }
     builder.finish();
+    replay_diagnostics.extend(builder.replay_diagnostics);
     Ok(ConversationReplay {
         items: builder.items,
         legacy_lossy_events: builder.legacy_lossy_events,
         session_read_diagnostics: tolerant.diagnostics,
-        replay_diagnostics: builder.replay_diagnostics,
+        replay_diagnostics,
     })
 }
 
@@ -335,6 +348,12 @@ struct ReplayTurn {
 }
 
 impl ConversationReplayBuilder {
+    fn push_compaction_summary(&mut self, summary: &str) {
+        self.items.push(ProviderConversationItem::Message(ChatMessage::user(
+            format!("Session compaction summary. Earlier session events are represented only by this summary:\n\n{summary}"),
+        )));
+    }
+
     fn push_event(&mut self, event: &SessionEvent) {
         match event.kind() {
             Some(SessionEventKind::AssistantChunk) => {
@@ -399,6 +418,7 @@ impl ConversationReplayBuilder {
                 self.flush_assistant_chunks();
                 self.push_tool_result(event);
             }
+            Some(SessionEventKind::Compaction) => {}
             _ if is_local_only_session_event(event) => {
                 if diagnostic_is_provider_failure(event)
                     && let Some(turn) = self.active_turn.as_mut()
@@ -1410,6 +1430,208 @@ mod tests {
 
     fn replay_material(replay: &ConversationReplay) -> String {
         conversation_cache_material("p", "m", "sys", &replay.items)
+    }
+
+    #[test]
+    fn conversation_replay_uses_latest_valid_compaction_as_hard_boundary() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"RAW_BEFORE_BOUNDARY"}),
+        );
+        crate::sessions::record_session_compaction(
+            &session,
+            temp.path(),
+            "SUMMARY_ONCE",
+            "provider-a",
+            "model-a",
+            1,
+        )
+        .unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"AFTER_BOUNDARY"}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains("SUMMARY_ONCE"));
+        assert_eq!(material.matches("SUMMARY_ONCE").count(), 1);
+        assert!(material.contains("AFTER_BOUNDARY"));
+        assert!(!material.contains("RAW_BEFORE_BOUNDARY"));
+    }
+
+    #[test]
+    fn conversation_replay_malformed_latest_compaction_falls_back_to_previous_valid() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"RAW_BEFORE_FIRST"}),
+        );
+        crate::sessions::record_session_compaction(
+            &session,
+            temp.path(),
+            "VALID_SUMMARY",
+            "provider-a",
+            "model-a",
+            1,
+        )
+        .unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"AFTER_VALID"}),
+        );
+        let malformed = crate::sessions::SessionEvent::new(
+            "compaction",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"schema_version": 1, "summary":" "}),
+        );
+        session.append(&malformed).unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"AFTER_MALFORMED"}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains("VALID_SUMMARY"));
+        assert_eq!(material.matches("VALID_SUMMARY").count(), 1);
+        assert!(material.contains("AFTER_VALID"));
+        assert!(material.contains("AFTER_MALFORMED"));
+        assert!(!material.contains("RAW_BEFORE_FIRST"));
+        assert!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .any(|message| message.contains("empty_summary"))
+        );
+    }
+
+    #[test]
+    fn conversation_replay_repeated_compaction_uses_only_latest_summary_and_suffix() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"ERA_ONE_RAW"}),
+        );
+        crate::sessions::record_session_compaction(
+            &session,
+            temp.path(),
+            "FIRST_SUMMARY",
+            "provider-a",
+            "model-a",
+            1,
+        )
+        .unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"ERA_TWO_RAW"}),
+        );
+        crate::sessions::record_session_compaction(
+            &session,
+            temp.path(),
+            "SECOND_SUMMARY",
+            "provider-a",
+            "model-a",
+            3,
+        )
+        .unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"ERA_THREE_RAW"}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains("SECOND_SUMMARY"));
+        assert_eq!(material.matches("SECOND_SUMMARY").count(), 1);
+        assert!(material.contains("ERA_THREE_RAW"));
+        assert!(!material.contains("FIRST_SUMMARY"));
+        assert!(!material.contains("ERA_ONE_RAW"));
+        assert!(!material.contains("ERA_TWO_RAW"));
+    }
+
+    #[test]
+    fn conversation_replay_preserves_post_compaction_tool_pairs() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"before"}),
+        );
+        crate::sessions::record_session_compaction(
+            &session,
+            temp.path(),
+            "SUMMARY",
+            "provider-a",
+            "model-a",
+            1,
+        )
+        .unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"use tool"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_call",
+            json!({"id":"post_call","name":"read","arguments":{"path":"a.txt"}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_result",
+            json!({"call_id":"post_call","result":{"tool_name":"read","success":true,"content":"POST_TOOL_OUTPUT"}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "assistant_output",
+            json!({"text":"done"}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains("SUMMARY"));
+        assert!(material.contains("post_call"));
+        assert!(material.contains("POST_TOOL_OUTPUT"));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ToolResult(result) if result.call_id == "post_call"
+        )));
     }
 
     #[test]

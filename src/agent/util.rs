@@ -38,7 +38,7 @@ pub(super) fn safe_error_message(error: &anyhow::Error) -> String {
         .unwrap_or_else(|| "unknown error".to_string())
 }
 
-pub(super) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
+pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
     request
         .conversation_items()
         .iter()

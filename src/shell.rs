@@ -153,7 +153,7 @@ impl LineReader for RustylineLineReader {
         writer.flush()?;
         match self.editor.readline(prompt) {
             Ok(line) => {
-                if !line.trim().is_empty() {
+                if !line.trim().is_empty() && !line.trim_start().starts_with("/compact") {
                     self.editor.add_history_entry(line.as_str())?;
                 }
                 Ok(LineRead::Line(line))
@@ -279,6 +279,9 @@ fn handle_builtin_interactive(
     }
     if command == BuiltInCommand::Logout {
         return handle_logout_builtin_interactive(arg, state, line_reader, writer);
+    }
+    if command == BuiltInCommand::Compact {
+        writeln!(writer, "compacting session…")?;
     }
     handle_builtin(command, arg, state)
 }
@@ -532,6 +535,7 @@ pub fn handle_builtin(
     state: &mut ShellState,
 ) -> anyhow::Result<String> {
     match command {
+        BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::New => {
             let session = state.session_manager.create()?;
             state.current_session = Some(session);
@@ -630,6 +634,43 @@ pub fn handle_builtin(
     }
 }
 
+fn handle_compact_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
+    let Some(session) = state.current_session.clone() else {
+        anyhow::bail!(
+            "/compact requires an active persisted session; start without --no-session or run /new"
+        )
+    };
+    let mut active_config = state
+        .config
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("/compact requires loaded runtime config"))?;
+    active_config.model = Some(state.model.clone());
+    let settings = crate::config::read_settings(&active_config.paths)?;
+    if let Some(auth_state) = crate::compaction::refresh_active_auth_for_compaction_if_inherited(
+        &mut active_config,
+        &settings,
+        &state.auth_state,
+    )? {
+        state.auth_state = auth_state;
+    }
+    if let Some(config) = &mut state.config {
+        config.auth = active_config.auth.clone();
+        config.model = active_config.model.clone();
+    }
+    let result = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
+        active_config,
+        settings,
+        session,
+        cwd: state.cwd.clone(),
+        cancellation: crate::cancellation::AgentCancellation::default(),
+        custom_instructions: arg.map(str::to_string),
+    })?;
+    match result {
+        Some(result) => Ok(crate::compaction::compaction_success_message(&result)),
+        None => Ok("compaction produced empty summary; no checkpoint was written".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,6 +701,75 @@ mod tests {
             },
         );
         crate::config::write_auth(paths, &auth).unwrap();
+    }
+
+    fn start_sse_server(summary: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                        let mut buffer = [0_u8; 4096];
+                        let _ = std::io::Read::read(&mut stream, &mut buffer);
+                        let payload =
+                            format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+                        break;
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    _ => break,
+                }
+            }
+        });
+        format!("http://{addr}/v1")
+    }
+
+    fn write_compaction_override_settings(
+        paths: &crate::config::McPaths,
+        provider: &str,
+        model: &str,
+        base_url: &str,
+    ) {
+        let settings = crate::config::Settings {
+            compaction: crate::config::CompactionSettings {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+            },
+            custom_providers: std::collections::BTreeMap::from([(
+                provider.to_string(),
+                crate::config::make_custom_provider_config("Local", base_url, "").unwrap(),
+            )]),
+            ..crate::config::Settings::default()
+        };
+        crate::config::write_settings(paths, &settings).unwrap();
+    }
+
+    fn missing_codex_config(paths: crate::config::McPaths) -> crate::config::EffectiveConfig {
+        crate::config::EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("gpt-test".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths,
+        }
     }
 
     fn ready_codex_state(temp: &TempDir, paths: &crate::config::McPaths) -> ShellState {
@@ -703,6 +813,13 @@ mod tests {
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Logout,
                 arg: Some("openai-codex".to_string())
+            }
+        );
+        assert_eq!(
+            handle_line("/compact preserve file list", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Compact,
+                arg: Some("preserve file list".to_string())
             }
         );
         assert_eq!(
@@ -959,13 +1076,94 @@ mod tests {
     }
 
     #[test]
-    fn compact_is_not_a_builtin_command() {
-        let commands = CommandRegistry::mvp();
-        let removed_command = format!("/{}", "compact");
+    fn compact_builtin_requires_active_session() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+
+        let error = handle_builtin(BuiltInCommand::Compact, None, &mut state)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("/compact requires an active persisted session"));
+    }
+
+    #[test]
+    fn compact_builtin_uses_override_without_refreshing_missing_active_codex_auth() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let base_url = start_sse_server("shell override summary");
+        write_compaction_override_settings(&paths, "local-provider", "summary-model", &base_url);
+        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
+        state.current_session = Some(state.session_manager.create().unwrap());
+
+        let output = handle_builtin(BuiltInCommand::Compact, None, &mut state).unwrap();
+
+        assert!(output.contains("compaction complete: session"), "{output}");
+        assert!(matches!(
+            state.auth_state,
+            AuthState::Missing { ref provider } if provider == crate::providers::OPENAI_CODEX_PROVIDER
+        ));
+        let session = state.current_session.as_ref().unwrap();
+        let events = session.read_events().unwrap();
         assert_eq!(
-            handle_line(&removed_command, &commands),
-            ShellAction::UnknownCommand(removed_command)
+            events.last().unwrap().payload["summary"],
+            "shell override summary"
         );
+        assert_eq!(events.last().unwrap().payload["provider"], "local-provider");
+        assert_eq!(events.last().unwrap().payload["model"], "summary-model");
+    }
+
+    #[test]
+    fn compact_builtin_still_refreshes_auth_when_inheriting_active_codex_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        crate::config::write_settings(&paths, &crate::config::Settings::default()).unwrap();
+        let mut state = test_state(&temp).with_config(missing_codex_config(paths));
+        state.current_session = Some(state.session_manager.create().unwrap());
+
+        let error = handle_builtin(BuiltInCommand::Compact, None, &mut state)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("missing OAuth auth for provider 'openai-codex'"),
+            "{error}"
+        );
+        assert!(
+            state
+                .current_session
+                .unwrap()
+                .read_events()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn repl_compact_does_not_route_to_prompt_without_active_session() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let commands = CommandRegistry::mvp();
+        let input = b"/compact\n/quit\n";
+        let mut reader = &input[..];
+        let mut output = Vec::new();
+        let mut prompts = Vec::new();
+
+        run_repl(
+            &mut reader,
+            &mut output,
+            &commands,
+            &mut state,
+            |_state, prompt, _writer| {
+                prompts.push(prompt.to_string());
+                Ok(String::new())
+            },
+        )
+        .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("/compact requires an active persisted session"));
+        assert!(prompts.is_empty());
     }
 
     #[test]

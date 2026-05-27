@@ -424,7 +424,7 @@ The order is intentionally boring. Boring systems tend to survive contact with u
 - **References:**
   - `docs/adr/0004-use-token-aware-context-and-local-caching.md`
   - PRD acceptance: context assembly enforces token budget and deterministic fallback when exceeded.
-  - Reference: `/Users/magimetal/Dev/_third-party/pi-mono/packages/coding-agent/docs/compaction.md`
+  - Reference: third-party coding-agent compaction design document (historical source path omitted to avoid confusion with this repo's `prompts/compact.md` filename contract)
   - Reference tests: `/Users/magimetal/Dev/_third-party/pi-mono/packages/coding-agent/test/agent-session-compaction.test.ts`
 - **Acceptance criteria:**
   - Context order is deterministic and tested.

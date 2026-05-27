@@ -145,6 +145,18 @@ impl ProviderRequest {
         Self::from_conversation_with_tool_mode(model, conversation_items, ProviderToolMode::Enabled)
     }
 
+    #[allow(dead_code)]
+    pub fn from_conversation_without_tools(
+        model: impl Into<String>,
+        conversation_items: Vec<ProviderConversationItem>,
+    ) -> Self {
+        Self::from_conversation_with_tool_mode(
+            model,
+            conversation_items,
+            ProviderToolMode::Disabled,
+        )
+    }
+
     pub fn conversation_items(&self) -> &[ProviderConversationItem] {
         &self.conversation_items
     }

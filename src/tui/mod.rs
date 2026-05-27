@@ -105,6 +105,9 @@ pub(crate) enum TuiEvent {
         visible_rows: usize,
     },
     LoginInstructions(crate::login::LoginInstructions),
+    CompactionFinished {
+        result: Result<Option<crate::compaction::CompactionResult>, String>,
+    },
     LoginFinished {
         provider_id: String,
         result: Result<String, String>,
@@ -207,6 +210,19 @@ fn drain_tui_events(
                 state.status = "OpenAI Codex login waiting for browser callback or pasted redirect"
                     .to_string();
             }
+            TuiEvent::CompactionFinished { result } => match result {
+                Ok(Some(result)) => {
+                    state.status = crate::compaction::compaction_success_message(&result);
+                }
+                Ok(None) => {
+                    state.status =
+                        "compaction produced empty summary; no checkpoint was written".to_string();
+                }
+                Err(error) => {
+                    state.record_error_transcript(&error);
+                    state.status = error;
+                }
+            },
             TuiEvent::LoginFinished {
                 provider_id,
                 result,
@@ -1181,6 +1197,10 @@ impl MissionControlApp {
                 }
                 return false;
             }
+            TuiSubmitCommand::Compact(arg) => {
+                self.start_compaction(arg.map(str::to_string), ui_state);
+                return false;
+            }
             TuiSubmitCommand::Unsupported(command) => {
                 let message = format!("unknown command: {command}");
                 let _ = record_session_event(
@@ -1359,6 +1379,104 @@ impl MissionControlApp {
             outcome_reconciled: false,
         });
         true
+    }
+
+    fn start_compaction(
+        &mut self,
+        custom_instructions: Option<String>,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        let Some(session) = self.state.current_session.clone() else {
+            let message =
+                "/compact requires an active persisted session; start without --no-session or run /new"
+                    .to_string();
+            let _ = send_critical(&self.events, TuiEvent::Error(message));
+            return;
+        };
+        let mut active_config = self
+            .state
+            .config
+            .clone()
+            .unwrap_or_else(|| self.config.clone());
+        active_config.model = Some(self.state.model.clone());
+        let settings = match crate::config::read_settings(&active_config.paths) {
+            Ok(settings) => settings,
+            Err(error) => {
+                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                return;
+            }
+        };
+        let refreshed_auth =
+            match crate::compaction::refresh_active_auth_for_compaction_if_inherited(
+                &mut active_config,
+                &settings,
+                &self.state.auth_state,
+            ) {
+                Ok(auth_state) => auth_state,
+                Err(error) => {
+                    let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                    return;
+                }
+            };
+        if let Some(auth_state) = refreshed_auth {
+            self.state.auth_state = auth_state;
+        }
+        if let Some(config) = &mut self.state.config {
+            config.auth = active_config.auth.clone();
+            config.model = active_config.model.clone();
+        }
+        self.config.auth = active_config.auth.clone();
+        self.config.model = active_config.model.clone();
+        ui_state.provider_ready = self.state.auth_state.is_ready();
+        ui_state.status = "compacting session…".to_string();
+        self.active_run = true;
+        let cwd = self.state.cwd.clone();
+        let sender = self.events.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let worker_cancel = Arc::clone(&cancel);
+        let worker_outcome = Arc::clone(&outcome);
+        let handle = thread::spawn(move || {
+            if worker_cancel.load(Ordering::SeqCst) {
+                send_completion(
+                    &sender,
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::CompactionFinished {
+                        result: Err("compaction canceled; no checkpoint was written".to_string()),
+                    }),
+                );
+                return;
+            }
+            let result = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
+                active_config,
+                settings,
+                session: session.clone(),
+                cwd: cwd.clone(),
+                cancellation: crate::cancellation::AgentCancellation::new(worker_cancel),
+                custom_instructions,
+            })
+            .map_err(|error| error.to_string());
+            if let Err(error) = &result {
+                let _ = record_session_event(
+                    Some(&session),
+                    &cwd,
+                    SessionEventKind::Diagnostic,
+                    serde_json::json!({"level":"error", "message": error}),
+                );
+            }
+            send_completion(
+                &sender,
+                &worker_outcome,
+                Some(WorkerFinalEvent::CompactionFinished { result }),
+            );
+        });
+        self.worker = Some(WorkerState {
+            handle,
+            cancel,
+            login_manual: None,
+            outcome,
+            outcome_reconciled: false,
+        });
     }
 
     fn open_login_picker(
@@ -1930,6 +2048,61 @@ mod tests {
             settings_file: root.join("mc/settings.json"),
             auth_file: root.join("mc/auth.json"),
         }
+    }
+
+    fn start_sse_server(summary: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                        let mut buffer = [0_u8; 4096];
+                        let _ = std::io::Read::read(&mut stream, &mut buffer);
+                        let payload =
+                            format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        let _ = std::io::Write::write_all(&mut stream, response.as_bytes());
+                        break;
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    _ => break,
+                }
+            }
+        });
+        format!("http://{addr}/v1")
+    }
+
+    fn write_compaction_override_settings(
+        paths: &crate::config::McPaths,
+        provider: &str,
+        model: &str,
+        base_url: &str,
+    ) {
+        let settings = crate::config::Settings {
+            compaction: crate::config::CompactionSettings {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+            },
+            custom_providers: std::collections::BTreeMap::from([(
+                provider.to_string(),
+                crate::config::make_custom_provider_config("Local", base_url, "").unwrap(),
+            )]),
+            ..crate::config::Settings::default()
+        };
+        crate::config::write_settings(paths, &settings).unwrap();
     }
 
     fn test_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionControlApp {
@@ -2536,6 +2709,7 @@ mod tests {
 
     #[test]
     fn unsupported_slash_command_recognizer_keeps_new_model_skills_system_prompt_and_quit_tokens() {
+        assert_eq!(unsupported_slash_command("/compact keep file paths"), None);
         assert_eq!(unsupported_slash_command("/model gpt-next"), None);
         assert_eq!(unsupported_slash_command("/skills"), None);
         assert_eq!(unsupported_slash_command("/system-prompt"), None);
@@ -2556,8 +2730,59 @@ mod tests {
     }
 
     #[test]
+    fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+        app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
+        app.config.model = Some("active-model".to_string());
+        app.config.auth = None;
+        app.state.config = Some(app.config.clone());
+        app.state.model = "active-model".to_string();
+        app.state.auth_state = crate::config::AuthState::Missing {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        let base_url = start_sse_server("tui override summary");
+        write_compaction_override_settings(
+            &app.config.paths,
+            "local-provider",
+            "summary-model",
+            &base_url,
+        );
+        let mut ui_state = state::MissionControlState {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+            model: "active-model".to_string(),
+            provider_ready: false,
+            ..Default::default()
+        };
+
+        app.start_compaction(None, &mut ui_state);
+
+        assert!(app.worker.is_some());
+        assert!(app.active_run);
+        assert!(!ui_state.provider_ready);
+        assert_eq!(ui_state.status, "compacting session…");
+        let worker = app.worker.take().unwrap();
+        worker.handle.join().unwrap();
+        let result = drain_tui_events(&receiver, &mut ui_state);
+        assert!(result.run_finished);
+        assert!(ui_state.status.contains("compaction complete: session"));
+        let events = session.read_events().unwrap();
+        assert_eq!(
+            events.last().unwrap().payload["summary"],
+            "tui override summary"
+        );
+        assert_eq!(events.last().unwrap().payload["provider"], "local-provider");
+        assert_eq!(events.last().unwrap().payload["model"], "summary-model");
+    }
+
+    #[test]
     fn submit_idle_only_commands_reject_while_provider_run_active() {
         let cases = [
+            ("/compact", "cannot compact while a prompt is running"),
             ("/login", "cannot start login while a prompt is running"),
             ("/logout", "cannot logout while a prompt is running"),
             ("/model", "cannot change model while a prompt is running"),
@@ -2673,6 +2898,55 @@ mod tests {
         assert!(app.worker.is_none());
         assert!(receiver.try_recv().is_err());
         assert!(session.read_events().unwrap().is_empty());
+    }
+
+    #[test]
+    fn submit_compact_requires_active_session_and_creates_no_worker() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut ui_state = state::MissionControlState::default();
+
+        app.submit(
+            "/compact".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
+
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::Error(message) if message.contains("/compact requires an active persisted session")
+        ));
+        assert!(app.worker.is_none());
+        assert!(!app.active_run);
+    }
+
+    #[test]
+    fn compaction_finished_event_sets_success_status_without_transcript() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        sender
+            .send(TuiEvent::CompactionFinished {
+                result: Ok(Some(crate::compaction::CompactionResult {
+                    session_id: "session-1".to_string(),
+                    summary: "summary".to_string(),
+                    provider: "local".to_string(),
+                    model: "compact-model".to_string(),
+                })),
+            })
+            .unwrap();
+        sender.send(TuiEvent::RunFinished).unwrap();
+        let mut ui_state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut ui_state);
+
+        assert!(result.run_finished);
+        assert!(
+            ui_state
+                .status
+                .contains("compaction complete: session session-1")
+        );
+        assert!(ui_state.transcript.is_empty());
     }
 
     #[test]

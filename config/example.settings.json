@@ -12,6 +12,10 @@
     "provider": "local-provider",
     "model": "small-title-model"
   },
+  "compaction": {
+    "provider": "openai-codex",
+    "model": "gpt-5.5"
+  },
   "context": {
     "enabled": true,
     "max_tokens": 128000,

@@ -20,13 +20,13 @@ pub use custom_provider_config::{
 };
 pub use hooks::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings};
 pub use paths::McPaths;
-pub(crate) use settings::SessionTitleConfig;
 pub(crate) use settings::set_selected_model;
+pub(crate) use settings::{CompactionConfig, SessionTitleConfig};
 pub use settings::{
-    SessionTitleSettings, Settings, TuiEffectMode, TuiSettings, disabled_skill_names,
-    read_settings, remove_custom_provider, selected_primary_agent, set_selected_primary_agent,
-    set_skill_disabled, set_thinking_level, update_settings_preserving_unknown_top_level_fields,
-    upsert_custom_provider, write_settings,
+    CompactionSettings, SessionTitleSettings, Settings, TuiEffectMode, TuiSettings,
+    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
+    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 
@@ -329,6 +329,78 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(mode);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn compaction_settings_default_to_active_or_require_complete_override() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.compaction, CompactionSettings::default());
+        assert_eq!(
+            absent
+                .compaction
+                .resolve_config(" active-provider ", " active-model ")
+                .unwrap(),
+            CompactionConfig {
+                provider: "active-provider".to_string(),
+                model: "active-model".to_string(),
+            }
+        );
+
+        let override_settings: Settings = serde_json::from_str(
+            r#"{"compaction":{"provider":" compact-provider ","model":" compact-model "}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            override_settings
+                .compaction
+                .resolve_config("active-provider", "active-model")
+                .unwrap(),
+            CompactionConfig {
+                provider: "compact-provider".to_string(),
+                model: "compact-model".to_string(),
+            }
+        );
+
+        for raw in [
+            r#"{"compaction":{"provider":"compact-provider"}}"#,
+            r#"{"compaction":{"model":"compact-model"}}"#,
+            r#"{"compaction":{"provider":" ","model":"compact-model"}}"#,
+            r#"{"compaction":{"provider":"compact-provider","model":" "}}"#,
+        ] {
+            let settings: Settings = serde_json::from_str(raw).unwrap();
+            let error = settings
+                .compaction
+                .resolve_config("active-provider", "active-model")
+                .unwrap_err();
+            assert!(error.contains("compaction.provider"), "{error}");
+        }
+    }
+
+    #[test]
+    fn compaction_settings_persistence_preserves_unknown_fields() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":{"keep":true},"compaction":{"provider":"old","model":"old-model"}}"#,
+        )
+        .unwrap();
+
+        update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.compaction = CompactionSettings {
+                provider: Some("new".to_string()),
+                model: Some("new-model".to_string()),
+            };
+        })
+        .unwrap();
+
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["future_setting"]["keep"], true);
+        assert_eq!(value["compaction"]["provider"], "new");
+        assert_eq!(value["compaction"]["model"], "new-model");
+        assert!(!value.to_string().contains("api_key"));
     }
 
     #[test]

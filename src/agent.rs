@@ -15,8 +15,7 @@ use self::{
     tool_lifecycle::{ToolLifecycleRun, run_tool_lifecycle},
     turn_state::AgentTurnState,
     util::{
-        AssistantChunkBatch, AssistantOnlySink, estimate_provider_request_input_tokens,
-        normalize_agent_identifier, safe_error_message,
+        AssistantChunkBatch, AssistantOnlySink, normalize_agent_identifier, safe_error_message,
     },
 };
 use crate::{
@@ -44,6 +43,8 @@ use std::{
     time::Duration,
 };
 
+pub(crate) use self::prompt::load_compact_prompt;
+pub(crate) use self::util::estimate_provider_request_input_tokens;
 pub(crate) use crate::cancellation::is_run_canceled;
 
 // Retained for crate-internal compatibility tests around text-delta callbacks;
@@ -556,7 +557,7 @@ impl AgentSession {
         }
         anyhow::bail!(
             "full session history request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold} tokens \
-             (max_tokens={}, reserve_tokens={}); no history was omitted; start a new session or use a future explicit compaction feature",
+             (max_tokens={}, reserve_tokens={}); no history was omitted; run /compact, choose a larger compaction model, or start /new",
             self.context_budget.max_tokens,
             self.context_budget.reserve_tokens
         )

@@ -44,6 +44,7 @@ pub(super) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::ModelCatalog { .. }
         | TuiEvent::LoginInstructions(_)
         | TuiEvent::LoginFinished { .. }
+        | TuiEvent::CompactionFinished { .. }
         | TuiEvent::Done
         | TuiEvent::RunCanceled { .. }
         | TuiEvent::RunFinished
