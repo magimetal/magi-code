@@ -866,8 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_provider_models_dev_provider_some_openai_enriches_from_fixture_and_preserves_provider_id()
-     {
+    fn custom_provider_openai_enriches_from_fixture_and_preserves_provider_id() {
         let fixture = serde_json::json!({
             "openai": {
                 "models": {
