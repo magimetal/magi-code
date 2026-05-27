@@ -122,6 +122,7 @@ pub struct ProviderRequest {
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
+    explicit_reasoning_supported: bool,
     semantic_progress_timeout: Option<Duration>,
 }
 
@@ -237,6 +238,15 @@ impl ProviderRequest {
         self
     }
 
+    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
+        self.explicit_reasoning_supported = supported;
+        self
+    }
+
+    pub(crate) fn explicit_reasoning_supported(&self) -> bool {
+        self.explicit_reasoning_supported
+    }
+
     pub(crate) fn with_semantic_progress_timeout(mut self, timeout: Duration) -> Self {
         self.semantic_progress_timeout = Some(timeout);
         self
@@ -269,6 +279,7 @@ impl ProviderRequest {
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
+            explicit_reasoning_supported: false,
             semantic_progress_timeout: None,
         }
     }
@@ -386,6 +397,7 @@ mod tests {
                 label: "Local AI".to_string(),
                 base_url: "http://localhost:8080/v1".to_string(),
                 api_key_env_var: None,
+                models_dev_provider: None,
             },
         );
         let config = EffectiveConfig {

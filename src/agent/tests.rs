@@ -327,6 +327,51 @@ impl Provider for ParentSubagentProvider {
     }
 }
 
+struct ParentSubagentMixedToolProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl Provider for ParentSubagentMixedToolProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let tool_results = request.tool_results();
+        let is_child_prompt = request
+            .messages()
+            .iter()
+            .any(|message| message.content.contains("Subagent g1 task intent"));
+        self.requests.lock().unwrap().push(request);
+        if tool_results
+            .iter()
+            .any(|result| result.call_id == "parent_subagents")
+        {
+            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+        } else if tool_results
+            .iter()
+            .any(|result| result.call_id == "child_read")
+        {
+            on_event(ProviderEvent::TextDelta(" child done".to_string()))?;
+        } else if is_child_prompt {
+            on_event(ProviderEvent::TextDelta("child will read".to_string()))?;
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "child_read".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"file.txt"}),
+            }))?;
+        } else {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "parent_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
+            }))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
 struct ParentSubagentHookFailureProvider {
     requests: Mutex<Vec<ProviderRequest>>,
 }
@@ -583,6 +628,63 @@ fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() 
 }
 
 #[test]
+fn mixed_text_tool_turn_defers_assistant_complete_until_tools_finish() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("I will inspect.".to_string()),
+            read_call("call_mixed"),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta(" done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "I will inspect. done");
+    let assistant_delta = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::AssistantDelta { text } if text == "I will inspect."))
+        .expect("live assistant delta");
+    let tool_started = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_mixed"))
+        .expect("tool started");
+    let tool_result = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolResult { call, .. } if call.id == "call_mixed"))
+        .expect("tool result");
+    let first_complete = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::AssistantComplete { text } if text == "I will inspect."))
+        .expect("mixed-turn assistant complete");
+
+    assert!(assistant_delta < tool_started);
+    assert!(tool_started < tool_result);
+    assert!(tool_result < first_complete);
+}
+
+#[test]
 fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "final tool text").unwrap();
@@ -689,6 +791,83 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
             "{display_only} leaked"
         );
     }
+}
+
+#[test]
+fn subagent_activity_finishes_tools_before_assistant_finished() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "child file text").unwrap();
+    let provider = Arc::new(ParentSubagentMixedToolProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        sessions_root: None,
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks: None,
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+    let mut sink = ProbeActivitySink::new(|_| {});
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let events = sink.sender_events.lock().unwrap();
+    let assistant_started = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                ActivityEvent::Started {
+                    kind: ActivityKind::Assistant,
+                    ..
+                }
+            )
+        })
+        .expect("assistant started");
+    let assistant_delta = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::Delta { preview, .. } if preview == "child will read"))
+        .expect("assistant delta");
+    let tool_preview = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str().contains("child_read")))
+        .expect("child tool final preview");
+    let tool_finished = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().contains("child_read")))
+        .expect("child tool finished");
+    let assistant_finished = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().ends_with("/assistant")))
+        .expect("assistant finished");
+
+    assert!(assistant_started < assistant_delta);
+    assert!(assistant_delta < tool_preview);
+    assert!(tool_finished < assistant_finished);
+    assert!(tool_preview < assistant_finished);
 }
 
 #[cfg(unix)]
@@ -2229,9 +2408,9 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
             OutputEvent::UserPrompt { .. },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: first },
-            OutputEvent::AssistantComplete { text: first_complete },
             OutputEvent::ToolStarted { .. },
             OutputEvent::ToolResult { .. },
+            OutputEvent::AssistantComplete { text: first_complete },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: second },
             OutputEvent::AssistantComplete { text: complete },
@@ -2259,7 +2438,7 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
 }
 
 #[test]
-fn assistant_complete_emitted_before_tool_result_for_pre_tool_segment_recovery() {
+fn assistant_complete_emitted_after_tool_result_for_pre_tool_segment_recovery() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
     let provider = ScriptedProvider::new(vec![
@@ -2295,9 +2474,9 @@ fn assistant_complete_emitted_before_tool_result_for_pre_tool_segment_recovery()
             OutputEvent::UserPrompt { .. },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: first_delta },
-            OutputEvent::AssistantComplete { text: first_complete },
             OutputEvent::ToolStarted { .. },
             OutputEvent::ToolResult { .. },
+            OutputEvent::AssistantComplete { text: first_complete },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: second_delta },
             OutputEvent::AssistantComplete { text: second_complete },

@@ -12,6 +12,12 @@ pub struct CustomProviderConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub api_key_env_var: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_models_dev_provider",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub models_dev_provider: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +40,11 @@ pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::
         if let Some(env_var) = &custom.api_key_env_var {
             validate_env_var_name(env_var).map_err(|error| {
                 anyhow::anyhow!("custom provider '{id}' has invalid api_key_env_var: {error}")
+            })?;
+        }
+        if let Some(models_dev_provider) = &custom.models_dev_provider {
+            validate_models_dev_provider_namespace(models_dev_provider).map_err(|error| {
+                anyhow::anyhow!("custom provider '{id}' has invalid models_dev_provider: {error}")
             })?;
         }
     }
@@ -107,6 +118,28 @@ pub fn validate_optional_env_var_name(name: &str) -> anyhow::Result<Option<Strin
     validate_env_var_name(name).map(Some)
 }
 
+pub fn validate_models_dev_provider_namespace(namespace: &str) -> anyhow::Result<String> {
+    let namespace = namespace.trim();
+    if looks_like_secret_value(namespace) {
+        anyhow::bail!(
+            "models.dev provider namespace looks like a secret value; enter a namespace such as openai"
+        );
+    }
+    if namespace.len() > 63
+        || namespace.is_empty()
+        || !namespace.as_bytes()[0].is_ascii_lowercase()
+        || namespace.ends_with('-')
+        || !namespace
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    {
+        anyhow::bail!(
+            "models.dev provider namespace must match ^[a-z][a-z0-9-]{{0,62}}$ with no trailing hyphen"
+        );
+    }
+    Ok(namespace.to_string())
+}
+
 pub fn derive_custom_provider_id(label: &str) -> anyhow::Result<String> {
     let mut id = String::new();
     let mut last_was_separator = false;
@@ -178,10 +211,28 @@ pub fn make_custom_provider_config(
         label: label.to_string(),
         base_url: normalize_custom_provider_base_url(base_url)?,
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
+        models_dev_provider: None,
     })
 }
 
 fn deserialize_optional_env_var<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }))
+}
+
+fn deserialize_optional_models_dev_provider<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

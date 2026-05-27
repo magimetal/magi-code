@@ -98,7 +98,8 @@ Configuration precedence:
     "hosted-provider": {
       "label": "Hosted Provider",
       "base_url": "https://provider.example/v1",
-      "api_key_env_var": "HOSTED_PROVIDER_API_KEY"
+      "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
+      "models_dev_provider": "openrouter"
     }
   },
   "disabled_skills": ["example-skill-name"],
@@ -108,7 +109,8 @@ Configuration precedence:
 
 Notes:
 
-- `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. In v1, explicit reasoning effort is sent only for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`). Unsupported models and custom providers safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
+- `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. Explicit reasoning effort is sent for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`) and for custom providers only when cached catalog metadata from an exact `models_dev_provider` namespace match explicitly marks reasoning effort as supported. Unsupported or unknown providers/models safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
+- `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Custom providers are enriched only when this exact namespace and the model id exist in `models.dev`; magi-code does not infer namespaces from labels, base URLs, or model prefixes. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
@@ -136,6 +138,7 @@ Notes:
 | `NO_COLOR` | `no_color` | None | Non-secret styling option; env presence overrides settings. |
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
+| Custom provider metadata namespace | `custom_providers.<id>.models_dev_provider` | None | Optional non-secret exact `models.dev` provider namespace for catalog enrichment; never a credential. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |

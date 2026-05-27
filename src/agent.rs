@@ -103,6 +103,7 @@ pub struct AgentSession {
     system_prompt: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
+    explicit_reasoning_supported: bool,
     context_cache_dir: Option<PathBuf>,
 }
 
@@ -112,6 +113,7 @@ pub(crate) struct AgentSessionConfig {
     model: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
+    explicit_reasoning_supported: bool,
     context_cache_dir: Option<PathBuf>,
 }
 
@@ -122,6 +124,7 @@ impl AgentSessionConfig {
             model: normalize_agent_identifier(model.into(), "model"),
             context_budget: ContextBudget::default(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
+            explicit_reasoning_supported: false,
             context_cache_dir: None,
         }
     }
@@ -145,6 +148,11 @@ impl AgentSessionConfig {
         thinking_level: crate::thinking::ThinkingLevel,
     ) -> Self {
         self.thinking_level = thinking_level;
+        self
+    }
+
+    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
+        self.explicit_reasoning_supported = supported;
         self
     }
 }
@@ -227,6 +235,7 @@ impl AgentSession {
             system_prompt,
             context_budget: config.context_budget,
             thinking_level: config.thinking_level,
+            explicit_reasoning_supported: config.explicit_reasoning_supported,
             context_cache_dir: config.context_cache_dir,
         }
     }
@@ -237,6 +246,7 @@ impl AgentSession {
         let mut agent = self
             .with_provider_id(config.provider_id)
             .with_thinking_level(config.thinking_level)
+            .with_explicit_reasoning_support(config.explicit_reasoning_supported)
             .with_context_budget(config.context_budget);
         if let Some(cache_dir) = config.context_cache_dir {
             agent = agent.with_context_cache_dir(cache_dir);
@@ -278,6 +288,11 @@ impl AgentSession {
         thinking_level: crate::thinking::ThinkingLevel,
     ) -> Self {
         self.thinking_level = thinking_level;
+        self
+    }
+
+    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
+        self.explicit_reasoning_supported = supported;
         self
     }
 
@@ -457,17 +472,15 @@ impl AgentSession {
                 break;
             }
 
-            if !turn_state.assistant_segment().is_empty() {
+            let tool_turn_assistant_complete = if !turn_state.assistant_segment().is_empty() {
                 turn_state.prepare_tool_turn();
                 if let Err(error) = assistant_chunk_batch.flush() {
                     session_persistence.warn_once(&mut run.output_sink, &error)?;
                 }
-                if let Some(sink) = run.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::AssistantComplete {
-                        text: turn_state.assistant_segment().to_string(),
-                    })?;
-                }
-            }
+                Some(turn_state.assistant_segment().to_string())
+            } else {
+                None
+            };
 
             run_tool_lifecycle(ToolLifecycleRun {
                 tool_calls,
@@ -480,6 +493,11 @@ impl AgentSession {
                 session_persistence: &mut session_persistence,
                 hook_context: hook_context.clone(),
             })?;
+            if let Some(text) = tool_turn_assistant_complete
+                && let Some(sink) = run.output_sink.as_deref_mut()
+            {
+                sink.output_event(OutputEvent::AssistantComplete { text })?;
+            }
             turn_state.finish_tool_iteration();
             cancellation.check()?;
         }
@@ -519,7 +537,8 @@ impl AgentSession {
         semantic_progress_timeout: Option<Duration>,
     ) -> ProviderRequest {
         let request = ProviderRequest::from_conversation(self.model.clone(), conversation)
-            .with_thinking_level(self.thinking_level);
+            .with_thinking_level(self.thinking_level)
+            .with_explicit_reasoning_support(self.explicit_reasoning_supported);
         match semantic_progress_timeout {
             Some(timeout) => request.with_semantic_progress_timeout(timeout),
             None => request,

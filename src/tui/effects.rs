@@ -326,10 +326,12 @@ impl TuiEffects {
 
     fn insert_activity_completion_target(&mut self, id: ActivityId, area: Rect, effect: Effect) {
         insert_activity_target(
-            &mut self.manager,
-            &mut self.activity_completion_targets,
-            &mut self.activity_completion_order,
-            MAX_ACTIVITY_COMPLETION_EFFECTS,
+            ActivityTargetSet {
+                manager: &mut self.manager,
+                targets: &mut self.activity_completion_targets,
+                order: &mut self.activity_completion_order,
+                max_targets: MAX_ACTIVITY_COMPLETION_EFFECTS,
+            },
             id,
             area,
             effect,
@@ -339,10 +341,12 @@ impl TuiEffects {
 
     fn insert_activity_movement_target(&mut self, id: ActivityId, area: Rect, effect: Effect) {
         insert_activity_target(
-            &mut self.manager,
-            &mut self.activity_movement_targets,
-            &mut self.activity_movement_order,
-            MAX_ACTIVITY_MOVEMENT_EFFECTS,
+            ActivityTargetSet {
+                manager: &mut self.manager,
+                targets: &mut self.activity_movement_targets,
+                order: &mut self.activity_movement_order,
+                max_targets: MAX_ACTIVITY_MOVEMENT_EFFECTS,
+            },
             id,
             area,
             effect,
@@ -431,32 +435,38 @@ impl TuiEffects {
     }
 }
 
-fn insert_activity_target(
-    manager: &mut EffectManager<TuiFxKey>,
-    targets: &mut BTreeMap<ActivityId, ActivityEffectTarget>,
-    order: &mut VecDeque<ActivityId>,
+struct ActivityTargetSet<'a> {
+    manager: &'a mut EffectManager<TuiFxKey>,
+    targets: &'a mut BTreeMap<ActivityId, ActivityEffectTarget>,
+    order: &'a mut VecDeque<ActivityId>,
     max_targets: usize,
+}
+
+fn insert_activity_target(
+    set: ActivityTargetSet<'_>,
     id: ActivityId,
     area: Rect,
     effect: Effect,
     key: impl Fn(ActivityId) -> TuiFxKey,
 ) {
-    if targets.contains_key(&id) {
-        order.retain(|existing| existing != &id);
+    if set.targets.contains_key(&id) {
+        set.order.retain(|existing| existing != &id);
     }
-    while targets.len() >= max_targets {
-        let Some(evicted) = order.pop_front() else {
+    while set.targets.len() >= set.max_targets {
+        let Some(evicted) = set.order.pop_front() else {
             break;
         };
-        targets.remove(&evicted);
-        manager.cancel_unique_effect(key(evicted));
+        set.targets.remove(&evicted);
+        set.manager.cancel_unique_effect(key(evicted));
     }
 
     let area_ref = RefRect::new(area);
     let dynamic_effect = fx::dynamic_area(area_ref.clone(), effect);
-    manager.add_unique_effect(key(id.clone()), dynamic_effect);
-    targets.insert(id.clone(), ActivityEffectTarget { area_ref });
-    order.push_back(id);
+    set.manager
+        .add_unique_effect(key(id.clone()), dynamic_effect);
+    set.targets
+        .insert(id.clone(), ActivityEffectTarget { area_ref });
+    set.order.push_back(id);
 }
 
 fn sync_activity_target_set(

@@ -12,11 +12,13 @@ Never commit real credentials, copied tokens, account ids, terminal auth output,
 
 ### Custom OpenAI-compatible providers
 
-Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, and optional API-key environment variable name.
+Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, and optional `models_dev_provider` namespace for catalog metadata enrichment.
 
 Base URLs must be API roots ending in `/v1`, for example `https://provider.example/v1` or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
 
 Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
+
+`models_dev_provider` is not auth. It is an optional exact `models.dev` provider namespace, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Unknown or absent namespaces stay conservative: no inferred context, no inferred reasoning support, and no reasoning fields in custom provider requests.
 
 ```sh
 # No-auth local provider:

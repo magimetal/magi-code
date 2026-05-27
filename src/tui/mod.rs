@@ -437,6 +437,15 @@ fn next_activity_namespace() -> String {
     format!("run-{run_id}/")
 }
 
+fn cached_reasoning_support_for_model(
+    paths: &crate::config::McPaths,
+    provider: &str,
+    model: &str,
+) -> bool {
+    crate::model_catalog::cached_model_supports_reasoning_effort(paths, provider, model)
+        .unwrap_or_else(|| crate::thinking::supports_explicit_reasoning(provider, model))
+}
+
 fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let mut command = {
@@ -524,11 +533,16 @@ impl MissionControlApp {
             self.config.file_autocomplete_respects_gitignore,
         ));
         autocomplete_candidates.extend(tui_skill_autocomplete_candidates(&self.skills));
+        let provider = self.state.auth_state.provider().to_string();
+        let model = self.state.model.clone();
+        let reasoning_supported =
+            cached_reasoning_support_for_model(&self.config.paths, &provider, &model);
         let mut state = state::MissionControlState {
-            provider: self.state.auth_state.provider().to_string(),
-            model: self.state.model.clone(),
+            provider,
+            model,
             provider_ready: self.state.auth_state.is_ready(),
             thinking_level: self.config.thinking_level,
+            supports_reasoning_effort: reasoning_supported,
             focus_pane: state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
@@ -1795,6 +1809,8 @@ impl MissionControlApp {
                 ui_state.provider = provider.clone();
                 ui_state.provider_ready = self.state.auth_state.is_ready();
                 ui_state.model = model.clone();
+                ui_state.supports_reasoning_effort =
+                    cached_reasoning_support_for_model(&self.config.paths, &provider, &model);
                 ui_state.refresh_thinking_levels(self.config.thinking_level);
                 let context_window = crate::model_catalog::cached_model_context_window(
                     &self.config.paths,
@@ -1981,6 +1997,43 @@ mod tests {
         };
         write_codex_auth(&app.config.paths);
         app
+    }
+
+    #[test]
+    fn cached_reasoning_support_for_model_uses_cache_before_name_fallback() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = test_paths(temp.path());
+        let mut custom_supported =
+            crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-model");
+        custom_supported.supports_reasoning_effort = Some(true);
+        let mut codex_disabled = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5");
+        codex_disabled.supports_reasoning_effort = Some(false);
+        crate::model_catalog::write_catalog_cache(&paths, "local-ai", &[custom_supported]).unwrap();
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[codex_disabled],
+        )
+        .unwrap();
+
+        assert!(cached_reasoning_support_for_model(
+            &paths,
+            "local-ai",
+            "plain-model"
+        ));
+        assert!(!cached_reasoning_support_for_model(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5"
+        ));
+        assert!(cached_reasoning_support_for_model(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "o3"
+        ));
+        assert!(!cached_reasoning_support_for_model(
+            &paths, "local-ai", "gpt-5"
+        ));
     }
 
     #[test]
@@ -3113,6 +3166,79 @@ mod tests {
             Some(crate::providers::OPENAI_CODEX_PROVIDER)
         );
         assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+    }
+
+    #[test]
+    fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let mut custom_providers = std::collections::BTreeMap::new();
+        custom_providers.insert(
+            "local-ai".to_string(),
+            crate::config::CustomProviderConfig {
+                label: "Local AI".to_string(),
+                base_url: "http://localhost:11434/v1".to_string(),
+                api_key_env_var: None,
+                models_dev_provider: Some("openrouter".to_string()),
+            },
+        );
+        crate::config::write_settings(
+            &app.config.paths,
+            &crate::config::Settings {
+                provider: Some("local-ai".to_string()),
+                model: Some("old-model".to_string()),
+                custom_providers: custom_providers.clone(),
+                thinking_level: Some(crate::thinking::ThinkingLevel::High),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        app.config.custom_providers = custom_providers;
+        app.config.thinking_level = crate::thinking::ThinkingLevel::High;
+        let mut supported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-next");
+        supported.supports_reasoning_effort = Some(true);
+        let mut unsupported =
+            crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-next");
+        unsupported.supports_reasoning_effort = Some(false);
+        crate::model_catalog::write_catalog_cache(
+            &app.config.paths,
+            "local-ai",
+            &[supported, unsupported],
+        )
+        .unwrap();
+        let mut ui_state = state::MissionControlState {
+            provider: "local-ai".to_string(),
+            model: "old-model".to_string(),
+            supports_reasoning_effort: false,
+            ..Default::default()
+        };
+
+        app.select_model("local-ai/gpt-next", &mut ui_state);
+
+        assert_eq!(ui_state.provider, "local-ai");
+        assert_eq!(ui_state.model, "gpt-next");
+        assert!(ui_state.supports_reasoning_effort);
+        assert_eq!(
+            ui_state.thinking_levels,
+            crate::thinking::ThinkingLevel::ALL
+        );
+        assert_eq!(
+            ui_state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::High
+        );
+
+        app.select_model("local-ai/plain-next", &mut ui_state);
+
+        assert!(!ui_state.supports_reasoning_effort);
+        assert_eq!(
+            ui_state.thinking_levels,
+            vec![crate::thinking::ThinkingLevel::Default]
+        );
+        assert_eq!(
+            ui_state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
     }
 
     #[test]

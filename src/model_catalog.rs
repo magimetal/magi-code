@@ -13,10 +13,9 @@ use std::{fmt, fs, path::PathBuf, time::Duration as StdDuration};
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
 
-// Version 2 invalidates catalogs fetched with the old Codex model discovery
-// request semantics (`client_version` incorrectly set to this crate version),
-// which could cache a one-model result even for accounts with a larger catalog.
-const CACHE_SCHEMA_VERSION: u32 = 2;
+// Version 3 separates output-token limits from context-window metadata and
+// invalidates older custom/catalog caches that could use output limits as context.
+const CACHE_SCHEMA_VERSION: u32 = 3;
 const CATALOG_TTL_HOURS: i64 = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +82,10 @@ pub struct ModelCatalogEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_context_window: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_reasoning_effort: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_cost: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_cost: Option<String>,
@@ -105,6 +108,8 @@ impl ModelCatalogEntry {
             description: None,
             context_window: None,
             max_context_window: None,
+            max_output_tokens: None,
+            supports_reasoning_effort: None,
             input_cost: None,
             output_cost: None,
             modalities: None,
@@ -235,10 +240,11 @@ pub fn load_aggregated_catalog(
             provider.clone(),
             providers::DEFAULT_CODEX_MODEL,
             api_key,
-            custom.base_url,
+            custom.base_url.clone(),
             crate::providers::ReqwestHttpTransport,
         )
         .discover_model_catalog()
+        .map(|items| enrich_custom_provider_catalog(items, &custom))
         .and_then(|items| {
             write_catalog_cache(paths, &provider, &items)?;
             Ok(items)
@@ -304,6 +310,7 @@ fn load_custom_provider_catalog(
         crate::providers::ReqwestHttpTransport,
     )
     .discover_model_catalog()
+    .map(|items| enrich_custom_provider_catalog(items, custom))
     .and_then(|items| {
         write_catalog_cache(paths, provider, &items)?;
         Ok(items)
@@ -442,14 +449,35 @@ fn fetch_models_dev_catalog_with_timeouts(
     Ok(response.json::<serde_json::Value>()?)
 }
 
-fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
+fn enrich_with_models_dev(entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEntry> {
     let Ok(value) = fetch_models_dev_catalog() else {
         return entries;
     };
+    enrich_with_models_dev_namespace(entries, &value, "openai")
+}
+
+fn enrich_custom_provider_catalog(
+    entries: Vec<ModelCatalogEntry>,
+    custom: &CustomProviderConfig,
+) -> Vec<ModelCatalogEntry> {
+    let Some(namespace) = custom.models_dev_provider.as_deref() else {
+        return entries;
+    };
+    let Ok(value) = fetch_models_dev_catalog() else {
+        return entries;
+    };
+    enrich_with_models_dev_namespace(entries, &value, namespace)
+}
+
+fn enrich_with_models_dev_namespace(
+    mut entries: Vec<ModelCatalogEntry>,
+    value: &serde_json::Value,
+    namespace: &str,
+) -> Vec<ModelCatalogEntry> {
     for entry in &mut entries {
         let Some(model) = value
-            .get("openai")
-            .and_then(|openai| openai.get("models"))
+            .get(namespace)
+            .and_then(|provider| provider.get("models"))
             .and_then(|models| models.get(&entry.model))
         else {
             continue;
@@ -467,9 +495,12 @@ fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatal
                     .or_else(|| limit.get("input"))
                     .and_then(serde_json::Value::as_u64)
             });
-            entry.max_context_window = entry
-                .max_context_window
+            entry.max_output_tokens = entry
+                .max_output_tokens
                 .or_else(|| limit.get("output").and_then(serde_json::Value::as_u64));
+        }
+        if let Some(supported) = explicit_reasoning_effort_supported(model) {
+            entry.supports_reasoning_effort = entry.supports_reasoning_effort.or(Some(supported));
         }
         if let Some(cost) = model.get("cost") {
             entry.input_cost = entry
@@ -497,6 +528,28 @@ fn enrich_with_models_dev(mut entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatal
     entries
 }
 
+fn explicit_reasoning_effort_supported(model: &serde_json::Value) -> Option<bool> {
+    if let Some(effort) = model
+        .pointer("/reasoning/effort")
+        .and_then(serde_json::Value::as_bool)
+    {
+        return Some(effort);
+    }
+    if let Some(efforts) = model
+        .pointer("/reasoning/efforts")
+        .and_then(serde_json::Value::as_array)
+    {
+        return Some(efforts.iter().any(|item| {
+            item.as_str()
+                .is_some_and(|level| matches!(level, "low" | "medium" | "high"))
+        }));
+    }
+    if let Some(reasoning) = model.get("reasoning").and_then(serde_json::Value::as_bool) {
+        return Some(reasoning);
+    }
+    None
+}
+
 pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> anyhow::Result<()> {
     set_selected_model(paths, provider, model)
 }
@@ -507,8 +560,21 @@ pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str)
         .entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
-        .and_then(|entry| entry.context_window.or(entry.max_context_window))?;
+        .and_then(|entry| entry.context_window)?;
     usize::try_from(context_window).ok()
+}
+
+pub(crate) fn cached_model_supports_reasoning_effort(
+    paths: &McPaths,
+    provider: &str,
+    model: &str,
+) -> Option<bool> {
+    let cached = read_catalog_cache(paths, provider)?;
+    cached
+        .entries
+        .iter()
+        .find(|entry| entry.provider == provider && entry.model == model)
+        .and_then(|entry| entry.supports_reasoning_effort)
 }
 
 pub fn switch_model(
@@ -758,6 +824,105 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_catalog_enriches_from_explicit_models_dev_namespace() {
+        let fixture = serde_json::json!({
+            "openrouter": {
+                "models": {
+                    "gpt-test": {
+                        "description": "metadata description",
+                        "limit": {"context": 128000_u64, "output": 4096_u64},
+                        "reasoning": {"effort": true},
+                        "modalities": ["text"]
+                    }
+                }
+            }
+        });
+        let entry = ModelCatalogEntry::new("local-ai", "gpt-test");
+
+        let entries = enrich_with_models_dev_namespace(vec![entry], &fixture, "openrouter");
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.provider, "local-ai");
+        assert_eq!(
+            enriched.description.as_deref(),
+            Some("metadata description")
+        );
+        assert_eq!(enriched.context_window, Some(128000));
+        assert_eq!(enriched.max_context_window, None);
+        assert_eq!(enriched.max_output_tokens, Some(4096));
+        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(enriched.modalities, Some(vec!["text".to_string()]));
+    }
+
+    #[test]
+    fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
+        let fixture = serde_json::json!({
+            "openrouter": {"models": {"gpt-test": {"limit": {"context": 128000_u64}}}}
+        });
+        let entry = ModelCatalogEntry::new("local-ai", "gpt-test");
+
+        let entries = enrich_with_models_dev_namespace(vec![entry.clone()], &fixture, "missing");
+
+        assert_eq!(entries, vec![entry]);
+    }
+
+    #[test]
+    fn models_dev_output_limit_does_not_become_context_window() {
+        let fixture = serde_json::json!({
+            "openrouter": {"models": {"gpt-test": {"limit": {"output": 4096_u64}}}}
+        });
+        let entry = ModelCatalogEntry::new("local-ai", "gpt-test");
+
+        let entries = enrich_with_models_dev_namespace(vec![entry], &fixture, "openrouter");
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.context_window, None);
+        assert_eq!(enriched.max_context_window, None);
+        assert_eq!(enriched.max_output_tokens, Some(4096));
+    }
+
+    #[test]
+    fn cached_model_context_window_ignores_output_token_limit() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = ModelCatalogEntry::new("local-ai", "gpt-test");
+        entry.max_output_tokens = Some(4096);
+        write_catalog_cache(&paths, "local-ai", &[entry]).unwrap();
+
+        assert_eq!(
+            cached_model_context_window(&paths, "local-ai", "gpt-test"),
+            None
+        );
+    }
+
+    #[test]
+    fn custom_metadata_supported_model_exposes_thinking_levels() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut supported = ModelCatalogEntry::new("local-ai", "gpt-test");
+        supported.supports_reasoning_effort = Some(true);
+        let unsupported = ModelCatalogEntry::new("local-ai", "plain-test");
+        write_catalog_cache(&paths, "local-ai", &[supported, unsupported]).unwrap();
+
+        assert_eq!(
+            cached_model_supports_reasoning_effort(&paths, "local-ai", "gpt-test"),
+            Some(true)
+        );
+        assert_eq!(
+            crate::thinking::available_thinking_levels_for_support(true),
+            crate::thinking::ThinkingLevel::ALL
+        );
+        assert_eq!(
+            cached_model_supports_reasoning_effort(&paths, "local-ai", "plain-test"),
+            None
+        );
+        assert_eq!(
+            crate::thinking::available_thinking_levels_for_support(false),
+            vec![crate::thinking::ThinkingLevel::Default]
+        );
+    }
+
+    #[test]
     fn cached_model_context_window_reads_selected_catalog_entry() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -921,6 +1086,7 @@ mod tests {
                             label: "Local AI".to_string(),
                             base_url: "http://127.0.0.1:1/v1".to_string(),
                             api_key_env_var: None,
+                            models_dev_provider: None,
                         },
                     ),
                     (
@@ -929,6 +1095,7 @@ mod tests {
                             label: "Other AI".to_string(),
                             base_url: "http://127.0.0.1:2/v1".to_string(),
                             api_key_env_var: None,
+                            models_dev_provider: None,
                         },
                     ),
                 ]),
@@ -969,6 +1136,7 @@ mod tests {
                         label: "Local AI".to_string(),
                         base_url: "http://localhost:8080/v1".to_string(),
                         api_key_env_var: Some(env_var.to_string()),
+                        models_dev_provider: None,
                     },
                 )]),
                 ..Default::default()
@@ -986,6 +1154,8 @@ mod tests {
                 description: None,
                 context_window: None,
                 max_context_window: None,
+                max_output_tokens: None,
+                supports_reasoning_effort: None,
                 input_cost: None,
                 output_cost: None,
                 modalities: None,

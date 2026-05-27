@@ -2342,6 +2342,7 @@ mod tests {
             input: "draft".to_string(),
             prompt_cursor: "draft".len(),
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            supports_reasoning_effort: true,
             ..Default::default()
         };
         state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Default);
@@ -2431,6 +2432,60 @@ mod tests {
             model: "gpt-5".to_string(),
             input: "draft".to_string(),
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        );
+        assert_eq!(state.input, "draft");
+        assert_eq!(
+            state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Default
+        );
+        assert!(state.status.contains("not configurable"));
+    }
+
+    #[test]
+    fn alt_t_uses_cached_custom_provider_reasoning_support() {
+        let mut state = MissionControlState {
+            provider: "local-ai".to_string(),
+            model: "gpt-5".to_string(),
+            input: "draft".to_string(),
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            supports_reasoning_effort: true,
+            ..Default::default()
+        };
+        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Default);
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('t'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel::Low)
+        );
+        assert_eq!(state.input, "draft");
+        assert_eq!(state.thinking_level, crate::thinking::ThinkingLevel::Low);
+        assert_eq!(
+            state.effective_thinking_level,
+            crate::thinking::ThinkingLevel::Low
+        );
+    }
+
+    #[test]
+    fn alt_t_uses_cached_custom_provider_reasoning_unsupported_metadata() {
+        let mut state = MissionControlState {
+            provider: "local-ai".to_string(),
+            model: "gpt-5".to_string(),
+            input: "draft".to_string(),
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            supports_reasoning_effort: false,
             ..Default::default()
         };
         state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);

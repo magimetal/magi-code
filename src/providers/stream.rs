@@ -1,7 +1,7 @@
 use crate::providers::error::ProviderError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
@@ -43,6 +43,7 @@ pub(crate) struct StreamParser {
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
+    next_tool_call_sequence: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -51,6 +52,8 @@ struct PendingToolCall {
     name: Option<String>,
     arguments_text: String,
     emitted: bool,
+    provider_index: Option<u64>,
+    first_seen_sequence: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +64,7 @@ struct ParserSemanticState {
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
+    next_tool_call_sequence: u64,
 }
 
 impl StreamParser {
@@ -98,6 +102,7 @@ impl StreamParser {
             emitted_text_delta: self.emitted_text_delta,
             saw_terminal_completion: self.saw_terminal_completion,
             emitted_done: self.emitted_done,
+            next_tool_call_sequence: self.next_tool_call_sequence,
         }
     }
 
@@ -316,12 +321,64 @@ impl StreamParser {
         Ok(calls)
     }
 
-    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<Vec<ToolCall>> {
-        let mut calls = Vec::new();
-        for pending in self.tool_calls.values_mut() {
-            if pending.emitted {
-                continue;
+    fn pending_for_key(&mut self, key: &str, provider_index: Option<u64>) -> &mut PendingToolCall {
+        match self.tool_calls.entry(key.to_string()) {
+            Entry::Occupied(entry) => {
+                let pending = entry.into_mut();
+                if pending.provider_index.is_none() {
+                    pending.provider_index = provider_index;
+                }
+                pending
             }
+            Entry::Vacant(entry) => {
+                let sequence = self.next_tool_call_sequence;
+                self.next_tool_call_sequence += 1;
+                entry.insert(PendingToolCall {
+                    provider_index,
+                    first_seen_sequence: sequence,
+                    ..PendingToolCall::default()
+                })
+            }
+        }
+    }
+
+    fn migrate_pending_tool_call(&mut self, from_key: &str, to_key: &str) -> anyhow::Result<()> {
+        if from_key == to_key {
+            return Ok(());
+        }
+        let Some(from_pending) = self.tool_calls.remove(from_key) else {
+            return Ok(());
+        };
+        match self.tool_calls.entry(to_key.to_string()) {
+            Entry::Vacant(entry) => {
+                entry.insert(from_pending);
+            }
+            Entry::Occupied(mut entry) => {
+                merge_pending_tool_call(entry.get_mut(), from_pending, to_key)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<Vec<ToolCall>> {
+        let mut pending_keys = self
+            .tool_calls
+            .iter()
+            .filter(|(_, pending)| !pending.emitted)
+            .map(|(key, pending)| {
+                (
+                    key.clone(),
+                    pending.provider_index.unwrap_or(u64::MAX),
+                    pending.first_seen_sequence,
+                )
+            })
+            .collect::<Vec<_>>();
+        pending_keys.sort_by_key(|(_, provider_index, sequence)| (*provider_index, *sequence));
+        let mut calls = Vec::new();
+        for (key, _, _) in pending_keys {
+            let Some(pending) = self.tool_calls.get_mut(&key) else {
+                continue;
+            };
             if let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone()) {
                 let arguments = parse_arguments_text(&pending.arguments_text)?;
                 pending.emitted = true;
@@ -355,10 +412,8 @@ impl StreamParser {
             .get("call_id")
             .or_else(|| function.and_then(|function| function.get("call_id")))
             .and_then(Value::as_str);
-        let index_key = value
-            .get("index")
-            .and_then(Value::as_u64)
-            .map(|index| format!("chat_index:{index}"));
+        let provider_index = value.get("index").and_then(Value::as_u64);
+        let index_key = provider_index.map(|index| format!("chat_index:{index}"));
         let key = item_id
             .map(ToString::to_string)
             .or_else(|| call_id.map(ToString::to_string))
@@ -371,8 +426,13 @@ impl StreamParser {
         if let (Some(index_key), Some(key)) = (&index_key, &key)
             && (item_id.is_some() || call_id.is_some())
         {
+            let index_pending_key = index_key.clone();
+            if index_pending_key != *key && self.tool_calls.contains_key(&index_pending_key) {
+                self.migrate_pending_tool_call(&index_pending_key, key)?;
+            }
             self.chat_tool_call_indices
-                .insert(index_key.clone(), key.clone());
+                .entry(index_key.clone())
+                .or_insert_with(|| key.clone());
         }
         let name = value
             .get("name")
@@ -384,9 +444,7 @@ impl StreamParser {
 
         if matches!(item_type, "response.function_call_arguments.delta") {
             if let (Some(key), Some(delta)) = (key, value.get("delta").and_then(Value::as_str)) {
-                self.tool_calls
-                    .entry(key.to_string())
-                    .or_default()
+                self.pending_for_key(&key, provider_index)
                     .arguments_text
                     .push_str(delta);
             }
@@ -394,7 +452,7 @@ impl StreamParser {
         }
 
         if let Some(key) = key {
-            let pending = self.tool_calls.entry(key.to_string()).or_default();
+            let pending = self.pending_for_key(&key, provider_index);
             if let Some(call_id) = call_id {
                 if let Some(existing) = &pending.call_id
                     && existing != call_id
@@ -444,6 +502,42 @@ impl StreamParser {
         }
         Ok(())
     }
+}
+
+fn merge_pending_tool_call(
+    target: &mut PendingToolCall,
+    source: PendingToolCall,
+    key: &str,
+) -> anyhow::Result<()> {
+    if let Some(call_id) = source.call_id {
+        if let Some(existing) = &target.call_id
+            && existing != &call_id
+        {
+            anyhow::bail!(
+                "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
+            );
+        }
+        target.call_id = Some(call_id);
+    }
+    if let Some(name) = source.name {
+        if let Some(existing) = &target.name
+            && existing != &name
+        {
+            anyhow::bail!(
+                "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
+            );
+        }
+        target.name = Some(name);
+    }
+    if !source.arguments_text.is_empty() {
+        let target_arguments = std::mem::take(&mut target.arguments_text);
+        target.arguments_text = source.arguments_text;
+        target.arguments_text.push_str(&target_arguments);
+    }
+    target.emitted |= source.emitted;
+    target.provider_index = target.provider_index.or(source.provider_index);
+    target.first_seen_sequence = target.first_seen_sequence.min(source.first_seen_sequence);
+    Ok(())
 }
 
 fn is_final_text_event(item_type: &str) -> bool {
@@ -786,6 +880,99 @@ mod tests {
             .unwrap();
         let error = parser.finish().unwrap_err().to_string();
         assert!(error.contains("incomplete tool call arguments"));
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_calls_preserve_provider_index_order() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":["#,
+                r#"{"index":1,"id":"call_a","function":{"name":"read","arguments":"{\"path\":\"a.txt\"}"}},"#,
+                r#"{"index":0,"id":"call_z","function":{"name":"read","arguments":"{\"path\":\"z.txt\"}"}}"#,
+                r#"]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"tool_calls"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let tool_ids = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call.id.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(tool_ids, vec!["call_z", "call_a"]);
+        let response_item = events
+            .iter()
+            .find_map(|event| match event {
+                ProviderEvent::ResponseItem(item) if item.get("tool_calls").is_some() => Some(item),
+                _ => None,
+            })
+            .expect("chat tool-call response item");
+        let response_ids = response_item["tool_calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|call| call["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(response_ids, vec!["call_z", "call_a"]);
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_call_chunks_merge_index_to_call_id() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\""}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_z","function":{"name":"read","arguments":"a.txt\"}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"tool_calls"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_z");
+        assert_eq!(calls[0].name, "read");
+        assert_eq!(calls[0].arguments, json!({"path":"a.txt"}));
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_calls_tie_break_duplicate_indexes_by_first_seen() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_b","function":{"name":"read","arguments":"{}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read","arguments":"{}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"tool_calls"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let tool_ids = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call.id.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(tool_ids, vec!["call_b", "call_a"]);
     }
 
     #[test]

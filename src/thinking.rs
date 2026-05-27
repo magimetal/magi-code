@@ -69,32 +69,32 @@ pub(crate) fn supports_explicit_reasoning(provider: &str, model: &str) -> bool {
         && (model.starts_with("gpt-5") || model.starts_with('o'))
 }
 
-pub(crate) fn available_thinking_levels(provider: &str, model: &str) -> Vec<ThinkingLevel> {
-    if supports_explicit_reasoning(provider, model) {
+pub(crate) fn available_thinking_levels_for_support(
+    explicit_reasoning_supported: bool,
+) -> Vec<ThinkingLevel> {
+    if explicit_reasoning_supported {
         ThinkingLevel::ALL.to_vec()
     } else {
         vec![ThinkingLevel::Default]
     }
 }
 
-pub(crate) fn resolve_thinking_level(
-    provider: &str,
-    model: &str,
+pub(crate) fn resolve_thinking_level_for_support(
+    explicit_reasoning_supported: bool,
     selected: ThinkingLevel,
 ) -> ThinkingLevel {
-    if supports_explicit_reasoning(provider, model) {
+    if explicit_reasoning_supported {
         selected
     } else {
         ThinkingLevel::Default
     }
 }
 
-pub(crate) fn next_thinking_level(
-    provider: &str,
-    model: &str,
+pub(crate) fn next_thinking_level_for_support(
+    explicit_reasoning_supported: bool,
     selected: ThinkingLevel,
 ) -> Option<ThinkingLevel> {
-    let levels = available_thinking_levels(provider, model);
+    let levels = available_thinking_levels_for_support(explicit_reasoning_supported);
     if levels.len() <= 1 {
         return None;
     }
@@ -138,7 +138,10 @@ mod tests {
                 model
             ));
             assert_eq!(
-                available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, model),
+                available_thinking_levels_for_support(supports_explicit_reasoning(
+                    crate::providers::OPENAI_CODEX_PROVIDER,
+                    model,
+                )),
                 ThinkingLevel::ALL
             );
         }
@@ -152,15 +155,21 @@ mod tests {
         ));
         assert!(!supports_explicit_reasoning("custom", "gpt-5"));
         assert_eq!(
-            available_thinking_levels("custom", "gpt-5"),
+            available_thinking_levels_for_support(supports_explicit_reasoning("custom", "gpt-5")),
             vec![ThinkingLevel::Default]
         );
         assert_eq!(
-            resolve_thinking_level("custom", "gpt-5", ThinkingLevel::High),
+            resolve_thinking_level_for_support(
+                supports_explicit_reasoning("custom", "gpt-5"),
+                ThinkingLevel::High,
+            ),
             ThinkingLevel::Default
         );
         assert_eq!(
-            next_thinking_level("custom", "gpt-5", ThinkingLevel::Default),
+            next_thinking_level_for_support(
+                supports_explicit_reasoning("custom", "gpt-5"),
+                ThinkingLevel::Default,
+            ),
             None
         );
     }

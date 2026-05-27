@@ -29,7 +29,7 @@ If full assembled request exceeds `context.max_tokens - context.reserve_tokens` 
 
 Reusable context diagnostics may be cached under `~/.mc/cache`. Cache keys are SHA-256 hex digests over provider, model, stable system prompt, ordered structured conversation input, and file fingerprints when present. These are local diagnostics only; provider-side cache hits are opportunistic and not promised.
 
-OpenAI Codex model catalogs are cached under `~/.mc/cache/model-catalog/openai-codex.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses.
+OpenAI Codex and custom-provider model catalogs are cached under `~/.mc/cache/model-catalog/<provider>.json`. Catalog cache entries contain sanitized model identifiers and display metadata only, never API keys, OAuth tokens, bearer headers, account ids, or raw provider responses. Context budgets use only explicit context/input metadata; output-token limits remain separate output metadata and are never used as context-window fallback.
 
 ---
 

@@ -6,12 +6,22 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-05-27
+
 ### Added
 
 - Added configurable Mission Control TachyonFX effects with non-secret `tui.effects` modes (`off`, `reduced`, `standard`, `full`), display-only effect management, transcript running status, focus border flash, prompt submit pulse, visible activity completion flash, rate-limited activity row movement feedback, and final assistant reveal.
+- Added optional non-secret custom-provider `models_dev_provider` metadata so OpenAI-compatible providers can opt into exact `models.dev` namespace enrichment for matching model ids.
+
+### Fixed
+
+- Fixed OpenAI-compatible streamed tool-call handling so pending tool calls preserve provider index/first-seen order and index-keyed chunks merge into canonical call ids.
+- Fixed mixed assistant text/tool-call turns so assistant completion and subagent assistant activity finish only after related tool lifecycle events complete, while live deltas still stream.
+- Fixed model-catalog metadata handling so output-token limits remain separate from context-window budgets and custom providers send explicit reasoning effort only when cached metadata marks the model as supported.
 
 ### Documentation
 
+- Documented custom-provider `models_dev_provider` configuration, conservative unknown-provider metadata behavior, custom reasoning support, and catalog cache context/output-token boundaries.
 - Documented Mission Control TUI effects configuration, accessibility modes, visible-target behavior, PRD-0048/PRD-0049 completion, ADR-0029, and the related TachyonFX implementation plans.
 
 ## [0.17.1] - 2026-05-27

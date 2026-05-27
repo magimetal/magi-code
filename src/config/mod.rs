@@ -766,6 +766,27 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_settings_reject_models_dev_provider_secret_like_values() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"sk-secret-looking"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("models_dev_provider"), "{error}");
+        assert!(!error.contains("sk-secret-looking"), "{error}");
+    }
+
+    #[test]
     fn custom_provider_settings_reject_endpoint_urls() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -799,10 +820,16 @@ mod tests {
             Some("LOCAL_API_KEY")
         );
         let no_auth: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1"}}}"#,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","models_dev_provider":" openrouter "}}}"#,
         )
         .unwrap();
         assert_eq!(no_auth.custom_providers["local"].api_key_env_var, None);
+        assert_eq!(
+            no_auth.custom_providers["local"]
+                .models_dev_provider
+                .as_deref(),
+            Some("openrouter")
+        );
         let whitespace: Settings = serde_json::from_str(
             r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"   "}}}"#,
         )
@@ -810,6 +837,7 @@ mod tests {
         assert_eq!(whitespace.custom_providers["local"].api_key_env_var, None);
         let serialized = serde_json::to_string(&no_auth).unwrap();
         assert!(!serialized.contains("api_key_env_var"));
+        assert!(serialized.contains("models_dev_provider"));
     }
 
     #[test]
@@ -1558,6 +1586,7 @@ mod tests {
                     label: "Local AI".to_string(),
                     base_url: "http://localhost:8080/v1".to_string(),
                     api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
+                    models_dev_provider: None,
                 },
             )]),
             thinking_level: ThinkingLevel::Default,

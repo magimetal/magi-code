@@ -1235,6 +1235,7 @@ mod tests {
             provider: "openai-codex".to_string(),
             model: "gpt-5.5".to_string(),
             provider_ready: true,
+            supports_reasoning_effort: true,
             ..Default::default()
         };
         state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);

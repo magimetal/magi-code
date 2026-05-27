@@ -137,6 +137,7 @@ pub(crate) struct MissionControlState {
     pub(crate) provider_ready: bool,
     pub(crate) thinking_level: crate::thinking::ThinkingLevel,
     pub(crate) effective_thinking_level: crate::thinking::ThinkingLevel,
+    pub(crate) supports_reasoning_effort: bool,
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) running_prompt: Option<RunningPromptState>,
     pub(crate) show_help: bool,
@@ -153,13 +154,18 @@ impl MissionControlState {
     pub(crate) fn refresh_thinking_levels(&mut self, selected: crate::thinking::ThinkingLevel) {
         self.thinking_level = selected;
         self.thinking_levels =
-            crate::thinking::available_thinking_levels(&self.provider, &self.model);
-        self.effective_thinking_level =
-            crate::thinking::resolve_thinking_level(&self.provider, &self.model, selected);
+            crate::thinking::available_thinking_levels_for_support(self.supports_reasoning_effort);
+        self.effective_thinking_level = crate::thinking::resolve_thinking_level_for_support(
+            self.supports_reasoning_effort,
+            selected,
+        );
     }
 
     pub(crate) fn next_thinking_level(&self) -> Option<crate::thinking::ThinkingLevel> {
-        crate::thinking::next_thinking_level(&self.provider, &self.model, self.thinking_level)
+        crate::thinking::next_thinking_level_for_support(
+            self.supports_reasoning_effort,
+            self.thinking_level,
+        )
     }
 
     pub(crate) fn thinking_label(&self) -> &'static str {
