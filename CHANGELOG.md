@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed issue #28 custom-provider `models.dev` enrichment coverage so explicit namespace mappings preserve local provider identity while absent mappings stay unenriched.
 - Fixed issue #27 session resume recovery so provider body failures preserve a bounded redacted actionable summary without replaying orphaned structured tool state.
 
 ## [0.19.0] - 2026-05-27

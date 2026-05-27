@@ -460,13 +460,24 @@ fn enrich_custom_provider_catalog(
     entries: Vec<ModelCatalogEntry>,
     custom: &CustomProviderConfig,
 ) -> Vec<ModelCatalogEntry> {
-    let Some(namespace) = custom.models_dev_provider.as_deref() else {
+    if custom.models_dev_provider.is_none() {
         return entries;
-    };
+    }
     let Ok(value) = fetch_models_dev_catalog() else {
         return entries;
     };
-    enrich_with_models_dev_namespace(entries, &value, namespace)
+    enrich_custom_provider_catalog_with_models_dev_value(entries, custom, &value)
+}
+
+fn enrich_custom_provider_catalog_with_models_dev_value(
+    entries: Vec<ModelCatalogEntry>,
+    custom: &CustomProviderConfig,
+    value: &serde_json::Value,
+) -> Vec<ModelCatalogEntry> {
+    let Some(namespace) = custom.models_dev_provider.as_deref() else {
+        return entries;
+    };
+    enrich_with_models_dev_namespace(entries, value, namespace)
 }
 
 fn enrich_with_models_dev_namespace(
@@ -855,6 +866,79 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_models_dev_provider_some_openai_enriches_from_fixture_and_preserves_provider_id()
+     {
+        let fixture = serde_json::json!({
+            "openai": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "fixture description",
+                        "limit": {"context": 400000_u64, "output": 32768_u64},
+                        "reasoning": {"effort": true},
+                        "cost": {"input": 1, "output": 8},
+                        "modalities": ["text", "image"]
+                    }
+                }
+            }
+        });
+        let custom = CustomProviderConfig {
+            label: "OpenAI Compatible".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
+            models_dev_provider: Some("openai".to_string()),
+        };
+        let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
+
+        let entries =
+            enrich_custom_provider_catalog_with_models_dev_value(vec![entry], &custom, &fixture);
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.provider, "openai");
+        assert_eq!(enriched.id, "openai/gpt-5.5");
+        assert_eq!(enriched.description.as_deref(), Some("fixture description"));
+        assert_eq!(enriched.context_window, Some(400000));
+        assert_eq!(enriched.max_output_tokens, Some(32768));
+        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(enriched.input_cost.as_deref(), Some("1"));
+        assert_eq!(enriched.output_cost.as_deref(), Some("8"));
+        assert_eq!(
+            enriched.modalities,
+            Some(vec!["text".to_string(), "image".to_string()])
+        );
+    }
+
+    #[test]
+    fn custom_provider_models_dev_provider_none_leaves_catalog_unchanged() {
+        let fixture = serde_json::json!({
+            "openai": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "fixture description",
+                        "limit": {"context": 400000_u64, "output": 32768_u64},
+                        "reasoning": {"effort": true},
+                        "modalities": ["text"]
+                    }
+                }
+            }
+        });
+        let custom = CustomProviderConfig {
+            label: "OpenAI Compatible".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
+            models_dev_provider: None,
+        };
+        let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
+
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry.clone()],
+            &custom,
+            &fixture,
+        );
+
+        assert_eq!(entries, vec![entry]);
+    }
+
+    #[test]
     fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
         let fixture = serde_json::json!({
             "openrouter": {"models": {"gpt-test": {"limit": {"context": 128000_u64}}}}
@@ -1120,6 +1204,19 @@ mod tests {
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(saved.provider.as_deref(), Some("local-ai"));
         assert_eq!(saved.model.as_deref(), Some("cached-model"));
+    }
+
+    #[test]
+    fn model_catalog_switch_rejects_uppercase_unsupported_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let auth = AuthState::Missing {
+            provider: "OpenAI".to_string(),
+        };
+
+        let error = switch_model(&paths, &auth, "OpenAI/gpt-5.5").unwrap_err();
+
+        assert!(error.contains("unsupported provider 'OpenAI'"), "{error}");
     }
 
     #[test]

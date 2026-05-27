@@ -817,6 +817,26 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_settings_reject_uppercase_provider_id() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"OpenAI":{"label":"Bad","base_url":"https://provider.test/v1"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'OpenAI'"), "{error}");
+        assert!(error.contains("provider id"), "{error}");
+    }
+
+    #[test]
     fn custom_provider_settings_reject_secret_like_env_var() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -856,6 +876,26 @@ mod tests {
         assert!(error.contains("custom provider 'local'"), "{error}");
         assert!(error.contains("models_dev_provider"), "{error}");
         assert!(!error.contains("sk-secret-looking"), "{error}");
+    }
+
+    #[test]
+    fn custom_provider_settings_reject_uppercase_models_dev_provider() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","models_dev_provider":"OpenAI"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("models_dev_provider"), "{error}");
     }
 
     #[test]
