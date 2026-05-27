@@ -1,7 +1,7 @@
 use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
     commands::{BuiltInCommand, CommandRegistry},
-    config::{CliConfigOverrides, McPaths, Settings},
+    config::{CliConfigOverrides, McPaths, Settings, TuiEffectMode, TuiSettings},
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
     instructions::{InstructionSourceKind, discover_agents},
     sessions::{SessionManager, validate_session_id},
@@ -32,13 +32,17 @@ fn documented_public_modules_remain_importable_for_compatibility() {
         ))
     );
 
+    let mut tui = TuiSettings::default();
+    tui.effects = TuiEffectMode::Reduced;
     let settings = Settings {
         context: Some(ContextBudget::default()),
         thinking_level: Some(ThinkingLevel::Low),
+        tui,
         ..Settings::default()
     };
     assert!(settings.context.unwrap().enabled);
     assert_eq!(settings.thinking_level, Some(ThinkingLevel::Low));
+    assert_eq!(settings.tui.effects, TuiEffectMode::Reduced);
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));
     let _overrides = CliConfigOverrides::default();

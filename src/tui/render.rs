@@ -1,5 +1,6 @@
 pub(crate) use super::layout::{TuiPane, layout_for};
 use super::{
+    effects::TuiEffectFrame,
     render_activity, render_header, render_prompt, render_transcript,
     state::{CustomProviderSetupStep, MissionControlState},
     theme::MATRIX_GREEN,
@@ -12,12 +13,21 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
+#[cfg(test)]
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
+    draw_with_effects(frame, state, TuiEffectFrame::default());
+}
+
+pub(crate) fn draw_with_effects(
+    frame: &mut Frame<'_>,
+    state: &MissionControlState,
+    effects: TuiEffectFrame,
+) {
     let layout = layout_for(frame.area(), state);
     frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
 
     render_header::draw_header(frame, layout.header, state);
-    render_transcript::draw_transcript(frame, layout.transcript, state);
+    render_transcript::draw_transcript(frame, layout.transcript, state, effects);
     render_activity::draw_tree(frame, layout.activity_tree, state);
     render_activity::draw_detail(frame, layout.detail, state);
 

@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added configurable Mission Control TachyonFX effects with non-secret `tui.effects` modes (`off`, `reduced`, `standard`, `full`), display-only effect management, transcript running status, focus border flash, prompt submit pulse, visible activity completion flash, rate-limited activity row movement feedback, and final assistant reveal.
+
+### Documentation
+
+- Documented Mission Control TUI effects configuration, accessibility modes, visible-target behavior, PRD-0048/PRD-0049 completion, ADR-0029, and the related TachyonFX implementation plans.
+
 ## [0.17.1] - 2026-05-27
 
 ### Added

@@ -15,6 +15,8 @@ use super::MissionControlState;
 
 impl MissionControlState {
     pub(crate) fn start_running_prompt(&mut self, text: String) {
+        self.assistant_reveal_transcript_baseline = Some(self.transcript.len());
+        self.assistant_reveal_final_answer_seen = false;
         self.running_prompt = Some(RunningPromptState {
             text,
             status: RunningPromptStatus::Running,

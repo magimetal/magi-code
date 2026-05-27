@@ -1,5 +1,5 @@
 use crate::{persistence::atomic_write, thinking::ThinkingLevel};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -33,6 +33,8 @@ pub struct Settings {
     pub hooks: HookSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
+    pub tui: TuiSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_level: Option<ThinkingLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,6 +55,7 @@ impl Default for Settings {
             tools: crate::tools::ToolSettings::default(),
             hooks: HookSettings::default(),
             custom_providers: BTreeMap::new(),
+            tui: TuiSettings::default(),
             thinking_level: None,
             selected_primary_agent: None,
             disabled_skills: Vec::new(),
@@ -66,6 +69,62 @@ fn default_file_autocomplete_respects_gitignore() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TuiEffectMode {
+    Off,
+    Reduced,
+    #[default]
+    Standard,
+    Full,
+}
+
+impl<'de> Deserialize<'de> for TuiEffectMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "off" => Ok(Self::Off),
+            "reduced" => Ok(Self::Reduced),
+            "standard" => Ok(Self::Standard),
+            "full" => Ok(Self::Full),
+            _ => Err(de::Error::unknown_variant(
+                &value,
+                &["off", "reduced", "standard", "full"],
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TuiSettings {
+    #[serde(default, skip_serializing_if = "is_standard_tui_effect_mode")]
+    pub effects: TuiEffectMode,
+    #[serde(default, flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl Default for TuiSettings {
+    fn default() -> Self {
+        Self {
+            effects: TuiEffectMode::Standard,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+impl TuiSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
+    *value == TuiEffectMode::Standard
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -237,6 +296,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
+    let tui = serde_json::to_value(&settings.tui)?;
     let thinking_level = serde_json::to_value(settings.thinking_level)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
     let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
@@ -255,6 +315,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("hooks");
     } else {
         object.insert("hooks".to_string(), hooks);
+    }
+    if settings.tui.is_default() {
+        object.remove("tui");
+    } else {
+        object.insert("tui".to_string(), tui);
     }
     if settings.thinking_level.is_some() {
         object.insert("thinking_level".to_string(), thinking_level);

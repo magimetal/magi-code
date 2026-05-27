@@ -3,6 +3,9 @@
   "model": "gpt-5.5",
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
+  "tui": {
+    "effects": "standard"
+  },
   "selected_primary_agent": null,
   "session_titles": {
     "enabled": false,

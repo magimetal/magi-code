@@ -95,3 +95,4 @@ Maintain in `docs/adr/README.md`:
 | 0026 | Session-Persisted Hook Activity | Accepted | 2026-05-26 |
 | 0027 | Inherited Hooks for Subagent Runs | Accepted | 2026-05-26 |
 | 0028 | Versioned Hook Context Envelope and Payload Capture | Accepted | 2026-05-26 |
+| 0029 | Use TachyonFX for Configurable Mission Control Effects | Accepted | 2026-05-27 |

@@ -1,4 +1,5 @@
 use super::{
+    effects::TuiEffectFrame,
     render::{padded_title_text, pane_text_area, themed_block},
     transcript::TRANSCRIPT_TURN_SEPARATOR,
 };
@@ -23,7 +24,26 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+const MIN_ASSISTANT_REVEAL_WIDTH: u16 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct AssistantRevealIdentity {
+    pub(crate) entry_index: usize,
+    pub(crate) content_marker: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AssistantRevealTarget {
+    pub(crate) identity: AssistantRevealIdentity,
+    pub(crate) area: Rect,
+}
+
+pub(super) fn draw_transcript(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &MissionControlState,
+    effects: TuiEffectFrame,
+) {
     let mut block = themed_block("", state.is_transcript_focused()).title(transcript_title(state));
     let inner = block.inner(area);
     let text_area = pane_text_area(inner);
@@ -38,7 +58,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
             .alignment(Alignment::Right),
         );
     }
-    if let Some(status_title) = transcript_status_title(state) {
+    if let Some(status_title) = transcript_status_title(state, effects.running_status) {
         block = block.title_bottom(status_title);
     }
     if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
@@ -67,8 +87,11 @@ fn transcript_title(state: &MissionControlState) -> Line<'static> {
     )
 }
 
-fn transcript_status_title(state: &MissionControlState) -> Option<Line<'static>> {
-    if state.status.is_empty() && !state.running_prompt_cancelable() {
+fn transcript_status_title(
+    state: &MissionControlState,
+    running_status: Option<&'static str>,
+) -> Option<Line<'static>> {
+    if state.status.is_empty() && !state.running_prompt_cancelable() && running_status.is_none() {
         return None;
     }
 
@@ -79,6 +102,12 @@ fn transcript_status_title(state: &MissionControlState) -> Option<Line<'static>>
         .remove_modifier(Modifier::BOLD);
     let mut spans = Vec::new();
     spans.push(Span::styled(" ".to_string(), title_style));
+    if let Some(running_status) = running_status {
+        spans.push(Span::styled(
+            format!("{running_status} "),
+            MATRIX_GREEN.accent(state.is_transcript_focused()),
+        ));
+    }
     if !state.status.is_empty() {
         spans.push(Span::styled(state.status.clone(), title_style));
     }
@@ -120,6 +149,194 @@ fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
 
 fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
     state.cached_transcript_lines()
+}
+
+pub(crate) fn assistant_reveal_target_area(
+    transcript_area: Rect,
+    state: &MissionControlState,
+) -> Option<AssistantRevealTarget> {
+    if state.assistant_streaming || state.selection.is_some() {
+        return None;
+    }
+    let text_area = super::render::content_text_area_for_pane(TuiPane::Transcript, transcript_area);
+    if text_area.width < MIN_ASSISTANT_REVEAL_WIDTH || text_area.height == 0 {
+        return None;
+    }
+    let entry_index = latest_completed_assistant_entry_index(state)?;
+    let entry = state.transcript.get(entry_index)?;
+    let lines = state.cached_transcript_lines();
+    let range = transcript_entry_logical_line_range(state, entry_index)?;
+    if range.entry_line_count == 0 {
+        return None;
+    }
+
+    let identity = AssistantRevealIdentity {
+        entry_index,
+        content_marker: stable_content_marker(entry),
+    };
+    let render_scroll =
+        usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
+    let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
+    let body_range = (range.start.saturating_add(1), range.end);
+    visible_rect_for_logical_range(&lines, body_range, render_scroll, visible_end, text_area)
+        .or_else(|| {
+            visible_rect_for_logical_range(
+                &lines,
+                (range.start, range.start.saturating_add(1)),
+                render_scroll,
+                visible_end,
+                text_area,
+            )
+        })
+        .map(|area| AssistantRevealTarget { identity, area })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TranscriptEntryLineRange {
+    start: usize,
+    end: usize,
+    entry_line_count: usize,
+}
+
+fn latest_completed_assistant_entry_index(state: &MissionControlState) -> Option<usize> {
+    state.transcript.iter().rposition(|entry| {
+        transcript_entry_parts(entry)
+            .is_some_and(|(_, kind, body)| kind == "assistant" && !body.trim().is_empty())
+    })
+}
+
+fn transcript_entry_logical_line_range(
+    state: &MissionControlState,
+    target_index: usize,
+) -> Option<TranscriptEntryLineRange> {
+    let mut start = 0usize;
+    let mut user_turn_seen = false;
+    let active_assistant_index = state.active_assistant_transcript_index();
+    let mut cache = state.transcript_cache.borrow_mut();
+    cache
+        .rendered_entries
+        .resize_with(state.transcript.len(), || None);
+    cache.rendered_entries.truncate(state.transcript.len());
+
+    for (index, entry) in state.transcript.iter().enumerate() {
+        if index > 0 {
+            start = start.saturating_add(1);
+        }
+        if transcript_entry_kind(entry) == Some("you") {
+            if user_turn_seen {
+                start = start.saturating_add(1);
+            }
+            user_turn_seen = true;
+        }
+        let label_override = active_assistant_index
+            .filter(|active_index| *active_index == index)
+            .map(|_| "✦ Assistant …");
+        let entry_line_count = cache.rendered_entries[index]
+            .as_ref()
+            .filter(|cached| {
+                cached.entry == *entry
+                    && cached.active == state.is_transcript_focused()
+                    && cached.label_override == label_override
+            })
+            .map(|cached| cached.lines.len())
+            .unwrap_or_else(|| {
+                let mut entry_lines = Vec::new();
+                append_transcript_entry_lines(
+                    &mut entry_lines,
+                    entry,
+                    state.is_transcript_focused(),
+                    label_override,
+                );
+                let len = entry_lines.len();
+                cache.rendered_entries[index] = Some(CachedTranscriptEntry {
+                    entry: entry.clone(),
+                    active: state.is_transcript_focused(),
+                    label_override,
+                    lines: entry_lines,
+                });
+                len
+            });
+        let end = start.saturating_add(entry_line_count);
+        if index == target_index {
+            return Some(TranscriptEntryLineRange {
+                start,
+                end,
+                entry_line_count,
+            });
+        }
+        start = end;
+    }
+    None
+}
+
+fn visible_rect_for_logical_range(
+    lines: &[Line<'static>],
+    logical_range: (usize, usize),
+    visible_start: usize,
+    visible_end: usize,
+    text_area: Rect,
+) -> Option<Rect> {
+    let (target_start, target_end) = visual_row_range_for_logical_lines(
+        lines,
+        logical_range.0,
+        logical_range.1,
+        text_area.width,
+    )?;
+    let start = target_start.max(visible_start);
+    let end = target_end.min(visible_end);
+    if start >= end {
+        return None;
+    }
+    let y_offset = u16::try_from(start.saturating_sub(visible_start)).ok()?;
+    let height = u16::try_from(end.saturating_sub(start)).ok()?;
+    Some(Rect::new(
+        text_area.x,
+        text_area.y.saturating_add(y_offset),
+        text_area.width,
+        height,
+    ))
+}
+
+fn visual_row_range_for_logical_lines(
+    lines: &[Line<'static>],
+    logical_start: usize,
+    logical_end: usize,
+    wrap_width: u16,
+) -> Option<(usize, usize)> {
+    if logical_start >= logical_end || logical_start >= lines.len() {
+        return None;
+    }
+    let mut visual_row = 0usize;
+    let mut start = None;
+    let end_line = logical_end.min(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index == logical_start {
+            start = Some(visual_row);
+        }
+        let rows =
+            super::transcript::ratatui_wrapped_visual_rows(&line_plain_text(line), wrap_width);
+        visual_row = visual_row.saturating_add(rows);
+        if index + 1 == end_line {
+            return start.map(|start| (start, visual_row));
+        }
+    }
+    None
+}
+
+fn line_plain_text(line: &Line<'static>) -> String {
+    line.spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
+fn stable_content_marker(entry: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in entry.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 pub(super) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
@@ -436,6 +653,88 @@ mod tests {
     }
 
     #[test]
+    fn assistant_reveal_target_maps_bottom_pinned_final_body_rows() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "inspect".to_string(),
+        });
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "final answer".to_string(),
+        });
+        let area = Rect::new(0, 0, 80, 12);
+
+        let target = assistant_reveal_target_area(area, &state).expect("target");
+
+        assert_eq!(target.identity.entry_index, 1);
+        assert_eq!(target.area, Rect::new(2, 5, 76, 1));
+    }
+
+    #[test]
+    fn assistant_reveal_target_maps_only_visible_body_rows_for_wrapped_markdown() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "alpha beta gamma delta epsilon zeta".to_string(),
+        });
+        let area = Rect::new(0, 0, 18, 6);
+
+        let target = assistant_reveal_target_area(area, &state).expect("target");
+
+        assert_eq!(target.identity.entry_index, 0);
+        assert!(target.area.height >= 2, "{:?}", target.area);
+        assert!(target.area.y > 1, "{:?}", target.area);
+        assert_eq!(target.area.x, 2);
+        assert_eq!(target.area.width, 14);
+    }
+
+    #[test]
+    fn assistant_reveal_target_skips_when_final_answer_scrolled_away() {
+        let mut state = MissionControlState::default();
+        for index in 0..20 {
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: format!("prompt {index}"),
+            });
+        }
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "final answer".to_string(),
+        });
+        let area = Rect::new(0, 0, 80, 8);
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        state.transcript_scroll =
+            state.transcript_scroll_overflow(text_area.height, text_area.width);
+
+        assert_eq!(assistant_reveal_target_area(area, &state), None);
+    }
+
+    #[test]
+    fn assistant_reveal_target_skips_streaming_selection_and_tiny_area() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "final answer".to_string(),
+        });
+
+        assert_eq!(
+            assistant_reveal_target_area(Rect::new(0, 0, 7, 8), &state),
+            None
+        );
+
+        state.assistant_streaming = true;
+        assert_eq!(
+            assistant_reveal_target_area(Rect::new(0, 0, 80, 8), &state),
+            None
+        );
+        state.assistant_streaming = false;
+
+        state.start_selection(
+            TuiPane::Transcript,
+            crate::tui::selection::TextPosition::new(0, 0, 0),
+        );
+        assert_eq!(
+            assistant_reveal_target_area(Rect::new(0, 0, 80, 8), &state),
+            None
+        );
+    }
+
+    #[test]
     fn transcript_title_omits_running_prompt_preview() {
         let mut state = MissionControlState::default();
         state.start_running_prompt("inspect\nrepo".to_string());
@@ -460,7 +759,7 @@ mod tests {
         };
         state.start_running_prompt("inspect".to_string());
 
-        let status = transcript_status_title(&state).expect("bottom status");
+        let status = transcript_status_title(&state, None).expect("bottom status");
         let text = status
             .spans
             .iter()
@@ -494,7 +793,7 @@ mod tests {
         };
         state.start_running_prompt("inspect".to_string());
         state.request_running_prompt_cancel();
-        let canceling = transcript_status_title(&state)
+        let canceling = transcript_status_title(&state, None)
             .expect("bottom status")
             .spans
             .iter()
@@ -516,7 +815,7 @@ mod tests {
         let area = Rect::new(0, 0, 80, 8);
 
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
             .unwrap();
 
         let buffer = terminal.backend().buffer();

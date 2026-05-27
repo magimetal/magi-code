@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete/effects, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments. |
@@ -45,6 +45,9 @@ Configuration precedence:
   "thinking_level": "default",
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
+  "tui": {
+    "effects": "standard"
+  },
   "session_titles": {
     "enabled": false,
     "provider": "local-provider",
@@ -110,6 +113,12 @@ Notes:
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
+- `tui.effects` controls display-only TachyonFX behavior for Mission Control and defaults to `standard`. Implemented effects: running prompt indicator in the transcript bottom-left status/title area, focus border flash, prompt submit pulse, activity completion row flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal after run completion. Valid values are `off`, `reduced`, `standard`, and `full`:
+  - `off`: disables TachyonFX effect creation, ticking, processing, and animation.
+  - `reduced`: keeps a static running indicator in the transcript bottom-left status/title area while a prompt is active, plus finite focus border, prompt submit, and activity completion color flashes. It does not run activity shimmer/sparkle motion or assistant reveal.
+  - `standard`: enables animated running prompt indicator, finite focus border flash, finite prompt submit pulse, finite visible activity completion flash, rate-limited activity row shimmer/branch sweep for starts and selected/non-terminal status refreshes, and finite final assistant reveal.
+  - `full`: currently matches `standard` for shipped effects. The mode remains accepted for settings compatibility and future opt-in effects, but it no longer starts any header startup animation.
+  Activity completion and movement effects target only visible activity tree rows; assistant reveal targets only visible final assistant transcript rows after `Done`/worker final reconciliation, never streamed assistant deltas. Hidden modal/help states, scrolled-away rows, active transcript selection, and too-small targets skip or cancel without animation. Success flashes green; failure flashes lavender. Canceled activity does not trigger completion flash. Activity movement never triggers for preview deltas or preview-only final previews. Effect state stays out of sessions, provider payloads, tool payloads, hook payloads, and subagent results.
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
@@ -131,6 +140,7 @@ Notes:
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
 | Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
+| TUI effects mode | `tui.effects` | None | Optional non-secret Mission Control display setting: `off`, `reduced`, `standard`, or `full`. Defaults to `standard`; `standard` includes activity completion flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal; `full` currently matches `standard` for shipped effects. |
 | Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 

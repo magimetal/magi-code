@@ -2,6 +2,7 @@ mod activity;
 mod autocomplete;
 mod autocomplete_sources;
 mod clipboard;
+mod effects;
 mod event_delivery;
 mod events;
 mod input;
@@ -59,9 +60,9 @@ use crate::{
         new_parent_agent_with_subagent_profiles, run_provider_once_streaming,
     },
     commands::CommandRegistry,
-    config::EffectiveConfig,
+    config::{EffectiveConfig, TuiEffectMode},
     instructions::InstructionFile,
-    output::{ActivityEvent, ActivitySender, OutputEvent},
+    output::{ActivityEvent, ActivitySender, ActivityStatus, OutputEvent},
     sessions::{Session, SessionEventKind, SessionManager, record_session_event},
     shell::ShellState,
     skills::{SkillDiscovery, filter_enabled_skills},
@@ -153,10 +154,13 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
     app.run(receiver)
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct DrainResult {
     changed: bool,
     run_finished: bool,
+    activity_completions: Vec<state::ActivityCompletionTrigger>,
+    activity_movements: Vec<state::ActivityMovementTrigger>,
+    assistant_reveal: bool,
 }
 
 fn drain_tui_events(
@@ -167,7 +171,15 @@ fn drain_tui_events(
     while let Ok(event) = receiver.try_recv() {
         match event {
             TuiEvent::Output(event) => state.apply_output_event(&event),
-            TuiEvent::Activity(event) => state.apply_activity_event(event),
+            TuiEvent::Activity(event) => {
+                let movement_trigger = activity_movement_trigger_for_event(state, &event);
+                if let Some(trigger) = state.apply_activity_event(event) {
+                    result.activity_completions.push(trigger);
+                }
+                if let Some(trigger) = movement_trigger {
+                    result.activity_movements.push(trigger);
+                }
+            }
             TuiEvent::Error(error) => {
                 state.finish_assistant_streaming();
                 state.record_error_transcript(&error);
@@ -215,6 +227,7 @@ fn drain_tui_events(
             TuiEvent::Done => {
                 state.finish_assistant_streaming();
                 state.status = "run complete".to_string();
+                result.assistant_reveal = has_current_run_completed_assistant_entry(state);
             }
             TuiEvent::RunCanceled { prompt } => {
                 state.finish_assistant_streaming();
@@ -251,6 +264,117 @@ fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
     result
 }
 
+fn activity_movement_trigger_for_event(
+    state: &state::MissionControlState,
+    event: &ActivityEvent,
+) -> Option<state::ActivityMovementTrigger> {
+    match event {
+        ActivityEvent::Started {
+            id,
+            status,
+            metadata,
+            ..
+        } => {
+            let existing = state.nodes.get(id);
+            let newly_inserted = existing.is_none();
+            let non_terminal_transition = existing.is_some_and(|node| {
+                node.status != *status
+                    && is_non_terminal_activity_status(node.status)
+                    && is_non_terminal_activity_status(*status)
+            });
+            let selected_refresh = state.selected_activity_id().as_ref() == Some(id)
+                && existing
+                    .is_some_and(|node| node.status != *status || node.metadata != *metadata)
+                && is_non_terminal_activity_status(*status);
+            (newly_inserted || non_terminal_transition || selected_refresh)
+                .then(|| state::ActivityMovementTrigger::new(id.clone()))
+        }
+        ActivityEvent::FinalPreview {
+            id,
+            metadata,
+            status,
+            ..
+        } => {
+            if metadata.is_none() && status.is_none() {
+                return None;
+            }
+            let existing = state.nodes.get(id)?;
+            let next_status = status.unwrap_or(existing.status);
+            let metadata_changed = metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata != &existing.metadata);
+            let non_terminal_transition = status.is_some_and(|_| {
+                existing.status != next_status
+                    && is_non_terminal_activity_status(existing.status)
+                    && is_non_terminal_activity_status(next_status)
+            });
+            let selected_refresh = state.selected_activity_id().as_ref() == Some(id)
+                && (metadata_changed || existing.status != next_status)
+                && is_non_terminal_activity_status(next_status);
+            (non_terminal_transition || selected_refresh)
+                .then(|| state::ActivityMovementTrigger::new(id.clone()))
+        }
+        ActivityEvent::Finished {
+            id,
+            status,
+            metadata,
+        } => {
+            let existing = state.nodes.get(id)?;
+            let metadata_changed = metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata != &existing.metadata);
+            let non_terminal_transition = existing.status != *status
+                && is_non_terminal_activity_status(existing.status)
+                && is_non_terminal_activity_status(*status);
+            let selected_refresh = state.selected_activity_id().as_ref() == Some(id)
+                && (metadata_changed || existing.status != *status)
+                && is_non_terminal_activity_status(*status);
+            (non_terminal_transition || selected_refresh)
+                .then(|| state::ActivityMovementTrigger::new(id.clone()))
+        }
+        ActivityEvent::Delta { .. } => None,
+    }
+}
+
+fn is_non_terminal_activity_status(status: ActivityStatus) -> bool {
+    matches!(
+        status,
+        ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
+    )
+}
+
+fn has_current_run_completed_assistant_entry(state: &state::MissionControlState) -> bool {
+    if state.assistant_streaming {
+        return false;
+    }
+    let Some(assistant_index) = latest_completed_assistant_entry_index(state) else {
+        return false;
+    };
+    if let Some(run_baseline) = state.assistant_reveal_transcript_baseline {
+        return state.assistant_reveal_final_answer_seen && assistant_index >= run_baseline;
+    }
+    if !state.assistant_reveal_final_answer_seen {
+        return false;
+    }
+    match latest_user_prompt_entry_index(state) {
+        Some(user_index) => assistant_index > user_index,
+        None => true,
+    }
+}
+
+fn latest_completed_assistant_entry_index(state: &state::MissionControlState) -> Option<usize> {
+    state.transcript.iter().rposition(|entry| {
+        state::transcript_entry_parts(entry)
+            .is_some_and(|(_, kind, body)| kind == "assistant" && !body.trim().is_empty())
+    })
+}
+
+fn latest_user_prompt_entry_index(state: &state::MissionControlState) -> Option<usize> {
+    state.transcript.iter().rposition(|entry| {
+        state::transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "you")
+    })
+}
+
 fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> usize {
     list_area
         .map(|area| area.height.max(1) as usize)
@@ -277,6 +401,12 @@ fn model_picker_visible_rows(terminal_area: ratatui::layout::Rect, has_notice: b
 
 fn auth_picker_visible_rows(terminal_area: ratatui::layout::Rect, has_notice: bool) -> usize {
     picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
+}
+
+fn configured_tui_effect_mode(config: &EffectiveConfig) -> TuiEffectMode {
+    crate::config::read_settings(&config.paths)
+        .map(|settings| settings.tui.effects)
+        .unwrap_or_default()
 }
 
 fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: F) -> JoinHandle<()>
@@ -449,10 +579,15 @@ impl MissionControlApp {
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
         let mut clipboard = clipboard::Osc52Clipboard;
+        let mut effects = effects::TuiEffects::new(configured_tui_effect_mode(&self.config));
         loop {
             let drain_result = drain_tui_events(&receiver, &mut state);
+            let mut assistant_reveal_from_worker_fallback = false;
             if drain_result.run_finished {
-                self.join_completed_worker(&mut state);
+                let worker_finished = self.join_completed_worker(&mut state);
+                assistant_reveal_from_worker_fallback |= worker_finished
+                    && state.status == "run complete"
+                    && has_current_run_completed_assistant_entry(&state);
                 self.active_run = false;
             }
             if self
@@ -460,11 +595,23 @@ impl MissionControlApp {
                 .as_ref()
                 .is_some_and(|worker| worker.handle.is_finished())
             {
-                self.finish_worker_if_ready(&mut state);
+                let worker_finished = self.finish_worker_if_ready(&mut state);
+                assistant_reveal_from_worker_fallback |= worker_finished
+                    && state.status == "run complete"
+                    && has_current_run_completed_assistant_entry(&state);
                 needs_redraw = true;
             }
             if drain_result.changed {
                 needs_redraw = true;
+            }
+            for trigger in &drain_result.activity_completions {
+                effects.trigger_activity_completion(last_area, &state, trigger);
+            }
+            for trigger in &drain_result.activity_movements {
+                effects.trigger_activity_movement(last_area, &state, trigger);
+            }
+            if drain_result.assistant_reveal || assistant_reveal_from_worker_fallback {
+                effects.trigger_assistant_reveal(last_area, &state);
             }
             if state.expire_toast(Instant::now()) {
                 needs_redraw = true;
@@ -474,18 +621,23 @@ impl MissionControlApp {
                 last_prompt_cursor_blink = Instant::now();
                 needs_redraw = true;
             }
-            if needs_redraw {
+            effects.sync_running_prompt(state.running_prompt.is_some(), last_area, &state);
+            let effect_elapsed = effects.begin_frame();
+            if needs_redraw || effects.needs_redraw() {
+                let effect_frame = effects.frame();
                 terminal.draw(|frame| {
                     last_area = frame.area();
-                    render::draw(frame, &state);
+                    render::draw_with_effects(frame, &state, effect_frame);
+                    effects.process_after_draw(effect_elapsed, frame, &state);
                 })?;
-                needs_redraw = false;
+                needs_redraw = effects.needs_redraw();
             }
             if !crossterm::event::poll(LOW_LATENCY_EVENT_POLL_INTERVAL)? {
                 continue;
             }
             match crossterm::event::read()? {
                 crossterm::event::Event::Key(key) => {
+                    let focus_before = state.focus_pane;
                     let layout = render::layout_for(last_area, &state);
                     let prompt_viewport = layout.pane_area(render::TuiPane::Prompt).map(|area| {
                         let text_area =
@@ -555,7 +707,9 @@ impl MissionControlApp {
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
-                            self.submit(prompt, &mut state, &receiver, last_area)
+                            if self.submit(prompt, &mut state, &receiver, last_area) {
+                                effects.trigger_prompt_submit(last_area, &state);
+                            }
                         }
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
@@ -670,6 +824,9 @@ impl MissionControlApp {
                         }
                         input::InputAction::None => {}
                     }
+                    if state.focus_pane != focus_before {
+                        effects.trigger_focus_border(last_area, &state);
+                    }
                     needs_redraw = true;
                 }
                 crossterm::event::Event::Paste(text) => {
@@ -694,12 +851,16 @@ impl MissionControlApp {
                     needs_redraw = true;
                 }
                 crossterm::event::Event::Mouse(mouse) => {
+                    let focus_before = state.focus_pane;
                     let result = handle_mouse_event(mouse, last_area, &mut state);
                     if let Some(text) = result.copy {
                         needs_redraw |=
                             apply_copy_request(&text, &mut state, &mut clipboard, Instant::now());
                     } else if result.changed {
                         needs_redraw = true;
+                    }
+                    if state.focus_pane != focus_before {
+                        effects.trigger_focus_border(last_area, &state);
                     }
                 }
                 crossterm::event::Event::Resize(_, _) => needs_redraw = true,
@@ -829,8 +990,8 @@ impl MissionControlApp {
         }
     }
 
-    fn join_completed_worker(&mut self, ui_state: &mut state::MissionControlState) {
-        self.finish_worker_if_ready(ui_state);
+    fn join_completed_worker(&mut self, ui_state: &mut state::MissionControlState) -> bool {
+        self.finish_worker_if_ready(ui_state)
     }
 
     fn reconcile_worker_outcome(
@@ -894,7 +1055,7 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
-    ) {
+    ) -> bool {
         if self
             .worker
             .as_ref()
@@ -918,45 +1079,45 @@ impl MissionControlApp {
             if let Some(message) = command.active_run_error() {
                 let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
             }
-            return;
+            return false;
         }
 
         match command {
             TuiSubmitCommand::Login(Some(provider_id)) => {
                 self.start_login(provider_id, ui_state);
-                return;
+                return false;
             }
             TuiSubmitCommand::Login(None) => {
                 self.open_login_picker(ui_state, terminal_area);
-                return;
+                return false;
             }
             TuiSubmitCommand::Logout(Some(provider_id)) => {
                 self.logout_provider(provider_id, ui_state);
-                return;
+                return false;
             }
             TuiSubmitCommand::Logout(None) => {
                 self.open_logout_picker(ui_state, terminal_area);
-                return;
+                return false;
             }
             TuiSubmitCommand::Model(Some(model_id)) => {
                 self.select_model(model_id, ui_state);
-                return;
+                return false;
             }
             TuiSubmitCommand::Model(None) => {
                 self.open_model_picker(ui_state, terminal_area);
-                return;
+                return false;
             }
             TuiSubmitCommand::Skills => {
                 self.open_skills_modal(ui_state, terminal_area);
-                return;
+                return false;
             }
             TuiSubmitCommand::Sessions(Some(_)) => {
                 ui_state.status = "usage: /sessions".to_string();
-                return;
+                return false;
             }
             TuiSubmitCommand::Sessions(None) => {
                 self.open_sessions_modal(ui_state, terminal_area);
-                return;
+                return false;
             }
             TuiSubmitCommand::SystemPrompt => {
                 let mut run_config = self
@@ -994,7 +1155,7 @@ impl MissionControlApp {
                         ui_state.status = "failed to compute system prompt".to_string();
                     }
                 }
-                return;
+                return false;
             }
             TuiSubmitCommand::New => {
                 let _ = drain_stale_tui_events(receiver);
@@ -1004,7 +1165,7 @@ impl MissionControlApp {
                         let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
                     }
                 }
-                return;
+                return false;
             }
             TuiSubmitCommand::Unsupported(command) => {
                 let message = format!("unknown command: {command}");
@@ -1015,21 +1176,21 @@ impl MissionControlApp {
                     serde_json::json!({"level":"error", "message": message}),
                 );
                 let _ = send_critical(&self.events, TuiEvent::Error(message));
-                return;
+                return false;
             }
-            TuiSubmitCommand::Quit => return,
+            TuiSubmitCommand::Quit => return false,
             TuiSubmitCommand::None => {}
         }
 
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
-            SubmitDecision::IgnoreEmpty => return,
+            SubmitDecision::IgnoreEmpty => return false,
             SubmitDecision::RejectActive => {
                 let _ = send_critical(
                     &self.events,
                     TuiEvent::Error("prompt already running; wait for completion".to_string()),
                 );
-                return;
+                return false;
             }
         }
         if self.worker.is_some() {
@@ -1037,7 +1198,7 @@ impl MissionControlApp {
                 &self.events,
                 TuiEvent::Error("previous prompt worker still shutting down".to_string()),
             );
-            return;
+            return false;
         }
         let sender = self.events.clone();
         let activity_namespace = next_activity_namespace();
@@ -1065,7 +1226,7 @@ impl MissionControlApp {
                     ui_state.provider_ready = false;
                     let message = codex_refresh_error_message(error);
                     let _ = send_critical(&sender, TuiEvent::Error(message));
-                    return;
+                    return false;
                 }
             };
         if auth_state.is_ready() {
@@ -1089,7 +1250,7 @@ impl MissionControlApp {
                 serde_json::json!({"level":"error", "message": message}),
             );
             let _ = send_critical(&sender, TuiEvent::Error(message));
-            return;
+            return false;
         }
         ui_state.start_running_prompt(prompt.clone());
         ui_state.status = "running prompt…".to_string();
@@ -1183,6 +1344,7 @@ impl MissionControlApp {
             outcome,
             outcome_reconciled: false,
         });
+        true
     }
 
     fn open_login_picker(
@@ -1954,6 +2116,86 @@ mod tests {
     }
 
     #[test]
+    fn drain_tui_events_reports_activity_movement_for_limited_trigger_set() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let id = crate::output::ActivityId::new("tool-1");
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Started {
+                id: id.clone(),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: ActivityStatus::Queued,
+                metadata: crate::output::ActivityMetadata::new("queued"),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Started {
+                id: id.clone(),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new("running"),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Delta {
+                id: id.clone(),
+                preview: "ignored for movement".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::FinalPreview {
+                id: id.clone(),
+                preview: "preview only".to_string(),
+                metadata: None,
+                status: None,
+            }))
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(
+            result.activity_movements,
+            vec![
+                state::ActivityMovementTrigger::new(id.clone()),
+                state::ActivityMovementTrigger::new(id),
+            ]
+        );
+    }
+
+    #[test]
+    fn drain_tui_events_reports_selected_metadata_refresh_movement() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let id = crate::output::ActivityId::new("tool-1");
+        let mut state = state::MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("before"),
+        });
+        state.selected = 0;
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::FinalPreview {
+                id: id.clone(),
+                preview: "metadata refresh".to_string(),
+                metadata: Some(crate::output::ActivityMetadata::new("after")),
+                status: Some(ActivityStatus::Running),
+            }))
+            .unwrap();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(
+            result.activity_movements,
+            vec![state::ActivityMovementTrigger::new(id)]
+        );
+        assert!(result.activity_completions.is_empty());
+    }
+
+    #[test]
     fn drain_tui_events_applies_all_pending_events() {
         let (sender, receiver) = bounded::<TuiEvent>(8);
         sender
@@ -1988,6 +2230,133 @@ mod tests {
         );
     }
 
+    #[test]
+    fn drain_tui_events_reports_assistant_reveal_only_after_done() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        sender
+            .send(TuiEvent::Output(
+                crate::output::OutputEvent::AssistantDelta {
+                    text: "partial".to_string(),
+                },
+            ))
+            .unwrap();
+        sender
+            .send(TuiEvent::Output(
+                crate::output::OutputEvent::AssistantComplete {
+                    text: "final".to_string(),
+                },
+            ))
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let result = drain_tui_events(&receiver, &mut state);
+        assert!(!result.assistant_reveal);
+        assert_eq!(state.transcript, vec!["assistant: final".to_string()]);
+
+        sender.send(TuiEvent::Done).unwrap();
+        let result = drain_tui_events(&receiver, &mut state);
+        assert!(result.assistant_reveal);
+    }
+
+    #[test]
+    fn drain_tui_events_reveals_current_run_assistant_complete_after_user_prompt() {
+        let (sender, receiver) = bounded::<TuiEvent>(3);
+        sender
+            .send(TuiEvent::Output(crate::output::OutputEvent::UserPrompt {
+                text: "next prompt".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Output(
+                crate::output::OutputEvent::AssistantComplete {
+                    text: "current answer".to_string(),
+                },
+            ))
+            .unwrap();
+        sender.send(TuiEvent::Done).unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.assistant_reveal);
+        assert_eq!(state.status, "run complete");
+    }
+
+    #[test]
+    fn drain_tui_events_does_not_reveal_stale_assistant_after_new_user_prompt_done() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        sender
+            .send(TuiEvent::Output(crate::output::OutputEvent::UserPrompt {
+                text: "next prompt".to_string(),
+            }))
+            .unwrap();
+        sender.send(TuiEvent::Done).unwrap();
+
+        let mut state = state::MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "old answer".to_string(),
+        });
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.changed);
+        assert!(!result.assistant_reveal);
+        assert_eq!(
+            state.transcript,
+            vec![
+                "assistant: old answer".to_string(),
+                "you: next prompt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn drain_tui_events_skips_assistant_reveal_for_delta_only_done() {
+        let (sender, receiver) = bounded::<TuiEvent>(3);
+        sender
+            .send(TuiEvent::Output(crate::output::OutputEvent::UserPrompt {
+                text: "next prompt".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Output(
+                crate::output::OutputEvent::AssistantDelta {
+                    text: "partial".to_string(),
+                },
+            ))
+            .unwrap();
+        sender.send(TuiEvent::Done).unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.changed);
+        assert!(!result.assistant_reveal);
+        assert_eq!(state.status, "run complete");
+    }
+
+    #[test]
+    fn drain_tui_events_skips_assistant_reveal_for_delta_only_cancel_and_error() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        sender
+            .send(TuiEvent::Output(
+                crate::output::OutputEvent::AssistantDelta {
+                    text: "partial".to_string(),
+                },
+            ))
+            .unwrap();
+        sender
+            .send(TuiEvent::RunCanceled {
+                prompt: "inspect".to_string(),
+            })
+            .unwrap();
+        sender.send(TuiEvent::Error("failed".to_string())).unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(!result.assistant_reveal);
+        assert_eq!(state.status, "failed");
+    }
     #[test]
     fn drain_tui_events_reports_run_finished_without_overwriting_status() {
         let (sender, receiver) = bounded::<TuiEvent>(2);

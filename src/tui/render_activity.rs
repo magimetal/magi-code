@@ -1,6 +1,6 @@
 use super::render::{pane_text_area, themed_block};
 use crate::{
-    output::{ActivityKind, redact_sensitive_text},
+    output::{ActivityId, ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
     tui::{
         state::{MissionControlState, activity_status_mark, compact_activity_metadata},
@@ -14,6 +14,37 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
+const ACTIVITY_ROW_EFFECT_MIN_WIDTH: u16 = 8;
+
+pub(crate) fn activity_tree_row_area(
+    area: Rect,
+    state: &MissionControlState,
+    target_id: &ActivityId,
+) -> Option<Rect> {
+    let text_area = activity_tree_text_area(area);
+    if text_area.width < ACTIVITY_ROW_EFFECT_MIN_WIDTH || text_area.height == 0 {
+        return None;
+    }
+    let visible = state.cached_visible_nodes();
+    let render_scroll = usize::from(state.activity_tree_render_scroll(text_area.height));
+    let row = visible
+        .iter()
+        .enumerate()
+        .skip(render_scroll)
+        .take(usize::from(text_area.height))
+        .find_map(|(index, (_, id))| (id == target_id).then_some(index - render_scroll))?;
+    Some(Rect::new(
+        text_area.x,
+        text_area.y.saturating_add(row as u16),
+        text_area.width,
+        1,
+    ))
+}
+
+fn activity_tree_text_area(area: Rect) -> Rect {
+    pane_text_area(themed_block("", false).inner(area))
+}
+
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
@@ -21,9 +52,8 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
         format!("Activity Tree (Alt-2) · {}", state.nodes.len()),
         activity_focused,
     );
-    let inner = block.inner(area);
     frame.render_widget(block, area);
-    let text_area = pane_text_area(inner);
+    let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
     let render_scroll = usize::from(state.activity_tree_render_scroll(visible_rows));
     let mut lines = Vec::new();
@@ -136,6 +166,52 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
 mod tests {
     use super::*;
     use crate::rendering::DisplayRole;
+
+    fn state_with_activity(count: usize) -> MissionControlState {
+        let mut state = MissionControlState::default();
+        for index in 0..count {
+            state.apply_activity_event(crate::output::ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: crate::output::ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        state
+    }
+
+    #[test]
+    fn activity_tree_row_area_maps_visible_row() {
+        let state = state_with_activity(2);
+        let area = Rect::new(0, 0, 20, 6);
+
+        let row = activity_tree_row_area(area, &state, &ActivityId::new("tool-1")).unwrap();
+
+        assert_eq!(row, Rect::new(2, 2, 16, 1));
+    }
+
+    #[test]
+    fn activity_tree_row_area_accounts_for_render_scroll_and_skips_hidden_rows() {
+        let state = state_with_activity(6);
+        let area = Rect::new(0, 0, 20, 6);
+
+        let visible = activity_tree_row_area(area, &state, &ActivityId::new("tool-5")).unwrap();
+        let hidden = activity_tree_row_area(area, &state, &ActivityId::new("tool-0"));
+
+        assert_eq!(visible, Rect::new(2, 4, 16, 1));
+        assert_eq!(hidden, None);
+    }
+
+    #[test]
+    fn activity_tree_row_area_skips_tiny_targets() {
+        let state = state_with_activity(1);
+
+        assert_eq!(
+            activity_tree_row_area(Rect::new(0, 0, 8, 2), &state, &ActivityId::new("tool-0")),
+            None
+        );
+    }
 
     #[test]
     fn mixed_activity_detail_with_embedded_diff_uses_diff_styles() {

@@ -32,6 +32,7 @@ pub(crate) use super::autocomplete::{AutocompleteCandidate, AutocompleteKind, Au
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
+pub(crate) use activity_state::{ActivityCompletionTrigger, ActivityMovementTrigger};
 mod activity_state;
 mod modal;
 mod primary_agent_state;
@@ -108,6 +109,8 @@ pub(crate) struct MissionControlState {
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
+    pub(crate) assistant_reveal_transcript_baseline: Option<usize>,
+    pub(crate) assistant_reveal_final_answer_seen: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) pending_tool_result_context_usage: bool,
     pub(crate) selected: usize,
@@ -914,6 +917,8 @@ impl MissionControlState {
         self.active_tool_transcripts.clear();
         self.running_prompt = None;
         self.assistant_streaming = false;
+        self.assistant_reveal_transcript_baseline = None;
+        self.assistant_reveal_final_answer_seen = false;
         self.context_usage = None;
         self.pending_tool_result_context_usage = false;
         self.selected = 0;
@@ -1094,6 +1099,8 @@ impl MissionControlState {
             }
             OutputEvent::UserPrompt { text } => {
                 self.assistant_streaming = false;
+                self.assistant_reveal_transcript_baseline = Some(self.transcript.len());
+                self.assistant_reveal_final_answer_seen = false;
                 self.push_transcript(format!("you: {text}"));
             }
             OutputEvent::ContextUsage {
@@ -1108,6 +1115,9 @@ impl MissionControlState {
             }
             OutputEvent::AssistantComplete { text } => {
                 self.assistant_streaming = false;
+                if !text.trim().is_empty() {
+                    self.assistant_reveal_final_answer_seen = true;
+                }
                 self.reconcile_assistant_text(text);
             }
             OutputEvent::Diagnostic { level, message } => {
@@ -1923,6 +1933,92 @@ mod tests {
         assert!(detail.contains("type: hook"), "{detail}");
         assert!(detail.contains("phase: before_tool"), "{detail}");
         assert!(detail.contains("category: exit"), "{detail}");
+    }
+
+    #[test]
+    fn activity_finished_skips_canceled_completion_trigger() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read file"),
+        });
+
+        let trigger = state.apply_activity_event(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Canceled,
+            metadata: None,
+        });
+        let duplicate = state.apply_activity_event(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Canceled,
+            metadata: None,
+        });
+
+        assert_eq!(trigger, None);
+        assert_eq!(duplicate, None);
+    }
+
+    #[test]
+    fn activity_final_preview_emits_completion_trigger_for_failure_transition() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Writing,
+            metadata: ActivityMetadata::new("write file"),
+        });
+
+        let trigger = state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "failed".to_string(),
+            metadata: None,
+            status: Some(ActivityStatus::Failed),
+        });
+        let duplicate = state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "failed again".to_string(),
+            metadata: None,
+            status: Some(ActivityStatus::Failed),
+        });
+
+        assert_eq!(
+            trigger,
+            Some(ActivityCompletionTrigger {
+                id,
+                status: ActivityStatus::Failed,
+            })
+        );
+        assert_eq!(duplicate, None);
+    }
+
+    #[test]
+    fn activity_completion_trigger_skips_missing_or_non_terminal_updates() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-1");
+
+        assert_eq!(
+            state.apply_activity_event(ActivityEvent::Finished {
+                id: id.clone(),
+                status: ActivityStatus::Success,
+                metadata: None,
+            }),
+            None
+        );
+        assert_eq!(
+            state.apply_activity_event(ActivityEvent::FinalPreview {
+                id,
+                preview: "still running".to_string(),
+                metadata: None,
+                status: Some(ActivityStatus::Running),
+            }),
+            None
+        );
     }
 
     #[test]
