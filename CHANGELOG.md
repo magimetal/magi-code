@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-05-27
+
 ### Added
 
 - Added Issue #19 hook context metadata with a versioned `magi-code.tool_hook` stdin envelope, invocation/session/provider/model/agent/turn/message IDs, and bounded `affected_paths` for known built-in tool path inputs.
