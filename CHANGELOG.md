@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-05-27
+
 ### Fixed
 
 - Fixed issue #28 custom-provider `models.dev` enrichment coverage and cache invalidation so explicit namespace mappings preserve local provider identity, absent mappings stay unenriched, and fresh caches are not reused after `models_dev_provider` changes.
