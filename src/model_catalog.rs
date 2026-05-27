@@ -13,9 +13,9 @@ use std::{fmt, fs, path::PathBuf, time::Duration as StdDuration};
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
 
-// Version 3 separates output-token limits from context-window metadata and
-// invalidates older custom/catalog caches that could use output limits as context.
-const CACHE_SCHEMA_VERSION: u32 = 3;
+// Version 4 adds the custom-provider models.dev mapping fingerprint so fresh
+// custom caches cannot outlive models_dev_provider changes.
+const CACHE_SCHEMA_VERSION: u32 = 4;
 const CATALOG_TTL_HOURS: i64 = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,10 +128,18 @@ pub struct CatalogForUi {
     pub notice: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+struct CatalogCacheFingerprint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    models_dev_provider: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedCatalog {
     schema_version: u32,
     provider: String,
+    #[serde(default)]
+    cache_fingerprint: CatalogCacheFingerprint,
     fetched_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     entries: Vec<ModelCatalogEntry>,
@@ -246,14 +254,15 @@ pub fn load_aggregated_catalog(
         .discover_model_catalog()
         .map(|items| enrich_custom_provider_catalog(items, &custom))
         .and_then(|items| {
-            write_catalog_cache(paths, &provider, &items)?;
+            write_custom_provider_catalog_cache(paths, &provider, &custom, &items)?;
             Ok(items)
         });
         match live {
             Ok(items) => entries.extend(items),
             Err(error) => {
                 if preference == CachePreference::AllowStale
-                    && let Some(cached) = read_catalog_cache(paths, &provider)
+                    && let Some(cached) =
+                        read_custom_provider_catalog_cache(paths, &provider, &custom)
                 {
                     entries.extend(cached.entries);
                     notices.push(format!(
@@ -294,7 +303,7 @@ fn load_custom_provider_catalog(
     crate::config::normalize_custom_provider_base_url(&custom.base_url)
         .map_err(|error| format!("custom provider '{provider}' has invalid base_url: {error}"))?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
-    if let Some(cached) = read_catalog_cache(paths, provider)
+    if let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
         && cached.expires_at > Utc::now()
     {
         return Ok(CatalogLoadResult {
@@ -312,7 +321,7 @@ fn load_custom_provider_catalog(
     .discover_model_catalog()
     .map(|items| enrich_custom_provider_catalog(items, custom))
     .and_then(|items| {
-        write_catalog_cache(paths, provider, &items)?;
+        write_custom_provider_catalog_cache(paths, provider, custom, &items)?;
         Ok(items)
     });
     match live {
@@ -322,7 +331,7 @@ fn load_custom_provider_catalog(
         }),
         Err(error) => {
             if preference == CachePreference::AllowStale
-                && let Some(cached) = read_catalog_cache(paths, provider)
+                && let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
             {
                 return Ok(CatalogLoadResult {
                     entries: cached.entries,
@@ -566,7 +575,7 @@ pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> a
 }
 
 pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str) -> Option<usize> {
-    let cached = read_catalog_cache(paths, provider)?;
+    let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
     let context_window = cached
         .entries
         .iter()
@@ -580,7 +589,7 @@ pub(crate) fn cached_model_supports_reasoning_effort(
     provider: &str,
     model: &str,
 ) -> Option<bool> {
-    let cached = read_catalog_cache(paths, provider)?;
+    let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
     cached
         .entries
         .iter()
@@ -679,11 +688,41 @@ pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {
 }
 
 fn read_catalog_cache(paths: &McPaths, provider: &str) -> Option<CachedCatalog> {
+    read_catalog_cache_with_fingerprint(paths, provider, &CatalogCacheFingerprint::default())
+}
+
+fn read_custom_provider_catalog_cache(
+    paths: &McPaths,
+    provider: &str,
+    custom: &CustomProviderConfig,
+) -> Option<CachedCatalog> {
+    let fingerprint = custom_provider_catalog_cache_fingerprint(custom);
+    read_catalog_cache_with_fingerprint(paths, provider, &fingerprint)
+}
+
+fn read_catalog_cache_for_configured_provider(
+    paths: &McPaths,
+    provider: &str,
+) -> Option<CachedCatalog> {
+    if provider == providers::OPENAI_CODEX_PROVIDER {
+        return read_catalog_cache(paths, provider);
+    }
+    let settings = read_settings(paths).ok()?;
+    let custom = settings.custom_providers.get(provider)?;
+    read_custom_provider_catalog_cache(paths, provider, custom)
+}
+
+fn read_catalog_cache_with_fingerprint(
+    paths: &McPaths,
+    provider: &str,
+    expected_fingerprint: &CatalogCacheFingerprint,
+) -> Option<CachedCatalog> {
     let path = catalog_cache_path(paths, provider)?;
     let text = fs::read_to_string(path).ok()?;
     let cache: CachedCatalog = serde_json::from_str(&text).ok()?;
     if cache.schema_version != CACHE_SCHEMA_VERSION
         || cache.provider != provider
+        || cache.cache_fingerprint != *expected_fingerprint
         || cache.entries.is_empty()
     {
         return None;
@@ -699,9 +738,41 @@ fn read_catalog_cache(paths: &McPaths, provider: &str) -> Option<CachedCatalog> 
     Some(cache)
 }
 
+fn custom_provider_catalog_cache_fingerprint(
+    custom: &CustomProviderConfig,
+) -> CatalogCacheFingerprint {
+    CatalogCacheFingerprint {
+        models_dev_provider: custom.models_dev_provider.clone(),
+    }
+}
+
 pub fn write_catalog_cache(
     paths: &McPaths,
     provider: &str,
+    entries: &[ModelCatalogEntry],
+) -> anyhow::Result<()> {
+    write_catalog_cache_with_fingerprint(
+        paths,
+        provider,
+        &CatalogCacheFingerprint::default(),
+        entries,
+    )
+}
+
+fn write_custom_provider_catalog_cache(
+    paths: &McPaths,
+    provider: &str,
+    custom: &CustomProviderConfig,
+    entries: &[ModelCatalogEntry],
+) -> anyhow::Result<()> {
+    let fingerprint = custom_provider_catalog_cache_fingerprint(custom);
+    write_catalog_cache_with_fingerprint(paths, provider, &fingerprint, entries)
+}
+
+fn write_catalog_cache_with_fingerprint(
+    paths: &McPaths,
+    provider: &str,
+    cache_fingerprint: &CatalogCacheFingerprint,
     entries: &[ModelCatalogEntry],
 ) -> anyhow::Result<()> {
     let path = catalog_cache_path(paths, provider)
@@ -710,6 +781,7 @@ pub fn write_catalog_cache(
     let cache = CachedCatalog {
         schema_version: CACHE_SCHEMA_VERSION,
         provider: provider.to_string(),
+        cache_fingerprint: cache_fingerprint.clone(),
         fetched_at: now,
         expires_at: now + Duration::hours(CATALOG_TTL_HOURS),
         entries: entries.to_vec(),
@@ -937,6 +1009,81 @@ mod tests {
         assert_eq!(entries, vec![entry]);
     }
 
+    fn custom_provider_config_with_models_dev_provider(
+        models_dev_provider: Option<&str>,
+    ) -> CustomProviderConfig {
+        CustomProviderConfig {
+            label: "Local AI".to_string(),
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: models_dev_provider.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn custom_provider_cache_invalidates_when_models_dev_provider_added() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let unmapped = custom_provider_config_with_models_dev_provider(None);
+        write_custom_provider_catalog_cache(
+            &paths,
+            "local-ai",
+            &unmapped,
+            &[ModelCatalogEntry::new("local-ai", "cached-model")],
+        )
+        .unwrap();
+
+        let mapped = custom_provider_config_with_models_dev_provider(Some("openai"));
+        let result = load_custom_provider_catalog(
+            &paths,
+            "local-ai",
+            &mapped,
+            Some(&crate::config::ProviderCredential::NoAuth),
+            CachePreference::AllowStale,
+        );
+
+        assert!(
+            result.is_err(),
+            "fresh unmapped cache was reused after models_dev_provider was added: {result:?}"
+        );
+        let cached = read_catalog_cache(&paths, "local-ai").unwrap();
+        assert_eq!(cached.entries[0].model, "cached-model");
+        assert_eq!(unmapped.models_dev_provider, None);
+    }
+
+    #[test]
+    fn custom_provider_cache_invalidates_when_models_dev_provider_removed_or_changed() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let path = catalog_cache_path(&paths, "local-ai").unwrap();
+        let mut entry = ModelCatalogEntry::new("local-ai", "cached-model");
+        entry.description = Some("stale enriched metadata".to_string());
+        let mapped = custom_provider_config_with_models_dev_provider(Some("openai"));
+        write_custom_provider_catalog_cache(&paths, "local-ai", &mapped, &[entry]).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("cache_fingerprint"));
+        assert!(text.contains("models_dev_provider"));
+        assert!(text.contains("openai"));
+
+        for custom in [
+            custom_provider_config_with_models_dev_provider(None),
+            custom_provider_config_with_models_dev_provider(Some("openrouter")),
+        ] {
+            let result = load_custom_provider_catalog(
+                &paths,
+                "local-ai",
+                &custom,
+                Some(&crate::config::ProviderCredential::NoAuth),
+                CachePreference::AllowStale,
+            );
+            assert!(
+                result.is_err(),
+                "fresh mapped cache was reused after models_dev_provider became {:?}: {result:?}",
+                custom.models_dev_provider
+            );
+        }
+    }
+
     #[test]
     fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
         let fixture = serde_json::json!({
@@ -982,6 +1129,17 @@ mod tests {
     fn custom_metadata_supported_model_exposes_thinking_levels() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([(
+                    "local-ai".to_string(),
+                    custom_provider_config_with_models_dev_provider(None),
+                )]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut supported = ModelCatalogEntry::new("local-ai", "gpt-test");
         supported.supports_reasoning_effort = Some(true);
         let unsupported = ModelCatalogEntry::new("local-ai", "plain-test");

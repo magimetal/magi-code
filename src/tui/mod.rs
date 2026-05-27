@@ -2176,6 +2176,22 @@ mod tests {
     fn cached_reasoning_support_for_model_uses_cache_before_name_fallback() {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = test_paths(temp.path());
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([(
+                    "local-ai".to_string(),
+                    crate::config::CustomProviderConfig {
+                        label: "Local AI".to_string(),
+                        base_url: "http://localhost:11434/v1".to_string(),
+                        api_key_env_var: None,
+                        models_dev_provider: None,
+                    },
+                )]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut custom_supported =
             crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-model");
         custom_supported.supports_reasoning_effort = Some(true);
@@ -3454,7 +3470,7 @@ mod tests {
                 label: "Local AI".to_string(),
                 base_url: "http://localhost:11434/v1".to_string(),
                 api_key_env_var: None,
-                models_dev_provider: Some("openrouter".to_string()),
+                models_dev_provider: None,
             },
         );
         crate::config::write_settings(
