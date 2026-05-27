@@ -8,8 +8,9 @@ use crate::{
     cancellation::AgentCancellation,
     hooks::{HookAction, HookDiagnostic, HookLifecycleRecord, HookPolicyError, HookRuntime},
     output::{
-        ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus, OutputEvent,
-        ToolDispatchContext, pending_activity_status, tool_display_summary,
+        ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
+        HookContextMetadata, OutputEvent, ToolDispatchContext, pending_activity_status,
+        tool_display_summary,
     },
     providers::{ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
@@ -260,6 +261,7 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
     pub(super) turn_state: &'a mut AgentTurnState,
     pub(super) output: &'a mut AgentRunOutput,
     pub(super) session_persistence: &'a mut SessionPersistence<'run>,
+    pub(super) hook_context: HookContextMetadata,
 }
 
 pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::Result<()> {
@@ -278,9 +280,12 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
             tool_index,
             &call,
         )?;
-        let dispatch_context = ToolDispatchContext::new(
+        let turn_id = format!("turn-{}", run.turn_state.iteration());
+        let message_id = format!("tool-{}", activity.activity_id.as_str());
+        let dispatch_context = ToolDispatchContext::new_with_hook_context(
             Some(activity.activity_id.clone()),
             activity.activity_sender.clone(),
+            run.hook_context.for_tool_call(turn_id, message_id),
         );
         let outcome = execute_tool_call(
             run.tools,

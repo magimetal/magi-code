@@ -214,10 +214,70 @@ pub(crate) enum ActivityEvent {
 
 pub(crate) type ActivitySender = std::sync::Arc<dyn Fn(ActivityEvent) + Send + Sync>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InvocationMode {
+    Print,
+    Shell,
+    MissionControl,
+    Subagent,
+}
+
+impl InvocationMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Print => "print",
+            Self::Shell => "shell",
+            Self::MissionControl => "mission_control",
+            Self::Subagent => "subagent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HookContextMetadata {
+    pub(crate) session_id: Option<String>,
+    pub(crate) session_path: Option<PathBuf>,
+    pub(crate) provider_id: Option<String>,
+    pub(crate) model_id: Option<String>,
+    pub(crate) agent_id: Option<String>,
+    pub(crate) invocation_mode: InvocationMode,
+    pub(crate) turn_id: Option<String>,
+    pub(crate) message_id: Option<String>,
+    pub(crate) subagent: bool,
+}
+
+impl HookContextMetadata {
+    pub(crate) fn new(invocation_mode: InvocationMode) -> Self {
+        Self {
+            session_id: None,
+            session_path: None,
+            provider_id: None,
+            model_id: None,
+            agent_id: None,
+            invocation_mode,
+            turn_id: None,
+            message_id: None,
+            subagent: matches!(invocation_mode, InvocationMode::Subagent),
+        }
+    }
+
+    pub(crate) fn for_tool_call(
+        &self,
+        turn_id: impl Into<String>,
+        message_id: impl Into<String>,
+    ) -> Self {
+        let mut cloned = self.clone();
+        cloned.turn_id = Some(turn_id.into());
+        cloned.message_id = Some(message_id.into());
+        cloned
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ToolDispatchContext {
     pub(crate) parent_activity_id: Option<ActivityId>,
     pub(crate) activity_sender: Option<ActivitySender>,
+    pub(crate) hook_context: HookContextMetadata,
 }
 
 impl ToolDispatchContext {
@@ -225,9 +285,22 @@ impl ToolDispatchContext {
         parent_activity_id: Option<ActivityId>,
         activity_sender: Option<ActivitySender>,
     ) -> Self {
+        Self::new_with_hook_context(
+            parent_activity_id,
+            activity_sender,
+            HookContextMetadata::new(InvocationMode::Print),
+        )
+    }
+
+    pub(crate) fn new_with_hook_context(
+        parent_activity_id: Option<ActivityId>,
+        activity_sender: Option<ActivitySender>,
+        hook_context: HookContextMetadata,
+    ) -> Self {
         Self {
             parent_activity_id,
             activity_sender,
+            hook_context,
         }
     }
 }

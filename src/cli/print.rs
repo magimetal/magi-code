@@ -42,6 +42,7 @@ pub(super) fn run_print_mode(
                 selected_primary_agent: None,
                 cancellation: None,
                 session_title_notifier: None,
+                invocation_mode: crate::output::InvocationMode::Print,
             },
         )
     })

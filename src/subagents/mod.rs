@@ -849,6 +849,8 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             cancellation,
             session_title_job: None,
             semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
+            invocation_mode: crate::output::InvocationMode::Subagent,
+            agent_id: task.identity.clone().or_else(|| task.agent.clone()),
         },
     );
     match run_result {
@@ -1681,6 +1683,74 @@ mod tests {
         provider.unblock();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn inherited_subagent_hook_payload_uses_child_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(WritingProvider::new());
+        let mut cfg = config(provider, temp.path());
+        cfg.sessions_root = Some(temp.path().join("sessions"));
+        cfg.inherited_hooks = Some(
+            HookRuntime::new(
+                temp.path(),
+                HookSettings {
+                    enabled: true,
+                    before_tool: vec![HookDefinition {
+                        label: Some("capture-child".into()),
+                        command: "cat > child-hook.json".into(),
+                        include_tools: vec!["write".into()],
+                        ..HookDefinition::default()
+                    }],
+                    ..HookSettings::default()
+                },
+                true,
+            )
+            .unwrap(),
+        );
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "write from child".into(),
+                    agent: Some("reviewer".into()),
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.completed, 1);
+        let result = &output.results[0];
+        let session_path = result.session_path.as_ref().expect("child session path");
+        let payload: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(temp.path().join("child-hook.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(payload["context"]["invocation_mode"], "subagent");
+        assert_eq!(payload["context"]["subagent"], true);
+        assert_eq!(payload["context"]["agent_id"], "reviewer");
+        assert_eq!(
+            payload["context"]["session_id"],
+            result.session_id.as_deref().unwrap()
+        );
+        assert_eq!(
+            payload["context"]["session_path"],
+            session_path.display().to_string()
+        );
+        assert_eq!(payload["context"]["turn_id"], "turn-0");
+        assert!(
+            payload["context"]["message_id"]
+                .as_str()
+                .unwrap()
+                .contains("write_1")
+        );
+        assert_eq!(payload["affected_paths"][0]["path"], "child.txt");
+    }
+
     #[test]
     fn scheduler_preserves_order_and_isolates_failures() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -2314,6 +2384,19 @@ mod tests {
         let payload: Value = serde_json::from_str(&payload_text).unwrap();
         let expected_child_cwd = child_dir.canonicalize().unwrap().display().to_string();
         assert_eq!(payload["cwd"].as_str(), Some(expected_child_cwd.as_str()));
+        assert_eq!(
+            payload["context"]["cwd"].as_str(),
+            Some(expected_child_cwd.as_str())
+        );
+        assert_eq!(payload["context"]["invocation_mode"], "subagent");
+        assert_eq!(payload["context"]["subagent"], true);
+        assert!(payload["context"]["session_id"].as_str().is_some());
+        let session_path = payload["context"]["session_path"].as_str().unwrap();
+        assert!(
+            session_path.contains("/sessions/subagents/"),
+            "{session_path}"
+        );
+        assert!(session_path.ends_with(".jsonl"), "{session_path}");
         let session_jsonl =
             std::fs::read_to_string(output.results[0].session_path.as_ref().unwrap()).unwrap();
         assert!(session_jsonl.contains("hook_lifecycle"), "{session_jsonl}");

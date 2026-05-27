@@ -27,7 +27,9 @@ use crate::{
     },
     hooks::HookRuntime,
     instructions::InstructionFile,
-    output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},
+    output::{
+        ActivityEvent, ActivityId, ActivitySender, HookContextMetadata, InvocationMode, OutputEvent,
+    },
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
     },
@@ -90,6 +92,8 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) cancellation: AgentCancellation,
     pub(crate) session_title_job: Option<crate::session_titles::SessionTitleJob>,
     pub(crate) semantic_progress_timeout: Option<Duration>,
+    pub(crate) invocation_mode: InvocationMode,
+    pub(crate) agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,6 +355,8 @@ impl AgentSession {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
             },
         )
     }
@@ -392,6 +398,17 @@ impl AgentSession {
         )?;
 
         let mut output = AgentRunOutput::default();
+        let hook_context = HookContextMetadata {
+            session_id: run.session.map(|session| session.id().to_string()),
+            session_path: run.session.map(|session| session.path().to_path_buf()),
+            provider_id: Some(self.provider_id.clone()),
+            model_id: Some(self.model.clone()),
+            agent_id: run.agent_id.clone(),
+            invocation_mode: run.invocation_mode,
+            turn_id: None,
+            message_id: None,
+            subagent: matches!(run.invocation_mode, InvocationMode::Subagent),
+        };
         // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
         let mut assistant_chunk_batch = AssistantChunkBatch::new(run.session, run.cwd);
         let mut turn_state = AgentTurnState::default();
@@ -461,6 +478,7 @@ impl AgentSession {
                 turn_state: &mut turn_state,
                 output: &mut output,
                 session_persistence: &mut session_persistence,
+                hook_context: hook_context.clone(),
             })?;
             turn_state.finish_tool_iteration();
             cancellation.check()?;

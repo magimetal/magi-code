@@ -3,7 +3,7 @@ use crate::{
     cancellation::AgentCancellation,
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
-    output::OutputEvent,
+    output::{InvocationMode, OutputEvent},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
         OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider, Provider,
@@ -23,6 +23,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
     pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) session_title_notifier: Option<crate::session_titles::SessionTitleNotifier>,
+    pub(crate) invocation_mode: InvocationMode,
 }
 
 pub(crate) fn new_parent_agent_with_subagent_profiles(
@@ -256,10 +257,15 @@ pub(crate) fn run_provider_once_streaming(
         }
     };
     let hook_settings = settings.hooks.clone();
-    let bash_absolute_paths = settings.tools.bash.absolute_paths;
-    let base_tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, settings.tools)?
-        .with_skills(skills);
-    let hooks = crate::hooks::HookRuntime::new(options.cwd, hook_settings, bash_absolute_paths)?;
+    let tool_settings = settings.tools.clone();
+    let base_tools =
+        crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings.clone())?
+            .with_skills(skills);
+    let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
+        options.cwd,
+        hook_settings,
+        &tool_settings,
+    )?;
     let inherited_hooks = if hooks.is_inert() {
         None
     } else {
@@ -298,6 +304,11 @@ pub(crate) fn run_provider_once_streaming(
             cancellation,
             session_title_job: title_job,
             semantic_progress_timeout: None,
+            invocation_mode: options.invocation_mode,
+            agent_id: options
+                .selected_primary_agent
+                .as_ref()
+                .map(|profile| profile.id.clone()),
         },
     )
 }

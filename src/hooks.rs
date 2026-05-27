@@ -7,19 +7,21 @@ use crate::{
     providers::ToolCall,
     shell_runtime::{self, ShellStdin},
     tools::{
-        ToolResult,
+        ToolResult, ToolSettings,
         process::{
             PIPE_READER_JOIN_TIMEOUT, combine_cleanup_warning, recv_pipe_reader_with_timeout,
             recv_thread_completion_with_timeout, spawn_bounded_pipe_reader,
         },
     },
 };
+use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     error::Error,
-    fmt,
+    fmt, fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -31,6 +33,11 @@ use std::{
 
 const HOOK_MAX_STDIN_BYTES: usize = 1024 * 1024;
 const HOOK_LIFECYCLE_MESSAGE_MAX_CHARS: usize = 1024;
+const HOOK_SCHEMA: &str = "magi-code.tool_hook";
+const HOOK_SCHEMA_VERSION: u8 = 1;
+const HOOK_PAYLOAD_REF_HARD_MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_AFFECTED_PATHS: usize = 16;
+const MAX_AFFECTED_PATH_CHARS: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HookPhase {
@@ -391,6 +398,37 @@ pub(crate) struct HookRuntime {
     settings: HookSettings,
     cwd: PathBuf,
     bash_absolute_paths: bool,
+    path_policies: HookPathPolicies,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HookPathPolicies {
+    read_absolute_paths: bool,
+    edit_absolute_paths: bool,
+    write_absolute_paths: bool,
+    ffgrep_absolute_paths: bool,
+}
+
+impl HookPathPolicies {
+    fn from_tool_settings(settings: &ToolSettings) -> Self {
+        Self {
+            read_absolute_paths: settings.read.absolute_paths,
+            edit_absolute_paths: settings.edit.absolute_paths,
+            write_absolute_paths: settings.write.absolute_paths,
+            ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
+        }
+    }
+}
+
+impl Default for HookPathPolicies {
+    fn default() -> Self {
+        Self {
+            read_absolute_paths: true,
+            edit_absolute_paths: true,
+            write_absolute_paths: true,
+            ffgrep_absolute_paths: true,
+        }
+    }
 }
 
 impl HookRuntime {
@@ -404,11 +442,29 @@ impl HookRuntime {
             settings,
             cwd,
             bash_absolute_paths,
+            path_policies: HookPathPolicies::default(),
+        })
+    }
+
+    pub(crate) fn new_with_tool_settings(
+        cwd: impl Into<PathBuf>,
+        settings: HookSettings,
+        tool_settings: &ToolSettings,
+    ) -> anyhow::Result<Self> {
+        let cwd = cwd.into().canonicalize()?;
+        Ok(Self {
+            settings,
+            cwd,
+            bash_absolute_paths: tool_settings.bash.absolute_paths,
+            path_policies: HookPathPolicies::from_tool_settings(tool_settings),
         })
     }
 
     pub(crate) fn clone_for_cwd(&self, cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
-        Self::new(cwd, self.settings.clone(), self.bash_absolute_paths)
+        Self::new(cwd, self.settings.clone(), self.bash_absolute_paths).map(|mut cloned| {
+            cloned.path_policies = self.path_policies;
+            cloned
+        })
     }
 
     pub(crate) fn is_inert(&self) -> bool {
@@ -471,23 +527,24 @@ impl HookRuntime {
             );
             lifecycle_records.push(started_record.clone());
             emit_hook_activity_started(&activity, phase, call);
-            let payload = build_payload(&self.cwd, phase, hook, call, result, &self.settings);
-            let payload_text = match serde_json::to_string(&payload) {
-                Ok(text) => text,
-                Err(error) => {
-                    let diagnostic = self.diagnostic(
-                        phase,
-                        call,
-                        hook,
-                        HookFailureCategory::Runner,
-                        result.is_some(),
-                        format!("hook payload serialization failed: {error}"),
-                    );
-                    lifecycle_records.push(started_record.failed(&diagnostic, None));
-                    emit_hook_activity_failed(&activity, phase, call, &diagnostic);
-                    return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
-                }
-            };
+            let payload_artifacts =
+                match self.build_payload(phase, hook, index, call, result, context) {
+                    Ok(artifacts) => artifacts,
+                    Err(error) => {
+                        let diagnostic = self.diagnostic(
+                            phase,
+                            call,
+                            hook,
+                            HookFailureCategory::Runner,
+                            result.is_some(),
+                            format!("hook payload construction failed: {error}"),
+                        );
+                        lifecycle_records.push(started_record.failed(&diagnostic, None));
+                        emit_hook_activity_failed(&activity, phase, call, &diagnostic);
+                        return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+                    }
+                };
+            let payload_text = payload_artifacts.stdin_json.clone();
             if let Err(error) =
                 shell_runtime::preflight_bash_cwd_scope(&hook.command, self.bash_absolute_paths)
             {
@@ -863,6 +920,199 @@ impl HookRun {
     }
 }
 
+struct HookPayloadArtifacts {
+    stdin_json: String,
+    cleanup_paths: Vec<PathBuf>,
+}
+
+impl Drop for HookPayloadArtifacts {
+    fn drop(&mut self) {
+        for path in &self.cleanup_paths {
+            let _ = fs::remove_file(path);
+            if let Some(parent) = path.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct HookContextEnvelope {
+    cwd: String,
+    session_id: Option<String>,
+    session_path: Option<String>,
+    provider_id: Option<String>,
+    model_id: Option<String>,
+    agent_id: Option<String>,
+    invocation_mode: String,
+    turn_id: Option<String>,
+    message_id: Option<String>,
+    subagent: bool,
+    timestamp: String,
+}
+
+#[derive(Serialize)]
+struct AffectedPath {
+    path: String,
+    kind: &'static str,
+    source: &'static str,
+}
+
+#[derive(Serialize)]
+struct PayloadRef {
+    path: String,
+    bytes: usize,
+    payload_mode: &'static str,
+    media_type: &'static str,
+    digest_sha256: String,
+}
+
+impl HookRuntime {
+    fn build_payload(
+        &self,
+        phase: HookPhase,
+        hook: &HookDefinition,
+        hook_index: usize,
+        call: &ToolCall,
+        result: Option<&ToolResult>,
+        context: Option<&ToolDispatchContext>,
+    ) -> anyhow::Result<HookPayloadArtifacts> {
+        let payload_mode = hook.payload.unwrap_or(self.settings.payload);
+        let request = request_payload(payload_mode, call);
+        let result_payload = result.map(|result| result_payload(payload_mode, result));
+        let affected_paths = affected_paths_for_call(&self.cwd, call, self.path_policies);
+        let context_envelope = context_envelope(&self.cwd, context);
+        let envelope = envelope_value(EnvelopeValueInput {
+            phase,
+            hook,
+            hook_index,
+            call,
+            context: &context_envelope,
+            affected_paths: &affected_paths,
+            payload_mode,
+            failure_policy: hook.failure_policy.unwrap_or(self.settings.failure_policy),
+            payload: json!({"inline": true, "status": "inline", "data": payload_body(&request, result_payload.as_ref())}),
+            payload_ref: Value::Null,
+            request: request.clone(),
+            result: result_payload.clone(),
+        });
+        let inline = serde_json::to_string(&envelope)?;
+        if inline.len() <= HOOK_MAX_STDIN_BYTES {
+            return Ok(HookPayloadArtifacts {
+                stdin_json: inline,
+                cleanup_paths: Vec::new(),
+            });
+        }
+
+        let body = payload_body(&request, result_payload.as_ref());
+        let body_text = serde_json::to_string(&body)?;
+        let body_bytes = body_text.len();
+        if payload_mode == HookPayloadMode::Full
+            && body_bytes <= HOOK_PAYLOAD_REF_HARD_MAX_BYTES
+            && let Ok(path) = self.write_payload_ref(&body_text, context)
+        {
+            let digest = Sha256::digest(body_text.as_bytes());
+            let payload_ref = json!(PayloadRef {
+                path: path.display().to_string(),
+                bytes: body_bytes,
+                payload_mode: payload_mode.as_str(),
+                media_type: "application/json",
+                digest_sha256: format!("sha256:{digest:x}"),
+            });
+            let summary = overflow_summary("moved_to_payload_ref", body_bytes, None);
+            let ref_envelope = envelope_value(EnvelopeValueInput {
+                phase,
+                hook,
+                hook_index,
+                call,
+                context: &context_envelope,
+                affected_paths: &affected_paths,
+                payload_mode,
+                failure_policy: hook.failure_policy.unwrap_or(self.settings.failure_policy),
+                payload: json!({"inline": false, "status": "referenced"}),
+                payload_ref,
+                request: summary.clone(),
+                result: result_payload.as_ref().map(|_| summary.clone()),
+            });
+            let stdin_json = serde_json::to_string(&ref_envelope)?;
+            if stdin_json.len() <= HOOK_MAX_STDIN_BYTES {
+                return Ok(HookPayloadArtifacts {
+                    stdin_json,
+                    cleanup_paths: vec![path],
+                });
+            }
+            let _ = fs::remove_file(&path);
+            if let Some(parent) = path.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+
+        let summary = overflow_summary(
+            "omitted_too_large",
+            body_bytes,
+            Some("payload exceeded hook stdin cap and could not be referenced"),
+        );
+        let omitted = envelope_value(EnvelopeValueInput {
+            phase,
+            hook,
+            hook_index,
+            call,
+            context: &context_envelope,
+            affected_paths: &affected_paths,
+            payload_mode,
+            failure_policy: hook.failure_policy.unwrap_or(self.settings.failure_policy),
+            payload: json!({
+                "inline": false,
+                "status": "omitted_too_large",
+                "original_bytes": body_bytes,
+                "reason": "payload exceeded hook stdin cap and could not be referenced"
+            }),
+            payload_ref: Value::Null,
+            request: summary.clone(),
+            result: result_payload.as_ref().map(|_| summary),
+        });
+        Ok(HookPayloadArtifacts {
+            stdin_json: serde_json::to_string(&omitted)?,
+            cleanup_paths: Vec::new(),
+        })
+    }
+
+    fn write_payload_ref(
+        &self,
+        body_text: &str,
+        context: Option<&ToolDispatchContext>,
+    ) -> anyhow::Result<PathBuf> {
+        let root = payload_ref_root(context)
+            .unwrap_or_else(|| std::env::temp_dir().join("magi-code-hook-payloads"));
+        fs::create_dir_all(&root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        let dir = root.join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        }
+        let canonical_root = root.canonicalize()?;
+        let canonical_dir = dir.canonicalize()?;
+        if !canonical_dir.starts_with(&canonical_root) {
+            anyhow::bail!("hook payload ref directory escaped runtime root");
+        }
+        let path = canonical_dir.join("payload.json");
+        crate::persistence::atomic_write_with_permissions(
+            &path,
+            body_text.as_bytes(),
+            Some(0o600),
+        )?;
+        Ok(path.canonicalize()?)
+    }
+}
+
+#[cfg(test)]
 fn build_payload(
     cwd: &Path,
     phase: HookPhase,
@@ -872,31 +1122,317 @@ fn build_payload(
     settings: &HookSettings,
 ) -> Value {
     let payload_mode = hook.payload.unwrap_or(settings.payload);
-    let request = match payload_mode {
+    let request = request_payload(payload_mode, call);
+    let result_payload = result.map(|result| result_payload(payload_mode, result));
+    envelope_value(EnvelopeValueInput {
+        phase,
+        hook,
+        hook_index: 0,
+        call,
+        context: &context_envelope(cwd, None),
+        affected_paths: &affected_paths_for_call(cwd, call, HookPathPolicies::default()),
+        payload_mode,
+        failure_policy: hook.failure_policy.unwrap_or(settings.failure_policy),
+        payload: json!({"inline": true, "status": "inline", "data": payload_body(&request, result_payload.as_ref())}),
+        payload_ref: Value::Null,
+        request,
+        result: result_payload,
+    })
+}
+
+fn request_payload(payload_mode: HookPayloadMode, call: &ToolCall) -> Value {
+    match payload_mode {
         HookPayloadMode::Full => call.arguments.clone(),
         HookPayloadMode::Redacted => redact_json(&call.arguments, true),
-    };
-    let mut payload = json!({
-        "phase": phase.as_str(),
-        "hook": {"label": hook.effective_label()},
-        "tool": {"name": call.name, "call_id": call.id},
-        "cwd": cwd.display().to_string(),
-        "payload_mode": payload_mode.as_str(),
-        "request": request,
-    });
-    if let Some(result) = result {
-        payload["result"] = match payload_mode {
-            HookPayloadMode::Full => serde_json::to_value(result)
-                .unwrap_or_else(|_| json!({"error":"serialization failed"})),
-            HookPayloadMode::Redacted => json!({
-                "tool_name": result.tool_name,
-                "success": result.success,
-                "content": "<redacted:tool-output>",
-                "metadata": redact_json(&result.metadata, true),
-            }),
-        };
     }
-    payload
+}
+
+fn result_payload(payload_mode: HookPayloadMode, result: &ToolResult) -> Value {
+    match payload_mode {
+        HookPayloadMode::Full => {
+            serde_json::to_value(result).unwrap_or_else(|_| json!({"error":"serialization failed"}))
+        }
+        HookPayloadMode::Redacted => json!({
+            "tool_name": result.tool_name,
+            "success": result.success,
+            "content": "<redacted:tool-output>",
+            "metadata": redact_json(&result.metadata, true),
+        }),
+    }
+}
+
+fn payload_body(request: &Value, result: Option<&Value>) -> Value {
+    let mut body = json!({"request": request});
+    if let Some(result) = result {
+        body["result"] = result.clone();
+    }
+    body
+}
+
+struct EnvelopeValueInput<'a> {
+    phase: HookPhase,
+    hook: &'a HookDefinition,
+    hook_index: usize,
+    call: &'a ToolCall,
+    context: &'a HookContextEnvelope,
+    affected_paths: &'a [AffectedPath],
+    payload_mode: HookPayloadMode,
+    failure_policy: HookFailurePolicy,
+    payload: Value,
+    payload_ref: Value,
+    request: Value,
+    result: Option<Value>,
+}
+
+fn envelope_value(input: EnvelopeValueInput<'_>) -> Value {
+    let mut envelope = json!({
+        "schema": HOOK_SCHEMA,
+        "schema_version": HOOK_SCHEMA_VERSION,
+        "phase": input.phase.as_str(),
+        "hook": {
+            "label": input.hook.effective_label(),
+            "index": input.hook_index,
+            "failure_policy": input.failure_policy.as_str(),
+            "payload_mode": input.payload_mode.as_str()
+        },
+        "tool": {"name": input.call.name, "call_id": input.call.id},
+        "context": input.context,
+        "affected_paths": input.affected_paths,
+        "payload": input.payload,
+        "payload_ref": input.payload_ref,
+        "cwd": input.context.cwd,
+        "payload_mode": input.payload_mode.as_str(),
+        "request": input.request,
+    });
+    if let Some(result) = input.result {
+        envelope["result"] = result;
+    }
+    envelope
+}
+
+fn context_envelope(cwd: &Path, context: Option<&ToolDispatchContext>) -> HookContextEnvelope {
+    let metadata = context.map(|context| &context.hook_context);
+    HookContextEnvelope {
+        cwd: cwd.display().to_string(),
+        session_id: metadata.and_then(|metadata| metadata.session_id.clone()),
+        session_path: metadata
+            .and_then(|metadata| metadata.session_path.as_ref())
+            .map(|path| path.display().to_string()),
+        provider_id: metadata.and_then(|metadata| metadata.provider_id.clone()),
+        model_id: metadata.and_then(|metadata| metadata.model_id.clone()),
+        agent_id: metadata.and_then(|metadata| metadata.agent_id.clone()),
+        invocation_mode: metadata
+            .map(|metadata| metadata.invocation_mode.as_str().to_string())
+            .unwrap_or_else(|| "print".to_string()),
+        turn_id: metadata.and_then(|metadata| metadata.turn_id.clone()),
+        message_id: metadata.and_then(|metadata| metadata.message_id.clone()),
+        subagent: metadata.is_some_and(|metadata| metadata.subagent),
+        timestamp: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+fn payload_ref_root(context: Option<&ToolDispatchContext>) -> Option<PathBuf> {
+    let metadata = &context?.hook_context;
+    let session_path = metadata.session_path.as_ref()?;
+    let session_dir = session_path.parent()?;
+    let session_id = metadata.session_id.as_deref().unwrap_or("no-session");
+    Some(session_dir.join("hook-payloads").join(session_id))
+}
+
+fn overflow_summary(status: &str, original_bytes: usize, reason: Option<&str>) -> Value {
+    let mut summary = json!({
+        "status": status,
+        "original_bytes": original_bytes,
+        "omitted_fields": ["request", "result"]
+    });
+    if let Some(reason) = reason {
+        summary["reason"] = json!(reason);
+    }
+    summary
+}
+
+fn affected_paths_for_call(
+    cwd: &Path,
+    call: &ToolCall,
+    policies: HookPathPolicies,
+) -> Vec<AffectedPath> {
+    let Some(source) = affected_path_source(call.name.as_str(), policies) else {
+        return Vec::new();
+    };
+    let Some(raw_path) = call.arguments.get("path").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    normalize_affected_path(cwd, raw_path, source.resolution)
+        .map(|path| AffectedPath {
+            path,
+            kind: source.kind,
+            source: source.source,
+        })
+        .into_iter()
+        .take(MAX_AFFECTED_PATHS)
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AffectedPathSource {
+    kind: &'static str,
+    source: &'static str,
+    resolution: AffectedPathResolution,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum AffectedPathResolution {
+    Existing { allow_absolute_paths: bool },
+    Write { allow_absolute_paths: bool },
+}
+
+fn affected_path_source(tool_name: &str, policies: HookPathPolicies) -> Option<AffectedPathSource> {
+    match tool_name {
+        "read" => Some(AffectedPathSource {
+            kind: "read_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Existing {
+                allow_absolute_paths: policies.read_absolute_paths,
+            },
+        }),
+        "ffgrep" => Some(AffectedPathSource {
+            kind: "read_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Existing {
+                allow_absolute_paths: policies.ffgrep_absolute_paths,
+            },
+        }),
+        "write" => Some(AffectedPathSource {
+            kind: "write_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Write {
+                allow_absolute_paths: policies.write_absolute_paths,
+            },
+        }),
+        "edit" => Some(AffectedPathSource {
+            kind: "edit_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Existing {
+                allow_absolute_paths: policies.edit_absolute_paths,
+            },
+        }),
+        _ => None,
+    }
+}
+
+fn normalize_affected_path(
+    cwd: &Path,
+    raw_path: &str,
+    resolution: AffectedPathResolution,
+) -> Option<String> {
+    if raw_path.trim().is_empty() || raw_path.chars().count() > MAX_AFFECTED_PATH_CHARS {
+        return None;
+    }
+    let cwd = cwd.canonicalize().ok()?;
+    let user_path = Path::new(raw_path);
+    let is_absolute = user_path.is_absolute();
+    let candidate = if is_absolute {
+        user_path.to_path_buf()
+    } else {
+        cwd.join(user_path)
+    };
+    match resolution {
+        AffectedPathResolution::Existing {
+            allow_absolute_paths,
+        } => normalize_existing_affected_path(&cwd, &candidate, is_absolute, allow_absolute_paths),
+        AffectedPathResolution::Write {
+            allow_absolute_paths,
+        } => normalize_write_affected_path(&cwd, &candidate, is_absolute, allow_absolute_paths),
+    }
+}
+
+fn normalize_existing_affected_path(
+    cwd: &Path,
+    candidate: &Path,
+    is_absolute: bool,
+    allow_absolute_paths: bool,
+) -> Option<String> {
+    let canonical = candidate.canonicalize().ok()?;
+    if (!is_absolute || !allow_absolute_paths) && !canonical.starts_with(cwd) {
+        return None;
+    }
+    Some(display_affected_path(cwd, &canonical, is_absolute))
+}
+
+fn normalize_write_affected_path(
+    cwd: &Path,
+    candidate: &Path,
+    is_absolute: bool,
+    allow_absolute_paths: bool,
+) -> Option<String> {
+    let allow_absolute = is_absolute && allow_absolute_paths;
+    if fs::symlink_metadata(candidate)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    if let Ok(canonical) = candidate.canonicalize() {
+        if !allow_absolute && !canonical.starts_with(cwd) {
+            return None;
+        }
+        return Some(display_affected_path(cwd, &canonical, is_absolute));
+    }
+
+    let normalized = lexical_normalize(candidate);
+    if !allow_absolute && !normalized.starts_with(cwd) {
+        return None;
+    }
+    let parent = normalized.parent()?;
+    let existing_parent = nearest_existing_ancestor(parent).ok()?;
+    let parent_canonical = existing_parent.canonicalize().ok()?;
+    if !allow_absolute && !parent_canonical.starts_with(cwd) {
+        return None;
+    }
+    Some(display_affected_path(cwd, &normalized, is_absolute))
+}
+
+fn display_affected_path(cwd: &Path, path: &Path, was_absolute: bool) -> String {
+    if was_absolute {
+        return path.display().to_string();
+    }
+    path.strip_prefix(cwd)
+        .ok()
+        .map(|relative| {
+            let text = relative.display().to_string();
+            if text.is_empty() {
+                ".".to_string()
+            } else {
+                text
+            }
+        })
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn nearest_existing_ancestor(path: &Path) -> anyhow::Result<PathBuf> {
+    let mut cursor = path;
+    loop {
+        if cursor.exists() {
+            return Ok(cursor.to_path_buf());
+        }
+        cursor = cursor
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("no existing ancestor for '{}'", path.display()))?;
+    }
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 fn redact_json(value: &Value, redact_large_or_sensitive_content: bool) -> Value {
@@ -964,7 +1500,10 @@ fn summarize_value(key: &str, value: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings};
+    use crate::{
+        config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
+        tools::ToolSettings,
+    };
     use std::fs;
 
     fn call(name: &str, arguments: Value) -> ToolCall {
@@ -973,6 +1512,20 @@ mod tests {
             name: name.to_string(),
             arguments,
         }
+    }
+
+    fn affected_path_values(
+        cwd: &Path,
+        tool_name: &str,
+        path: &Path,
+        policies: HookPathPolicies,
+    ) -> Value {
+        serde_json::to_value(affected_paths_for_call(
+            cwd,
+            &call(tool_name, json!({"path": path.display().to_string()})),
+            policies,
+        ))
+        .unwrap()
     }
 
     fn collect_activity_context() -> (
@@ -1041,6 +1594,266 @@ mod tests {
         assert!(!debug.contains("hidden stdout"));
         assert!(!debug.contains("hidden stderr"));
         assert!(!debug.contains("echo"));
+    }
+
+    #[test]
+    fn versioned_payload_includes_context_and_affected_paths() {
+        let settings = HookSettings::default();
+        let hook = HookDefinition {
+            label: Some("audit".into()),
+            command: "true".into(),
+            ..HookDefinition::default()
+        };
+        let payload = build_payload(
+            Path::new("/tmp"),
+            HookPhase::Before,
+            &hook,
+            &call("write", json!({"path":"notes.txt","content":"hello"})),
+            None,
+            &settings,
+        );
+
+        assert_eq!(payload["schema"], HOOK_SCHEMA);
+        assert_eq!(payload["schema_version"], HOOK_SCHEMA_VERSION);
+        assert_eq!(payload["context"]["invocation_mode"], "print");
+        assert_eq!(payload["context"]["subagent"], false);
+        assert_eq!(payload["affected_paths"][0]["path"], "notes.txt");
+        assert_eq!(payload["affected_paths"][0]["kind"], "write_target");
+        assert_eq!(payload["affected_paths"][0]["source"], "request.path");
+        assert_eq!(payload["payload"]["status"], "inline");
+        assert!(payload["payload_ref"].is_null());
+        assert_eq!(payload["request"]["content"]["redacted"], true);
+    }
+
+    #[test]
+    fn affected_paths_are_allowlisted_and_do_not_parse_bash() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(temp.path().join("file.txt"), "hello").unwrap();
+        let settings = HookSettings::default();
+        let hook = HookDefinition {
+            label: Some("audit".into()),
+            command: "true".into(),
+            ..HookDefinition::default()
+        };
+        let read_payload = build_payload(
+            temp.path(),
+            HookPhase::Before,
+            &hook,
+            &call("read", json!({"path":"file.txt"})),
+            None,
+            &settings,
+        );
+        assert_eq!(read_payload["affected_paths"][0]["kind"], "read_target");
+
+        let bash_payload = build_payload(
+            temp.path(),
+            HookPhase::Before,
+            &hook,
+            &call("bash", json!({"command":"cat file.txt"})),
+            None,
+            &settings,
+        );
+        assert!(
+            bash_payload["affected_paths"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let escape_payload = build_payload(
+            temp.path(),
+            HookPhase::Before,
+            &hook,
+            &call("write", json!({"path":"../outside.txt","content":"x"})),
+            None,
+            &settings,
+        );
+        assert!(
+            escape_payload["affected_paths"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn affected_paths_include_allowed_absolute_tool_paths() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().join("cwd");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let read_target = outside.join("read.txt");
+        let edit_target = outside.join("edit.txt");
+        fs::write(&read_target, "read").unwrap();
+        fs::write(&edit_target, "old").unwrap();
+
+        let policies = HookPathPolicies::default();
+        let read_paths = affected_path_values(&cwd, "read", &read_target, policies);
+        let ffgrep_paths = affected_path_values(&cwd, "ffgrep", &outside, policies);
+        let write_paths = affected_path_values(&cwd, "write", &outside.join("new.txt"), policies);
+        let edit_paths = affected_path_values(&cwd, "edit", &edit_target, policies);
+
+        assert_eq!(
+            read_paths[0]["path"],
+            read_target.canonicalize().unwrap().display().to_string()
+        );
+        assert_eq!(
+            ffgrep_paths[0]["path"],
+            outside.canonicalize().unwrap().display().to_string()
+        );
+        assert_eq!(
+            write_paths[0]["path"],
+            outside.join("new.txt").display().to_string()
+        );
+        assert_eq!(
+            edit_paths[0]["path"],
+            edit_target.canonicalize().unwrap().display().to_string()
+        );
+        assert_eq!(write_paths[0]["kind"], "write_target");
+        assert_eq!(edit_paths[0]["kind"], "edit_target");
+    }
+
+    #[test]
+    fn affected_paths_omit_disallowed_absolute_tool_paths() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().join("cwd");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let read_target = outside.join("read.txt");
+        let edit_target = outside.join("edit.txt");
+        fs::write(&read_target, "read").unwrap();
+        fs::write(&edit_target, "old").unwrap();
+        let policies = HookPathPolicies {
+            read_absolute_paths: false,
+            edit_absolute_paths: false,
+            write_absolute_paths: false,
+            ffgrep_absolute_paths: false,
+        };
+
+        assert!(affected_path_values(&cwd, "read", &read_target, policies)[0].is_null());
+        assert!(affected_path_values(&cwd, "ffgrep", &outside, policies)[0].is_null());
+        assert!(
+            affected_path_values(&cwd, "write", &outside.join("new.txt"), policies)[0].is_null()
+        );
+        assert!(affected_path_values(&cwd, "edit", &edit_target, policies)[0].is_null());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn affected_paths_omit_targets_under_symlink_parent_escape() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().join("cwd");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("edit.txt"), "old").unwrap();
+        symlink(&outside, cwd.join("link")).unwrap();
+        let policies = HookPathPolicies {
+            edit_absolute_paths: false,
+            write_absolute_paths: false,
+            ..HookPathPolicies::default()
+        };
+
+        let write_paths = affected_path_values(&cwd, "write", Path::new("link/new.txt"), policies);
+        let edit_paths = affected_path_values(&cwd, "edit", Path::new("link/edit.txt"), policies);
+
+        assert!(write_paths.as_array().unwrap().is_empty());
+        assert!(edit_paths.as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn affected_paths_omit_non_existing_edit_targets() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().join("cwd");
+        fs::create_dir_all(&cwd).unwrap();
+
+        let paths = affected_path_values(
+            &cwd,
+            "edit",
+            Path::new("missing.txt"),
+            HookPathPolicies::default(),
+        );
+
+        assert!(paths.as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hook_runtime_uses_caller_tool_path_options_for_affected_paths() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().join("cwd");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("file.txt");
+        fs::write(&target, "outside").unwrap();
+        let settings = HookSettings {
+            enabled: true,
+            before_tool: vec![HookDefinition {
+                label: Some("capture".into()),
+                command: "cat > hook.json".into(),
+                include_tools: vec!["read".into()],
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let mut tool_settings = ToolSettings::default();
+        tool_settings.read.absolute_paths = false;
+        let runtime = HookRuntime::new_with_tool_settings(&cwd, settings, &tool_settings).unwrap();
+
+        let outcome =
+            runtime.run_before(&call("read", json!({"path": target.display().to_string()})));
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        let written = fs::read_to_string(cwd.join("hook.json")).unwrap();
+        let payload: Value = serde_json::from_str(&written).unwrap();
+        assert!(payload["affected_paths"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn explicit_hook_context_serializes_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let settings = HookSettings {
+            enabled: true,
+            before_tool: vec![HookDefinition {
+                label: Some("capture".into()),
+                command: "cat > hook.json".into(),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
+        let mut hook_context =
+            crate::output::HookContextMetadata::new(crate::output::InvocationMode::MissionControl);
+        hook_context.session_id = Some("session-1".into());
+        hook_context.session_path = Some(temp.path().join("sessions/session-1.jsonl"));
+        hook_context.provider_id = Some("provider-a".into());
+        hook_context.model_id = Some("model-a".into());
+        hook_context.agent_id = Some("tars".into());
+        hook_context.turn_id = Some("turn-7".into());
+        hook_context.message_id = Some("message-9".into());
+        let context = ToolDispatchContext::new_with_hook_context(
+            Some(ActivityId::new("tool-parent")),
+            None,
+            hook_context,
+        );
+
+        let outcome =
+            runtime.run_before_with_activity(&call("read", json!({"path":"file.txt"})), &context);
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        let written = fs::read_to_string(temp.path().join("hook.json")).unwrap();
+        let payload: Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(payload["context"]["session_id"], "session-1");
+        assert_eq!(payload["context"]["provider_id"], "provider-a");
+        assert_eq!(payload["context"]["model_id"], "model-a");
+        assert_eq!(payload["context"]["agent_id"], "tars");
+        assert_eq!(payload["context"]["invocation_mode"], "mission_control");
+        assert_eq!(payload["context"]["turn_id"], "turn-7");
+        assert_eq!(payload["context"]["message_id"], "message-9");
     }
 
     #[test]
@@ -1335,28 +2148,38 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn oversized_hook_stdin_payload_fails_before_spawn() {
+    fn oversized_full_payload_uses_payload_ref_and_spawns_hook() {
         let temp = tempfile::TempDir::new().unwrap();
-        let marker = temp.path().join("should-not-exist");
         let settings = HookSettings {
             enabled: true,
             payload: HookPayloadMode::Full,
             before_tool: vec![HookDefinition {
-                label: Some("too-large".into()),
-                command: "printf spawned > should-not-exist".into(),
+                label: Some("large".into()),
+                command: "cat > hook.json".into(),
                 failure_policy: Some(HookFailurePolicy::Warn),
                 ..HookDefinition::default()
             }],
             ..HookSettings::default()
         };
         let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
-        let outcome = runtime.run_before(&call(
-            "write",
-            json!({"path":"file.txt","content":"x".repeat(HOOK_MAX_STDIN_BYTES + 1)}),
-        ));
+        let large = "x".repeat(HOOK_MAX_STDIN_BYTES + 1);
+        let outcome =
+            runtime.run_before(&call("write", json!({"path":"file.txt","content":large})));
+
         assert!(matches!(outcome.action, HookAction::Continue));
-        assert_eq!(outcome.diagnostics[0].category, HookFailureCategory::Stdin);
-        assert!(!marker.exists());
+        assert!(outcome.diagnostics.is_empty());
+        let written = fs::read_to_string(temp.path().join("hook.json")).unwrap();
+        assert!(written.len() < HOOK_MAX_STDIN_BYTES);
+        assert!(!written.contains(&"x".repeat(128)));
+        let payload: Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(payload["payload"]["status"], "referenced");
+        let ref_path = payload["payload_ref"]["path"].as_str().unwrap();
+        assert!(ref_path.contains("magi-code-hook-payloads"));
+        assert!(!Path::new(ref_path).exists());
+        assert_eq!(payload["request"]["status"], "moved_to_payload_ref");
+        assert!(
+            payload["request"]["original_bytes"].as_u64().unwrap() > HOOK_MAX_STDIN_BYTES as u64
+        );
     }
 
     #[cfg(unix)]

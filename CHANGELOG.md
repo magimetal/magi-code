@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Issue #19 hook context metadata with a versioned `magi-code.tool_hook` stdin envelope, invocation/session/provider/model/agent/turn/message IDs, and bounded `affected_paths` for known built-in tool path inputs.
+- Added safe full-payload hook overflow handling with ephemeral local `payload_ref` spill files or explicit `omitted_too_large` metadata so large trusted hook payloads keep valid context without exposing hook artifacts to providers.
+
+### Documentation
+
+- Documented hook payload schema versioning, metadata availability, affected-path semantics, payload-ref lifecycle/privacy boundaries, PRD-0047 completion, ADR-0028, and the Issue #19 implementation plan.
+
 ## [0.17.0] - 2026-05-26
 
 ### Added

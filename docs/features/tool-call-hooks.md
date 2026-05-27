@@ -105,7 +105,7 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. |
 
-Hard runtime limit: stdin JSON payload is capped at 1 MiB. If serialized hook input exceeds that cap, the hook fails before spawning.
+Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.
 
 Complete example:
 
@@ -185,23 +185,51 @@ Persisted `hook_lifecycle` history is independent of `hooks.show_in_tui`: resume
 
 ### Payloads
 
-Every hook receives one JSON object on stdin.
+Every hook receives one JSON object on stdin using schema `magi-code.tool_hook` with `schema_version: 1`. Top-level legacy fields remain: `phase`, `hook`, `tool`, `cwd`, `payload_mode`, `request`, and after hooks also `result`.
 
 Before payload shape:
 
 ```json
 {
+  "schema": "magi-code.tool_hook",
+  "schema_version": 1,
   "phase": "before_tool",
-  "hook": { "label": "audit-before" },
+  "hook": {
+    "label": "audit-before",
+    "index": 0,
+    "failure_policy": "warn",
+    "payload_mode": "redacted"
+  },
   "tool": { "name": "bash", "call_id": "call_abc123" },
+  "context": {
+    "cwd": "/Users/example/project",
+    "session_id": "session-id-if-enabled",
+    "session_path": "/Users/example/.mc/sessions/session-id-if-enabled.jsonl",
+    "provider_id": "openai-codex",
+    "model_id": "gpt-5",
+    "agent_id": "tars",
+    "invocation_mode": "shell",
+    "turn_id": "turn-0",
+    "message_id": "tool-tool-call-0",
+    "subagent": false,
+    "timestamp": "2026-05-26T00:00:00Z"
+  },
+  "affected_paths": [],
+  "payload": {
+    "inline": true,
+    "status": "inline",
+    "data": {
+      "request": {
+        "command": { "redacted": true, "kind": "command", "bytes": 42 },
+        "timeout": 30
+      }
+    }
+  },
+  "payload_ref": null,
   "cwd": "/Users/example/project",
   "payload_mode": "redacted",
   "request": {
-    "command": {
-      "redacted": true,
-      "kind": "command",
-      "bytes": 42
-    },
+    "command": { "redacted": true, "kind": "command", "bytes": 42 },
     "timeout": 30
   }
 }
@@ -211,29 +239,60 @@ After payload shape:
 
 ```json
 {
+  "schema": "magi-code.tool_hook",
+  "schema_version": 1,
   "phase": "after_tool",
-  "hook": { "label": "after-log" },
+  "hook": { "label": "after-log", "index": 0, "failure_policy": "ignore", "payload_mode": "redacted" },
   "tool": { "name": "write", "call_id": "call_def456" },
+  "context": { "cwd": "/Users/example/project", "invocation_mode": "print", "subagent": false },
+  "affected_paths": [
+    { "path": "notes.txt", "kind": "write_target", "source": "request.path" }
+  ],
+  "payload": {
+    "inline": true,
+    "status": "inline",
+    "data": {
+      "request": {
+        "path": "notes.txt",
+        "content": { "redacted": true, "kind": "content", "bytes": 20 }
+      },
+      "result": {
+        "tool_name": "write",
+        "success": true,
+        "content": "<redacted:tool-output>",
+        "metadata": { "path": "notes.txt" }
+      }
+    }
+  },
+  "payload_ref": null,
   "cwd": "/Users/example/project",
   "payload_mode": "redacted",
   "request": {
     "path": "notes.txt",
-    "content": {
-      "redacted": true,
-      "kind": "content",
-      "bytes": 20
-    }
+    "content": { "redacted": true, "kind": "content", "bytes": 20 }
   },
   "result": {
     "tool_name": "write",
     "success": true,
     "content": "<redacted:tool-output>",
-    "metadata": {
-      "path": "notes.txt"
-    }
+    "metadata": { "path": "notes.txt" }
   }
 }
 ```
+
+Context metadata availability:
+
+| Field | Source / null behavior |
+| --- | --- |
+| `session_id`, `session_path` | Active session when persistence is enabled; otherwise `null`. Subagents use child session values. |
+| `provider_id`, `model_id` | Runtime provider selection; no credentials or account ids. |
+| `agent_id` | Selected primary-agent id or subagent task identity/label when available; otherwise `null`. |
+| `invocation_mode` | One of `print`, `shell`, `mission_control`, `subagent`. Set by caller path, not inferred from prompt text. |
+| `turn_id`, `message_id` | Local run-generated correlation ids. Before/after hooks for one tool call share `message_id`. |
+| `subagent` | `true` only for child subagent runs. |
+| `timestamp` | Hook payload construction time in UTC. |
+
+`affected_paths` is a bounded allowlisted array. `read.path` and `ffgrep.path` use `kind: "read_target"`; `write.path` uses `kind: "write_target"`; `edit.path` uses `kind: "edit_target"`. `source` names the structured field, currently `request.path`. Unsafe traversal, cwd/root escapes, overlong paths, and symlink-resolved escapes are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
 
 `payload: "redacted"` summarizes or removes sensitive material before the hook sees it:
 
@@ -249,14 +308,59 @@ Full before payload example for trusted validation:
 
 ```json
 {
+  "schema": "magi-code.tool_hook",
+  "schema_version": 1,
   "phase": "before_tool",
-  "hook": { "label": "trusted-write-validator" },
+  "hook": { "label": "trusted-write-validator", "index": 0, "failure_policy": "block", "payload_mode": "full" },
   "tool": { "name": "write", "call_id": "call_xyz789" },
-  "cwd": "/Users/example/project",
   "payload_mode": "full",
   "request": {
     "path": "src/generated.rs",
     "content": "pub fn generated() -> &'static str { \"ok\" }"
+  },
+  "payload": {
+    "inline": true,
+    "status": "inline",
+    "data": {
+      "request": {
+        "path": "src/generated.rs",
+        "content": "pub fn generated() -> &'static str { \"ok\" }"
+      }
+    }
+  },
+  "payload_ref": null
+}
+```
+
+Large full payload behavior:
+
+- Stdin JSON remains valid and under the 1 MiB cap.
+- If full request/result bodies make the envelope too large, magi-code writes those bodies to a runtime-owned local `payload_ref.path` and sends only context plus bounded summaries on stdin.
+- `payload_ref` includes `path`, `bytes`, `payload_mode`, `media_type: "application/json"`, and `digest_sha256`.
+- Payload-ref files are private local artifacts (`0700` directories and `0600` files on Unix where supported) and are deleted after the hook process exits by default.
+- If spill capture cannot be created or a hard cap is exceeded, hooks receive `payload.status: "omitted_too_large"`; legacy top-level `request`/`result` contain bounded summaries with `original_bytes`, `omitted_fields`, and `reason` rather than truncated JSON or raw large bytes.
+- `payload_ref` paths, spill bytes, hook stdin, stdout/stderr, and hook diagnostics are local-only. They are excluded from provider requests, provider continuations, context-cache material, and parent subagent summaries.
+
+Payload-ref stdin example:
+
+```json
+{
+  "schema": "magi-code.tool_hook",
+  "schema_version": 1,
+  "phase": "before_tool",
+  "tool": { "name": "write", "call_id": "call_big" },
+  "payload": { "inline": false, "status": "referenced" },
+  "payload_ref": {
+    "path": "/private/tmp/magi-code-hook-payloads/.../payload.json",
+    "bytes": 2097152,
+    "payload_mode": "full",
+    "media_type": "application/json",
+    "digest_sha256": "sha256:..."
+  },
+  "request": {
+    "status": "moved_to_payload_ref",
+    "original_bytes": 2097152,
+    "omitted_fields": ["request", "result"]
   }
 }
 ```
@@ -436,7 +540,7 @@ Include/exclude tools example:
 | Settings fail to load with `block` error | `after_tool` hook inherits or sets `failure_policy: "block"`. | Set that after hook to `ignore`, `warn`, or `fail`. |
 | Command rejected before spawn | Command string contains `$`, `~`, backticks, `{}`, `cd`, `..`, or disallowed absolute path. | Move logic into a script and configure a simple script path. |
 | Hook times out | Script exceeds `timeout_seconds` or waits for interactive input. | Read stdin once, avoid prompts, increase timeout up to `60`. |
-| Hook fails with `stdin` | Full payload exceeded 1 MiB or child closed stdin early. | Use redacted mode, narrow `include_tools`, or make script drain stdin. |
+| Hook fails with `stdin` | Child closed stdin early or a rare envelope construction path still exceeded the bounded stdin cap after summaries. Large trusted full payloads normally use `payload_ref` or `omitted_too_large` instead of failing before spawn. | Make script drain stdin; inspect `payload.status`, `payload_ref`, and hook diagnostics. |
 | Hook fails with `output-limit` | Script printed more than stdout/stderr caps. | Write large logs to files; keep stdout/stderr short; raise cap up to `65536`. |
 | Script cannot find files | Hooks run in the active agent cwd. Inherited subagent hooks run in the child task cwd. | Use paths relative to the task cwd, or reviewed absolute paths when policy permits. |
 | Script sees redacted content | Default payload mode is `redacted`. | Use per-hook `payload: "full"` only for trusted validators. |

@@ -1135,6 +1135,7 @@ impl MissionControlApp {
                     selected_primary_agent,
                     cancellation: Some(Arc::clone(&worker_cancel)),
                     session_title_notifier: Some(title_notifier),
+                    invocation_mode: crate::output::InvocationMode::MissionControl,
                 },
             );
             if worker_cancel.load(Ordering::SeqCst) {

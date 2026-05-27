@@ -693,6 +693,86 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
 
 #[cfg(unix)]
 #[test]
+fn agent_run_request_invocation_mode_reaches_hook_payload() {
+    for (mode, expected) in [
+        (InvocationMode::Print, "print"),
+        (InvocationMode::Shell, "shell"),
+        (InvocationMode::MissionControl, "mission_control"),
+    ] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                write_call("write_1", "file.txt", "content"),
+                ProviderEvent::Done,
+            ],
+            vec![
+                ProviderEvent::TextDelta("done".to_string()),
+                ProviderEvent::Done,
+            ],
+        ]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let tools = ToolRuntime::new(temp.path()).unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            crate::config::HookSettings {
+                enabled: true,
+                before_tool: vec![crate::config::HookDefinition {
+                    label: Some("capture".into()),
+                    command: "cat > hook.json".into(),
+                    include_tools: vec!["write".into()],
+                    ..crate::config::HookDefinition::default()
+                }],
+                ..crate::config::HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let mut sink = CapturingOutputSink::default();
+
+        agent
+            .run_print_with_tools_streaming_output_cancellable(
+                &provider,
+                AgentRunRequest {
+                    prompt: "write file",
+                    tools: Some(&tools),
+                    hooks: Some(&hooks),
+                    session: Some(&session),
+                    cwd: temp.path(),
+                    output_sink: Some(&mut sink),
+                    cancellation: AgentCancellation::default(),
+                    session_title_job: None,
+                    semantic_progress_timeout: None,
+                    invocation_mode: mode,
+                    agent_id: Some("agent-main".to_string()),
+                },
+            )
+            .unwrap();
+
+        let payload: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(temp.path().join("hook.json")).unwrap())
+                .unwrap();
+        assert_eq!(payload["context"]["invocation_mode"], expected);
+        assert_eq!(payload["context"]["subagent"], false);
+        assert_eq!(payload["context"]["agent_id"], "agent-main");
+        assert_eq!(payload["context"]["session_id"], session.id());
+        assert_eq!(
+            payload["context"]["session_path"],
+            session.path().display().to_string()
+        );
+        assert_eq!(payload["context"]["turn_id"], "turn-0");
+        assert!(
+            payload["context"]["message_id"]
+                .as_str()
+                .unwrap()
+                .contains("write_1")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(ParentSubagentHookFailureProvider {
@@ -831,6 +911,8 @@ fn cancellation_before_start_skips_provider_request() {
                 cancellation: AgentCancellation::new(cancel),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap_err();
@@ -862,6 +944,8 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
                 cancellation: AgentCancellation::new(cancel),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap_err();
@@ -893,6 +977,8 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
                 cancellation: AgentCancellation::new(cancel),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap_err();
@@ -945,6 +1031,8 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap();
@@ -1002,6 +1090,8 @@ fn before_hook_block_prevents_target_tool_dispatch() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap();
@@ -1090,6 +1180,8 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap();
@@ -1156,6 +1248,8 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap();
@@ -1246,6 +1340,8 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap_err()
@@ -1369,6 +1465,8 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap_err()
@@ -1422,6 +1520,8 @@ fn after_hook_block_action_stops_before_provider_continuation() {
                 cancellation: AgentCancellation::default(),
                 session_title_job: None,
                 semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
             },
         )
         .unwrap_err()
