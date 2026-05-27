@@ -1,5 +1,6 @@
 use crate::{
     ChatMessage, Usage,
+    output::redact_sensitive_text,
     persistence::atomic_write,
     providers::{ProviderConversationItem, ProviderToolResult},
     sessions::{
@@ -289,6 +290,9 @@ pub(crate) struct ConversationReplay {
 
 const REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
 const UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT: usize = 128_000;
+const FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT: usize = 12_000;
+const FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT: usize = 4_000;
+const FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT: usize = 3_000;
 
 pub(crate) fn build_conversation_replay(
     session: Option<&Session>,
@@ -342,9 +346,11 @@ struct ReplayTurn {
     saw_completed_assistant: bool,
     saw_provider_success_completion: bool,
     saw_provider_failure_diagnostic: bool,
+    provider_failure_categories: Vec<&'static str>,
     provider_visible_chars: usize,
     original_provider_visible_chars: usize,
     provider_activity_after_user: bool,
+    cwd: Option<PathBuf>,
 }
 
 impl ConversationReplayBuilder {
@@ -385,7 +391,10 @@ impl ConversationReplayBuilder {
                 self.flush_assistant_chunks();
                 self.finalize_active_turn(false);
                 self.assistant_chunks_in_current_response = false;
-                self.active_turn = Some(ReplayTurn::default());
+                self.active_turn = Some(ReplayTurn {
+                    cwd: Some(event.cwd.clone()),
+                    ..ReplayTurn::default()
+                });
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
                     self.push_message(ChatMessage::user(text));
                 } else {
@@ -420,10 +429,13 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::Compaction) => {}
             _ if is_local_only_session_event(event) => {
-                if diagnostic_is_provider_failure(event)
+                if let Some(category) = diagnostic_provider_failure_category(event)
                     && let Some(turn) = self.active_turn.as_mut()
                 {
                     turn.saw_provider_failure_diagnostic = true;
+                    if !turn.provider_failure_categories.contains(&category) {
+                        turn.provider_failure_categories.push(category);
+                    }
                 }
             }
             _ => {
@@ -448,11 +460,31 @@ impl ConversationReplayBuilder {
         if committed {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
-            if turn.saw_provider_failure_diagnostic || oversized {
+            if turn.saw_provider_failure_diagnostic {
+                if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
+                    let summary_chars = summary.chars().count();
+                    self.items
+                        .push(ProviderConversationItem::Message(ChatMessage::user(
+                            summary,
+                        )));
+                    self.replay_diagnostics.push(format!(
+                        "recovered_failed_historical_turn provider_failure=true oversized={} chars={} limit={} summary_chars={}",
+                        oversized,
+                        turn.original_provider_visible_chars,
+                        UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT,
+                        summary_chars
+                    ));
+                } else {
+                    self.replay_diagnostics.push(format!(
+                        "skipped_failed_historical_turn provider_failure=true oversized={} chars={} limit={}",
+                        oversized,
+                        turn.original_provider_visible_chars,
+                        UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT
+                    ));
+                }
+            } else if oversized {
                 self.replay_diagnostics.push(format!(
-                    "skipped_failed_historical_turn provider_failure={} oversized={} chars={} limit={}",
-                    turn.saw_provider_failure_diagnostic,
-                    oversized,
+                    "skipped_failed_historical_turn provider_failure=false oversized=true chars={} limit={}",
                     turn.original_provider_visible_chars,
                     UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT
                 ));
@@ -643,20 +675,212 @@ fn provider_response_item_is_success_completion(item: &Value) -> bool {
     )
 }
 
-fn diagnostic_is_provider_failure(event: &SessionEvent) -> bool {
+fn diagnostic_provider_failure_category(event: &SessionEvent) -> Option<&'static str> {
     if event.kind() != Some(SessionEventKind::Diagnostic) {
-        return false;
+        return None;
     }
     let text = event.payload.to_string().to_ascii_lowercase();
-    [
-        "failed or incomplete response",
-        "response.failed",
-        "response.incomplete",
-        "incomplete response",
-        "provider stream ended",
+    if [
+        "request or response body error",
+        "request body",
+        "response body",
+        "failed to read provider error body",
     ]
     .iter()
     .any(|needle| text.contains(needle))
+    {
+        return Some("provider_body_error");
+    }
+    if text.contains("response.failed") || text.contains("failed or incomplete response") {
+        return Some("provider_response_failed");
+    }
+    if text.contains("response.incomplete") || text.contains("incomplete response") {
+        return Some("provider_response_incomplete");
+    }
+    if text.contains("provider stream ended") {
+        return Some("provider_stream_ended");
+    }
+    None
+}
+
+fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<String> {
+    if turn.items.is_empty() {
+        return None;
+    }
+    let mut summary = String::new();
+    summary.push_str(
+        "Session recovery summary for failed historical turn; not exact structured replay.\n",
+    );
+    summary.push_str(
+        "Structured tool calls/results from this failed turn were not replayed; use this as best-effort context only.\n",
+    );
+    if let Some(last_category) = turn.provider_failure_categories.last() {
+        summary.push_str("Last diagnostic/error category: ");
+        summary.push_str(last_category);
+        summary.push('\n');
+    }
+    if !turn.provider_failure_categories.is_empty() {
+        summary.push_str("Diagnostic categories: ");
+        summary.push_str(&turn.provider_failure_categories.join(", "));
+        summary.push('\n');
+    }
+    if let Some(cwd) = &turn.cwd {
+        summary.push_str("CWD: ");
+        summary.push_str(&sanitize_recovery_text(
+            &cwd.display().to_string(),
+            FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT,
+        ));
+        summary.push('\n');
+    }
+
+    let objectives = failed_turn_user_objectives(&turn.items);
+    if !objectives.is_empty() {
+        summary.push_str("User objective(s):\n");
+        for objective in objectives {
+            summary.push_str("- ");
+            summary.push_str(&sanitize_recovery_text(
+                &objective,
+                FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT,
+            ));
+            summary.push('\n');
+        }
+    }
+
+    let tool_results = failed_turn_tool_results(&turn.items);
+    if !tool_results.is_empty() {
+        summary.push_str("Tool/subagent results:\n");
+        for result in tool_results {
+            summary.push_str("- tool=");
+            summary.push_str(&sanitize_recovery_text(&result.tool_name, 256));
+            summary.push_str(" success=");
+            summary.push_str(&result.success.to_string());
+            summary.push('\n');
+            if oversized {
+                summary.push_str(
+                    "  output: [omitted because failed turn exceeded recovery safety limit]\n",
+                );
+            } else {
+                summary.push_str("  output:\n");
+                summary.push_str(&indent_recovery_block(&sanitize_recovery_text(
+                    &result.output,
+                    FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT,
+                )));
+            }
+        }
+    }
+
+    let tool_calls_without_results = failed_turn_tool_calls_without_results(&turn.items);
+    if !tool_calls_without_results.is_empty() {
+        summary.push_str("Tool calls without recovered result:\n");
+        for name in tool_calls_without_results {
+            summary.push_str("- tool=");
+            summary.push_str(&sanitize_recovery_text(&name, 256));
+            summary.push('\n');
+        }
+    }
+
+    summary.push_str(
+        "Pending next action: Continue from this recovered context and the later user prompt.\n",
+    );
+    let summary = sanitize_recovery_text(&summary, FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT);
+    if summary.trim().is_empty() {
+        None
+    } else {
+        Some(summary)
+    }
+}
+
+fn failed_turn_user_objectives(items: &[ProviderConversationItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User =>
+            {
+                Some(message.content.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn failed_turn_tool_results(items: &[ProviderConversationItem]) -> Vec<&ProviderToolResult> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ToolResult(result) => Some(result),
+            _ => None,
+        })
+        .collect()
+}
+
+fn failed_turn_tool_calls_without_results(items: &[ProviderConversationItem]) -> Vec<String> {
+    let result_call_ids = items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ToolResult(result) => Some(result.call_id.as_str()),
+            _ => None,
+        })
+        .collect::<std::collections::HashSet<_>>();
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("type").and_then(Value::as_str) == Some("function_call") =>
+            {
+                let call_id = value
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if result_call_ids.contains(call_id) {
+                    None
+                } else {
+                    value
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string)
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn indent_recovery_block(text: &str) -> String {
+    let mut indented = text
+        .lines()
+        .map(|line| format!("    {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    indented.push('\n');
+    indented
+}
+
+fn sanitize_recovery_text(text: &str, char_limit: usize) -> String {
+    let normalized = text
+        .chars()
+        .map(|ch| {
+            if ch.is_control() && !matches!(ch, '\n' | '\t') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let redacted = redact_sensitive_text(normalized.trim());
+    limit_recovery_chars(&redacted, char_limit)
+}
+
+fn limit_recovery_chars(text: &str, char_limit: usize) -> String {
+    let char_count = text.chars().count();
+    if char_count <= char_limit {
+        return text.to_string();
+    }
+    let head = char_limit.saturating_sub(160);
+    let prefix: String = text.chars().take(head).collect();
+    format!(
+        "{prefix}\n[recovery summary truncated: original_chars={char_count} limit={char_limit}]"
+    )
 }
 
 fn replay_item_visible_chars(item: &ProviderConversationItem) -> usize {
@@ -1433,6 +1657,296 @@ mod tests {
     }
 
     #[test]
+    fn conversation_replay_recovers_failed_provider_body_turn_as_summary() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"latest objective: fix resume recovery after provider body error"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_call",
+            json!({"id":"call_subagents","name":"parallel_subagents","arguments":{"tasks":[{"intent":"CODE_WRITING_EXECUTION"}]}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_result",
+            json!({"call_id":"call_subagents","result":{"tool_name":"parallel_subagents","success":true,"content":"g1 PASS\nVerification: cargo test context::tests::conversation_replay passed\nNext action: run cargo clippy -- -D warnings"}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "diagnostic",
+            json!({"message":"provider request failed: request or response body error while streaming response body"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"continue"}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+        let summary = match &replay.items[0] {
+            ProviderConversationItem::Message(message) => &message.content,
+            other => panic!("expected recovery summary message, got {other:?}"),
+        };
+
+        assert_eq!(replay.items.len(), 2);
+        assert!(summary.contains("Session recovery summary for failed historical turn"));
+        assert!(summary.contains("not exact structured replay"));
+        assert!(summary.contains("latest objective: fix resume recovery"));
+        assert!(summary.contains("CWD:"));
+        assert!(summary.contains(&temp.path().display().to_string()));
+        assert!(summary.contains("tool=parallel_subagents success=true"));
+        assert!(summary.contains("g1 PASS"));
+        assert!(
+            summary.contains("Verification: cargo test context::tests::conversation_replay passed")
+        );
+        assert!(summary.contains("Next action: run cargo clippy -- -D warnings"));
+        assert!(summary.contains("Last diagnostic/error category: provider_body_error"));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "continue"
+        ));
+        assert!(!replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ResponseItem(_) | ProviderConversationItem::ToolResult(_)
+        )));
+        assert!(
+            material.find("Session recovery summary").unwrap() < material.find("continue").unwrap()
+        );
+        assert!(replay.replay_diagnostics.iter().any(|diagnostic| {
+            diagnostic.contains("recovered_failed_historical_turn")
+                && diagnostic.contains("summary_chars=")
+        }));
+    }
+
+    #[test]
+    fn conversation_replay_recovery_summary_redacts_secrets() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let raw_events = [
+            SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"recover without leaking api_key=sk-rawSecret123"}),
+            ),
+            SessionEvent::new(
+                "tool_call",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"id":"secret_call","name":"parallel_subagents","arguments":{}}),
+            ),
+            SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"call_id":"secret_call","result":{"tool_name":"parallel_subagents","success":true,"content":"PASS bearer rawBearerToken999 api_key=sk-toolSecret456 code=SECRETCODE"}}),
+            ),
+            SessionEvent::new(
+                "diagnostic",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"message":"request body failed Authorization: Bearer rawDiagnosticToken999"}),
+            ),
+            SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"continue safely"}),
+            ),
+        ];
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            raw_events
+                .iter()
+                .map(|event| serde_json::to_string(event).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains("<redacted>"));
+        for secret in [
+            "sk-rawSecret123",
+            "rawBearerToken999",
+            "sk-toolSecret456",
+            "SECRETCODE",
+            "rawDiagnosticToken999",
+        ] {
+            assert!(!material.contains(secret), "leaked {secret}");
+        }
+    }
+
+    #[test]
+    fn conversation_replay_recovery_summary_tolerates_malformed_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let events = [
+            SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"objective survives malformed line"}),
+            ),
+            SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"call_id":"malformed_safe","result":{"tool_name":"parallel_subagents","success":true,"content":"PASS after malformed line"}}),
+            ),
+            SessionEvent::new(
+                "diagnostic",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"message":"failed to read provider error body"}),
+            ),
+            SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"continue after malformed"}),
+            ),
+        ];
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\nmalformed sk-malformedSecret999 line\n{}\n{}\n{}\n",
+                serde_json::to_string(&events[0]).unwrap(),
+                serde_json::to_string(&events[1]).unwrap(),
+                serde_json::to_string(&events[2]).unwrap(),
+                serde_json::to_string(&events[3]).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert_eq!(replay.session_read_diagnostics.len(), 1);
+        assert_eq!(replay.session_read_diagnostics[0].line, 2);
+        assert!(
+            !replay.session_read_diagnostics[0]
+                .message
+                .contains("sk-malformedSecret999")
+        );
+        assert!(material.contains("objective survives malformed line"));
+        assert!(material.contains("PASS after malformed line"));
+        assert!(material.contains("continue after malformed"));
+    }
+
+    #[test]
+    fn conversation_replay_detects_provider_body_diagnostics() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for diagnostic in [
+            "request body failed before provider response",
+            "response body stream ended early",
+            "failed to read provider error body",
+        ] {
+            append_test_event(
+                &session,
+                temp.path(),
+                "user_input",
+                json!({"text": diagnostic}),
+            );
+            append_test_event(
+                &session,
+                temp.path(),
+                "tool_call",
+                json!({"id": format!("call_{diagnostic}"), "name":"read", "arguments":{}}),
+            );
+            append_test_event(
+                &session,
+                temp.path(),
+                "diagnostic",
+                json!({"message": diagnostic}),
+            );
+        }
+        append_test_event(&session, temp.path(), "user_input", json!({"text":"after"}));
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+
+        let summary_count = replay
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    ProviderConversationItem::Message(message)
+                        if message.content.contains("Session recovery summary")
+                )
+            })
+            .count();
+        assert_eq!(summary_count, 3);
+        assert!(
+            replay
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ProviderConversationItem::Message(message)
+                        if message.content.contains("Session recovery summary") =>
+                    {
+                        Some(&message.content)
+                    }
+                    _ => None,
+                })
+                .all(|summary| summary.contains("provider_body_error"))
+        );
+    }
+
+    #[test]
+    fn conversation_replay_does_not_recover_unrelated_local_diagnostic() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"local shell failure should not become context"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_call",
+            json!({"id":"local_diag_call","name":"bash","arguments":{}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "diagnostic",
+            json!({"message":"shell command exited with status 1"}),
+        );
+        append_test_event(&session, temp.path(), "user_input", json!({"text":"after"}));
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+
+        assert!(material.contains("after"));
+        assert!(!material.contains("Session recovery summary"));
+        assert!(!material.contains("local shell failure should not become context"));
+        assert!(!material.contains("local_diag_call"));
+    }
+    #[test]
     fn conversation_replay_uses_latest_valid_compaction_as_hard_boundary() {
         let temp = TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -1721,14 +2235,14 @@ mod tests {
         assert!(material.contains("safe prior"));
         assert!(material.contains("done"));
         assert!(material.contains("latest pending"));
-        assert!(!material.contains("failed turn"));
+        assert!(material.contains("failed turn"));
         assert!(!material.contains("call_failed"));
-        assert!(!material.contains("failed output"));
+        assert!(material.contains("failed output"));
         assert!(
             replay
                 .replay_diagnostics
                 .iter()
-                .any(|d| d.contains("skipped_failed_historical_turn"))
+                .any(|d| d.contains("recovered_failed_historical_turn"))
         );
     }
 
@@ -1767,7 +2281,8 @@ mod tests {
         let material = replay_material(&replay);
 
         assert!(material.contains("pending"));
-        assert!(!material.contains("do tool"));
+        assert!(material.contains("do tool"));
+        assert!(material.contains("tool=read"));
         assert!(!material.contains("call_diag"));
         assert!(!material.contains("LOCAL_DIAGNOSTIC_MARKER"));
         assert!(!material.contains("response.failed"));
@@ -1839,8 +2354,20 @@ mod tests {
         assert!(material.contains("old ok"));
         assert!(material.contains("old answer"));
         assert!(material.contains("final pending"));
-        assert!(!material.contains("retry one"));
-        assert!(!material.contains("retry two"));
+        assert!(material.contains("retry one"));
+        assert!(material.contains("retry two"));
+        let summary_count = replay
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    ProviderConversationItem::Message(message)
+                        if message.content.contains("Session recovery summary")
+                )
+            })
+            .count();
+        assert_eq!(summary_count, 2);
     }
 
     #[test]
@@ -1893,7 +2420,7 @@ mod tests {
         assert!(material.contains("safe"));
         assert!(material.contains("answer"));
         assert!(material.contains("Just respond HI"));
-        assert!(!material.contains("oversized failed"));
+        assert!(material.contains("oversized failed"));
         assert!(!material.contains("huge_call"));
         assert!(!material.contains("POISON"));
     }
@@ -1990,7 +2517,7 @@ mod tests {
         let material = replay_material(&replay);
 
         assert!(material.contains("new pending"));
-        assert!(!material.contains("chunk failed"));
+        assert!(material.contains("chunk failed"));
         assert!(!material.contains("partial answer"));
     }
 
@@ -2029,7 +2556,7 @@ mod tests {
         let replay = build_conversation_replay(Some(&session)).unwrap();
 
         assert!(replay.replay_diagnostics.iter().any(|diagnostic| {
-            diagnostic.contains("skipped_failed_historical_turn")
+            diagnostic.contains("recovered_failed_historical_turn")
                 && diagnostic.contains("oversized=false")
         }));
     }
