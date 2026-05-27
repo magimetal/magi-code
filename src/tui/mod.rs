@@ -2651,12 +2651,12 @@ mod tests {
 
         let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
         assert!(!modal.content.trim().is_empty());
-        assert!(modal.content.contains("Available built-in tools:"));
-        assert!(modal.content.contains("## Subagent identities"));
+        assert!(modal.content.contains("<Available-Tools>"));
+        assert!(modal.content.contains("<Subagent-Identities>"));
         assert!(modal.content.contains("- `reviewer` — Code review"));
-        let tools_index = modal.content.find("Available built-in tools:").unwrap();
-        let subagents_index = modal.content.find("## Subagent identities").unwrap();
-        let skills_index = modal.content.find("Available discovered skills").unwrap();
+        let tools_index = modal.content.find("<Available-Tools>").unwrap();
+        let subagents_index = modal.content.find("<Subagent-Identities>").unwrap();
+        let skills_index = modal.content.find("<Available-Skills>").unwrap();
         let instructions_index = modal
             .content
             .find("No AGENTS.md instruction files")

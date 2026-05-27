@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-05-27
+
+### Changed
+
+- Converted bundled system, tools, skills, and subagent prompt fragments to concise XML-style sections used by runtime prompt assembly.
+- Shortened built-in tool capability descriptions and `parallel_subagents` schema copy for leaner provider-facing tool metadata.
+
 ## [0.18.0] - 2026-05-27
 
 ### Added

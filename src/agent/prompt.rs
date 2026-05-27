@@ -340,7 +340,11 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- `read`: Read a bounded UTF-8 text file."));
+        assert!(
+            prompt.contains(
+                "TOOLS\n- `read`: Read a bounded UTF-8 text file up to 2000 lines at once."
+            )
+        );
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
     }
@@ -358,7 +362,11 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- `read`: Read a bounded UTF-8 text file."));
+        assert!(
+            prompt.contains(
+                "TOOLS\n- `read`: Read a bounded UTF-8 text file up to 2000 lines at once."
+            )
+        );
         assert!(prompt.contains("SKILLS\n- none"));
     }
 
@@ -427,8 +435,8 @@ mod tests {
                 "{tools}"
             );
         }
-        assert!(tools.contains("- `read`: Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."), "{tools}");
-        assert!(tools.contains("- `bash`: Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox."), "{tools}");
+        assert!(tools.contains("- `read`: Read a bounded UTF-8 text file up to 2000 lines at once. Relative paths are resolved under cwd; absolute paths are likely allowed."), "{tools}");
+        assert!(tools.contains("- `bash`: Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");
     }
 

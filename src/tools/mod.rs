@@ -1087,7 +1087,7 @@ mod tests {
         let bash_description = bash["description"].as_str().unwrap();
         assert!(bash_description.contains("Unix"));
         assert!(bash_description.contains("PowerShell"));
-        assert!(bash_description.contains("not an OS sandbox"));
+        assert!(bash_description.contains("conservative cwd-scope preflight"));
     }
 
     #[test]
@@ -1173,7 +1173,7 @@ mod tests {
             task_properties["agent"]["description"]
                 .as_str()
                 .unwrap()
-                .contains("does not select")
+                .contains("not the same as identity")
         );
     }
 

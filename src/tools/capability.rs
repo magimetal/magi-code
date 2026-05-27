@@ -68,25 +68,25 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "Read a bounded UTF-8 text file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+                "Read a bounded UTF-8 text file up to 2000 lines at once. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Bash => {
-                "Run a non-interactive shell command from the current working directory using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture; this is not an OS sandbox."
+                "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."
             }
             Self::Edit => {
-                "Apply a bounded number of exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+                "Apply up to 64 exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Write => {
-                "Create parent directories as needed and write bounded UTF-8 content to a file. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+                "Create directories and write bounded UTF-8 content to a file. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Ffgrep => {
-                "Search files using ripgrep when available, otherwise a Rust regex walker. Relative paths are resolved under the current working directory; absolute paths are allowed by default and can be disabled in settings.json."
+                "Best tool for searching for files. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Skill => {
-                "Load the full SKILL.md for a skill listed in the system prompt, or one UTF-8 reference file relative to that selected skill directory, with traversal, symlink, non-regular-file, and size checks."
+                "Load the full SKILL.md for an available skill, or one UTF-8 reference file."
             }
             Self::ParallelSubagents => {
-                "Run up to 10 isolated first-class subagent tasks in parallel with main-agent tool, skill, AGENTS.md, context/cache, and model parity. Each task may include optional identity selecting a discovered subagent profile id advertised in the system prompt; agent is only a label/persona hint, not an identity selector. Task cwd values may be absolute by default and can be disabled in settings.json. Results are returned in input order with stable ids g1..gN."
+                "Run up to 10 isolated first-class subagent tasks in parallel with full functionality. May optionally assign a subagent identity to a task. Task cwd values may be absolute by default. Results are returned in input order with stable ids g1..gN."
             }
             Self::WebSearch => {
                 "Search current public web information through EXA. Use query for one search or queries for up to 5 batched searches; identical duplicate single query/query+queries input is normalized, divergent input is rejected. Supports optional result count, recency/domain filters, and bounded inline content."
@@ -189,8 +189,8 @@ impl ToolCapability {
                             "type": "object",
                             "properties": {
                                 "intent": {"type": "string"},
-                                "agent": {"type": "string", "description": "Optional display/persona label included in the delegated task prompt; does not select a discovered identity."},
-                                (arg_key::IDENTITY): {"type": "string", "description": "Optional discovered subagent identity id from the system prompt metadata, e.g. frontend-dev. Omit for generic subagent behavior."},
+                                "agent": {"type": "string", "description": "Optional label/name for the subagent; not the same as identity"},
+                                (arg_key::IDENTITY): {"type": "string", "description": "Optionally assign an available subagent identity id to specific capabilities"},
                                 "context": {"type": "string"},
                                 "cwd": {"type": "string"}
                             },
