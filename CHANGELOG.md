@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-05-27
+
+### Added
+
+- Added manual `/compact [custom instructions]` slash command support in the classic shell and Mission Control so users can request conversation compaction on demand.
+- Added append-only compaction checkpoint session events with replay hard-cutoff semantics and latest-checkpoint resume behavior.
+- Added non-secret `compaction.provider` and `compaction.model` settings with complete-or-absent validation for configurable compaction model routing.
+- Added bundled, user-overridable `prompts/compact.md` summary instructions for compaction prompt assembly.
+
+### Documentation
+
+- Documented PRD-0050, ADR-0030, `/compact` command behavior, compaction configuration, session replay semantics, bundled prompt overrides, and related feature surfaces.
+
 ## [0.18.1] - 2026-05-27
 
 ### Changed
