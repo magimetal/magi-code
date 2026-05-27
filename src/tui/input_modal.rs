@@ -1,5 +1,5 @@
 use super::{
-    input::{InputAction, PickerViewport, SystemPromptViewport},
+    input::{InputAction, PickerViewport, SystemPromptViewport, printable_char_for_text_input},
     state::{AuthPickerMode, MissionControlState},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -212,10 +212,10 @@ fn handle_custom_provider_setup_key(key: KeyEvent, state: &mut MissionControlSta
             state.backspace_custom_provider_setup();
             InputAction::None
         }
-        (KeyCode::Char(ch), modifiers)
-            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
-        {
-            state.insert_custom_provider_setup_char(ch);
+        (KeyCode::Char(_), _) => {
+            if let Some(ch) = printable_char_for_text_input(key) {
+                state.insert_custom_provider_setup_char(ch);
+            }
             InputAction::None
         }
         _ => InputAction::None,
@@ -238,10 +238,10 @@ fn handle_active_login_key(key: KeyEvent, state: &mut MissionControlState) -> In
             state.backspace_login_fallback();
             InputAction::None
         }
-        (KeyCode::Char(ch), modifiers)
-            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
-        {
-            state.insert_login_fallback_char(ch);
+        (KeyCode::Char(_), _) => {
+            if let Some(ch) = printable_char_for_text_input(key) {
+                state.insert_login_fallback_char(ch);
+            }
             InputAction::None
         }
         _ => InputAction::None,

@@ -404,11 +404,11 @@ fn handle_key_inner_at(
                 state.delete_prompt_char(viewport.visible_rows, viewport.wrap_width);
                 refresh_autocomplete_after_key(state, autocomplete_candidates);
             }
-            KeyCode::Char(ch)
-                if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
-            {
-                state.insert_prompt_char(ch, viewport.visible_rows, viewport.wrap_width);
-                refresh_autocomplete_after_key(state, autocomplete_candidates);
+            KeyCode::Char(_) => {
+                if let Some(ch) = printable_char_for_text_input(key) {
+                    state.insert_prompt_char(ch, viewport.visible_rows, viewport.wrap_width);
+                    refresh_autocomplete_after_key(state, autocomplete_candidates);
+                }
             }
             _ => {}
         }
@@ -442,6 +442,51 @@ fn is_standalone_alt_key(key: KeyEvent) -> bool {
 
 fn shifted_enter_modifiers(modifiers: KeyModifiers) -> bool {
     modifiers.contains(KeyModifiers::SHIFT)
+}
+
+pub(super) fn printable_char_for_text_input(key: KeyEvent) -> Option<char> {
+    let KeyCode::Char(ch) = key.code else {
+        return None;
+    };
+
+    if key.modifiers.is_empty() {
+        Some(ch)
+    } else if key.modifiers == KeyModifiers::SHIFT {
+        Some(shift_printable_char(ch))
+    } else {
+        None
+    }
+}
+
+fn shift_printable_char(ch: char) -> char {
+    if ch.is_ascii_lowercase() {
+        return ch.to_ascii_uppercase();
+    }
+
+    match ch {
+        '`' => '~',
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        _ => ch,
+    }
 }
 
 fn apply_action(
@@ -757,6 +802,64 @@ mod tests {
     }
 
     #[test]
+    fn shifted_printable_prompt_characters_insert_shifted_text() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+
+        for (input, expected) in [
+            ('a', 'A'),
+            ('z', 'Z'),
+            ('1', '!'),
+            ('/', '?'),
+            ('-', '_'),
+            ('=', '+'),
+            ('A', 'A'),
+            ('!', '!'),
+            ('é', 'é'),
+            ('🙂', '🙂'),
+        ] {
+            assert_eq!(
+                handle_key(
+                    modified_key(KeyCode::Char(input), KeyModifiers::SHIFT),
+                    &mut state
+                ),
+                InputAction::None
+            );
+            assert_eq!(state.input.pop(), Some(expected));
+        }
+        assert!(state.input.is_empty());
+    }
+
+    #[test]
+    fn shift_alt_and_shift_control_printable_keys_do_not_insert_prompt_text() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT | KeyModifiers::ALT),
+                &mut state,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            handle_key(
+                modified_key(
+                    KeyCode::Char('a'),
+                    KeyModifiers::SHIFT | KeyModifiers::CONTROL
+                ),
+                &mut state,
+            ),
+            InputAction::None
+        );
+        assert!(state.input.is_empty());
+    }
+
+    #[test]
     fn unmodified_command_letters_are_prompt_text_not_actions() {
         let mut state = state_with_activity();
         state.focus_prompt();
@@ -1065,6 +1168,104 @@ mod tests {
         assert_eq!(
             state.modals.active_login.as_ref().unwrap().fallback_input,
             "c"
+        );
+    }
+
+    #[test]
+    fn shifted_printable_modal_text_entry_inserts_shifted_text() {
+        let mut custom = MissionControlState::default();
+        custom.input = "draft".to_string();
+        custom.start_custom_provider_setup();
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT),
+                &mut custom,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('1'), KeyModifiers::SHIFT),
+                &mut custom,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            custom.modals.custom_provider_setup.as_ref().unwrap().label,
+            "A!"
+        );
+        assert_eq!(custom.input, "draft");
+
+        let mut login = MissionControlState::default();
+        login.start_active_login("openai-codex".to_string());
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT),
+                &mut login,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('1'), KeyModifiers::SHIFT),
+                &mut login,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            login.modals.active_login.as_ref().unwrap().fallback_input,
+            "A!"
+        );
+    }
+
+    #[test]
+    fn shift_alt_and_shift_control_modal_text_keys_do_not_insert_text() {
+        let mut custom = MissionControlState::default();
+        custom.start_custom_provider_setup();
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT | KeyModifiers::ALT),
+                &mut custom,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            handle_key(
+                modified_key(
+                    KeyCode::Char('a'),
+                    KeyModifiers::SHIFT | KeyModifiers::CONTROL
+                ),
+                &mut custom,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            custom.modals.custom_provider_setup.as_ref().unwrap().label,
+            ""
+        );
+
+        let mut login = MissionControlState::default();
+        login.start_active_login("openai-codex".to_string());
+        assert_eq!(
+            handle_key(
+                modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT | KeyModifiers::ALT),
+                &mut login,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            handle_key(
+                modified_key(
+                    KeyCode::Char('a'),
+                    KeyModifiers::SHIFT | KeyModifiers::CONTROL
+                ),
+                &mut login,
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            login.modals.active_login.as_ref().unwrap().fallback_input,
+            ""
         );
     }
 
