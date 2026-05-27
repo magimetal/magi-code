@@ -4757,7 +4757,6 @@ mod primary_agent_state_tests {
 
         state.start_running_prompt("inspect repo".to_string());
         assert!(state.running_prompt_cancelable());
-        assert_eq!(state.running_prompt_text(), Some("inspect repo"));
 
         assert_eq!(
             state.request_running_prompt_cancel().as_deref(),

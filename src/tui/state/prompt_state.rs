@@ -44,10 +44,4 @@ impl MissionControlState {
             .as_ref()
             .is_some_and(|running| running.status == RunningPromptStatus::Running)
     }
-
-    pub(crate) fn running_prompt_text(&self) -> Option<&str> {
-        self.running_prompt
-            .as_ref()
-            .map(|running| running.text.as_str())
-    }
 }

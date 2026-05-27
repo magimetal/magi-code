@@ -61,21 +61,10 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
 }
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
-    let title_style = MATRIX_GREEN.title(state.is_transcript_focused());
-    let Some(prompt) = state.running_prompt_text() else {
-        return padded_title_text("Transcript (Alt-1)", title_style);
-    };
-    let prompt = elide_border_prompt(prompt, 80);
-    let mut spans = vec![Span::styled(
-        " Transcript (Alt-1) · ".to_string(),
-        title_style,
-    )];
-    spans.push(Span::styled(
-        prompt,
-        MATRIX_GREEN.accent(state.is_transcript_focused()),
-    ));
-    spans.push(Span::styled(" ".to_string(), title_style));
-    Line::from(spans)
+    padded_title_text(
+        "Transcript (Alt-1)",
+        MATRIX_GREEN.title(state.is_transcript_focused()),
+    )
 }
 
 fn transcript_status_title(state: &MissionControlState) -> Option<Line<'static>> {
@@ -98,18 +87,6 @@ fn transcript_status_title(state: &MissionControlState) -> Option<Line<'static>>
     }
     spans.push(Span::styled(" ".to_string(), title_style));
     Some(Line::from(spans))
-}
-
-fn elide_border_prompt(prompt: &str, max_chars: usize) -> String {
-    let sanitized = super::transcript::sanitize_preview(prompt);
-    let compact = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = compact.chars();
-    let truncated: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{truncated}…")
-    } else {
-        truncated
-    }
 }
 
 fn transcript_scroll_label(
@@ -459,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_title_shows_running_prompt_without_cancel_hint() {
+    fn transcript_title_omits_running_prompt_preview() {
         let mut state = MissionControlState::default();
         state.start_running_prompt("inspect\nrepo".to_string());
 
@@ -470,7 +447,8 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert!(text.contains("Transcript (Alt-1) · inspect repo"));
+        assert_eq!(text, " Transcript (Alt-1) ");
+        assert!(!text.contains("inspect repo"));
         assert!(!text.contains("(alt-c to cancel)"));
     }
 
@@ -542,7 +520,8 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Transcript (Alt-1) · inspect").expect("top title");
+        let title = find_text(buffer, "Transcript (Alt-1)").expect("top title");
+        assert!(find_text(buffer, "Transcript (Alt-1) · inspect").is_none());
         let status = find_text(buffer, "running prompt…").expect("bottom status");
         let hint = find_text(buffer, "(alt-c to cancel)").expect("bottom hint");
 
@@ -552,15 +531,6 @@ mod tests {
         assert!(hint.0 > status.0);
         assert_eq!(buffer[hint].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[hint].modifier.contains(Modifier::BOLD));
-    }
-
-    #[test]
-    fn border_prompt_is_sanitized_and_elided() {
-        let prompt = format!("first\n{}", "x".repeat(100));
-        let elided = elide_border_prompt(&prompt, 12);
-
-        assert_eq!(elided, "first xxxxxx…");
-        assert!(!elided.contains('\n'));
     }
 
     fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {

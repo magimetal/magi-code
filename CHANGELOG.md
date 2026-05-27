@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control transcript title so running prompts no longer expose prompt preview text in the pane border; the cancel hint stays in the local status line.
 - Fixed Mission Control prompt and modal text entry so Shift-modified printable keys insert their shifted characters while Shift+Alt and Shift+Control shortcuts remain ignored.
 
 ### Documentation
