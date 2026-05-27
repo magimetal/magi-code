@@ -2197,7 +2197,12 @@ mod tests {
         custom_supported.supports_reasoning_effort = Some(true);
         let mut codex_disabled = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5");
         codex_disabled.supports_reasoning_effort = Some(false);
-        crate::model_catalog::write_catalog_cache(&paths, "local-ai", &[custom_supported]).unwrap();
+        crate::model_catalog::write_catalog_cache_for_configured_provider(
+            &paths,
+            "local-ai",
+            &[custom_supported],
+        )
+        .unwrap();
         crate::model_catalog::write_catalog_cache(
             &paths,
             crate::providers::OPENAI_CODEX_PROVIDER,
@@ -3491,7 +3496,7 @@ mod tests {
         let mut unsupported =
             crate::model_catalog::ModelCatalogEntry::new("local-ai", "plain-next");
         unsupported.supports_reasoning_effort = Some(false);
-        crate::model_catalog::write_catalog_cache(
+        crate::model_catalog::write_catalog_cache_for_configured_provider(
             &app.config.paths,
             "local-ai",
             &[supported, unsupported],

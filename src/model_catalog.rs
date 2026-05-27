@@ -12,9 +12,8 @@ use std::{fmt, fs, path::PathBuf, time::Duration as StdDuration};
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
-
-// Version 4 adds the custom-provider models.dev mapping fingerprint so fresh
-// custom caches cannot outlive models_dev_provider changes.
+// Version 4 adds the custom-provider effective models.dev mapping fingerprint so fresh
+// custom caches cannot outlive models_dev_provider changes or provider-id namespace fallback.
 const CACHE_SCHEMA_VERSION: u32 = 4;
 const CATALOG_TTL_HOURS: i64 = 24;
 
@@ -252,7 +251,7 @@ pub fn load_aggregated_catalog(
             crate::providers::ReqwestHttpTransport,
         )
         .discover_model_catalog()
-        .map(|items| enrich_custom_provider_catalog(items, &custom))
+        .map(|items| enrich_custom_provider_catalog(items, &provider, &custom))
         .and_then(|items| {
             write_custom_provider_catalog_cache(paths, &provider, &custom, &items)?;
             Ok(items)
@@ -319,7 +318,7 @@ fn load_custom_provider_catalog(
         crate::providers::ReqwestHttpTransport,
     )
     .discover_model_catalog()
-    .map(|items| enrich_custom_provider_catalog(items, custom))
+    .map(|items| enrich_custom_provider_catalog(items, provider, custom))
     .and_then(|items| {
         write_custom_provider_catalog_cache(paths, provider, custom, &items)?;
         Ok(items)
@@ -467,26 +466,30 @@ fn enrich_with_models_dev(entries: Vec<ModelCatalogEntry>) -> Vec<ModelCatalogEn
 
 fn enrich_custom_provider_catalog(
     entries: Vec<ModelCatalogEntry>,
+    provider: &str,
     custom: &CustomProviderConfig,
 ) -> Vec<ModelCatalogEntry> {
-    if custom.models_dev_provider.is_none() {
-        return entries;
-    }
     let Ok(value) = fetch_models_dev_catalog() else {
         return entries;
     };
-    enrich_custom_provider_catalog_with_models_dev_value(entries, custom, &value)
+    enrich_custom_provider_catalog_with_models_dev_value(entries, provider, custom, &value)
 }
 
 fn enrich_custom_provider_catalog_with_models_dev_value(
     entries: Vec<ModelCatalogEntry>,
+    provider: &str,
     custom: &CustomProviderConfig,
     value: &serde_json::Value,
 ) -> Vec<ModelCatalogEntry> {
-    let Some(namespace) = custom.models_dev_provider.as_deref() else {
-        return entries;
-    };
+    let namespace = effective_custom_provider_models_dev_namespace(provider, custom);
     enrich_with_models_dev_namespace(entries, value, namespace)
+}
+
+fn effective_custom_provider_models_dev_namespace<'a>(
+    provider: &'a str,
+    custom: &'a CustomProviderConfig,
+) -> &'a str {
+    custom.models_dev_provider.as_deref().unwrap_or(provider)
 }
 
 fn enrich_with_models_dev_namespace(
@@ -696,7 +699,7 @@ fn read_custom_provider_catalog_cache(
     provider: &str,
     custom: &CustomProviderConfig,
 ) -> Option<CachedCatalog> {
-    let fingerprint = custom_provider_catalog_cache_fingerprint(custom);
+    let fingerprint = custom_provider_catalog_cache_fingerprint(provider, custom);
     read_catalog_cache_with_fingerprint(paths, provider, &fingerprint)
 }
 
@@ -739,10 +742,13 @@ fn read_catalog_cache_with_fingerprint(
 }
 
 fn custom_provider_catalog_cache_fingerprint(
+    provider: &str,
     custom: &CustomProviderConfig,
 ) -> CatalogCacheFingerprint {
     CatalogCacheFingerprint {
-        models_dev_provider: custom.models_dev_provider.clone(),
+        models_dev_provider: Some(
+            effective_custom_provider_models_dev_namespace(provider, custom).to_string(),
+        ),
     }
 }
 
@@ -759,13 +765,29 @@ pub fn write_catalog_cache(
     )
 }
 
+#[cfg(test)]
+pub(crate) fn write_catalog_cache_for_configured_provider(
+    paths: &McPaths,
+    provider: &str,
+    entries: &[ModelCatalogEntry],
+) -> anyhow::Result<()> {
+    if provider == providers::OPENAI_CODEX_PROVIDER {
+        return write_catalog_cache(paths, provider, entries);
+    }
+    let settings = read_settings(paths)?;
+    let Some(custom) = settings.custom_providers.get(provider) else {
+        return write_catalog_cache(paths, provider, entries);
+    };
+    write_custom_provider_catalog_cache(paths, provider, custom, entries)
+}
+
 fn write_custom_provider_catalog_cache(
     paths: &McPaths,
     provider: &str,
     custom: &CustomProviderConfig,
     entries: &[ModelCatalogEntry],
 ) -> anyhow::Result<()> {
-    let fingerprint = custom_provider_catalog_cache_fingerprint(custom);
+    let fingerprint = custom_provider_catalog_cache_fingerprint(provider, custom);
     write_catalog_cache_with_fingerprint(paths, provider, &fingerprint, entries)
 }
 
@@ -960,8 +982,12 @@ mod tests {
         };
         let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
-        let entries =
-            enrich_custom_provider_catalog_with_models_dev_value(vec![entry], &custom, &fixture);
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry],
+            "openai",
+            &custom,
+            &fixture,
+        );
         let enriched = &entries[0];
 
         assert_eq!(enriched.provider, "openai");
@@ -979,7 +1005,126 @@ mod tests {
     }
 
     #[test]
-    fn custom_provider_models_dev_provider_none_leaves_catalog_unchanged() {
+    fn custom_provider_missing_models_dev_provider_falls_back_to_provider_id() {
+        let fixture = serde_json::json!({
+            "hosted-provider": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "fixture description",
+                        "limit": {"context": 400000_u64, "output": 32768_u64},
+                        "reasoning": {"effort": true},
+                        "modalities": ["text"]
+                    }
+                }
+            }
+        });
+        let custom = CustomProviderConfig {
+            label: "Hosted Provider".to_string(),
+            base_url: "https://provider.example/v1".to_string(),
+            api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
+            models_dev_provider: None,
+        };
+        let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
+
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry],
+            "hosted-provider",
+            &custom,
+            &fixture,
+        );
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.provider, "hosted-provider");
+        assert_eq!(enriched.id, "hosted-provider/gpt-5.5");
+        assert_eq!(enriched.description.as_deref(), Some("fixture description"));
+        assert_eq!(enriched.context_window, Some(400000));
+        assert_eq!(enriched.max_output_tokens, Some(32768));
+        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(enriched.modalities, Some(vec!["text".to_string()]));
+    }
+
+    #[test]
+    fn custom_provider_invalid_base_url_falls_back_to_provider_id_namespace() {
+        let fixture = serde_json::json!({
+            "invalid-provider": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "fixture description",
+                        "limit": {"context": 400000_u64}
+                    }
+                }
+            }
+        });
+        let custom = CustomProviderConfig {
+            label: "Invalid Provider".to_string(),
+            base_url: "not a url".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+        };
+        let entry = ModelCatalogEntry::new("invalid-provider", "gpt-5.5");
+
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry],
+            "invalid-provider",
+            &custom,
+            &fixture,
+        );
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.provider, "invalid-provider");
+        assert_eq!(enriched.id, "invalid-provider/gpt-5.5");
+        assert_eq!(enriched.description.as_deref(), Some("fixture description"));
+        assert_eq!(enriched.context_window, Some(400000));
+    }
+
+    #[test]
+    fn custom_provider_openai_base_does_not_override_provider_id_fallback() {
+        let fixture = serde_json::json!({
+            "openai": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "openai description",
+                        "limit": {"context": 400000_u64}
+                    }
+                }
+            },
+            "custom-openai": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "custom namespace description",
+                        "limit": {"context": 123000_u64, "output": 4096_u64}
+                    }
+                }
+            }
+        });
+        let custom = CustomProviderConfig {
+            label: "OpenAI Compatible".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
+            models_dev_provider: None,
+        };
+        let entry = ModelCatalogEntry::new("custom-openai", "gpt-5.5");
+
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry],
+            "custom-openai",
+            &custom,
+            &fixture,
+        );
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.provider, "custom-openai");
+        assert_eq!(enriched.id, "custom-openai/gpt-5.5");
+        assert_eq!(
+            enriched.description.as_deref(),
+            Some("custom namespace description")
+        );
+        assert_eq!(enriched.context_window, Some(123000));
+        assert_eq!(enriched.max_output_tokens, Some(4096));
+    }
+
+    #[test]
+    fn custom_provider_id_openai_falls_back_to_openai_namespace() {
         let fixture = serde_json::json!({
             "openai": {
                 "models": {
@@ -987,7 +1132,7 @@ mod tests {
                         "description": "fixture description",
                         "limit": {"context": 400000_u64, "output": 32768_u64},
                         "reasoning": {"effort": true},
-                        "modalities": ["text"]
+                        "modalities": ["text", "image"]
                     }
                 }
             }
@@ -1001,12 +1146,68 @@ mod tests {
         let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
         let entries = enrich_custom_provider_catalog_with_models_dev_value(
-            vec![entry.clone()],
+            vec![entry],
+            "openai",
             &custom,
             &fixture,
         );
+        let enriched = &entries[0];
 
-        assert_eq!(entries, vec![entry]);
+        assert_eq!(enriched.provider, "openai");
+        assert_eq!(enriched.id, "openai/gpt-5.5");
+        assert_eq!(enriched.description.as_deref(), Some("fixture description"));
+        assert_eq!(enriched.context_window, Some(400000));
+        assert_eq!(enriched.max_output_tokens, Some(32768));
+        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(
+            enriched.modalities,
+            Some(vec!["text".to_string(), "image".to_string()])
+        );
+    }
+
+    #[test]
+    fn custom_provider_explicit_models_dev_provider_overrides_provider_id_fallback() {
+        let fixture = serde_json::json!({
+            "hosted-provider": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "provider-id description",
+                        "limit": {"context": 400000_u64}
+                    }
+                }
+            },
+            "openrouter": {
+                "models": {
+                    "gpt-5.5": {
+                        "description": "openrouter description",
+                        "limit": {"context": 128000_u64}
+                    }
+                }
+            }
+        });
+        let custom = CustomProviderConfig {
+            label: "Hosted Provider".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
+            models_dev_provider: Some("openrouter".to_string()),
+        };
+        let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
+
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry],
+            "hosted-provider",
+            &custom,
+            &fixture,
+        );
+        let enriched = &entries[0];
+
+        assert_eq!(enriched.provider, "hosted-provider");
+        assert_eq!(enriched.id, "hosted-provider/gpt-5.5");
+        assert_eq!(
+            enriched.description.as_deref(),
+            Some("openrouter description")
+        );
+        assert_eq!(enriched.context_window, Some(128000));
     }
 
     fn custom_provider_config_with_models_dev_provider(
@@ -1046,9 +1247,66 @@ mod tests {
             result.is_err(),
             "fresh unmapped cache was reused after models_dev_provider was added: {result:?}"
         );
-        let cached = read_catalog_cache(&paths, "local-ai").unwrap();
+        let cached = read_custom_provider_catalog_cache(&paths, "local-ai", &unmapped).unwrap();
         assert_eq!(cached.entries[0].model, "cached-model");
         assert_eq!(unmapped.models_dev_provider, None);
+    }
+
+    #[test]
+    fn custom_provider_cache_rejects_legacy_none_fingerprint_for_provider_id_fallback() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let custom = CustomProviderConfig {
+            label: "OpenAI Compatible".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
+            models_dev_provider: None,
+        };
+        let legacy_fingerprint = CatalogCacheFingerprint {
+            models_dev_provider: None,
+        };
+        write_catalog_cache_with_fingerprint(
+            &paths,
+            "openai",
+            &legacy_fingerprint,
+            &[ModelCatalogEntry::new("openai", "cached-model")],
+        )
+        .unwrap();
+
+        assert!(read_catalog_cache(&paths, "openai").is_some());
+        assert!(read_custom_provider_catalog_cache(&paths, "openai", &custom).is_none());
+    }
+
+    #[test]
+    fn custom_provider_cache_rejects_old_openai_base_namespace_when_provider_id_differs() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let custom = CustomProviderConfig {
+            label: "OpenAI Compatible".to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
+            models_dev_provider: None,
+        };
+        let old_fingerprint = CatalogCacheFingerprint {
+            models_dev_provider: Some("openai".to_string()),
+        };
+        write_catalog_cache_with_fingerprint(
+            &paths,
+            "custom-openai",
+            &old_fingerprint,
+            &[ModelCatalogEntry::new("custom-openai", "cached-model")],
+        )
+        .unwrap();
+
+        assert!(read_custom_provider_catalog_cache(&paths, "custom-openai", &custom).is_none());
+
+        let explicit_openai = CustomProviderConfig {
+            models_dev_provider: Some("openai".to_string()),
+            ..custom
+        };
+        assert!(
+            read_custom_provider_catalog_cache(&paths, "custom-openai", &explicit_openai).is_some()
+        );
     }
 
     #[test]
@@ -1089,9 +1347,20 @@ mod tests {
         let fixture = serde_json::json!({
             "openrouter": {"models": {"gpt-test": {"limit": {"context": 128000_u64}}}}
         });
-        let entry = ModelCatalogEntry::new("local-ai", "gpt-test");
+        let custom = CustomProviderConfig {
+            label: "Missing Provider".to_string(),
+            base_url: "https://provider.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+        };
+        let entry = ModelCatalogEntry::new("missing-provider", "gpt-test");
 
-        let entries = enrich_with_models_dev_namespace(vec![entry.clone()], &fixture, "missing");
+        let entries = enrich_custom_provider_catalog_with_models_dev_value(
+            vec![entry.clone()],
+            "missing-provider",
+            &custom,
+            &fixture,
+        );
 
         assert_eq!(entries, vec![entry]);
     }
@@ -1143,7 +1412,10 @@ mod tests {
         let mut supported = ModelCatalogEntry::new("local-ai", "gpt-test");
         supported.supports_reasoning_effort = Some(true);
         let unsupported = ModelCatalogEntry::new("local-ai", "plain-test");
-        write_catalog_cache(&paths, "local-ai", &[supported, unsupported]).unwrap();
+        let settings = crate::config::read_settings(&paths).unwrap();
+        let custom = settings.custom_providers.get("local-ai").unwrap();
+        write_custom_provider_catalog_cache(&paths, "local-ai", custom, &[supported, unsupported])
+            .unwrap();
 
         assert_eq!(
             cached_model_supports_reasoning_effort(&paths, "local-ai", "gpt-test"),
@@ -1344,9 +1616,12 @@ mod tests {
             },
         )
         .unwrap();
-        write_catalog_cache(
+        let settings = crate::config::read_settings(&paths).unwrap();
+        let custom = settings.custom_providers.get("local-ai").unwrap();
+        write_custom_provider_catalog_cache(
             &paths,
             "local-ai",
+            custom,
             &[ModelCatalogEntry::new("local-ai", "cached-model")],
         )
         .unwrap();

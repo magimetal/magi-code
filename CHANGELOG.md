@@ -6,6 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-05-27
+
+### Changed
+
+- Changed custom providers without `models_dev_provider` to use their provider id as the exact `models.dev` namespace for catalog enrichment, while explicit `models_dev_provider` still overrides provider-id fallback.
+
+### Fixed
+
+- Fixed custom-provider catalog cache fingerprints to include the effective `models.dev` namespace so legacy or old fallback caches do not mask metadata behavior changes.
+
+### Documentation
+
+- Documented provider-id fallback, exact-match requirements, no label/host/model-prefix/base-URL inference, and the `custom-openai` migration case for custom provider metadata enrichment.
+
 ## [0.19.1] - 2026-05-27
 
 ### Fixed

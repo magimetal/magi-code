@@ -18,7 +18,7 @@ Base URLs must be API roots ending in `/v1`, for example `https://provider.examp
 
 Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
 
-`models_dev_provider` is not auth. It is an optional exact `models.dev` provider namespace, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Unknown or absent namespaces stay conservative: no inferred context, no inferred reasoning support, and no reasoning fields in custom provider requests.
+`models_dev_provider` is not auth. It is optional non-secret exact `models.dev` provider namespace metadata, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires exact namespace and model id matches, with no label, host, model-prefix, or base-URL inference. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
 
 ```sh
 # No-auth local provider:
