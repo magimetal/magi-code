@@ -541,7 +541,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
     if request.explicit_reasoning_supported()
         && let Some(effort) = request.thinking_level.explicit_effort()
     {
-        body["reasoning"] = json!({"effort": effort});
+        body["reasoning_effort"] = json!(effort);
     }
     body
 }
@@ -1110,16 +1110,15 @@ mod tests {
             .with_thinking_level(crate::thinking::ThinkingLevel::High)
             .with_explicit_reasoning_support(true);
         let body = openai_compatible_chat_completions_body("gpt-5", &request);
-        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["reasoning_effort"], "high");
+        assert!(body.get("reasoning").is_none());
 
         let default = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::Default)
             .with_explicit_reasoning_support(true);
-        assert!(
-            openai_compatible_chat_completions_body("gpt-5", &default)
-                .get("reasoning")
-                .is_none()
-        );
+        let default_body = openai_compatible_chat_completions_body("gpt-5", &default);
+        assert!(default_body.get("reasoning_effort").is_none());
+        assert!(default_body.get("reasoning").is_none());
     }
 
     #[test]
@@ -1127,6 +1126,7 @@ mod tests {
         let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::High);
         let body = openai_compatible_chat_completions_body("gpt-5", &request);
+        assert!(body.get("reasoning_effort").is_none());
         assert!(body.get("reasoning").is_none());
     }
 

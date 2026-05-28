@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-05-27
+
+### Fixed
+
+- Fixed custom OpenAI-compatible chat completions to send `reasoning_effort` for supported reasoning models instead of the Responses-style `reasoning` object.
+
 ## [0.19.2] - 2026-05-27
 
 ### Changed
