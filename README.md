@@ -154,7 +154,37 @@ Important local paths:
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
 | `~/.mc/sessions` | JSONL session artifacts. |
 
-Configuration precedence: CLI flags, environment variables, `~/.mc/settings.json` plus provider-keyed `~/.mc/auth.json`, then runtime defaults. `/compact` uses the active provider/model by default; optional non-secret `compaction.provider` plus `compaction.model` must be set together to use a separate summary model. Custom provider settings may include optional non-secret `models_dev_provider` to opt into exact `models.dev` namespace enrichment for matching model ids; when omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace. Explicit `models_dev_provider` overrides provider-id fallback. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata. Enrichment never infers namespaces from labels, hosts, model prefixes, or base URLs, and output-token limits are not used as context budgets. Hook commands are shell command strings; Python scripts work when invoked shell-compatibly, such as `python3 scripts/magi-hooks/audit.py` or an executable shebang script. Hook stdin uses a versioned `magi-code.tool_hook` schema with context metadata, best-effort `affected_paths`, and safe large full-payload `payload_ref`/`omitted_too_large` handling while preserving legacy `request`/`result` summaries. Hook lifecycle start/success/failure records persist as local-only session history when hooks run and sessions are enabled; inherited subagent hook records stay in child session JSONL and out of parent provider replay/results. Mission Control effects are configured with non-secret `tui.effects: "off"|"reduced"|"standard"|"full"` and default to `standard`: `off` disables TachyonFX effect creation, processing, and animation; `reduced` keeps a static running indicator plus finite focus, submit, and visible-row activity completion color flashes with no activity motion or assistant reveal; `standard` enables animated running prompt indicator, focus flash, prompt submit pulse, visible activity completion flash, rate-limited activity row shimmer/branch sweep for start/non-terminal/selected refresh triggers, and final assistant reveal after run completion; `full` currently matches `standard` for shipped effects. Activity completion and movement effects target only visible activity tree rows; assistant reveal targets only visible final assistant transcript rows. Hidden, scrolled-away, modal-covered, selection-active, and too-small targets skip or cancel. Success completion flashes green; failure flashes lavender; canceled activity does not trigger completion flash. Preview deltas, preview-only final previews, and streamed assistant deltas do not trigger movement/reveal. Effect state is display-only and never written to JSONL. Mission Control live hook success rows are opt-in via non-secret `hooks.show_in_tui: true` and remain off by default. See [Configuration](docs/features/configuration.md) for schema details and examples.
+### Configuration precedence
+
+Precedence, highest to lowest:
+
+1. CLI flags
+2. Environment variables
+3. `~/.mc/settings.json` plus provider-keyed `~/.mc/auth.json`
+4. Runtime defaults
+
+Additional configuration notes:
+
+- `/compact` uses the active provider/model by default. To use a separate summary model, set both non-secret `compaction.provider` and `compaction.model`.
+- Custom provider settings may include optional non-secret `models_dev_provider` to opt into exact `models.dev` namespace enrichment for matching model ids. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace.
+- Explicit `models_dev_provider` overrides provider-id fallback. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
+- Enrichment never infers namespaces from labels, hosts, model prefixes, or base URLs. Output-token limits are not used as context budgets.
+- Hook commands are shell command strings. Python scripts work when invoked shell-compatibly, such as `python3 scripts/magi-hooks/audit.py` or an executable shebang script.
+- Hook stdin uses a versioned `magi-code.tool_hook` schema with context metadata, best-effort `affected_paths`, and safe large full-payload `payload_ref`/`omitted_too_large` handling while preserving legacy `request`/`result` summaries.
+- Hook lifecycle start/success/failure records persist as local-only session history when hooks run and sessions are enabled. Inherited subagent hook records stay in child session JSONL and out of parent provider replay/results.
+- Mission Control effects are configured with non-secret `tui.effects: "off"|"reduced"|"standard"|"full"` and default to `standard`:
+  - `off`: disables TachyonFX effect creation, processing, and animation.
+  - `reduced`: keeps a static running indicator plus finite focus, submit, and visible-row activity completion color flashes with no activity motion or assistant reveal.
+  - `standard`: enables animated running prompt indicator, focus flash, prompt submit pulse, visible activity completion flash, rate-limited activity row shimmer/branch sweep for start/non-terminal/selected refresh triggers, and final assistant reveal after run completion.
+  - `full`: currently matches `standard` for shipped effects.
+- Activity completion and movement effects target only visible activity tree rows; assistant reveal targets only visible final assistant transcript rows.
+- Hidden, scrolled-away, modal-covered, selection-active, and too-small targets skip or cancel.
+- Success completion flashes green; failure flashes lavender; canceled activity does not trigger completion flash.
+- Preview deltas, preview-only final previews, and streamed assistant deltas do not trigger movement/reveal.
+- Effect state is display-only and never written to JSONL.
+- Mission Control live hook success rows are opt-in via non-secret `hooks.show_in_tui: true` and remain off by default.
+
+See [Configuration](docs/features/configuration.md) for schema details and examples.
 
 ## Security essentials
 
