@@ -17,7 +17,7 @@
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
 </p>
 
-> **TL;DR:** build or install `magi-code`, run `/login openai-codex` or configure a custom provider, then launch it from the repository you want the agent to work in.
+> **TL;DR:** install the moving development snapshot, run `magi-code`, use `/login` to connect a provider, then launch from the repository you want the agent to work in.
 
 ---
 
@@ -50,45 +50,68 @@ The crate builds one command-line binary: `magi-code`. If you prefer a shorter c
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional but recommended for fastest searches.
 
-```sh
-git clone https://github.com/magimetal/magi-code.git
-cd magi-code
-cargo build
-cargo run --bin magi-code -- --help
-```
-
-Start interactive shell:
+Install the moving development snapshot from `main`:
 
 ```sh
-cargo run --bin magi-code --
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force
 ```
 
-Authenticate from interactive shell:
+Run from the repository you want the agent to work in:
+
+```sh
+magi-code
+```
+
+Set up a provider from the interactive shell:
 
 ```text
+/login
 /login openai-codex
+```
+
+Launch Mission Control TUI:
+
+```sh
+magi-code --tui
 ```
 
 Run one prompt for scripts or logs:
 
 ```sh
-cargo run --bin magi-code -- --print "Summarize this repository."
+magi-code --print "Summarize this repository."
 ```
 
-Launch Mission Control:
+Update the moving snapshot by rerunning the install command. Optional shell shortcut:
 
 ```sh
-cargo run --bin magi-code -- --tui
+alias magicode-update='cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force'
+magicode-update
 ```
 
-Install from this clone:
+Supported slash commands:
 
-```sh
-cargo install --path . --locked
-magi-code
-```
+| Command | What it does |
+| --- | --- |
+| `/compact [custom instructions]` | Summarize earlier session turns into a replay boundary. |
+| `/login` | Connect OpenAI Codex or configure a custom provider. |
+| `/logout` | Remove provider auth or custom provider metadata. |
+| `/model <provider>/<model-name>` | Select a provider-qualified model. |
+| `/new` | Start a new session. |
+| `/quit` | Exit magi-code. |
+| `/sessions` | Switch active Mission Control session; classic shell reports it is TUI-only. |
+| `/skills` | Manage assistant skill availability; classic shell reports it is TUI-only. |
+| `/system-prompt` | Show the current computed system prompt in Mission Control. |
 
-See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, `magi-code --update`, built binaries, and recommended aliases.
+User customization files:
+
+| File path | Purpose |
+| --- | --- |
+| `~/.mc/AGENTS.md` | Global user instructions. |
+| `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
+| `~/.mc/primary-agents/<agent-id>.md` | Mission Control primary-agent profiles for main-assistant selection. |
+| `~/.mc/subagents/<identity-id>.md` | Prompt-only subagent identity profiles. |
+
+See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and recommended aliases.
 
 ## Feature documentation
 
