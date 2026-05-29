@@ -16,6 +16,8 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 pub(crate) const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+pub(crate) const OPENAI_CODEX_RELOGIN_GUIDANCE: &str =
+    "openai-codex OAuth credentials need re-login; run /login openai-codex";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
@@ -364,10 +366,38 @@ pub(crate) fn codex_credential_from_store(paths: &McPaths) -> anyhow::Result<Pro
     if !near_expiry && !access.is_empty() && account_id.as_ref().is_some_and(|id| !id.is_empty()) {
         return Ok(ProviderCredential::OAuth { access, account_id });
     }
-    let refresh = refresh.filter(|value| !value.is_empty()).ok_or_else(|| {
-        anyhow::anyhow!("openai-codex OAuth credentials need re-login; run /login openai-codex")
-    })?;
+    let refresh = refresh
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow::anyhow!(OPENAI_CODEX_RELOGIN_GUIDANCE))?;
     let token = refresh_token(&refresh)?;
+    persist_token(paths, token.clone())?;
+    Ok(ProviderCredential::OAuth {
+        access: token.access,
+        account_id: Some(token.account_id),
+    })
+}
+
+pub(crate) fn force_refresh_codex_credential_from_store(
+    paths: &McPaths,
+) -> anyhow::Result<ProviderCredential> {
+    force_refresh_codex_credential_from_store_with_exchange(paths, refresh_token)
+}
+
+fn force_refresh_codex_credential_from_store_with_exchange(
+    paths: &McPaths,
+    exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
+) -> anyhow::Result<ProviderCredential> {
+    let auth = config::read_auth(paths)?;
+    let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
+        anyhow::bail!(OPENAI_CODEX_RELOGIN_GUIDANCE)
+    };
+    let AuthProviderRecord::OAuth { refresh, .. } = record else {
+        anyhow::bail!(OPENAI_CODEX_RELOGIN_GUIDANCE)
+    };
+    let refresh = refresh
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow::anyhow!(OPENAI_CODEX_RELOGIN_GUIDANCE))?;
+    let token = exchange(&refresh)?;
     persist_token(paths, token.clone())?;
     Ok(ProviderCredential::OAuth {
         access: token.access,
@@ -915,6 +945,61 @@ mod tests {
         };
         assert_eq!(access, "new-access");
         assert_eq!(refresh.as_deref(), Some("old-refresh"));
+    }
+
+    #[test]
+    fn force_refresh_codex_credential_bypasses_future_expiry_and_persists_returned_identity() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut auth = config::Auth::default();
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: "old-access".into(),
+                refresh: Some("old-refresh".into()),
+                expires: Some(Utc::now().timestamp() + 3600),
+                account_id: Some("old-acct".into()),
+            },
+        );
+        config::write_auth(&paths, &auth).unwrap();
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_exchange = std::sync::Arc::clone(&calls);
+
+        let credential =
+            force_refresh_codex_credential_from_store_with_exchange(&paths, |refresh| {
+                calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(refresh, "old-refresh");
+                Ok(NormalizedToken {
+                    access: "new-access".into(),
+                    refresh: None,
+                    expires: Some(123),
+                    account_id: "new-acct".into(),
+                })
+            })
+            .unwrap();
+
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            credential,
+            ProviderCredential::OAuth {
+                access: "new-access".into(),
+                account_id: Some("new-acct".into())
+            }
+        );
+        let auth = config::read_auth(&paths).unwrap();
+        let Some(AuthProviderRecord::OAuth {
+            access,
+            refresh,
+            expires,
+            account_id,
+        }) = auth.providers.get(OPENAI_CODEX_PROVIDER)
+        else {
+            panic!("missing codex oauth record")
+        };
+        assert_eq!(access, "new-access");
+        assert_eq!(refresh.as_deref(), Some("old-refresh"));
+        assert_eq!(*expires, Some(123));
+        assert_eq!(account_id.as_deref(), Some("new-acct"));
     }
 
     #[test]
