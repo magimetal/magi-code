@@ -41,7 +41,7 @@
 | Provider support | `openai-codex` and configured OpenAI-compatible custom providers. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. | [Configuration](docs/features/configuration.md) |
 | Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
-| Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, manual `/compact` replay checkpoints, local-only hook lifecycle history, and local cache entries. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
+| Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, manual `/compact` replay checkpoints, opt-in `/prune-sessions` cleanup, local-only hook lifecycle history, and local cache entries. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, prompt-only subagent identity profiles, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
 The crate builds one command-line binary: `magi-code`. If you prefer a shorter command, define your own shell alias such as `alias mc='magi-code'`; this repository does not ship an `mc` binary target.
@@ -108,6 +108,7 @@ Supported slash commands:
 | `/logout` | Remove provider auth or custom provider metadata. |
 | `/model <provider>/<model-name>` | Select a provider-qualified model. |
 | `/new` | Start a new session. |
+| `/prune-sessions [days]` | Delete old local session JSONL files; default is sessions older than 30 days, custom days must be one positive integer, and the active session is skipped. |
 | `/quit` | Exit magi-code. |
 | `/sessions` | Switch active Mission Control session; classic shell reports it is TUI-only. |
 | `/skills` | Manage assistant skill availability; classic shell reports it is TUI-only. |
@@ -163,7 +164,7 @@ Important local paths:
 | `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
 | `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
-| `~/.mc/sessions` | JSONL session artifacts. |
+| `~/.mc/sessions` | JSONL session artifacts. `/prune-sessions [days]` deletes eligible old top-level session files from this directory only; deleted sessions cannot be resumed through `magi-code`. |
 
 ### Configuration precedence
 

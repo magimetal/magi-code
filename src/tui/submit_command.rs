@@ -17,6 +17,7 @@ pub(super) enum TuiSubmitCommand<'a> {
     Sessions(Option<&'a str>),
     SystemPrompt,
     New,
+    PruneSessions(Option<&'a str>),
     Quit,
     Unsupported(&'a str),
     None,
@@ -32,6 +33,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Model(_)
                 | Self::Skills
                 | Self::Sessions(_)
+                | Self::PruneSessions(_)
                 | Self::New
         )
     }
@@ -44,6 +46,7 @@ impl TuiSubmitCommand<'_> {
             Self::Model(_) => Some("cannot change model while a prompt is running"),
             Self::Skills => Some("cannot manage skills while a prompt is running"),
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
+            Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
             Self::SystemPrompt | Self::Quit | Self::Unsupported(_) | Self::None => None,
         }
@@ -64,6 +67,7 @@ pub(super) fn tui_submit_command(prompt: &str) -> TuiSubmitCommand<'_> {
         Some(BuiltInCommand::SystemPrompt) => TuiSubmitCommand::SystemPrompt,
         Some(BuiltInCommand::Skills) => TuiSubmitCommand::Skills,
         Some(BuiltInCommand::Sessions) => TuiSubmitCommand::Sessions(arg),
+        Some(BuiltInCommand::PruneSessions) => TuiSubmitCommand::PruneSessions(arg),
         Some(BuiltInCommand::Quit) => TuiSubmitCommand::Quit,
         None => TuiSubmitCommand::Unsupported(token),
     }
@@ -128,6 +132,7 @@ pub(super) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
         | TuiSubmitCommand::Model(_)
         | TuiSubmitCommand::Skills
         | TuiSubmitCommand::Sessions(_)
+        | TuiSubmitCommand::PruneSessions(_)
         | TuiSubmitCommand::SystemPrompt
         | TuiSubmitCommand::New
         | TuiSubmitCommand::Quit

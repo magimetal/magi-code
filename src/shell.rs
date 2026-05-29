@@ -1,7 +1,9 @@
 use crate::{
     commands::{BuiltInCommand, CommandKind, CommandRegistry},
     config::{AuthState, EffectiveConfig},
-    sessions::{Session, SessionEventKind, SessionManager, record_session_event},
+    sessions::{
+        Session, SessionEventKind, SessionManager, parse_prune_sessions_days, record_session_event,
+    },
 };
 use rustyline::{Config, DefaultEditor, error::ReadlineError};
 use serde_json::json;
@@ -618,6 +620,7 @@ pub fn handle_builtin(
                 .unwrap_or_default();
             Ok(format!("model switched to {model_id}{suffix}"))
         }
+        BuiltInCommand::PruneSessions => handle_prune_sessions_builtin(arg, state),
         BuiltInCommand::SystemPrompt => {
             anyhow::bail!("/system-prompt is only available in Mission Control TUI")
         }
@@ -632,6 +635,17 @@ pub fn handle_builtin(
         }
         BuiltInCommand::Quit => Ok("bye".to_string()),
     }
+}
+
+fn handle_prune_sessions_builtin(
+    arg: Option<&str>,
+    state: &mut ShellState,
+) -> anyhow::Result<String> {
+    let retention_days = parse_prune_sessions_days(arg).map_err(|usage| anyhow::anyhow!(usage))?;
+    let report = state
+        .session_manager
+        .prune_sessions(retention_days, state.active_session_id())?;
+    Ok(report.summary())
 }
 
 fn handle_compact_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
@@ -674,7 +688,10 @@ fn handle_compact_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{commands::CommandRegistry, sessions::SessionManager};
+    use crate::{
+        commands::CommandRegistry,
+        sessions::{SessionEvent, SessionManager},
+    };
     use tempfile::TempDir;
 
     fn test_state(temp: &TempDir) -> ShellState {
@@ -834,6 +851,20 @@ mod tests {
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Model,
                 arg: Some("openai-codex/gpt-next".to_string())
+            }
+        );
+        assert_eq!(
+            handle_line("/prune-sessions 7", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::PruneSessions,
+                arg: Some("7".to_string())
+            }
+        );
+        assert_eq!(
+            handle_line("/prune-sessions", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::PruneSessions,
+                arg: None
             }
         );
         assert_eq!(
@@ -1073,6 +1104,71 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("usage: /sessions"));
+    }
+
+    #[test]
+    fn prune_sessions_builtin_deletes_old_sessions_and_skips_active() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let old = state.session_manager.open("old-shell").unwrap();
+        let active = state.session_manager.open("active-shell").unwrap();
+        let mut old_event = SessionEvent::new(
+            "diagnostic",
+            old.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        );
+        old_event.timestamp =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2020, 1, 1, 0, 0, 0).unwrap();
+        old.append(&old_event).unwrap();
+        let mut active_event = SessionEvent::new(
+            "diagnostic",
+            active.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        );
+        active_event.timestamp = old_event.timestamp;
+        active.append(&active_event).unwrap();
+        state.current_session = Some(active.clone());
+
+        let output = handle_builtin(BuiltInCommand::PruneSessions, Some("0"), &mut state)
+            .unwrap_err()
+            .to_string();
+        assert!(output.contains("usage: /prune-sessions [days]"));
+        assert!(old.path().exists());
+        assert!(active.path().exists());
+
+        let output = handle_builtin(BuiltInCommand::PruneSessions, Some("1"), &mut state).unwrap();
+
+        assert!(output.contains("older than 1 days"));
+        assert!(output.contains("skipped active session"));
+        assert!(!old.path().exists());
+        assert!(active.path().exists());
+    }
+
+    #[test]
+    fn prune_sessions_repl_does_not_route_command_to_prompt() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let mut input = std::io::Cursor::new(b"/prune-sessions 7\n/quit\n".to_vec());
+        let mut output = Vec::new();
+        let mut prompt_calls = 0;
+
+        run_repl(
+            &mut input,
+            &mut output,
+            &CommandRegistry::mvp(),
+            &mut state,
+            |_, _, _| {
+                prompt_calls += 1;
+                Ok("prompt".to_string())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(prompt_calls, 0);
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("pruned 0 sessions older than 7 days"));
     }
 
     #[test]

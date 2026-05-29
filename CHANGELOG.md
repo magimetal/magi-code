@@ -8,6 +8,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added `/prune-sessions [days]` opt-in local session cleanup for issue #22 with 30-day default retention, positive-integer validation, active-session protection, and bounded top-level JSONL deletion.
+
+### Documentation
+
+- Documented `/prune-sessions` syntax, destructive local deletion, session-root scope, invalid-argument no-op behavior, and Mission Control/classic shell support.
 - Added multi-file `read` tool support with bounded `paths` input, grouped per-file output/errors, display summaries, and README/tool-safety documentation for issue #26.
 ### Fixed
 
