@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `/prune-sessions [days]` opt-in local session cleanup for issue #22 with 30-day default retention, positive-integer validation, active-session protection, and bounded top-level JSONL deletion.
+
+### Documentation
+
+- Documented `/prune-sessions` syntax, destructive local deletion, session-root scope, invalid-argument no-op behavior, and Mission Control/classic shell support.
+
 ## [0.19.4] - 2026-05-29
 
 ### Added

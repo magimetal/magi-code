@@ -43,8 +43,8 @@ use self::{
         record_primary_agent_startup_diagnostics, resolve_persisted_primary_agent_selection,
     },
     session_commands::{
-        apply_footer_context, execute_new_session_command, execute_switch_session_command,
-        session_picker_rows,
+        apply_footer_context, execute_new_session_command, execute_prune_sessions_command,
+        execute_switch_session_command, session_picker_rows,
     },
     submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
     worker::{
@@ -1194,6 +1194,13 @@ impl MissionControlApp {
                     Err(error) => {
                         let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
                     }
+                }
+                return false;
+            }
+            TuiSubmitCommand::PruneSessions(arg) => {
+                match execute_prune_sessions_command(&mut self.state, ui_state, arg) {
+                    Ok(status) => ui_state.status = status,
+                    Err(error) => ui_state.status = error.to_string(),
                 }
                 return false;
             }
@@ -2712,6 +2719,24 @@ mod tests {
         assert!(!is_new_session_command("/model"));
         assert!(is_quit_command(" /quit "));
         assert!(is_quit_command(" /quit now "));
+    }
+
+    #[test]
+    fn prune_sessions_tui_command_captures_args_and_requires_idle() {
+        assert_eq!(
+            tui_submit_command(" /prune-sessions 7 "),
+            TuiSubmitCommand::PruneSessions(Some("7"))
+        );
+        assert_eq!(
+            tui_submit_command("/prune-sessions"),
+            TuiSubmitCommand::PruneSessions(None)
+        );
+        let command = tui_submit_command("/prune-sessions 7");
+        assert!(command.requires_idle());
+        assert_eq!(
+            command.active_run_error(),
+            Some("cannot prune sessions while a prompt is running")
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use super::{TuiEvent, session_history, state};
 use crate::{
     commands::BuiltInCommand,
-    sessions::{Session, SessionManager},
+    sessions::{Session, SessionManager, parse_prune_sessions_days},
     shell::{ShellState, handle_builtin},
 };
 use crossbeam_channel::Receiver;
@@ -82,6 +82,36 @@ pub(crate) fn execute_new_session_command(
         &shell_state.cwd,
     );
     Ok(status)
+}
+
+pub(crate) fn execute_prune_sessions_command(
+    shell_state: &mut ShellState,
+    ui_state: &mut state::MissionControlState,
+    arg: Option<&str>,
+) -> anyhow::Result<String> {
+    let retention_days = parse_prune_sessions_days(arg).map_err(|usage| anyhow::anyhow!(usage))?;
+    let report = shell_state
+        .session_manager
+        .prune_sessions(retention_days, shell_state.active_session_id())?;
+    if let Some(picker) = &mut ui_state.modals.session_picker {
+        picker.rows = session_picker_rows(
+            &shell_state.session_manager,
+            shell_state.active_session_id(),
+        )?;
+        if picker.rows.is_empty() {
+            picker.selected = 0;
+            picker.scroll = 0;
+        } else {
+            picker.selected = picker.selected.min(picker.rows.len() - 1);
+            picker.scroll = picker.scroll.min(picker.selected);
+        }
+    }
+    apply_footer_context(
+        ui_state,
+        shell_state.current_session.as_ref(),
+        &shell_state.cwd,
+    );
+    Ok(report.summary())
 }
 
 pub(crate) fn apply_footer_context(
@@ -365,6 +395,96 @@ mod tests {
         assert!(error.contains("session no longer exists"));
         assert_eq!(shell_state.active_session_id(), Some(active.id()));
         assert_eq!(ui_state.transcript, vec!["keep".to_string()]);
+    }
+
+    #[test]
+    fn execute_prune_sessions_command_refreshes_picker_and_preserves_display_state() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let old = manager.open("old-session").unwrap();
+        append_session_event_at(&active, temp.path(), 2020, 1, 1);
+        append_session_event_at(&old, temp.path(), 2020, 1, 1);
+        let mut shell_state = ShellState::new(
+            manager,
+            Some(active.clone()),
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: "openai".to_string(),
+            },
+        );
+        let mut ui_state = state::MissionControlState {
+            transcript: vec!["keep transcript".into()],
+            help_scroll: 9,
+            ..Default::default()
+        };
+        ui_state.open_session_picker(
+            vec![
+                state::SessionPickerRow {
+                    id: old.id().into(),
+                    label: old.id().into(),
+                    is_current: false,
+                },
+                state::SessionPickerRow {
+                    id: active.id().into(),
+                    label: active.id().into(),
+                    is_current: true,
+                },
+            ],
+            4,
+        );
+
+        let status =
+            execute_prune_sessions_command(&mut shell_state, &mut ui_state, Some("1")).unwrap();
+
+        assert!(status.contains("pruned 1 sessions older than 1 days"));
+        assert!(status.contains("skipped active session"));
+        assert!(!old.path().exists());
+        assert!(active.path().exists());
+        let picker = ui_state.modals.session_picker.as_ref().unwrap();
+        assert_eq!(picker.rows.len(), 1);
+        assert_eq!(picker.rows[0].id, active.id());
+        assert!(picker.rows[0].is_current);
+        assert_eq!(ui_state.transcript, vec!["keep transcript".to_string()]);
+        assert_eq!(ui_state.help_scroll, 9);
+    }
+
+    #[test]
+    fn execute_prune_sessions_command_rejects_invalid_args_without_deleting() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let old = manager.open("old-session").unwrap();
+        append_session_event_at(&old, temp.path(), 2020, 1, 1);
+        let mut shell_state = ShellState::new(
+            manager,
+            None,
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: "openai".to_string(),
+            },
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        let error = execute_prune_sessions_command(&mut shell_state, &mut ui_state, Some("7 now"))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("usage: /prune-sessions [days]"));
+        assert!(old.path().exists());
+    }
+
+    fn append_session_event_at(session: &Session, cwd: &Path, year: i32, month: u32, day: u32) {
+        let mut event = crate::sessions::SessionEvent::new(
+            "diagnostic",
+            session.id().to_string(),
+            cwd.to_path_buf(),
+            serde_json::json!({}),
+        );
+        event.timestamp =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, year, month, day, 0, 0, 0).unwrap();
+        session.append(&event).unwrap();
     }
 
     #[test]

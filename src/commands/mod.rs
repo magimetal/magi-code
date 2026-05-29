@@ -10,11 +10,12 @@ pub enum BuiltInCommand {
     SystemPrompt,
     Skills,
     Sessions,
+    PruneSessions,
     Quit,
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Login,
         Self::Logout,
         Self::Compact,
@@ -23,6 +24,7 @@ impl BuiltInCommand {
         Self::SystemPrompt,
         Self::Skills,
         Self::Sessions,
+        Self::PruneSessions,
         Self::Quit,
     ];
 
@@ -36,6 +38,7 @@ impl BuiltInCommand {
             Self::SystemPrompt => "system-prompt",
             Self::Skills => "skills",
             Self::Sessions => "sessions",
+            Self::PruneSessions => "prune-sessions",
             Self::Quit => "quit",
         }
     }
@@ -50,6 +53,7 @@ impl BuiltInCommand {
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Skills => "manage assistant skill availability",
             Self::Sessions => "switch active Mission Control session",
+            Self::PruneSessions => "delete old local session JSONL files",
             Self::Quit => "exit magi-code",
         }
     }
@@ -138,6 +142,7 @@ mod tests {
                 "logout",
                 "model",
                 "new",
+                "prune-sessions",
                 "quit",
                 "sessions",
                 "skills",
@@ -175,6 +180,10 @@ mod tests {
         assert_eq!(
             registry.get("/sessions").map(|command| &command.kind),
             Some(&CommandKind::BuiltIn(BuiltInCommand::Sessions))
+        );
+        assert_eq!(
+            registry.get("/prune-sessions").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::PruneSessions))
         );
         assert_eq!(
             registry.get("/quit").map(|command| &command.kind),

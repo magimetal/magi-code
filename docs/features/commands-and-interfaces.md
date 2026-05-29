@@ -40,6 +40,7 @@ Interactive slash commands:
 | `/logout <custom-provider-id>` | Remove local custom provider metadata from settings after confirmation. |
 | `/compact [custom instructions]` | Run manual session compaction for the active persisted session. Older turns stay in JSONL history; future provider requests use the generated summary boundary plus later turns. Fails locally with no checkpoint when sessions are disabled, no active session exists, provider/auth/config fails, or the compaction request exceeds context budget. Mission Control rejects it while another provider run is active. |
 | `/new` | Create and switch to a new session. |
+| `/prune-sessions [days]` | Delete old local top-level session JSONL files. With no argument it prunes sessions older than 30 days; with one positive integer such as `/prune-sessions 7` it uses that many days. Invalid, zero, signed, fractional, or multiple arguments are a no-op usage error. The active session is never deleted, Mission Control rejects pruning while a prompt/tool run is active, and failures are reported by count/session id. |
 | `/model <provider>/<model-name>` | Validate against discovered or cached provider catalog, switch active provider/model, and persist settings. |
 | `/model` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. |
 | `/sessions` | Open a Mission Control session switcher; classic shell reports that it is TUI-only. |
@@ -48,6 +49,8 @@ Interactive slash commands:
 | `/quit` | Exit the shell or TUI. |
 
 `/compact` is maintenance command, not chat input. It uses the active provider/model unless `settings.json` contains both non-blank `compaction.provider` and `compaction.model`, loads summary instructions from bundled `prompts/compact.md` or `~/.mc/prompts/compact.md`, runs without tools/tool definitions, and preserves historical tool call/result replay inside the compaction request. `/new` starts a fresh session; `/compact` keeps current session file and appends one checkpoint event.
+
+`/prune-sessions [days]` is destructive local cleanup, not chat input. It scans only regular top-level `*.jsonl` session files under `~/.mc/sessions`, computes age from latest valid event timestamp with file mtime fallback, deletes files strictly older than the retention window, skips the active session, and reports deleted/skipped/failed counts. Deleted session files cannot be resumed through `magi-code`.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 
