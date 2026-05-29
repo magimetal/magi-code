@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed custom OpenAI-compatible `/responses` continuation with `store: false` by requesting encrypted reasoning replay data and omitting non-persisted response-item metadata from replayed reasoning/function-call input.
+
 ## [0.20.0] - 2026-05-29
 
 ### Added

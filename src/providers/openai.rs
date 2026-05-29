@@ -683,7 +683,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
     let instructions = response_instructions(request);
     let mut input = Vec::new();
     for item in request.conversation_items() {
-        append_conversation_item_as_response_input(&mut input, item);
+        append_conversation_item_as_custom_response_input(&mut input, item);
     }
     let mut body = json!({
         "model": model,
@@ -691,6 +691,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         "stream": request.stream,
         "instructions": instructions,
         "input": input,
+        "include": ["reasoning.encrypted_content"],
     });
     if request.tools_enabled() {
         body["tools"] = mvp_tool_definitions_json();
@@ -966,6 +967,56 @@ fn append_conversation_item_as_response_input(
     }
 }
 
+fn append_conversation_item_as_custom_response_input(
+    input: &mut Vec<Value>,
+    item: &ProviderConversationItem,
+) {
+    match item {
+        ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
+            input.push(message_json(message));
+        }
+        ProviderConversationItem::Message(_) => {}
+        ProviderConversationItem::ResponseItem(item) => {
+            if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+                let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                    return;
+                };
+                if has_function_call_output(input, call_id) {
+                    return;
+                }
+            }
+            input.push(sanitize_custom_stateless_response_item(item));
+        }
+        ProviderConversationItem::ToolResult(result) => {
+            if !has_function_call_output(input, &result.call_id) {
+                input.push(provider_tool_result_item(result));
+            }
+        }
+        ProviderConversationItem::LegacyReplayNote {
+            event_type,
+            content,
+        } => {
+            input.push(json!({
+                "role": "user",
+                "content": ProviderConversationItem::legacy_note_text(event_type, content),
+            }));
+        }
+    }
+}
+
+fn sanitize_custom_stateless_response_item(item: &Value) -> Value {
+    let mut item = item.clone();
+    if matches!(
+        item.get("type").and_then(Value::as_str),
+        Some("reasoning" | "function_call")
+    ) && let Value::Object(fields) = &mut item
+    {
+        fields.remove("id");
+        fields.remove("status");
+    }
+    item
+}
+
 fn message_json(message: &ChatMessage) -> Value {
     json!({
         "role": message.role.as_api_str(),
@@ -1161,6 +1212,7 @@ mod tests {
         assert_eq!(chat.url, "http://localhost:8080/v1/chat/completions");
         assert!(chat.body.get("messages").is_some());
         assert!(chat.body.get("input").is_none());
+        assert!(chat.body.get("include").is_none());
 
         let responses_provider = OpenAiCompatibleProvider::custom(
             "local-ai",
@@ -1183,7 +1235,10 @@ mod tests {
         assert!(responses.body.get("tools").is_some());
         assert!(responses.body.get("messages").is_none());
         assert!(responses.body.get("reasoning_effort").is_none());
-        assert!(responses.body.get("include").is_none());
+        assert_eq!(
+            responses.body["include"],
+            json!(["reasoning.encrypted_content"])
+        );
         assert!(responses.body.get("text").is_none());
         assert!(responses.body.get("parallel_tool_calls").is_none());
     }
@@ -1247,6 +1302,61 @@ mod tests {
     }
 
     #[test]
+    fn custom_responses_body_scrubs_unstored_response_item_ids() {
+        let request = ProviderRequest::from_conversation(
+            "model-a",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::user("hello")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "id": "rs_issue36",
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": "enc_issue36",
+                    "status": null
+                })),
+                ProviderConversationItem::ResponseItem(json!({
+                    "id": "fc_issue36",
+                    "type": "function_call",
+                    "call_id": "call_issue36",
+                    "name": "read",
+                    "arguments": "{\"path\":\"a.txt\"}",
+                    "status": "completed"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_issue36".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "file contents".to_string(),
+                }),
+            ],
+        );
+
+        let body = openai_compatible_responses_body("model-a", &request);
+        let input = body["input"].as_array().unwrap();
+        let reasoning = &input[1];
+        let function_call = &input[2];
+        let tool_output = &input[3];
+
+        assert_eq!(body["store"], false);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(reasoning["type"], "reasoning");
+        assert_eq!(reasoning["summary"], json!([]));
+        assert_eq!(reasoning["encrypted_content"], "enc_issue36");
+        assert!(reasoning.get("id").is_none());
+        assert!(reasoning.get("status").is_none());
+        assert_eq!(function_call["type"], "function_call");
+        assert_eq!(function_call["call_id"], "call_issue36");
+        assert_eq!(function_call["name"], "read");
+        assert_eq!(function_call["arguments"], "{\"path\":\"a.txt\"}");
+        assert!(function_call.get("id").is_none());
+        assert!(function_call.get("status").is_none());
+        assert_eq!(tool_output["type"], "function_call_output");
+        assert_eq!(tool_output["call_id"], "call_issue36");
+        assert_eq!(tool_output["output"], "file contents");
+        assert_eq!(input.len(), 4);
+    }
+
+    #[test]
     fn custom_responses_body_preserves_tool_continuation_and_reasoning_shape() {
         let request = ProviderRequest::from_conversation(
             "model-a",
@@ -1290,6 +1400,39 @@ mod tests {
                 .get("reasoning")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn codex_responses_body_keeps_replayed_response_item_metadata() {
+        let request = ProviderRequest::from_conversation(
+            "model-a",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::user("hello")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "id": "rs_codex",
+                    "type": "reasoning",
+                    "summary": [],
+                    "status": null
+                })),
+                ProviderConversationItem::ResponseItem(json!({
+                    "id": "fc_codex",
+                    "type": "function_call",
+                    "call_id": "call_codex",
+                    "name": "read",
+                    "arguments": "{\"path\":\"a.txt\"}",
+                    "status": "completed"
+                })),
+            ],
+        );
+
+        let body = codex_responses_body("model-a", &request);
+        let input = body["input"].as_array().unwrap();
+
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(input[1]["id"], "rs_codex");
+        assert!(input[1].get("status").is_some());
+        assert_eq!(input[2]["id"], "fc_codex");
+        assert_eq!(input[2]["status"], "completed");
     }
 
     #[test]
