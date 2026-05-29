@@ -386,9 +386,7 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains(
-            "TOOLS\n- `read`: Read one bounded UTF-8 text file with {path} or up to 8 known files"
-        ));
+        assert!(prompt.contains("TOOLS\n- `read`: Read up to 8 bounded UTF-8 text files"));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
     }
@@ -406,9 +404,7 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains(
-            "TOOLS\n- `read`: Read one bounded UTF-8 text file with {path} or up to 8 known files"
-        ));
+        assert!(prompt.contains("TOOLS\n- `read`: Read up to 8 bounded UTF-8 text files"));
         assert!(prompt.contains("SKILLS\n- none"));
     }
 
@@ -477,7 +473,7 @@ mod tests {
                 "{tools}"
             );
         }
-        assert!(tools.contains("- `read`: Read one bounded UTF-8 text file with {path} or up to 8 known files with {paths:[...]}, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."), "{tools}");
+        assert!(tools.contains("- `read`: Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."), "{tools}");
         assert!(tools.contains("- `bash`: Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");
     }

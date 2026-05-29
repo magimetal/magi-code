@@ -68,7 +68,7 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "Read one bounded UTF-8 text file with {path} or up to 8 known files with {paths:[...]}, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."
+                "Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Bash => {
                 "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."
@@ -102,7 +102,6 @@ impl ToolCapability {
             Self::Read => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::PATH): {"type": "string", "minLength": 1},
                     (arg_key::PATHS): {
                         "type": "array",
                         "minItems": 1,
@@ -112,6 +111,7 @@ impl ToolCapability {
                     (arg_key::OFFSET): {"type": "integer", "minimum": 1},
                     (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES}
                 },
+                "required": [arg_key::PATHS],
                 "additionalProperties": false,
                 "x-maxBytes": FILE_READ_MAX_BYTES,
                 "x-maxLines": FILE_READ_MAX_LINES,

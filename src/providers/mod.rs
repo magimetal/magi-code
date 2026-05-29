@@ -653,11 +653,11 @@ mod tests {
             assert_eq!(tool["parameters"]["type"], "object");
             assert_eq!(tool["parameters"]["additionalProperties"], false);
         }
-        assert!(tools[0]["parameters"].get("required").is_none());
+        assert_eq!(tools[0]["parameters"]["required"], json!(["paths"]));
         for keyword in ["oneOf", "anyOf", "allOf", "enum", "not"] {
             assert!(tools[0]["parameters"].get(keyword).is_none());
         }
-        assert!(tools[0]["parameters"]["properties"].get("path").is_some());
+        assert!(tools[0]["parameters"]["properties"].get("path").is_none());
         assert_eq!(tools[0]["parameters"]["properties"]["paths"]["minItems"], 1);
         assert_eq!(tools[0]["parameters"]["properties"]["paths"]["maxItems"], 8);
         assert_eq!(tools[0]["parameters"]["x-maxFiles"], 8);

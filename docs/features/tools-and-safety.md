@@ -12,7 +12,7 @@ The model can request these built-in tools:
 
 | Tool | Contract |
 | --- | --- |
-| `read` | Read one scoped UTF-8 text file with `path` or up to 8 known files with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Multi-file output is aggregate-capped at 1 MiB including file headers and errors. |
+| `read` | Read 1 to 8 scoped UTF-8 text files with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Output is aggregate-capped at 1 MiB including file headers and errors. |
 | `bash` / `shell` | Run a non-interactive command in the active working directory with conservative cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
 | `edit` | Apply up to 64 exact unique non-overlapping text replacements to a UTF-8 file up to 1 MiB. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
@@ -27,16 +27,16 @@ Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mu
 ```text
 --- TOOL START: read ---
 STATUS: success
-PATH: README.md
+PATHS: 1
 OUTPUT:
 <tool output>
 --- TOOL END: read ---
 ```
 
-`read` accepts either one known file path or a bounded list of known file paths:
+`read` accepts a bounded list of known file paths:
 
 ```json
-{ "path": "README.md", "offset": 1, "limit": 2000 }
+{ "paths": ["README.md"], "offset": 1, "limit": 2000 }
 ```
 
 ```json
@@ -45,8 +45,8 @@ OUTPUT:
 
 Rules:
 
-- Provide exactly one of `path` or `paths`; missing, empty, blank, unknown, or both fields are rejected before filesystem access.
-- `paths` accepts 1 to 8 entries. Each entry follows the same cwd/root and absolute-path policy as single-file `read`.
+- Provider-facing schema requires `paths`, accepting 1 to 8 entries; runtime validation rejects missing, empty, blank, unknown-file, or both `paths` and legacy `path` inputs.
+- Legacy single-file `path` remains accepted only by runtime/session replay; new tool calls should use `paths`.
 - Each file remains limited to 1 MiB and UTF-8 text. `offset` and `limit` apply uniformly to every requested path; `limit` is at most 2,000 lines per file.
 - Multi-file output uses `--- FILE: <requested path> ---` sections. File-specific errors appear as `ERROR:` sections, and successful file sections remain visible when another requested file fails.
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.

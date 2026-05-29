@@ -6,18 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-05-29
+
 ### Added
 
 - Added `/prune-sessions [days]` opt-in local session cleanup for issue #22 with 30-day default retention, positive-integer validation, active-session protection, and bounded top-level JSONL deletion.
+- Added multi-file `read` tool support with bounded required `paths` input, grouped per-file output/errors, display summaries, and README/tool-safety documentation for issue #26.
 
 ### Documentation
 
 - Documented `/prune-sessions` syntax, destructive local deletion, session-root scope, invalid-argument no-op behavior, and Mission Control/classic shell support.
-- Added multi-file `read` tool support with bounded `paths` input, grouped per-file output/errors, display summaries, and README/tool-safety documentation for issue #26.
 
 ### Fixed
 
-- Fixed `read` provider schema generation for `openai-codex` by removing unsupported top-level combinator keywords while preserving runtime single-path versus multi-path validation.
+- Fixed `read` provider schema generation for `openai-codex` by exposing a required `paths` array only, avoiding unsupported top-level combinator keywords while retaining runtime validation for older single-path calls.
 - Fixed `openai-codex` requests to force-refresh ChatGPT OAuth credentials and retry once when the ChatGPT backend returns the exact session-expired 401 before stream progress.
 
 ## [0.19.4] - 2026-05-29

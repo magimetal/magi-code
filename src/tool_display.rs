@@ -435,14 +435,14 @@ mod tests {
     }
 
     #[test]
-    fn formats_read_tool_block_with_path_offset_limit_and_output() {
+    fn formats_read_tool_block_with_paths_offset_limit_and_output() {
         let block = format_tool_block(
-            &call("read", json!({"path":"file.txt","offset":2,"limit":3})),
+            &call("read", json!({"paths":["file.txt"],"offset":2,"limit":3})),
             &result("read", true, "hello", json!({})),
         );
         assert!(block.contains("--- TOOL START: read ---"));
         assert!(block.contains("STATUS: success"));
-        assert!(block.contains("PATH: file.txt"));
+        assert!(block.contains("PATHS: 1"));
         assert!(block.contains("OFFSET: 2"));
         assert!(block.contains("LIMIT: 3"));
         assert!(block.contains("OUTPUT:\nhello\n--- TOOL END: read ---"));

@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.19.4" src="https://img.shields.io/badge/version-0.19.4-blue">
+  <img alt="Version 0.19.5" src="https://img.shields.io/badge/version-0.19.5-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -46,10 +46,10 @@
 
 The crate builds one command-line binary: `magi-code`. If you prefer a shorter command, define your own shell alias such as `alias mc='magi-code'`; this repository does not ship an `mc` binary target.
 
-Built-in `read` accepts either one known UTF-8 file or a bounded set of known files:
+Built-in `read` accepts a bounded `paths` list of known UTF-8 files:
 
 ```json
-{ "path": "README.md", "offset": 1, "limit": 2000 }
+{ "paths": ["README.md"], "offset": 1, "limit": 2000 }
 ```
 
 ```json

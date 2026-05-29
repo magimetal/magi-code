@@ -139,7 +139,7 @@ impl ToolRuntime {
             let requested_path = args
                 .requested_paths()
                 .first()
-                .ok_or_else(|| anyhow::anyhow!("read requires either path or paths"))?;
+                .ok_or_else(|| anyhow::anyhow!("read requires paths"))?;
             let file = self.read_one_file(requested_path, offset, limit)?;
             return Ok(ToolResult {
                 tool_name: tool_name::READ.to_string(),

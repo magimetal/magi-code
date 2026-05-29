@@ -345,12 +345,12 @@ mod tests {
     fn read_supports_offset_limit_and_rejects_escape() {
         let (temp, runtime) = runtime();
         fs::write(temp.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
-        let result = runtime.dispatch("read", json!({"path":"a.txt","offset":2,"limit":2}));
+        let result = runtime.dispatch("read", json!({"paths":["a.txt"],"offset":2,"limit":2}));
         assert!(result.success);
-        assert_eq!(result.content, "two\nthree");
+        assert!(result.content.contains("--- FILE: a.txt ---\ntwo\nthree"));
         assert_eq!(result.metadata["truncated"], true);
 
-        let escaped = runtime.dispatch("read", json!({"path":"../nope"}));
+        let escaped = runtime.dispatch("read", json!({"paths":["../nope"]}));
         assert!(!escaped.success);
     }
 
@@ -476,9 +476,10 @@ mod tests {
         let outside_file = outside.path().join("outside.txt");
         fs::write(&outside_file, "outside").unwrap();
 
-        let allowed = runtime.dispatch("read", json!({"path": outside_file}));
+        let allowed = runtime.dispatch("read", json!({"paths": [outside_file]}));
         assert!(allowed.success, "{}", allowed.content);
-        assert_eq!(allowed.content, "outside");
+        assert!(allowed.content.contains("--- FILE:"));
+        assert!(allowed.content.contains("outside"));
 
         let restricted = ToolRuntime::new_with_settings(
             temp.path(),
@@ -490,8 +491,10 @@ mod tests {
             },
         )
         .unwrap();
-        let blocked =
-            restricted.dispatch("read", json!({"path": outside.path().join("outside.txt")}));
+        let blocked = restricted.dispatch(
+            "read",
+            json!({"paths": [outside.path().join("outside.txt")]}),
+        );
         assert!(!blocked.success);
         assert!(
             blocked.content.contains("escapes cwd"),
@@ -1178,8 +1181,9 @@ mod tests {
             .iter()
             .find(|definition| definition["name"] == "read")
             .unwrap();
-        assert!(read["parameters"]["properties"].get("path").is_some());
+        assert!(read["parameters"]["properties"].get("path").is_none());
         assert!(read["parameters"]["properties"].get("paths").is_some());
+        assert_eq!(read["parameters"]["required"], json!(["paths"]));
         assert_eq!(read["parameters"]["properties"]["paths"]["minItems"], 1);
         assert_eq!(
             read["parameters"]["properties"]["paths"]["maxItems"],
@@ -1195,7 +1199,7 @@ mod tests {
         assert_eq!(read["parameters"]["x-maxLines"], FILE_READ_MAX_LINES);
         assert_eq!(read["parameters"]["x-maxFiles"], FILE_READ_MAX_FILES);
         let read_description = read["description"].as_str().unwrap();
-        assert!(read_description.contains("path"));
+        assert!(read_description.contains("files"));
         assert!(read_description.contains("paths"));
         assert!(read_description.contains("ffgrep"));
 

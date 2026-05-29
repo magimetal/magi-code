@@ -42,7 +42,7 @@ impl ReadArgs {
         }
         match (&self.path, &self.paths) {
             (Some(_), Some(_)) => anyhow::bail!("provide either path or paths, not both"),
-            (None, None) => anyhow::bail!("read requires either path or paths"),
+            (None, None) => anyhow::bail!("read requires paths"),
             (Some(path), None) => {
                 if path.trim().is_empty() {
                     anyhow::bail!("path must not be empty");
