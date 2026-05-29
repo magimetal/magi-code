@@ -1,10 +1,11 @@
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
+    login::OPENAI_CODEX_RELOGIN_GUIDANCE,
     model_catalog::ModelCatalogEntry,
     providers::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, ChatMessage, HttpRequest, HttpTransport,
         MessageRole, ProviderConversationItem, ProviderEvent, ProviderRequest, ProviderToolResult,
-        error::retryable_provider_error,
+        error::{codex_session_expired_provider_error, retryable_provider_error},
         stream::StreamParser,
         transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
     },
@@ -13,7 +14,8 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::OnceLock,
+    fmt,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -142,12 +144,34 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OpenAiCodexProvider<T> {
     model: String,
     access_token: String,
     account_id: Option<String>,
     transport: T,
+    auth_refresh: Option<Arc<dyn Fn() -> anyhow::Result<CodexRefreshedAuth> + Send + Sync>>,
+}
+
+pub(crate) struct CodexRefreshedAuth {
+    pub(crate) access_token: String,
+    pub(crate) account_id: Option<String>,
+}
+
+impl<T: fmt::Debug> fmt::Debug for OpenAiCodexProvider<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OpenAiCodexProvider")
+            .field("model", &self.model)
+            .field("access_token", &"<redacted>")
+            .field(
+                "account_id",
+                &self.account_id.as_ref().map(|_| "<redacted>"),
+            )
+            .field("auth_refresh", &self.auth_refresh.is_some())
+            .field("transport", &self.transport)
+            .finish()
+    }
 }
 
 impl<T> OpenAiCodexProvider<T> {
@@ -162,15 +186,33 @@ impl<T> OpenAiCodexProvider<T> {
             access_token: access_token.into(),
             account_id,
             transport,
+            auth_refresh: None,
         }
     }
 
+    pub(crate) fn with_auth_refresh(
+        mut self,
+        refresh: impl Fn() -> anyhow::Result<CodexRefreshedAuth> + Send + Sync + 'static,
+    ) -> Self {
+        self.auth_refresh = Some(Arc::new(refresh));
+        self
+    }
+
     pub fn build_http_request(&self, request: &ProviderRequest) -> anyhow::Result<HttpRequest> {
-        let account_id = self.codex_account_id()?;
+        self.build_http_request_with_auth(request, &self.access_token, &self.account_id)
+    }
+
+    fn build_http_request_with_auth(
+        &self,
+        request: &ProviderRequest,
+        access_token: &str,
+        account_id: &Option<String>,
+    ) -> anyhow::Result<HttpRequest> {
+        let account_id = Self::codex_account_id_for(access_token, account_id)?;
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: CODEX_RESPONSES_URL.to_string(),
-            headers: codex_sse_headers(&self.access_token, &account_id),
+            headers: codex_sse_headers(access_token, &account_id),
             body: codex_responses_body(&self.model, request),
         })
     }
@@ -195,9 +237,16 @@ impl<T> OpenAiCodexProvider<T> {
     }
 
     fn codex_account_id(&self) -> anyhow::Result<String> {
-        self.account_id
+        Self::codex_account_id_for(&self.access_token, &self.account_id)
+    }
+
+    fn codex_account_id_for(
+        access_token: &str,
+        account_id: &Option<String>,
+    ) -> anyhow::Result<String> {
+        account_id
             .clone()
-            .or_else(|| extract_chatgpt_account_id(&self.access_token).ok())
+            .or_else(|| extract_chatgpt_account_id(access_token).ok())
             .ok_or_else(|| anyhow::anyhow!("missing ChatGPT account id for provider 'openai-codex'; import provider-keyed OAuth auth with accountId or a JWT access token containing https://api.openai.com/auth.chatgpt_account_id"))
     }
 }
@@ -221,13 +270,61 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
             .semantic_progress_timeout()
             .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
         let http_request = self.build_http_request(&request)?;
-        stream_with_transport(
+        let result = stream_with_transport(
             &self.transport,
             http_request,
             cancellation,
             semantic_progress_timeout,
             on_event,
+        );
+        match result {
+            Err(error) if codex_session_expired_provider_error(&error) => self
+                .refresh_and_retry_session_expired_request(
+                    &request,
+                    cancellation,
+                    semantic_progress_timeout,
+                    on_event,
+                ),
+            other => other,
+        }
+    }
+}
+
+impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
+    fn refresh_and_retry_session_expired_request(
+        &self,
+        request: &ProviderRequest,
+        cancellation: &AgentCancellation,
+        semantic_progress_timeout: Duration,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let Some(refresh) = &self.auth_refresh else {
+            anyhow::bail!(
+                "openai-codex session expired and automatic refresh is unavailable; {OPENAI_CODEX_RELOGIN_GUIDANCE}"
+            );
+        };
+        let refreshed = refresh().map_err(|error| {
+            anyhow::anyhow!(
+                "automatic openai-codex session refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
+            )
+        })?;
+        let retry_request = self.build_http_request_with_auth(
+            request,
+            &refreshed.access_token,
+            &refreshed.account_id,
+        )?;
+        stream_with_transport(
+            &self.transport,
+            retry_request,
+            cancellation,
+            semantic_progress_timeout,
+            on_event,
         )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "automatic openai-codex session refresh/retry failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
+            )
+        })
     }
 }
 
