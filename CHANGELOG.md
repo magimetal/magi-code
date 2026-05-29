@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed custom OpenAI-compatible `/responses` continuation with `store: false` by requesting encrypted reasoning replay data and omitting non-persisted response-item metadata from replayed reasoning/function-call input.
+### Added
+
+- Added `skills.additional_paths` settings support so absolute external skill roots participate in discovery without moving files into `~/.mc/skills`.
 
 ## [0.20.0] - 2026-05-29
 
