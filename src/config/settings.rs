@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize, de};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use super::{
@@ -33,6 +33,8 @@ pub struct Settings {
     pub tools: crate::tools::ToolSettings,
     #[serde(default, skip_serializing_if = "HookSettings::is_default")]
     pub hooks: HookSettings,
+    #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
+    pub skills: SkillsSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
@@ -57,6 +59,7 @@ impl Default for Settings {
             compaction: CompactionSettings::default(),
             tools: crate::tools::ToolSettings::default(),
             hooks: HookSettings::default(),
+            skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
             tui: TuiSettings::default(),
             thinking_level: None,
@@ -128,6 +131,20 @@ impl TuiSettings {
 
 fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
     *value == TuiEffectMode::Standard
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillsSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_paths: Vec<PathBuf>,
+    #[serde(default, flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl SkillsSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -353,6 +370,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
+    let skills = serde_json::to_value(&settings.skills)?;
     let tui = serde_json::to_value(&settings.tui)?;
     let thinking_level = serde_json::to_value(settings.thinking_level)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
@@ -377,6 +395,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("hooks");
     } else {
         object.insert("hooks".to_string(), hooks);
+    }
+    if settings.skills.is_default() {
+        object.remove("skills");
+    } else {
+        object.insert("skills".to_string(), skills);
     }
     if settings.tui.is_default() {
         object.remove("tui");
@@ -422,4 +445,26 @@ fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Res
     }
     let text = fs::read_to_string(path)?;
     Ok(Some(serde_json::from_str(&text)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn skills_settings_deserialize_additional_paths() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"skills":{"additional_paths":["/opt/magi-skills","/Users/test/skills"]}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            settings.skills.additional_paths,
+            vec![
+                PathBuf::from("/opt/magi-skills"),
+                PathBuf::from("/Users/test/skills")
+            ]
+        );
+    }
 }

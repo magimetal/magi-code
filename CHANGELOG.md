@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `skills.additional_paths` settings support so absolute external skill roots participate in discovery without moving files into `~/.mc/skills`.
+
 ## [0.20.0] - 2026-05-29
 
 ### Added

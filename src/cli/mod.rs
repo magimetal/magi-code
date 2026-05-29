@@ -126,7 +126,8 @@ pub fn run(args: CliArgs) -> Result<()> {
         },
     )?;
     let instructions = discover_agents(&paths.user_agents, &cwd)?;
-    let skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
+    let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
+    skill_roots.additional_paths = settings.skills.additional_paths.clone();
     let discovered_skills = discover_skills(&skill_roots);
     let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
     let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);

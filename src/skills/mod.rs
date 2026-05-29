@@ -33,6 +33,7 @@ pub struct SkillRoots {
     pub mc_skills: PathBuf,
     pub repo_skills: PathBuf,
     pub legacy_agents_skills: PathBuf,
+    pub additional_paths: Vec<PathBuf>,
 }
 
 impl SkillRoots {
@@ -42,6 +43,7 @@ impl SkillRoots {
             mc_skills: mc_root.join("skills"),
             repo_skills: project_root.join(".agents").join("skills"),
             legacy_agents_skills: home.join(".agents").join("skills"),
+            additional_paths: Vec::new(),
         }
     }
 }
@@ -50,15 +52,26 @@ pub fn discover_skills(roots: &SkillRoots) -> SkillDiscovery {
     let mut discovery = SkillDiscovery::default();
     // Deterministic collision policy: higher-priority roots overwrite lower-priority
     // roots for the same skill directory name. Priority is:
-    // repo `.agents/skills` > `~/.mc/skills` > legacy `~/.agents/skills`.
-    for root in [
-        &roots.legacy_agents_skills,
-        &roots.mc_skills,
-        &roots.repo_skills,
-    ] {
-        discover_root(root, &mut discovery);
+    // repo `.agents/skills` > configured additional paths in listed order >
+    // `~/.mc/skills` > legacy `~/.agents/skills`.
+    discover_root(&roots.legacy_agents_skills, &mut discovery);
+    discover_root(&roots.mc_skills, &mut discovery);
+    for root in &roots.additional_paths {
+        discover_additional_root(root, &mut discovery);
     }
+    discover_root(&roots.repo_skills, &mut discovery);
     discovery
+}
+
+fn discover_additional_root(root: &Path, discovery: &mut SkillDiscovery) {
+    if !root.is_absolute() {
+        discovery.diagnostics.push(SkillDiagnostic {
+            path: root.to_path_buf(),
+            message: "additional skill path must be absolute".to_string(),
+        });
+        return;
+    }
+    discover_root(root, discovery);
 }
 
 fn discover_root(root: &Path, discovery: &mut SkillDiscovery) {
@@ -206,6 +219,7 @@ mod tests {
             mc_skills,
             repo_skills,
             legacy_agents_skills: legacy_skills,
+            additional_paths: Vec::new(),
         });
 
         assert!(discovery.skills.contains_key("review"));
@@ -215,6 +229,72 @@ mod tests {
             "Review code"
         );
         assert_eq!(discovery.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn additional_skill_paths_are_discovered_between_mc_and_repo_priority() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        let extra_one = temp.path().join("extra-one");
+        let extra_two = temp.path().join("extra-two");
+        let legacy_skills = temp.path().join("legacy/skills");
+        for root in [
+            &mc_skills,
+            &repo_skills,
+            &extra_one,
+            &extra_two,
+            &legacy_skills,
+        ] {
+            fs::create_dir_all(root.join("same")).unwrap();
+            fs::create_dir_all(root.join("configured")).unwrap();
+        }
+        fs::write(legacy_skills.join("same/SKILL.md"), "legacy").unwrap();
+        fs::write(mc_skills.join("same/SKILL.md"), "mc").unwrap();
+        fs::write(extra_one.join("same/SKILL.md"), "extra-one").unwrap();
+        fs::write(extra_two.join("same/SKILL.md"), "extra-two").unwrap();
+        fs::write(repo_skills.join("same/SKILL.md"), "repo").unwrap();
+        fs::write(legacy_skills.join("configured/SKILL.md"), "legacy").unwrap();
+        fs::write(mc_skills.join("configured/SKILL.md"), "mc").unwrap();
+        fs::write(extra_one.join("configured/SKILL.md"), "extra-one").unwrap();
+        fs::write(extra_two.join("configured/SKILL.md"), "extra-two").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: repo_skills.clone(),
+            legacy_agents_skills: legacy_skills,
+            additional_paths: vec![extra_one, extra_two],
+        });
+
+        assert_eq!(discovery.skills["same"].body, "repo");
+        assert_eq!(discovery.skills["configured"].body, "extra-two");
+        assert_eq!(
+            discovery.skills["same"].path,
+            repo_skills.join("same/SKILL.md")
+        );
+    }
+
+    #[test]
+    fn relative_additional_skill_paths_are_diagnostic_only() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        fs::create_dir_all(mc_skills.join("valid")).unwrap();
+        fs::write(mc_skills.join("valid/SKILL.md"), "valid").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: temp.path().join("repo/.agents/skills"),
+            legacy_agents_skills: temp.path().join("legacy/skills"),
+            additional_paths: vec![PathBuf::from("relative-skills")],
+        });
+
+        assert!(discovery.skills.contains_key("valid"));
+        assert!(discovery.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path == PathBuf::from("relative-skills")
+                && diagnostic
+                    .message
+                    .contains("additional skill path must be absolute")
+        }));
     }
 
     #[test]
@@ -234,6 +314,7 @@ mod tests {
             mc_skills,
             repo_skills: repo_skills.clone(),
             legacy_agents_skills: legacy_skills,
+            additional_paths: Vec::new(),
         });
 
         assert_eq!(discovery.skills["same"].body, "repo");
@@ -261,6 +342,7 @@ mod tests {
             mc_skills,
             repo_skills,
             legacy_agents_skills: temp.path().join("legacy/skills"),
+            additional_paths: Vec::new(),
         });
 
         assert!(discovery.skills.contains_key("valid"));
@@ -284,6 +366,7 @@ mod tests {
             mc_skills,
             repo_skills,
             legacy_agents_skills: temp.path().join("legacy/skills"),
+            additional_paths: Vec::new(),
         });
 
         assert!(discovery.skills.contains_key("valid"));
@@ -305,6 +388,7 @@ mod tests {
             mc_skills,
             repo_skills: temp.path().join("missing-repo"),
             legacy_agents_skills: temp.path().join("missing-legacy"),
+            additional_paths: Vec::new(),
         });
         discovery.diagnostics.push(SkillDiagnostic {
             path: temp.path().join("bad"),

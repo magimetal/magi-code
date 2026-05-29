@@ -16,6 +16,9 @@
     "provider": "openai-codex",
     "model": "gpt-5.5"
   },
+  "skills": {
+    "additional_paths": ["/Users/example/Dev/magi-skills/skills"]
+  },
   "custom_providers": {
     "hosted-provider": {
       "label": "Hosted Provider",

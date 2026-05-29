@@ -38,10 +38,11 @@ Mission Control restores a valid `selected_primary_agent` id from `~/.mc/setting
 Skills are discovered from these roots:
 
 - `~/.mc/skills/<skill-name>/SKILL.md`
+- absolute `skills.additional_paths` entries from `~/.mc/settings.json`, each containing `<skill-name>/SKILL.md`
 - active-working-directory `.agents/skills/<skill-name>/SKILL.md`
 - `~/.agents/skills/<skill-name>/SKILL.md`
 
-Active-working-directory skills override `~/.mc` skills with the same name; `~/.mc` skills override legacy `~/.agents` skills. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
+Active-working-directory skills override configured additional paths, `~/.mc` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.mc` and legacy roots; later configured paths override earlier configured paths. Relative `skills.additional_paths` entries are skipped with diagnostics. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
 
 ---
 
