@@ -376,8 +376,14 @@ mod tests {
                 events.push(event);
                 Ok(())
             })
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<super::error::ProviderError>()
+                .is_some_and(super::error::ProviderError::is_codex_session_expired_401),
+            "{error}"
+        );
+        let error = error.to_string();
 
         assert_eq!(*attempts.lock().unwrap(), 1);
         assert_eq!(refreshes.load(Ordering::SeqCst), 0);

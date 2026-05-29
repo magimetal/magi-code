@@ -1,5 +1,5 @@
 use crate::{
-    cancellation::{AgentCancellation, is_run_canceled},
+    cancellation::AgentCancellation,
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
     model_catalog::ModelCatalogEntry,
     providers::{
@@ -270,7 +270,7 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
             .semantic_progress_timeout()
             .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
         let http_request = self.build_http_request(&request)?;
-        let result = stream_with_transport(
+        let result = stream_with_transport_attempt_result(
             &self.transport,
             http_request,
             cancellation,
@@ -278,14 +278,19 @@ impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {
             on_event,
         );
         match result {
-            Err(error) if codex_session_expired_provider_error(&error) => self
-                .refresh_and_retry_session_expired_request(
+            Err(attempt_error)
+                if !attempt_error.made_semantic_progress
+                    && codex_session_expired_provider_error(&attempt_error.error) =>
+            {
+                self.refresh_and_retry_session_expired_request(
                     &request,
                     cancellation,
                     semantic_progress_timeout,
                     on_event,
-                ),
-            other => other,
+                )
+            }
+            Err(attempt_error) => Err(attempt_error.error),
+            Ok(()) => Ok(()),
         }
     }
 }
@@ -347,6 +352,23 @@ fn stream_with_transport<T: HttpTransport>(
     semantic_progress_timeout: Duration,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    stream_with_transport_attempt_result(
+        transport,
+        http_request,
+        cancellation,
+        semantic_progress_timeout,
+        on_event,
+    )
+    .map_err(|attempt_error| attempt_error.error)
+}
+
+fn stream_with_transport_attempt_result<T: HttpTransport>(
+    transport: &T,
+    http_request: HttpRequest,
+    cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
         match stream_attempt(
@@ -370,19 +392,25 @@ fn stream_with_transport<T: HttpTransport>(
                     && retryable_provider_error(&attempt_error.error) =>
             {
                 let error = attempt_error.error;
-                return Err(anyhow::anyhow!(
-                    "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
-                ));
+                return Err(StreamAttemptError {
+                    error: anyhow::anyhow!(
+                        "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
+                    ),
+                    made_semantic_progress: false,
+                });
             }
-            Err(attempt_error) => return Err(attempt_error.error),
+            Err(attempt_error) => return Err(attempt_error),
         }
     }
     let error = last_retryable_error
         .map(|error| error.to_string())
         .unwrap_or_else(|| "unknown provider retry failure".to_string());
-    Err(anyhow::anyhow!(
-        "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
-    ))
+    Err(StreamAttemptError {
+        error: anyhow::anyhow!(
+            "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
+        ),
+        made_semantic_progress: false,
+    })
 }
 
 fn stream_attempt<T: HttpTransport>(
@@ -417,7 +445,7 @@ fn stream_attempt<T: HttpTransport>(
     });
     if let Err(error) = stream_result {
         return Err(StreamAttemptError {
-            error: stream_error_for_progress(error, made_semantic_progress),
+            error,
             made_semantic_progress,
         });
     }
@@ -425,7 +453,7 @@ fn stream_attempt<T: HttpTransport>(
         Ok(events) => events,
         Err(error) => {
             return Err(StreamAttemptError {
-                error: stream_error_for_progress(error, made_semantic_progress),
+                error,
                 made_semantic_progress,
             });
         }
@@ -448,14 +476,6 @@ fn stream_attempt<T: HttpTransport>(
         }
     }
     Ok(())
-}
-
-fn stream_error_for_progress(error: anyhow::Error, made_semantic_progress: bool) -> anyhow::Error {
-    if made_semantic_progress && !is_run_canceled(&error) {
-        anyhow::anyhow!(error.to_string())
-    } else {
-        error
-    }
 }
 
 #[cfg(not(test))]
