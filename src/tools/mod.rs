@@ -1186,7 +1186,11 @@ mod tests {
             FILE_READ_MAX_FILES
         );
         assert_eq!(read["parameters"]["additionalProperties"], false);
-        assert!(read["parameters"].get("oneOf").is_some());
+        assert!(read["parameters"].get("oneOf").is_none());
+        assert!(read["parameters"].get("anyOf").is_none());
+        assert!(read["parameters"].get("allOf").is_none());
+        assert!(read["parameters"].get("enum").is_none());
+        assert!(read["parameters"].get("not").is_none());
         assert_eq!(read["parameters"]["x-maxBytes"], FILE_READ_MAX_BYTES);
         assert_eq!(read["parameters"]["x-maxLines"], FILE_READ_MAX_LINES);
         assert_eq!(read["parameters"]["x-maxFiles"], FILE_READ_MAX_FILES);

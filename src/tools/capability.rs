@@ -112,10 +112,6 @@ impl ToolCapability {
                     (arg_key::OFFSET): {"type": "integer", "minimum": 1},
                     (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES}
                 },
-                "oneOf": [
-                    {"required": [arg_key::PATH], "not": {"required": [arg_key::PATHS]}},
-                    {"required": [arg_key::PATHS], "not": {"required": [arg_key::PATH]}}
-                ],
                 "additionalProperties": false,
                 "x-maxBytes": FILE_READ_MAX_BYTES,
                 "x-maxLines": FILE_READ_MAX_LINES,
@@ -291,6 +287,28 @@ mod tests {
                 .map(|tool| tool.canonical_name())
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn provider_parameter_schemas_are_top_level_objects_without_forbidden_keywords() {
+        let definitions = mvp_tool_definitions_json();
+        let definitions = definitions.as_array().unwrap();
+        let forbidden_top_level_keywords = ["oneOf", "anyOf", "allOf", "enum", "not"];
+
+        for definition in definitions {
+            let name = definition["name"].as_str().unwrap();
+            let parameters = &definition["parameters"];
+            assert_eq!(
+                parameters["type"], "object",
+                "{name} parameters must be a top-level object schema"
+            );
+            for keyword in forbidden_top_level_keywords {
+                assert!(
+                    parameters.get(keyword).is_none(),
+                    "{name} parameters must not use top-level {keyword}"
+                );
+            }
+        }
     }
 
     #[test]
