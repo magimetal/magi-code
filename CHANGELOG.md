@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added multi-file `read` tool support with bounded `paths` input, grouped per-file output/errors, display summaries, and README/tool-safety documentation for issue #26.
 ### Fixed
 
 - Fixed `openai-codex` requests to force-refresh ChatGPT OAuth credentials and retry once when the ChatGPT backend returns the exact session-expired 401 before stream progress.

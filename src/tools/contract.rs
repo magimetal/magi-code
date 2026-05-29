@@ -1,5 +1,6 @@
 pub(crate) mod arg_key {
     pub(crate) const PATH: &str = "path";
+    pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
     pub(crate) const COMMAND: &str = "command";
@@ -25,6 +26,7 @@ pub(crate) mod arg_key {
 
 pub(crate) mod display_label {
     pub(crate) const PATH: &str = "PATH";
+    pub(crate) const PATHS: &str = "PATHS";
     pub(crate) const OFFSET: &str = "OFFSET";
     pub(crate) const LIMIT: &str = "LIMIT";
     pub(crate) const COMMAND: &str = "COMMAND";
@@ -53,6 +55,7 @@ pub(crate) mod display_label {
 
 pub(crate) mod metadata_key {
     pub(crate) const PATH: &str = "path";
+    pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
     pub(crate) const TRUNCATED: &str = "truncated";
@@ -82,6 +85,8 @@ pub(crate) mod metadata_key {
     pub(crate) const TOTAL: &str = "total";
     pub(crate) const COMPLETED: &str = "completed";
     pub(crate) const FAILED: &str = "failed";
+    pub(crate) const FILES: &str = "files";
+    pub(crate) const SUCCEEDED: &str = "succeeded";
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const PROVIDER: &str = "provider";
     pub(crate) const QUERY: &str = "query";
@@ -104,6 +109,7 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const OUTPUT_LINES: &str = "output_lines";
+    pub(crate) const FILES: &str = "files";
     pub(crate) const PATH: &str = "path";
     pub(crate) const REFERENCE: &str = "reference";
     pub(crate) const TASKS: &str = "tasks";

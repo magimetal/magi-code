@@ -14,6 +14,7 @@ pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_READ_MAX_LINES: usize = 2_000;
+pub(crate) const FILE_READ_MAX_FILES: usize = 8;
 pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
@@ -22,7 +23,8 @@ pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadArgs {
-    pub(crate) path: String,
+    pub(crate) path: Option<String>,
+    pub(crate) paths: Option<Vec<String>>,
     pub(crate) offset: Option<usize>,
     pub(crate) limit: Option<usize>,
 }
@@ -38,7 +40,38 @@ impl ReadArgs {
         if self.limit.is_some_and(|limit| limit > FILE_READ_MAX_LINES) {
             anyhow::bail!("limit must be at most {FILE_READ_MAX_LINES} lines");
         }
+        match (&self.path, &self.paths) {
+            (Some(_), Some(_)) => anyhow::bail!("provide either path or paths, not both"),
+            (None, None) => anyhow::bail!("read requires either path or paths"),
+            (Some(path), None) => {
+                if path.trim().is_empty() {
+                    anyhow::bail!("path must not be empty");
+                }
+            }
+            (None, Some(paths)) => {
+                if paths.is_empty() {
+                    anyhow::bail!("paths must contain at least one file");
+                }
+                if paths.len() > FILE_READ_MAX_FILES {
+                    anyhow::bail!("paths must contain at most {FILE_READ_MAX_FILES} files");
+                }
+                if paths.iter().any(|path| path.trim().is_empty()) {
+                    anyhow::bail!("paths must not contain empty items");
+                }
+            }
+        }
         Ok(self)
+    }
+
+    pub(crate) fn is_multi_file(&self) -> bool {
+        self.paths.is_some()
+    }
+
+    pub(crate) fn requested_paths(&self) -> &[String] {
+        if let Some(paths) = self.paths.as_ref() {
+            return paths;
+        }
+        self.path.as_slice()
     }
 }
 
