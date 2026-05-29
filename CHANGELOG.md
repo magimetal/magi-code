@@ -8,14 +8,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [0.20.0] - 2026-05-29
 
+### Added
+
+- Added focused CLI smoke coverage for `magi-code --help` covering stable CLI mode and session flags.
+
 ### Changed
 
-- Restructured source modules into subsystem directories for agent orchestration, shell/runtime helpers, session titles, hooks, and Mission Control TUI input/render/event/state areas while preserving the public magi_code API, CLI flags, tool flow, session behavior, and TUI runtime contracts.
-- Consolidated repository guidance into the root AGENTS.md and AGENTS_CUSTOM.MD files and removed stale nested guidance files after preserving active safety constraints.
+- Restructured internal source modules into subsystem directories for agent orchestration, cancellation, shell/runtime helpers, session titles, hooks, provider imports, and Mission Control TUI input/render/events/screens/sessions/state while preserving the public `magi_code` API, one-binary `magi-code` surface, CLI flags, tool flow, session behavior, and TUI runtime contracts.
+- Consolidated repository guidance into the root AGENTS.md and AGENTS_CUSTOM.MD files, and removed stale nested guidance files under `docs/`, `src/`, and subsystem directories after preserving active safety constraints.
 
 ### Documentation
 
-- Updated PRD and ADR source-path references for the new module layout and added the source-structure migration plan artifact.
+- Updated PRD and ADR source-path references for the new module layout and root-guidance model.
+- Added the source-structure migration plan artifact.
 
 ## [0.19.5] - 2026-05-29
 
