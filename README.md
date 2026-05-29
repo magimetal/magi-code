@@ -46,6 +46,18 @@
 
 The crate builds one command-line binary: `magi-code`. If you prefer a shorter command, define your own shell alias such as `alias mc='magi-code'`; this repository does not ship an `mc` binary target.
 
+Built-in `read` accepts either one known UTF-8 file or a bounded set of known files:
+
+```json
+{ "path": "README.md", "offset": 1, "limit": 2000 }
+```
+
+```json
+{ "paths": ["README.md", "docs/features/tools-and-safety.md"], "offset": 1, "limit": 2000 }
+```
+
+`paths` accepts 1 to 8 files. Each file keeps the 1 MiB read cap and 2,000-line maximum; multi-file `ToolResult.content` is also capped at 1 MiB including headers, separators, content, and per-file `ERROR:` text. `offset`/`limit` apply to every requested path. `read` does not search or expand globs; use `ffgrep` to discover files/content, then `read` known paths.
+
 ## Quick start
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional but recommended for fastest searches.
@@ -81,11 +93,10 @@ Run one prompt for scripts or logs:
 magi-code --print "Summarize this repository."
 ```
 
-Update the moving snapshot by rerunning the install command. Optional shell shortcut:
+Update the moving snapshot by running `--update`:
 
 ```sh
-alias magicode-update='cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force'
-magicode-update
+magi-code --update
 ```
 
 Supported slash commands:

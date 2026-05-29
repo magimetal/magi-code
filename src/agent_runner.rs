@@ -6,8 +6,8 @@ use crate::{
     output::{InvocationMode, OutputEvent},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
-        OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider, Provider,
-        ProviderSelection, ReqwestHttpTransport,
+        CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider,
+        Provider, ProviderSelection, ReqwestHttpTransport,
     },
     sessions::Session,
 };
@@ -114,12 +114,26 @@ pub(crate) fn provider_from_selection(
     let auth = config.require_auth()?;
     match (selection.provider.as_str(), auth) {
         (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
-            Ok(Arc::new(OpenAiCodexProvider::new(
-                selection.model.clone(),
-                access,
-                account_id,
-                ReqwestHttpTransport,
-            )))
+            let paths = config.paths.clone();
+            Ok(Arc::new(
+                OpenAiCodexProvider::new(
+                    selection.model.clone(),
+                    access,
+                    account_id,
+                    ReqwestHttpTransport,
+                )
+                .with_auth_refresh(move || {
+                    let ProviderCredential::OAuth { access, account_id } =
+                        crate::login::force_refresh_codex_credential_from_store(&paths)?
+                    else {
+                        unreachable!("openai-codex forced refresh returns OAuth credentials")
+                    };
+                    Ok(CodexRefreshedAuth {
+                        access_token: access,
+                        account_id,
+                    })
+                }),
+            ))
         }
         (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"

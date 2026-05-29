@@ -3,8 +3,8 @@ use super::{
         BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, CODE_SEARCH_DEFAULT_MAX_TOKENS,
         CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_MAX_COUNT,
         FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
-        FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
-        WEB_SEARCH_MAX_RESULTS,
+        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS,
+        WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
     },
     contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
 };
@@ -68,7 +68,7 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "Read a bounded UTF-8 text file up to 2000 lines at once. Relative paths are resolved under cwd; absolute paths are likely allowed."
+                "Read one bounded UTF-8 text file with {path} or up to 8 known files with {paths:[...]}, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Bash => {
                 "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."
@@ -102,14 +102,24 @@ impl ToolCapability {
             Self::Read => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::PATH): {"type": "string", "minLength": 1},
+                    (arg_key::PATHS): {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": FILE_READ_MAX_FILES,
+                        "items": {"type": "string", "minLength": 1}
+                    },
                     (arg_key::OFFSET): {"type": "integer", "minimum": 1},
                     (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FILE_READ_MAX_LINES}
                 },
-                "required": [arg_key::PATH],
+                "oneOf": [
+                    {"required": [arg_key::PATH], "not": {"required": [arg_key::PATHS]}},
+                    {"required": [arg_key::PATHS], "not": {"required": [arg_key::PATH]}}
+                ],
                 "additionalProperties": false,
                 "x-maxBytes": FILE_READ_MAX_BYTES,
-                "x-maxLines": FILE_READ_MAX_LINES
+                "x-maxLines": FILE_READ_MAX_LINES,
+                "x-maxFiles": FILE_READ_MAX_FILES
             }),
             Self::Bash => json!({
                 "type": "object",
