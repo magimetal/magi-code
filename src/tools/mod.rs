@@ -267,8 +267,8 @@ mod tests {
     use super::*;
     use crate::tools::args::{
         BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        FfgrepFallbackLimits, WebSearchArgs,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
+        FILE_WRITE_MAX_BYTES, FfgrepFallbackLimits, WebSearchArgs,
     };
     use serde_json::json;
     use std::{
@@ -352,6 +352,121 @@ mod tests {
 
         let escaped = runtime.dispatch("read", json!({"path":"../nope"}));
         assert!(!escaped.success);
+    }
+
+    #[test]
+    fn read_supports_multiple_paths_in_order_and_shared_range() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "a1\na2\na3\n").unwrap();
+        fs::write(temp.path().join("b.txt"), "b1\nb2\nb3\n").unwrap();
+
+        let result = runtime.dispatch(
+            "read",
+            json!({"paths":["a.txt", "b.txt"], "offset": 2, "limit": 1}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert!(result.content.contains("--- FILE: a.txt ---\na2"));
+        assert!(result.content.contains("--- FILE: b.txt ---\nb2"));
+        assert!(result.content.find("a.txt").unwrap() < result.content.find("b.txt").unwrap());
+        assert_eq!(result.metadata["files"], 2);
+        assert_eq!(result.metadata["succeeded"], 2);
+        assert_eq!(result.metadata["failed"], 0);
+        assert_eq!(result.metadata["offset"], 2);
+        assert_eq!(result.metadata["limit"], 1);
+    }
+
+    #[test]
+    fn read_multi_file_preserves_successes_and_reports_file_errors() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("ok.txt"), "ok").unwrap();
+
+        let result = runtime.dispatch("read", json!({"paths":["ok.txt", "missing.txt"]}));
+
+        assert!(!result.success);
+        assert!(result.content.contains("--- FILE: ok.txt ---\nok"));
+        assert!(result.content.contains("--- FILE: missing.txt ---\nERROR:"));
+        assert_eq!(result.metadata["succeeded"], 1);
+        assert_eq!(result.metadata["failed"], 1);
+    }
+
+    #[test]
+    fn read_multi_file_uses_existing_absolute_path_policy_per_file() {
+        let (temp, _runtime) = runtime();
+        let outside = TempDir::new().unwrap();
+        let outside_file = outside.path().join("outside.txt");
+        fs::write(&outside_file, "outside").unwrap();
+
+        let restricted = ToolRuntime::new_with_settings(
+            temp.path(),
+            ToolSettings {
+                read: ReadToolSettings {
+                    absolute_paths: false,
+                },
+                ..ToolSettings::default()
+            },
+        )
+        .unwrap();
+        let result = restricted.dispatch("read", json!({"paths":[outside_file]}));
+
+        assert!(!result.success);
+        assert!(result.content.contains("ERROR:"), "{}", result.content);
+        assert!(result.content.contains("escapes cwd"), "{}", result.content);
+    }
+
+    #[test]
+    fn read_multi_file_reports_oversized_file_without_hiding_other_files() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("ok.txt"), "ok").unwrap();
+        fs::write(
+            temp.path().join("big.txt"),
+            vec![b'a'; FILE_READ_MAX_BYTES as usize + 1],
+        )
+        .unwrap();
+
+        let result = runtime.dispatch("read", json!({"paths":["ok.txt", "big.txt"]}));
+
+        assert!(!result.success);
+        assert!(result.content.contains("--- FILE: ok.txt ---\nok"));
+        assert!(result.content.contains("--- FILE: big.txt ---\nERROR:"));
+        assert!(result.content.contains("read limit"));
+    }
+
+    #[test]
+    fn read_multi_file_aggregate_output_includes_headers_in_byte_cap() {
+        let (temp, runtime) = runtime();
+        fs::write(
+            temp.path().join("big.txt"),
+            "x".repeat(FILE_READ_MAX_BYTES as usize),
+        )
+        .unwrap();
+        fs::write(temp.path().join("small.txt"), "small").unwrap();
+
+        let result = runtime.dispatch("read", json!({"paths":["big.txt", "small.txt"]}));
+
+        assert!(!result.success);
+        assert!(result.content.as_bytes().len() <= FILE_READ_MAX_BYTES as usize);
+        assert!(result.content.contains("aggregate read output limit"));
+        assert_eq!(result.metadata["aggregate_truncated"], true);
+    }
+
+    #[test]
+    fn read_argument_validation_rejects_invalid_path_shapes() {
+        let (_temp, runtime) = runtime();
+        for args in [
+            json!({}),
+            json!({"path":"a.txt", "paths":["b.txt"]}),
+            json!({"path":"   "}),
+            json!({"paths":[]}),
+            json!({"paths":["a.txt", ""]}),
+            json!({"paths": vec!["a.txt"; FILE_READ_MAX_FILES + 1]}),
+            json!({"paths":["a.txt"], "offset":0}),
+            json!({"paths":["a.txt"], "limit":0}),
+            json!({"paths":["a.txt"], "limit":FILE_READ_MAX_LINES + 1}),
+        ] {
+            let result = runtime.dispatch("read", args);
+            assert!(!result.success, "accepted invalid args: {}", result.content);
+        }
     }
 
     #[test]
@@ -1059,6 +1174,27 @@ mod tests {
                 .iter()
                 .any(|definition| definition["name"] == "cmd")
         );
+        let read = definitions
+            .iter()
+            .find(|definition| definition["name"] == "read")
+            .unwrap();
+        assert!(read["parameters"]["properties"].get("path").is_some());
+        assert!(read["parameters"]["properties"].get("paths").is_some());
+        assert_eq!(read["parameters"]["properties"]["paths"]["minItems"], 1);
+        assert_eq!(
+            read["parameters"]["properties"]["paths"]["maxItems"],
+            FILE_READ_MAX_FILES
+        );
+        assert_eq!(read["parameters"]["additionalProperties"], false);
+        assert!(read["parameters"].get("oneOf").is_some());
+        assert_eq!(read["parameters"]["x-maxBytes"], FILE_READ_MAX_BYTES);
+        assert_eq!(read["parameters"]["x-maxLines"], FILE_READ_MAX_LINES);
+        assert_eq!(read["parameters"]["x-maxFiles"], FILE_READ_MAX_FILES);
+        let read_description = read["description"].as_str().unwrap();
+        assert!(read_description.contains("path"));
+        assert!(read_description.contains("paths"));
+        assert!(read_description.contains("ffgrep"));
+
         let skill = definitions
             .iter()
             .find(|definition| definition["name"] == "skill")

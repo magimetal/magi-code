@@ -816,11 +816,20 @@ fn tool_label(call: &ToolCall) -> String {
             .or_else(|| string_arg(&call.arguments, arg_key::CMD))
             .map(|command| format!("{} {command}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Edit | ToolCapability::Write | ToolCapability::Read) => {
+        Some(ToolCapability::Edit | ToolCapability::Write) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))
                 .unwrap_or_else(|| call.name.clone())
         }
+        Some(ToolCapability::Read) => string_arg(&call.arguments, arg_key::PATH)
+            .map(|path| format!("{} {path}", call.name))
+            .or_else(|| {
+                call.arguments
+                    .get(arg_key::PATHS)
+                    .and_then(Value::as_array)
+                    .map(|paths| format!("{} {}", call.name, file_count_label(paths.len())))
+            })
+            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Ffgrep) => string_arg(&call.arguments, arg_key::PATTERN)
             .map(|pattern| format!("{} {pattern}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -943,6 +952,14 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
             );
         }
         Some(ToolCapability::Read) => {
+            if let Some(count) = call
+                .arguments
+                .get(arg_key::PATHS)
+                .and_then(Value::as_array)
+                .map(Vec::len)
+            {
+                metadata.push((summary_label::FILES.to_string(), count.to_string()));
+            }
             push_arg_or_meta(
                 &mut metadata,
                 summary_label::OFFSET,
@@ -1100,6 +1117,11 @@ fn string_arg(args: &Value, key: &str) -> Option<String> {
 
 fn task_count_label(count: usize) -> String {
     let unit = if count == 1 { "task" } else { "tasks" };
+    format!("{count} {unit}")
+}
+
+fn file_count_label(count: usize) -> String {
+    let unit = if count == 1 { "file" } else { "files" };
     format!("{count} {unit}")
 }
 
@@ -1472,6 +1494,28 @@ mod tests {
                 ("offset".to_string(), "2".to_string()),
                 ("limit".to_string(), "4".to_string()),
                 ("output_lines".to_string(), "3".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn read_summary_uses_file_count_for_multi_file_args() {
+        let summary = tool_display_summary(
+            &call("read", json!({"paths":["a.txt", "b.txt"]})),
+            &result(
+                "read",
+                true,
+                "--- FILE: a.txt ---\na\n\n--- FILE: b.txt ---\nb",
+                json!({}),
+            ),
+        );
+
+        assert_eq!(summary.label, "read 2 files");
+        assert_eq!(
+            summary.metadata,
+            vec![
+                ("files".to_string(), "2".to_string()),
+                ("output_lines".to_string(), "5".to_string()),
             ]
         );
     }

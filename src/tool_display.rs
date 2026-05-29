@@ -101,6 +101,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
     match ToolCapability::from_dispatch_name(&call.name) {
         Some(ToolCapability::Read) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_arg_array_count(lines, label::PATHS, &call.arguments, arg_key::PATHS);
             push_arg_or_meta_usize(
                 lines,
                 label::OFFSET,
@@ -246,6 +247,12 @@ fn subagent_identity_list(tasks: &[Value]) -> Option<String> {
 fn push_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
     if let Some(value) = args.get(key).and_then(Value::as_str) {
         lines.push(format!("{label}: {}", redact_sensitive_text(value)));
+    }
+}
+
+fn push_arg_array_count(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
+    if let Some(count) = args.get(key).and_then(Value::as_array).map(Vec::len) {
+        lines.push(format!("{label}: {count}"));
     }
 }
 
@@ -439,6 +446,18 @@ mod tests {
         assert!(block.contains("OFFSET: 2"));
         assert!(block.contains("LIMIT: 3"));
         assert!(block.contains("OUTPUT:\nhello\n--- TOOL END: read ---"));
+    }
+
+    #[test]
+    fn formats_multi_file_read_tool_block_with_path_count() {
+        let block = format_tool_block(
+            &call("read", json!({"paths":["a.txt", "b.txt"], "limit": 2})),
+            &result("read", true, "--- FILE: a.txt ---\na", json!({})),
+        );
+
+        assert!(block.contains("PATHS: 2"), "{block}");
+        assert!(block.contains("LIMIT: 2"), "{block}");
+        assert!(!block.contains("PATH: a.txt"), "{block}");
     }
 
     #[test]

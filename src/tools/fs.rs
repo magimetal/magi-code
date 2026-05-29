@@ -2,7 +2,8 @@ use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         EditArgs, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
-        FILE_READ_MAX_BYTES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, ReadArgs, WriteArgs,
+        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+        ReadArgs, WriteArgs,
     },
     contract::{metadata_key as meta, tool_name},
 };
@@ -132,16 +133,117 @@ impl ToolRuntime {
     }
 
     pub(super) fn read(&self, args: ReadArgs) -> anyhow::Result<ToolResult> {
-        let path = self.resolve_existing_for_read(&args.path)?;
+        let offset = args.offset.unwrap_or(1);
+        let limit = args.limit.unwrap_or(FILE_READ_MAX_LINES);
+        if !args.is_multi_file() {
+            let requested_path = args
+                .requested_paths()
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("read requires either path or paths"))?;
+            let file = self.read_one_file(requested_path, offset, limit)?;
+            return Ok(ToolResult {
+                tool_name: tool_name::READ.to_string(),
+                success: true,
+                content: file.content,
+                metadata: json!({(meta::PATH): file.path, (meta::OFFSET): offset, (meta::LIMIT): limit, (meta::TRUNCATED): file.truncated, (meta::TOTAL_LINES): file.total_lines, (meta::BYTES): file.byte_len, (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES, (meta::LINE_LIMIT): FILE_READ_MAX_LINES}),
+                display: ToolResultDisplay::default(),
+            });
+        }
+
+        let requested_paths = args.requested_paths();
+        let mut output = String::new();
+        let mut summaries = Vec::with_capacity(requested_paths.len());
+        let mut succeeded = 0usize;
+        let mut failed = 0usize;
+        let mut truncated = false;
+        let mut aggregate_truncated = false;
+
+        for requested_path in requested_paths {
+            match self.read_one_file(requested_path, offset, limit) {
+                Ok(file) => {
+                    let body = file.content;
+                    if append_multi_read_section(&mut output, requested_path, &body) {
+                        succeeded += 1;
+                        truncated |= file.truncated;
+                        summaries.push(json!({
+                            (meta::PATH): file.path,
+                            "requested_path": requested_path,
+                            "success": true,
+                            (meta::BYTES): file.byte_len,
+                            (meta::TOTAL_LINES): file.total_lines,
+                            (meta::TRUNCATED): file.truncated,
+                        }));
+                    } else {
+                        failed += 1;
+                        aggregate_truncated = true;
+                        truncated = true;
+                        summaries.push(json!({
+                            "requested_path": requested_path,
+                            "success": false,
+                            "error": "aggregate read output limit exceeded",
+                        }));
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let error_text = format!("ERROR: {error}");
+                    if !append_multi_read_section(&mut output, requested_path, &error_text) {
+                        aggregate_truncated = true;
+                        truncated = true;
+                        summaries.push(json!({
+                            "requested_path": requested_path,
+                            "success": false,
+                            "error": "aggregate read output limit exceeded",
+                        }));
+                        failed += 1;
+                        break;
+                    }
+                    failed += 1;
+                    summaries.push(json!({
+                        "requested_path": requested_path,
+                        "success": false,
+                        "error": error.to_string(),
+                    }));
+                }
+            }
+        }
+
+        Ok(ToolResult {
+            tool_name: tool_name::READ.to_string(),
+            success: failed == 0 && !aggregate_truncated,
+            content: output,
+            metadata: json!({
+                (meta::PATHS): requested_paths,
+                (meta::FILES): requested_paths.len(),
+                (meta::SUCCEEDED): succeeded,
+                (meta::FAILED): failed,
+                (meta::OFFSET): offset,
+                (meta::LIMIT): limit,
+                (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES,
+                (meta::LINE_LIMIT): FILE_READ_MAX_LINES,
+                "file_limit": FILE_READ_MAX_FILES,
+                (meta::TRUNCATED): truncated,
+                "aggregate_truncated": aggregate_truncated,
+                "results": summaries,
+            }),
+            display: ToolResultDisplay::default(),
+        })
+    }
+
+    fn read_one_file(
+        &self,
+        requested_path: &str,
+        offset: usize,
+        limit: usize,
+    ) -> anyhow::Result<ReadFile> {
+        let path = self.resolve_existing_for_read(requested_path)?;
         let byte_len = fs::metadata(&path)?.len();
         if byte_len > FILE_READ_MAX_BYTES {
             anyhow::bail!("file is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
         }
         let text = fs::read_to_string(&path)?;
         let lines = text.lines().collect::<Vec<_>>();
-        let offset = args.offset.unwrap_or(1);
         let start = offset.saturating_sub(1);
-        let limit = args.limit.unwrap_or(FILE_READ_MAX_LINES);
         let selected = lines
             .iter()
             .skip(start)
@@ -150,12 +252,12 @@ impl ToolRuntime {
             .collect::<Vec<_>>()
             .join("\n");
         let truncated = start + limit < lines.len();
-        Ok(ToolResult {
-            tool_name: tool_name::READ.to_string(),
-            success: true,
+        Ok(ReadFile {
+            path,
             content: selected,
-            metadata: json!({(meta::PATH): path, (meta::OFFSET): offset, (meta::LIMIT): limit, (meta::TRUNCATED): truncated, (meta::TOTAL_LINES): lines.len(), (meta::BYTES): byte_len, (meta::BYTE_LIMIT): FILE_READ_MAX_BYTES, (meta::LINE_LIMIT): FILE_READ_MAX_LINES}),
-            display: ToolResultDisplay::default(),
+            byte_len,
+            total_lines: lines.len(),
+            truncated,
         })
     }
 
@@ -309,6 +411,47 @@ impl ToolRuntime {
             },
         })
     }
+}
+
+#[derive(Debug, Clone)]
+struct ReadFile {
+    path: PathBuf,
+    content: String,
+    byte_len: u64,
+    total_lines: usize,
+    truncated: bool,
+}
+
+fn append_multi_read_section(output: &mut String, requested_path: &str, body: &str) -> bool {
+    let separator = if output.is_empty() { "" } else { "\n\n" };
+    let section = format!("{separator}--- FILE: {requested_path} ---\n{body}");
+    if output.len() + section.len() <= FILE_READ_MAX_BYTES as usize {
+        output.push_str(&section);
+        return true;
+    }
+
+    let notice = format!(
+        "{separator}--- FILE: {requested_path} ---\nERROR: aggregate read output limit is {FILE_READ_MAX_BYTES} bytes; this file and remaining files were omitted"
+    );
+    append_notice_with_cap(output, &notice);
+    false
+}
+
+fn append_notice_with_cap(output: &mut String, notice: &str) {
+    let capacity = FILE_READ_MAX_BYTES as usize;
+    let remaining = capacity.saturating_sub(output.len());
+    if remaining == 0 {
+        return;
+    }
+    if notice.len() <= remaining {
+        output.push_str(notice);
+        return;
+    }
+    let mut end = remaining;
+    while end > 0 && !notice.is_char_boundary(end) {
+        end -= 1;
+    }
+    output.push_str(&notice[..end]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

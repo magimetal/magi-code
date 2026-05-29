@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added multi-file `read` tool support with bounded `paths` input, grouped per-file output/errors, display summaries, and README/tool-safety documentation for issue #26.
+
 ## [0.19.4] - 2026-05-29
 
 ### Added
