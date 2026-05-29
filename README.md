@@ -81,11 +81,10 @@ Run one prompt for scripts or logs:
 magi-code --print "Summarize this repository."
 ```
 
-Update the moving snapshot by rerunning the install command. Optional shell shortcut:
+Update the moving snapshot by running `--update`:
 
 ```sh
-alias magicode-update='cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force'
-magicode-update
+magi-code --update
 ```
 
 Supported slash commands:
