@@ -4,6 +4,7 @@ mod request;
 mod stream;
 mod transport;
 
+pub(crate) use openai::CodexRefreshedAuth;
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
@@ -34,7 +35,7 @@ mod tests {
         collections::VecDeque,
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
     };
@@ -59,12 +60,14 @@ mod tests {
 
     enum ScriptStep {
         Chunks(Vec<&'static str>),
+        ChunksThenError(Vec<&'static str>, anyhow::Error),
         Error(anyhow::Error),
     }
 
     struct ScriptedTransport {
         steps: Mutex<VecDeque<ScriptStep>>,
         attempts: Arc<Mutex<usize>>,
+        requests: Arc<Mutex<Vec<HttpRequest>>>,
     }
 
     struct SlowChunkTransport {
@@ -140,27 +143,39 @@ mod tests {
             Self {
                 steps: Mutex::new(steps.into()),
                 attempts: Arc::new(Mutex::new(0)),
+                requests: Arc::new(Mutex::new(Vec::new())),
             }
         }
 
         fn attempts_handle(&self) -> Arc<Mutex<usize>> {
             Arc::clone(&self.attempts)
         }
+
+        fn requests_handle(&self) -> Arc<Mutex<Vec<HttpRequest>>> {
+            Arc::clone(&self.requests)
+        }
     }
 
     impl HttpTransport for ScriptedTransport {
         fn stream_json(
             &self,
-            _request: HttpRequest,
+            request: HttpRequest,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             *self.attempts.lock().unwrap() += 1;
+            self.requests.lock().unwrap().push(request);
             match self.steps.lock().unwrap().pop_front().unwrap() {
                 ScriptStep::Chunks(chunks) => {
                     for chunk in chunks {
                         on_chunk(chunk)?;
                     }
                     Ok(())
+                }
+                ScriptStep::ChunksThenError(chunks, error) => {
+                    for chunk in chunks {
+                        on_chunk(chunk)?;
+                    }
+                    Err(error)
                 }
                 ScriptStep::Error(error) => Err(error),
             }
@@ -190,6 +205,16 @@ mod tests {
         super::error::ProviderError::http_status(
             401,
             "provider request failed for https://provider.test/v1/chat/completions with status 401 Unauthorized: invalid credentials",
+        )
+        .into()
+    }
+
+    fn codex_session_expired_401_error() -> anyhow::Error {
+        super::error::ProviderError::http_status(
+            401,
+            format!(
+                "provider request failed for {CODEX_RESPONSES_URL} with status 401 Unauthorized: {{\"detail\":{{\"message\":\"Your ChatGPT session expired before this request finished.\"}},\"error\":{{\"message\":\"Your ChatGPT session expired before this request finished.\"}}}}"
+            ),
         )
         .into()
     }
@@ -237,6 +262,136 @@ mod tests {
         assert_eq!(*attempts.lock().unwrap(), 1);
         assert!(error.contains("401"), "{error}");
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn codex_session_expired_401_refreshes_and_retries_once() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Error(codex_session_expired_401_error()),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let requests = transport.requests_handle();
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let refreshes_for_callback = Arc::clone(&refreshes);
+        let provider = OpenAiCodexProvider::new(
+            "codex-test",
+            "old-token",
+            Some("old-acct".to_string()),
+            transport,
+        )
+        .with_auth_refresh(move || {
+            refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
+            Ok(CodexRefreshedAuth {
+                access_token: "new-token".to_string(),
+                account_id: Some("new-acct".to_string()),
+            })
+        });
+        let request = ProviderRequest::new("codex-test", vec![ChatMessage::user("hello")]);
+        let mut events = Vec::new();
+
+        provider
+            .stream(request, &mut |event| {
+                events.push(event);
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 2);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert_eq!(events, vec![ProviderEvent::Done]);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].body, requests[1].body);
+        assert_eq!(requests[0].headers["authorization"], "Bearer old-token");
+        assert_eq!(requests[0].headers["chatgpt-account-id"], "old-acct");
+        assert_eq!(requests[1].headers["authorization"], "Bearer new-token");
+        assert_eq!(requests[1].headers["chatgpt-account-id"], "new-acct");
+    }
+
+    #[test]
+    fn codex_session_expired_401_refresh_failure_returns_actionable_login_error() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Error(codex_session_expired_401_error()),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let refreshes_for_callback = Arc::clone(&refreshes);
+        let provider = OpenAiCodexProvider::new(
+            "codex-test",
+            "old-token",
+            Some("old-acct".to_string()),
+            transport,
+        )
+        .with_auth_refresh(move || {
+            refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
+            anyhow::bail!("refresh token rejected")
+        });
+
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert!(
+            error.contains("openai-codex OAuth credentials need re-login"),
+            "{error}"
+        );
+        assert!(error.contains("/login openai-codex"), "{error}");
+        assert!(error.contains("refresh token rejected"), "{error}");
+    }
+
+    #[test]
+    fn codex_session_expired_401_after_semantic_progress_does_not_refresh_or_retry() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::ChunksThenError(
+                vec!["data: {\"delta\":\"partial\"}\n\n"],
+                codex_session_expired_401_error(),
+            ),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let refreshes_for_callback = Arc::clone(&refreshes);
+        let provider = OpenAiCodexProvider::new(
+            "codex-test",
+            "old-token",
+            Some("old-acct".to_string()),
+            transport,
+        )
+        .with_auth_refresh(move || {
+            refreshes_for_callback.fetch_add(1, Ordering::SeqCst);
+            Ok(CodexRefreshedAuth {
+                access_token: "new-token".to_string(),
+                account_id: Some("new-acct".to_string()),
+            })
+        });
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event);
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<super::error::ProviderError>()
+                .is_some_and(super::error::ProviderError::is_codex_session_expired_401),
+            "{error}"
+        );
+        let error = error.to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+        assert!(error.contains("Your ChatGPT session expired"), "{error}");
+        assert_eq!(
+            events,
+            vec![ProviderEvent::TextDelta("partial".to_string())]
+        );
     }
 
     #[test]
