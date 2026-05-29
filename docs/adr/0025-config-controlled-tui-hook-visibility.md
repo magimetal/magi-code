@@ -3,7 +3,7 @@
 - **Status:** Superseded by ADR-0026
 - **Date:** 2026-05-26
 - **Decision Maker:** Magi Metal
-- **Related:** [ADR-0007](0007-opt-in-ratatui-mission-control-tui.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [PRD-0043](../prd/0043-tui-hook-visibility.md); [`src/config/hooks.rs`](../../src/config/hooks.rs); [`src/hooks.rs`](../../src/hooks.rs); [`src/output.rs`](../../src/output.rs); [`src/tui/`](../../src/tui/)
+- **Related:** [ADR-0007](0007-opt-in-ratatui-mission-control-tui.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [PRD-0043](../prd/0043-tui-hook-visibility.md); [`src/config/hooks.rs`](../../src/config/hooks.rs); [`src/hooks/mod.rs`](../../src/hooks/mod.rs); [`src/output.rs`](../../src/output.rs); [`src/tui/`](../../src/tui/)
 - **Supersedes:** None
 
 ## Context

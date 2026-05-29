@@ -75,7 +75,7 @@ Custom provider request bodies use Chat Completions `messages`, function tool sc
 - `src/providers/`: remove `OPENAI_PROVIDER`/`OPENAI_RESPONSES_URL` from the public provider boundary, replace `OpenAiResponsesProvider` with `OpenAiCompatibleProvider`, and build Chat Completions requests for custom providers.
 - `src/providers/stream.rs`: parse Chat Completions SSE event shapes, including streamed tool-call fragments and `[DONE]`.
 - `src/config/mod.rs`: stop resolving `OPENAI_API_KEY` or legacy API-key auth for provider `openai`; allow `openai` as a custom provider id while keeping `openai-codex` reserved.
-- `src/agent_runner.rs`: construct only `OpenAiCodexProvider` for built-in Codex and `OpenAiCompatibleProvider` for configured custom providers.
+- `src/agent/runner.rs`: construct only `OpenAiCodexProvider` for built-in Codex and `OpenAiCompatibleProvider` for configured custom providers.
 - `src/model_catalog.rs`: aggregate custom provider catalogs through the custom provider transport only.
 - Documentation: update README and changelog to describe the Codex-plus-custom-provider model and remove built-in `openai` auth guidance.
 

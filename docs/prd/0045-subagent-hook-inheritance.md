@@ -58,11 +58,11 @@ Users need subagent tool calls to inherit the parent hook configuration and exec
 
 ## Technical Surface
 
-- **Hook runtime (`src/hooks.rs`):** Reuse existing hook matching, payload construction, sanitization, timeout, output bounds, and failure policy behavior for inherited child execution.
-- **Agent runtime (`src/agent.rs`, `src/agent_runner.rs`, `src/agent/tool_lifecycle.rs`, `src/agent/session_persistence.rs`):** Pass hook runtime into child agent tool lifecycle without changing provider-visible tool result contracts.
+- **Hook runtime (`src/hooks/mod.rs`):** Reuse existing hook matching, payload construction, sanitization, timeout, output bounds, and failure policy behavior for inherited child execution.
+- **Agent runtime (`src/agent/mod.rs`, `src/agent/runner.rs`, `src/agent/tool_lifecycle.rs`, `src/agent/session_persistence.rs`):** Pass hook runtime into child agent tool lifecycle without changing provider-visible tool result contracts.
 - **Subagents (`src/subagents/`, `src/tools/mod.rs`):** Thread inherited hook context through `parallel_subagents` child session creation while keeping parent aggregate output sanitized.
 - **Sessions/context (`src/sessions/`, `src/context/mod.rs`, `src/persistence.rs`):** Persist child hook records in child JSONL only and keep local-only filtering for provider replay and context cache material.
-- **Cancellation/concurrency (`src/agent_runner.rs`, `src/tools/mod.rs`, `src/subagents/`):** Preserve existing parent cancellation propagation and bounded child concurrency while preventing cross-child hook record mixing.
+- **Cancellation/concurrency (`src/agent/runner.rs`, `src/tools/mod.rs`, `src/subagents/`):** Preserve existing parent cancellation propagation and bounded child concurrency while preventing cross-child hook record mixing.
 - **Documentation (`README.md`, `docs/features/tool-call-hooks.md`, `docs/features/mission-control-tui.md` as applicable):** Describe inheritance behavior, safety boundaries, local-only logs, and no new hook config surface.
 - **Related ADRs:** [ADR-0021](../adr/0021-configurable-tool-call-bash-hooks.md) governs hook runtime safety; [ADR-0026](../adr/0026-session-persisted-hook-activity.md) governs local-only session hook records; [ADR-0027](../adr/0027-inherited-hooks-for-subagent-runs.md) governs inherited local hook policy for subagent runs.
 

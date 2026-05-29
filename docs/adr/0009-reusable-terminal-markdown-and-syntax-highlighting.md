@@ -75,7 +75,7 @@ The first implementation should target TUI rendering. Classic line mode, `--prin
 
 - **Dependencies (`Cargo.toml`):** Add `pulldown-cmark` and `syntect` during implementation, with default features reviewed for terminal use, compile cost, and license compatibility.
 - **Reusable renderer:** Add an isolated display-layer module, likely under `src/rendering/` or a similarly named boundary, for Markdown parsing, code block extraction, syntax highlighting, plain fallback, and future diff classification.
-- **TUI transcript/detail (`src/tui/render.rs`, `src/tui/state.rs`):** Consume the shared renderer for transcript and selected activity detail where rich display is enabled, while preserving existing scrolling/wrapping behavior and testability.
+- **TUI transcript/detail (`src/tui/render/mod.rs`, `src/tui/state/mod.rs`):** Consume the shared renderer for transcript and selected activity detail where rich display is enabled, while preserving existing scrolling/wrapping behavior and testability.
 - **Selected Activity Detail:** Treat detail content as a reusable rendering consumer, not an afterthought; tool outputs, shell snippets, and error blocks should be able to use code/diff rendering when their content kind is known.
 - **Future diffs:** Reserve a renderer content kind for git-style diffs so future code-edit diff displays do not create an independent highlighter path.
 - **Plain output:** Keep `src/output.rs`, classic shell output, `--print`, and non-TTY paths plain unless separately opted into color. No ANSI control sequences should leak into script/log output.

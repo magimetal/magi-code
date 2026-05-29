@@ -3,7 +3,7 @@ use super::{
     turn_state::AgentTurnState, util::AssistantChunkBatch,
 };
 use crate::{
-    cancellation::{AgentCancellation, AgentRunCanceled},
+    agent::cancellation::{AgentCancellation, AgentRunCanceled},
     context::usage_input_tokens,
     output::OutputEvent,
     providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},

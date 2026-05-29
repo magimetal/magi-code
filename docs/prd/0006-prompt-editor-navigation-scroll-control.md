@@ -74,13 +74,13 @@ This is needed before further prompt-editor expansion because users composing mu
 
 ## Technical Surface
 
-- **TUI input handling (`src/tui/input.rs`):** Add prompt-focused actions/key handling for cursor movement, Delete, insertion-at-cursor, and prompt viewport scrolling while preserving activity-focused bindings.
-- **TUI state reducer (`src/tui/state.rs`):** Add display-only prompt cursor index and prompt scroll offset/state needed for wrapped-row navigation and cursor auto-reveal; canonical `input` remains the only prompt text source.
-- **TUI rendering (`src/tui/render.rs`):** Render the prompt with the cursor at the current logical position and scroll the prompt paragraph so the cursor row is visible within the dynamic prompt container.
+- **TUI input handling (`src/tui/input/mod.rs`):** Add prompt-focused actions/key handling for cursor movement, Delete, insertion-at-cursor, and prompt viewport scrolling while preserving activity-focused bindings.
+- **TUI state reducer (`src/tui/state/mod.rs`):** Add display-only prompt cursor index and prompt scroll offset/state needed for wrapped-row navigation and cursor auto-reveal; canonical `input` remains the only prompt text source.
+- **TUI rendering (`src/tui/render/mod.rs`):** Render the prompt with the cursor at the current logical position and scroll the prompt paragraph so the cursor row is visible within the dynamic prompt container.
 - **TUI app loop (`src/tui/mod.rs`):** Route mouse wheel events to prompt scrolling when the event occurs over the prompt pane and prompt overflow exists.
-- **TUI terminal/layout (`src/tui/terminal.rs`, `src/tui/render.rs`):** Preserve existing terminal lifecycle and layout behavior while allowing prompt-specific viewport calculations.
+- **TUI terminal/layout (`src/tui/terminal.rs`, `src/tui/render/mod.rs`):** Preserve existing terminal lifecycle and layout behavior while allowing prompt-specific viewport calculations.
 - **Sessions (`src/sessions/mod.rs`):** No schema change expected; validate that recorded user input remains canonical text only.
-- **Provider/runtime (`src/agent.rs`, `src/providers/*`):** No provider contract change expected; validate that submitted prompt payloads are unaffected by editor display state.
+- **Provider/runtime (`src/agent/mod.rs`, `src/providers/*`):** No provider contract change expected; validate that submitted prompt payloads are unaffected by editor display state.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not required unless implementation introduces a reusable editor architecture or changes provider/session contracts.
 
 ## UX Notes

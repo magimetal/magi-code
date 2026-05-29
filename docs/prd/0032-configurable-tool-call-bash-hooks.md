@@ -69,7 +69,7 @@ Developers using `magi-code` often need local automation around tool execution: 
 
 ## Technical Surface
 
-- **Agent tool-call seam (`src/agent.rs`):** `execute_tool_call` is the likely shared boundary for invoking before/after hook runtime around built-in tool dispatch while preserving provider continuation ordering.
+- **Agent tool-call seam (`src/agent/mod.rs`):** `execute_tool_call` is the likely shared boundary for invoking before/after hook runtime around built-in tool dispatch while preserving provider continuation ordering.
 - **Tool runtime (`src/tools/mod.rs`, `src/tools/bash.rs`, `src/tools/process.rs`):** Hook command execution should reuse or mirror existing bounded bash/process behavior without registering hooks as provider-callable tools.
 - **Configuration (`src/config/mod.rs`):** Add typed settings for hook definitions, payload mode, failure policy, timeout, and optional per-tool filters while preserving unknown settings fields.
 - **Output/redaction (`src/output.rs`, `src/tool_display.rs`):** Reuse or extend existing redaction/display paths so hook diagnostics and payload previews are safe by default.

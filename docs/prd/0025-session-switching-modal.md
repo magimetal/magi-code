@@ -75,9 +75,9 @@ Users need a `/sessions` command that opens a modal consistent with existing Mis
 
 - **Command registry (`src/commands/mod.rs`):** Add `/sessions` to the shared command list so autocomplete and command dispatch recognize it without bypassing registry parity rules.
 - **Mission Control TUI command dispatch (`src/tui/mod.rs`):** Route `/sessions` to modal open behavior, prevent provider submission, load session candidates, and apply the selected session to the active TUI runtime state.
-- **Mission Control TUI state/input/rendering (`src/tui/state.rs`, `src/tui/input.rs`, `src/tui/render.rs`, related modal/keybinding modules):** Add session modal state, selected index, scroll offset, keyboard navigation, mouse wheel behavior, close/select actions, and visual row markers.
+- **Mission Control TUI state/input/rendering (`src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/render/mod.rs`, related modal/keybinding modules):** Add session modal state, selected index, scroll offset, keyboard navigation, mouse wheel behavior, close/select actions, and visual row markers.
 - **Session management (`src/sessions/mod.rs` and caller wiring):** Reuse existing session listing/opening/validation behavior; ensure ordering is adapted to display most recent first if existing list APIs return oldest first.
-- **Session resume/display hydration path (`src/tui/mod.rs`, `src/agent.rs`, related context/session loading code):** Ensure selecting a session updates the active session identity and visible TUI state consistently with existing resume/new-session semantics.
+- **Session resume/display hydration path (`src/tui/mod.rs`, `src/agent/mod.rs`, related context/session loading code):** Ensure selecting a session updates the active session identity and visible TUI state consistently with existing resume/new-session semantics.
 - **Documentation (`README.md`, `docs/prd/README.md`):** Document user behavior and index this PRD.
 - **Related ADRs:** None identified for the Draft PRD. Create an ADR only if implementation requires a broader session lifecycle, TUI ownership, or persistence architecture change beyond a command/modal and existing session-open semantics.
 

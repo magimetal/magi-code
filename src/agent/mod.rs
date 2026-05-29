@@ -1,0 +1,605 @@
+pub(crate) mod cancellation;
+mod prompt;
+mod provider_stream;
+pub(crate) mod runner;
+mod session_persistence;
+#[cfg(test)]
+mod tests;
+mod tool_continuation;
+mod tool_lifecycle;
+mod turn_state;
+mod util;
+
+use self::{
+    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
+    provider_stream::{ProviderEventCollector, collect_provider_events},
+    session_persistence::{SessionPersistence, emit_replay_diagnostics},
+    tool_lifecycle::{ToolLifecycleRun, run_tool_lifecycle},
+    turn_state::AgentTurnState,
+    util::{
+        AssistantChunkBatch, AssistantOnlySink, normalize_agent_identifier, safe_error_message,
+    },
+};
+use crate::{
+    agent::cancellation::AgentCancellation,
+    context::{
+        ContextBudget, ContextCache, ContextCacheEntry, build_conversation_replay,
+        conversation_cache_material,
+    },
+    hooks::HookRuntime,
+    instructions::InstructionFile,
+    output::{
+        ActivityEvent, ActivityId, ActivitySender, HookContextMetadata, InvocationMode, OutputEvent,
+    },
+    providers::{
+        ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
+    },
+    sessions::{Session, SessionEventKind, SessionReadDiagnostic, try_record_session_event},
+    skills::SkillDiscovery,
+    tool_display::format_tool_block,
+    tools::{ToolResult, ToolRuntime},
+};
+use serde_json::json;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub(crate) use self::prompt::load_compact_prompt;
+pub(crate) use self::util::estimate_provider_request_input_tokens;
+pub(crate) use crate::agent::cancellation::is_run_canceled;
+
+// Retained for crate-internal compatibility tests around text-delta callbacks;
+// normal CLI/TUI paths use `AgentOutputSink`.
+#[allow(dead_code)]
+pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
+
+pub trait AgentOutputSink {
+    fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    fn activity_event(&mut self, _event: ActivityEvent) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn activity_sender(&self) -> Option<ActivitySender> {
+        None
+    }
+    fn current_parent_activity_id(&self) -> Option<ActivityId> {
+        None
+    }
+    fn tool_result(&mut self, call: &ToolCall, result: &ToolResult) -> anyhow::Result<()> {
+        let block = format_tool_block(call, result);
+        self.tool_block(&block)
+    }
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        match event {
+            OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
+            OutputEvent::ToolResult { call, result, .. } => self.tool_result(&call, &result),
+            OutputEvent::SessionHeader { .. }
+            | OutputEvent::UserPrompt { .. }
+            | OutputEvent::ContextUsage { .. }
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::Diagnostic { .. }
+            | OutputEvent::HookDiagnostic { .. }
+            | OutputEvent::ToolStarted { .. } => Ok(()),
+        }
+    }
+    fn tool_block(&mut self, block: &str) -> anyhow::Result<()>;
+}
+
+pub(crate) struct AgentRunRequest<'a, 'sink> {
+    pub(crate) prompt: &'a str,
+    pub(crate) tools: Option<&'a ToolRuntime>,
+    pub(crate) hooks: Option<&'a HookRuntime>,
+    pub(crate) session: Option<&'a Session>,
+    pub(crate) cwd: &'a Path,
+    pub(crate) output_sink: Option<&'sink mut dyn AgentOutputSink>,
+    pub(crate) cancellation: AgentCancellation,
+    pub(crate) session_title_job: Option<crate::sessions::titles::SessionTitleJob>,
+    pub(crate) semantic_progress_timeout: Option<Duration>,
+    pub(crate) invocation_mode: InvocationMode,
+    pub(crate) agent_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSession {
+    provider_id: String,
+    model: String,
+    system_prompt: String,
+    context_budget: ContextBudget,
+    thinking_level: crate::thinking::ThinkingLevel,
+    explicit_reasoning_supported: bool,
+    context_cache_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSessionConfig {
+    provider_id: String,
+    model: String,
+    context_budget: ContextBudget,
+    thinking_level: crate::thinking::ThinkingLevel,
+    explicit_reasoning_supported: bool,
+    context_cache_dir: Option<PathBuf>,
+}
+
+impl AgentSessionConfig {
+    pub(crate) fn new(provider_id: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            provider_id: normalize_agent_identifier(provider_id.into(), "provider"),
+            model: normalize_agent_identifier(model.into(), "model"),
+            context_budget: ContextBudget::default(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            explicit_reasoning_supported: false,
+            context_cache_dir: None,
+        }
+    }
+
+    fn for_model(model: impl Into<String>) -> Self {
+        Self::new(crate::providers::OPENAI_CODEX_PROVIDER, model)
+    }
+
+    pub(crate) fn with_context_budget(mut self, budget: ContextBudget) -> Self {
+        self.context_budget = budget;
+        self
+    }
+
+    pub(crate) fn with_context_cache_dir(mut self, cache_dir: PathBuf) -> Self {
+        self.context_cache_dir = Some(cache_dir);
+        self
+    }
+
+    pub(crate) fn with_thinking_level(
+        mut self,
+        thinking_level: crate::thinking::ThinkingLevel,
+    ) -> Self {
+        self.thinking_level = thinking_level;
+        self
+    }
+
+    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
+        self.explicit_reasoning_supported = supported;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AgentRunOutput {
+    pub text: String,
+    pub usage: Option<Usage>,
+    pub tool_results: Vec<ToolResult>,
+}
+
+struct InitialConversation {
+    conversation: Vec<ProviderConversationItem>,
+    session_read_diagnostics: Vec<SessionReadDiagnostic>,
+}
+
+impl AgentSession {
+    #[cfg(test)]
+    pub fn new(
+        model: impl Into<String>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+    ) -> Self {
+        Self::try_new(model, instructions, skills)
+            .expect("bundled prompt templates must render successfully")
+    }
+
+    #[cfg(test)]
+    pub fn try_new(
+        model: impl Into<String>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+    ) -> anyhow::Result<Self> {
+        Self::new_with_prompt_dir(model, None, instructions, skills)
+    }
+
+    pub fn new_with_prompt_dir(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+    ) -> anyhow::Result<Self> {
+        Self::new_with_prompt_dir_and_subagents(model, prompt_dir, instructions, skills, None)
+    }
+
+    pub(crate) fn new_with_prompt_dir_and_subagents(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let system_prompt = match (prompt_dir, subagents_section) {
+            (Some(prompt_dir), subagents_section) => {
+                build_system_prompt_with_prompt_dir_and_subagents(
+                    Some(prompt_dir),
+                    instructions,
+                    skills,
+                    subagents_section,
+                )?
+            }
+            (None, None) => build_system_prompt(instructions, skills)?,
+            (None, Some(subagents_section)) => build_system_prompt_with_prompt_dir_and_subagents(
+                None,
+                instructions,
+                skills,
+                Some(subagents_section),
+            )?,
+        };
+        Ok(Self::from_system_prompt(
+            system_prompt,
+            AgentSessionConfig::for_model(model),
+        ))
+    }
+
+    fn from_system_prompt(system_prompt: String, config: AgentSessionConfig) -> Self {
+        Self {
+            provider_id: config.provider_id,
+            model: config.model,
+            system_prompt,
+            context_budget: config.context_budget,
+            thinking_level: config.thinking_level,
+            explicit_reasoning_supported: config.explicit_reasoning_supported,
+            context_cache_dir: config.context_cache_dir,
+        }
+    }
+
+    pub(crate) fn with_config(mut self, config: AgentSessionConfig) -> Self {
+        self.model = config.model;
+        self.context_cache_dir = None;
+        let mut agent = self
+            .with_provider_id(config.provider_id)
+            .with_thinking_level(config.thinking_level)
+            .with_explicit_reasoning_support(config.explicit_reasoning_supported)
+            .with_context_budget(config.context_budget);
+        if let Some(cache_dir) = config.context_cache_dir {
+            agent = agent.with_context_cache_dir(cache_dir);
+        }
+        agent
+    }
+
+    pub(crate) fn system_prompt(&self) -> &str {
+        &self.system_prompt
+    }
+
+    pub(crate) fn with_appended_system_prompt(&self, section: &str) -> Self {
+        let mut cloned = self.clone();
+        let section = section.trim();
+        if !section.is_empty() {
+            cloned.system_prompt.push_str("\n\n");
+            cloned.system_prompt.push_str(section);
+        }
+        cloned
+    }
+
+    pub fn with_provider_id(mut self, provider_id: impl Into<String>) -> Self {
+        self.provider_id = normalize_agent_identifier(provider_id.into(), "provider");
+        self
+    }
+
+    pub fn with_context_budget(mut self, budget: ContextBudget) -> Self {
+        self.context_budget = budget;
+        self
+    }
+
+    pub fn with_context_cache_dir(mut self, cache_dir: PathBuf) -> Self {
+        self.context_cache_dir = Some(cache_dir);
+        self
+    }
+
+    pub(crate) fn with_thinking_level(
+        mut self,
+        thinking_level: crate::thinking::ThinkingLevel,
+    ) -> Self {
+        self.thinking_level = thinking_level;
+        self
+    }
+
+    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
+        self.explicit_reasoning_supported = supported;
+        self
+    }
+
+    // Retained for crate-internal compatibility tests around simple print-mode runs;
+    // structured CLI/TUI paths use output sinks.
+    #[allow(dead_code)]
+    pub fn run_print_with_tools<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming(provider, prompt, tools, session, cwd, None)
+    }
+
+    // Retained for crate-internal compatibility tests around text-delta callbacks;
+    // structured CLI/TUI paths use `run_print_with_tools_streaming_output`.
+    #[allow(dead_code)]
+    pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+        on_text_delta: Option<&mut AssistantTextSink<'_>>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        match on_text_delta {
+            Some(sink) => {
+                let mut sink = AssistantOnlySink {
+                    on_text_delta: sink,
+                };
+                self.run_print_with_tools_streaming_output(
+                    provider,
+                    prompt,
+                    tools,
+                    session,
+                    cwd,
+                    Some(&mut sink),
+                )
+            }
+            None => self
+                .run_print_with_tools_streaming_output(provider, prompt, tools, session, cwd, None),
+        }
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming_output_inner(provider, request)
+    }
+
+    pub fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        prompt: &str,
+        tools: Option<&ToolRuntime>,
+        session: Option<&Session>,
+        cwd: &Path,
+        output_sink: Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming_output_inner(
+            provider,
+            AgentRunRequest {
+                prompt,
+                tools,
+                hooks: None,
+                session,
+                cwd,
+                output_sink,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
+            },
+        )
+    }
+
+    fn run_print_with_tools_streaming_output_inner<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        mut run: AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<AgentRunOutput> {
+        let cancellation = run.cancellation;
+        cancellation.check()?;
+        let initial_conversation = self.build_initial_conversation(run.prompt, run.session)?;
+        let base_conversation = initial_conversation.conversation;
+        let initial_request = self.request_from_conversation(base_conversation.clone(), None);
+        self.ensure_request_context_fits(&initial_request)?;
+        let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
+        if let Err(error) = self.record_context_cache(&initial_request, run.session, run.cwd) {
+            session_persistence.warn_once(&mut run.output_sink, &error)?;
+        }
+        session_persistence
+            .record_required(SessionEventKind::UserInput, json!({"text": run.prompt}))
+            .map_err(|error| {
+                anyhow::anyhow!("failed to persist user input before provider run: {error}")
+            })?;
+        let mut title_handle = None;
+        if let (Some(session), Some(job)) = (run.session, run.session_title_job.take())
+            && crate::sessions::titles::should_start_title_generation(session)
+        {
+            title_handle = Some(crate::sessions::titles::spawn_background(job));
+        }
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::UserPrompt {
+                text: run.prompt.to_string(),
+            })?;
+        }
+        emit_replay_diagnostics(
+            &mut run.output_sink,
+            &initial_conversation.session_read_diagnostics,
+        )?;
+
+        let mut output = AgentRunOutput::default();
+        let hook_context = HookContextMetadata {
+            session_id: run.session.map(|session| session.id().to_string()),
+            session_path: run.session.map(|session| session.path().to_path_buf()),
+            provider_id: Some(self.provider_id.clone()),
+            model_id: Some(self.model.clone()),
+            agent_id: run.agent_id.clone(),
+            invocation_mode: run.invocation_mode,
+            turn_id: None,
+            message_id: None,
+            subagent: matches!(run.invocation_mode, InvocationMode::Subagent),
+        };
+        // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
+        let mut assistant_chunk_batch = AssistantChunkBatch::new(run.session, run.cwd);
+        let mut turn_state = AgentTurnState::default();
+        loop {
+            cancellation.check()?;
+            let mut request_conversation = base_conversation.clone();
+            request_conversation.extend(turn_state.request_items());
+            let request =
+                self.request_from_conversation(request_conversation, run.semantic_progress_timeout);
+            self.ensure_request_context_fits(&request)?;
+            if let Some(sink) = run.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::ContextUsage {
+                    current_tokens: estimate_provider_request_input_tokens(&request),
+                    max_tokens: self.context_budget.max_tokens,
+                })?;
+            }
+            let tool_calls = collect_provider_events(
+                provider,
+                request,
+                ProviderEventCollector {
+                    cancellation: &cancellation,
+                    output_sink: &mut run.output_sink,
+                    output: &mut output,
+                    turn_state: &mut turn_state,
+                    assistant_chunk_batch: &mut assistant_chunk_batch,
+                    session_persistence: &mut session_persistence,
+                    context_budget_max_tokens: self.context_budget.max_tokens,
+                },
+            )?;
+
+            if tool_calls.is_empty() {
+                cancellation.check()?;
+                if let Err(error) = assistant_chunk_batch.flush() {
+                    session_persistence.warn_once(&mut run.output_sink, &error)?;
+                }
+                if let Some(sink) = run.output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::AssistantComplete {
+                        text: turn_state.assistant_segment().to_string(),
+                    })?;
+                }
+                session_persistence.try_record(
+                    SessionEventKind::AssistantOutput,
+                    json!({"text": output.text, "usage": output.usage}),
+                    &mut run.output_sink,
+                )?;
+                break;
+            }
+
+            let tool_turn_assistant_complete = if !turn_state.assistant_segment().is_empty() {
+                turn_state.prepare_tool_turn();
+                if let Err(error) = assistant_chunk_batch.flush() {
+                    session_persistence.warn_once(&mut run.output_sink, &error)?;
+                }
+                Some(turn_state.assistant_segment().to_string())
+            } else {
+                None
+            };
+
+            run_tool_lifecycle(ToolLifecycleRun {
+                tool_calls,
+                tools: run.tools,
+                hooks: run.hooks,
+                output_sink: &mut run.output_sink,
+                cancellation: &cancellation,
+                turn_state: &mut turn_state,
+                output: &mut output,
+                session_persistence: &mut session_persistence,
+                hook_context: hook_context.clone(),
+            })?;
+            if let Some(text) = tool_turn_assistant_complete
+                && let Some(sink) = run.output_sink.as_deref_mut()
+            {
+                sink.output_event(OutputEvent::AssistantComplete { text })?;
+            }
+            turn_state.finish_tool_iteration();
+            cancellation.check()?;
+        }
+        if title_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_finished())
+        {
+            let _ = title_handle.take().expect("checked title handle").join();
+        }
+        Ok(output)
+    }
+
+    fn build_initial_conversation(
+        &self,
+        prompt: &str,
+        session: Option<&Session>,
+    ) -> anyhow::Result<InitialConversation> {
+        let replay = build_conversation_replay(session)?;
+        let _legacy_lossy_events = replay.legacy_lossy_events;
+        let mut conversation = Vec::with_capacity(replay.items.len() + 2);
+        conversation.push(ProviderConversationItem::Message(ChatMessage::system(
+            self.system_prompt.clone(),
+        )));
+        conversation.extend(replay.items);
+        conversation.push(ProviderConversationItem::Message(ChatMessage::user(
+            prompt.to_string(),
+        )));
+        Ok(InitialConversation {
+            conversation,
+            session_read_diagnostics: replay.session_read_diagnostics,
+        })
+    }
+
+    fn request_from_conversation(
+        &self,
+        conversation: Vec<ProviderConversationItem>,
+        semantic_progress_timeout: Option<Duration>,
+    ) -> ProviderRequest {
+        let request = ProviderRequest::from_conversation(self.model.clone(), conversation)
+            .with_thinking_level(self.thinking_level)
+            .with_explicit_reasoning_support(self.explicit_reasoning_supported);
+        match semantic_progress_timeout {
+            Some(timeout) => request.with_semantic_progress_timeout(timeout),
+            None => request,
+        }
+    }
+
+    fn ensure_request_context_fits(&self, request: &ProviderRequest) -> anyhow::Result<()> {
+        if !self.context_budget.enabled {
+            return Ok(());
+        }
+        let estimated_tokens = estimate_provider_request_input_tokens(request);
+        let threshold = self.context_budget.threshold_tokens();
+        if estimated_tokens <= threshold {
+            return Ok(());
+        }
+        anyhow::bail!(
+            "full session history request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold} tokens \
+             (max_tokens={}, reserve_tokens={}); no history was omitted; run /compact, choose a larger compaction model, or start /new",
+            self.context_budget.max_tokens,
+            self.context_budget.reserve_tokens
+        )
+    }
+
+    fn record_context_cache(
+        &self,
+        request: &ProviderRequest,
+        session: Option<&Session>,
+        cwd: &Path,
+    ) -> anyhow::Result<()> {
+        let Some(cache_dir) = &self.context_cache_dir else {
+            return Ok(());
+        };
+        let cache = ContextCache::new(cache_dir.clone());
+        let input_material = conversation_cache_material(
+            &self.provider_id,
+            &self.model,
+            &self.system_prompt,
+            request.conversation_items(),
+        );
+        let key = ContextCache::key_for_material(&input_material, &[]);
+        let token_estimate = estimate_provider_request_input_tokens(request);
+        let (status, error) = match cache.read(&key) {
+            Ok(Some(_)) => ("hit", None),
+            Ok(None) => match cache.write(&ContextCacheEntry {
+                key: key.clone(),
+                token_estimate,
+                messages: request.messages(),
+                input_material,
+            }) {
+                Ok(()) => ("miss_write", None),
+                Err(error) => ("write_error", Some(safe_error_message(&error))),
+            },
+            Err(error) => ("read_error", Some(safe_error_message(&error))),
+        };
+        let mut payload = json!({"status": status, "key": key, "token_estimate": token_estimate});
+        if let Some(error) = error {
+            payload["error"] = json!(error);
+        }
+        try_record_session_event(session, cwd, SessionEventKind::ContextCache, payload)
+    }
+}

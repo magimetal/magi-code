@@ -28,7 +28,7 @@ mod tests {
         parse_codex_model_catalog_response,
     };
     use super::*;
-    use crate::cancellation::{AgentCancellation, is_run_canceled};
+    use crate::agent::cancellation::{AgentCancellation, is_run_canceled};
     use base64::Engine;
     use serde_json::{Value, json};
     use std::{

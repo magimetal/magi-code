@@ -1,27 +1,13 @@
 mod activity;
-mod autocomplete;
-mod autocomplete_sources;
-mod clipboard;
 mod effects;
-mod event_delivery;
 mod events;
 mod input;
-mod input_modal;
-mod keybindings;
 mod layout;
-mod mouse;
-mod primary_agent_startup;
 mod prompt;
 mod render;
-mod render_activity;
-mod render_header;
-mod render_prompt;
-mod render_transcript;
-mod selection;
-mod session_commands;
-mod session_history;
+mod screens;
+mod sessions;
 pub(crate) mod state;
-mod submit_command;
 mod terminal;
 mod theme;
 mod toast;
@@ -29,24 +15,26 @@ mod transcript;
 mod worker;
 
 #[cfg(test)]
-use self::submit_command::{
+use self::input::submit_command::{
     is_new_session_command, is_quit_command, slash_command_token, unsupported_slash_command,
 };
 use self::{
-    autocomplete_sources::{
-        refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
-        tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
+    events::delivery::send_tui_event,
+    input::{
+        autocomplete_sources::{
+            refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
+            tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
+        },
+        mouse::{apply_copy_request, handle_mouse_event},
+        submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
     },
-    event_delivery::send_tui_event,
-    mouse::{apply_copy_request, handle_mouse_event},
-    primary_agent_startup::{
+    screens::primary_agent_startup::{
         record_primary_agent_startup_diagnostics, resolve_persisted_primary_agent_selection,
     },
-    session_commands::{
+    sessions::commands::{
         apply_footer_context, execute_new_session_command, execute_prune_sessions_command,
         execute_switch_session_command, session_picker_rows,
     },
-    submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
     worker::{
         WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
         send_completion,
@@ -55,7 +43,7 @@ use self::{
 #[cfg(test)]
 use crate::commands::BuiltInCommand;
 use crate::{
-    agent_runner::{
+    agent::runner::{
         ProviderRunOptions, append_primary_agent_to_main_prompt,
         new_parent_agent_with_subagent_profiles, run_provider_once_streaming,
     },
@@ -608,7 +596,7 @@ impl MissionControlApp {
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
-        let mut clipboard = clipboard::Osc52Clipboard;
+        let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut effects = effects::TuiEffects::new(configured_tui_effect_mode(&self.config));
         loop {
             let drain_result = drain_tui_events(&receiver, &mut state);
@@ -1314,7 +1302,7 @@ impl MissionControlApp {
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             let title_sender = sender.clone();
-            let title_notifier: crate::session_titles::SessionTitleNotifier =
+            let title_notifier: crate::sessions::titles::SessionTitleNotifier =
                 Arc::new(move |update| {
                     let _ = send_critical(
                         &title_sender,
@@ -1459,7 +1447,7 @@ impl MissionControlApp {
                 settings,
                 session: session.clone(),
                 cwd: cwd.clone(),
-                cancellation: crate::cancellation::AgentCancellation::new(worker_cancel),
+                cancellation: crate::agent::cancellation::AgentCancellation::new(worker_cancel),
                 custom_instructions,
             })
             .map_err(|error| error.to_string());

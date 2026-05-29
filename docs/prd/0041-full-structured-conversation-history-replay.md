@@ -61,12 +61,12 @@ That behavior can silently remove important earlier instructions or plans from t
 
 ## Technical Surface
 
-- **Agent request assembly (`src/agent.rs`):** Replace `build_messages` behavior that appends a flattened session context block to the system prompt with structured full-history request assembly. Keep current user prompt last and maintain existing tool-continuation loop semantics.
+- **Agent request assembly (`src/agent/mod.rs`):** Replace `build_messages` behavior that appends a flattened session context block to the system prompt with structured full-history request assembly. Keep current user prompt last and maintain existing tool-continuation loop semantics.
 - **Context policy (`src/context/mod.rs`):** Remove or bypass `keep_recent_tokens` from active provider-visible session replay. Retain token estimation and explicit context-window failure paths as local validation, not selection/truncation.
 - **Session persistence (`src/sessions/mod.rs`):** Read full session JSONL in chronological order for replay, preserve bounded readers for UI/listing use where appropriate, and document/test best-effort legacy reconstruction.
 - **Provider request model (`src/providers/request.rs`):** Ensure `ChatMessage`, response items, and tool results can represent replayed user/assistant/tool history without flattening. Add typed structures if current fields cannot express legacy and provider-native tool events safely.
 - **OpenAI/Codex providers (`src/providers/openai.rs`):** Map structured replay into chat-completions messages and Codex responses items while preserving tool-call/result relationships and provider-specific constraints.
-- **Context cache (`src/context/mod.rs`, `src/agent.rs`):** Rework cache key/material if needed so unchanged historical prefixes stay stable and new turns append suffix data rather than rewriting meaning through a flattened recent block.
+- **Context cache (`src/context/mod.rs`, `src/agent/mod.rs`):** Rework cache key/material if needed so unchanged historical prefixes stay stable and new turns append suffix data rather than rewriting meaning through a flattened recent block.
 - **Documentation/tests (README, `tests/foundation.rs`, focused module tests):** Document full-history behavior and verify no truncation, clear over-window failure, cache stability, legacy-session readability, and local telemetry exclusion.
 - **Related ADRs:** [ADR-0004: Use Token-Aware Context and Local Caching](../adr/0004-use-token-aware-context-and-local-caching.md); [ADR-0023: Use Full Structured Conversation Replay for Session Continuity](../adr/0023-use-full-structured-conversation-replay-for-session-continuity.md). Implementation may require a new ADR if it reverses token-aware context selection into an explicit no-truncation replay policy.
 

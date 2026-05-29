@@ -92,7 +92,7 @@ Additional source-level impact expected by the plan:
 
 - `src/config/mod.rs`: parse provider-keyed auth, expose typed resolved credentials, preserve deterministic precedence, and support legacy fallback.
 - `src/providers/mod.rs`: split standard OpenAI Responses from Codex-compatible transport while reusing safe streaming/event parsing where possible.
-- `src/cli/mod.rs` and `src/shell.rs`: allow both `openai` and `openai-codex`, construct the matching provider, and keep diagnostics provider-specific.
+- `src/cli/mod.rs` and `src/shell/mod.rs`: allow both `openai` and `openai-codex`, construct the matching provider, and keep diagnostics provider-specific.
 - Tests: cover auth precedence, schema migration, transport URL/header/body construction, and the regression where Codex credentials must not hit the standard OpenAI endpoint.
 
 ## Verification

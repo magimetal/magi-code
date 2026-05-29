@@ -55,11 +55,11 @@ Users who explicitly ask for long-running tasks do not want a hard provider/tool
 
 ## Technical Surface
 
-- **Agent loop (`src/agent.rs`):** Remove the `MAX_PROVIDER_TOOL_CONTINUATIONS` fixed-count stop condition and any test-only assumptions tied to the 32-iteration budget while preserving loop termination on provider completion, cancellation, and existing errors.
+- **Agent loop (`src/agent/mod.rs`):** Remove the `MAX_PROVIDER_TOOL_CONTINUATIONS` fixed-count stop condition and any test-only assumptions tied to the 32-iteration budget while preserving loop termination on provider completion, cancellation, and existing errors.
 - **Tool-continuation helpers (`src/agent/tool_continuation.rs`):** Preserve provider continuation item construction, tool-call fingerprints, and validation semantics.
 - **Provider request construction (`src/providers/mod.rs`, `src/providers/openai.rs`):** Preserve continuation request shape and ordering for response items and tool outputs across extended runs.
-- **Session/output plumbing (`src/agent.rs`, `src/agent_runner.rs`, TUI/CLI sinks as applicable):** Ensure extended tool sequences continue to record and surface tool events without duplicate or missing outputs.
-- **Tests (`src/agent.rs` and provider/tool continuation tests):** Replace the fixed-budget stop test with long-running success coverage and retain targeted invalid-state coverage.
+- **Session/output plumbing (`src/agent/mod.rs`, `src/agent/runner.rs`, TUI/CLI sinks as applicable):** Ensure extended tool sequences continue to record and surface tool events without duplicate or missing outputs.
+- **Tests (`src/agent/mod.rs` and provider/tool continuation tests):** Replace the fixed-budget stop test with long-running success coverage and retain targeted invalid-state coverage.
 - **Docs (`README.md`, `docs/prd/README.md`):** Record this PRD now; update README during implementation only if fixed-cap behavior is documented or long-running behavior needs user-facing clarification.
 - **Related ADRs:** [ADR-0003](../adr/0003-separate-providers-tools-and-subagents.md) and [ADR-0005](../adr/0005-subagent-parity-and-tool-safety-boundaries.md). No new ADR is expected if implementation only removes the fixed iteration cap and preserves existing provider/tool architecture.
 
@@ -77,7 +77,7 @@ Users who explicitly ask for long-running tasks do not want a hard provider/tool
 
 ## Completion Note
 
-Completed on 2026-05-19 after implementation and execution review PASS. Implementation removed `MAX_PROVIDER_TOOL_CONTINUATIONS` and the fixed-cap diagnostic branch from `src/agent.rs` while keeping the iteration value for activity IDs. Regression coverage added `agent_continues_past_former_provider_tool_budget`, exercising 40 tool-continuation cycles, 41 provider requests, all 40 tool results, and post-boundary request payload assertions. Focused tests, `cargo fmt`, and full `cargo test` passed; `cargo clippy` was attempted and failed only on an unrelated existing warning in `src/tools/mod.rs`.
+Completed on 2026-05-19 after implementation and execution review PASS. Implementation removed `MAX_PROVIDER_TOOL_CONTINUATIONS` and the fixed-cap diagnostic branch from `src/agent/mod.rs` while keeping the iteration value for activity IDs. Regression coverage added `agent_continues_past_former_provider_tool_budget`, exercising 40 tool-continuation cycles, 41 provider requests, all 40 tool results, and post-boundary request payload assertions. Focused tests, `cargo fmt`, and full `cargo test` passed; `cargo clippy` was attempted and failed only on an unrelated existing warning in `src/tools/mod.rs`.
 
 ## Revision History
 

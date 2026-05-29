@@ -1,6 +1,6 @@
 use crate::{
+    agent::cancellation::AgentCancellation,
     agent::{estimate_provider_request_input_tokens, load_compact_prompt},
-    cancellation::AgentCancellation,
     config::{AuthState, EffectiveConfig, McPaths, Settings, load_effective_provider_selection},
     context::{ContextBudget, build_conversation_replay},
     providers::{
@@ -45,7 +45,7 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         .map_err(|message| anyhow::anyhow!(crate::output::redact_sensitive_text(&message)))?;
     let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
     let selection = ProviderSelection::from_config(&provider_config)?;
-    let provider = crate::agent_runner::provider_from_selection(&provider_config, &selection)?;
+    let provider = crate::agent::runner::provider_from_selection(&provider_config, &selection)?;
     let budget = job.settings.context.clone().unwrap_or_default();
     compact_session_with_provider(CompactionProviderRun {
         paths: &provider_config.paths,
@@ -501,7 +501,7 @@ mod tests {
         })
         .unwrap_err();
 
-        assert!(crate::cancellation::is_run_canceled(&error));
+        assert!(crate::agent::cancellation::is_run_canceled(&error));
         assert!(provider.request.lock().unwrap().is_none());
         assert_eq!(session.read_events().unwrap().len(), 1);
     }

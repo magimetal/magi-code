@@ -1,0 +1,545 @@
+use crate::{
+    agent::cancellation::AgentCancellation,
+    agent::{AgentSession, AgentSessionConfig},
+    config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
+    context::ContextBudget,
+    output::{InvocationMode, OutputEvent},
+    primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
+    providers::{
+        CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider,
+        Provider, ProviderSelection, ReqwestHttpTransport,
+    },
+    sessions::Session,
+};
+use anyhow::Result;
+use std::{path::Path, sync::Arc};
+
+pub(crate) struct ProviderRunOptions<'a, 'sink> {
+    pub(crate) settings: Option<Settings>,
+    pub(crate) prompt: &'a str,
+    pub(crate) session: Option<&'a Session>,
+    pub(crate) cwd: &'a Path,
+    pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
+    pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,
+    pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) session_title_notifier: Option<crate::sessions::titles::SessionTitleNotifier>,
+    pub(crate) invocation_mode: InvocationMode,
+}
+
+pub(crate) fn new_parent_agent_with_subagent_profiles(
+    model: impl Into<String>,
+    prompt_dir: Option<&Path>,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    discovery: &crate::subagents::profiles::SubagentProfileDiscovery,
+) -> Result<AgentSession> {
+    let subagents_section =
+        crate::subagents::profiles::render_subagent_profiles_prompt(prompt_dir, discovery)?;
+    AgentSession::new_with_prompt_dir_and_subagents(
+        model,
+        prompt_dir,
+        instructions,
+        skills,
+        subagents_section.as_deref(),
+    )
+}
+
+pub(crate) fn append_primary_agent_to_main_prompt(
+    agent: AgentSession,
+    selected: Option<&PrimaryAgentProfile>,
+) -> AgentSession {
+    match selected {
+        Some(profile) => {
+            agent.with_appended_system_prompt(&render_primary_agent_prompt_append(profile))
+        }
+        None => agent,
+    }
+}
+
+fn supported_custom_provider<'a>(
+    config: &'a EffectiveConfig,
+    selection: &ProviderSelection,
+) -> Result<Option<&'a CustomProviderConfig>> {
+    let selected_custom_provider = config.custom_providers.get(&selection.provider);
+    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+        anyhow::bail!(
+            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
+            selection.provider,
+            OPENAI_CODEX_PROVIDER
+        );
+    }
+    Ok(selected_custom_provider)
+}
+
+fn apply_cached_context_window_if_eligible(
+    context_budget: &mut ContextBudget,
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+    selected_custom_provider: Option<&CustomProviderConfig>,
+) {
+    if selection.provider != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+        return;
+    }
+    if let Some(context_window) = crate::model_catalog::cached_model_context_window(
+        &config.paths,
+        &selection.provider,
+        &selection.model,
+    ) {
+        context_budget.max_tokens = context_window;
+    }
+}
+
+fn custom_provider_from_config<T>(
+    provider_id: &str,
+    model: &str,
+    api_key: Option<String>,
+    custom: &CustomProviderConfig,
+    transport: T,
+) -> OpenAiCompatibleProvider<T> {
+    OpenAiCompatibleProvider::custom(
+        provider_id.to_string(),
+        model.to_string(),
+        api_key,
+        custom.base_url.clone(),
+        custom.use_responses_endpoint,
+        transport,
+    )
+}
+
+pub(crate) fn provider_from_selection(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+) -> Result<Arc<dyn Provider>> {
+    let selected_custom_provider = supported_custom_provider(config, selection)?;
+    let auth = config.require_auth()?;
+    match (selection.provider.as_str(), auth) {
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::OAuth { access, account_id }) => {
+            let paths = config.paths.clone();
+            Ok(Arc::new(
+                OpenAiCodexProvider::new(
+                    selection.model.clone(),
+                    access,
+                    account_id,
+                    ReqwestHttpTransport,
+                )
+                .with_auth_refresh(move || {
+                    let ProviderCredential::OAuth { access, account_id } =
+                        crate::login::force_refresh_codex_credential_from_store(&paths)?
+                    else {
+                        unreachable!("openai-codex forced refresh returns OAuth credentials")
+                    };
+                    Ok(CodexRefreshedAuth {
+                        access_token: access,
+                        account_id,
+                    })
+                }),
+            ))
+        }
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
+            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing to send API-key/runtime token to Codex transport"
+        ),
+        (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
+        ),
+        (provider_id, ProviderCredential::ApiKey { key }) => {
+            let Some(custom) = selected_custom_provider else {
+                unreachable!("provider support checked above")
+            };
+            Ok(Arc::new(custom_provider_from_config(
+                provider_id,
+                &selection.model,
+                Some(key),
+                custom,
+                ReqwestHttpTransport,
+            )))
+        }
+        (provider_id, ProviderCredential::NoAuth) => {
+            let Some(custom) = selected_custom_provider else {
+                unreachable!("provider support checked above")
+            };
+            Ok(Arc::new(custom_provider_from_config(
+                provider_id,
+                &selection.model,
+                None,
+                custom,
+                ReqwestHttpTransport,
+            )))
+        }
+        (provider_id, ProviderCredential::OAuth { .. }) => anyhow::bail!(
+            "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
+        ),
+    }
+}
+
+pub(crate) fn run_provider_once_streaming(
+    config: &EffectiveConfig,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    mut options: ProviderRunOptions<'_, '_>,
+) -> Result<crate::agent::AgentRunOutput> {
+    let cancellation = options
+        .cancellation
+        .take()
+        .map(AgentCancellation::new)
+        .unwrap_or_default();
+    cancellation.check()?;
+    let mut refreshed_config;
+    let config = if config.provider_id() == OPENAI_CODEX_PROVIDER {
+        refreshed_config = config.clone();
+        let credential = crate::login::codex_credential_from_store(&config.paths)?;
+        refreshed_config.auth = Some(credential);
+        &refreshed_config
+    } else {
+        config
+    };
+    let selection = ProviderSelection::from_config(config)?;
+    let selected_custom_provider = supported_custom_provider(config, &selection)?;
+    let settings = options
+        .settings
+        .take()
+        .map(Ok)
+        .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
+    let mut context_budget = settings.context.clone().unwrap_or_default();
+    apply_cached_context_window_if_eligible(
+        &mut context_budget,
+        config,
+        &selection,
+        selected_custom_provider,
+    );
+    let model = selection.model.clone();
+    let reasoning_supported = crate::model_catalog::cached_model_supports_reasoning_effort(
+        &config.paths,
+        &selection.provider,
+        &selection.model,
+    )
+    .unwrap_or_else(|| {
+        crate::thinking::supports_explicit_reasoning(&selection.provider, &selection.model)
+    });
+    let thinking_level = crate::thinking::resolve_thinking_level_for_support(
+        reasoning_supported,
+        config.thinking_level,
+    );
+    let subagent_profile_discovery =
+        crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+    let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
+        .with_thinking_level(thinking_level)
+        .with_explicit_reasoning_support(reasoning_supported)
+        .with_context_budget(context_budget)
+        .with_context_cache_dir(config.paths.cache.clone());
+    let agent = AgentSession::new_with_prompt_dir(
+        model.clone(),
+        Some(&config.paths.prompts),
+        instructions,
+        skills,
+    )?
+    .with_config(agent_config.clone());
+    let parent_agent_for_provider = new_parent_agent_with_subagent_profiles(
+        model.clone(),
+        Some(&config.paths.prompts),
+        instructions,
+        skills,
+        &subagent_profile_discovery,
+    )?
+    .with_config(agent_config);
+    let parent_agent_for_provider = append_primary_agent_to_main_prompt(
+        parent_agent_for_provider,
+        options.selected_primary_agent.as_ref(),
+    );
+    if let Some(sink) = options.output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::SessionHeader {
+            session_id: options.session.map(|session| session.id().to_string()),
+            model,
+            cwd: options.cwd.to_path_buf(),
+        })?;
+    }
+    let provider = provider_from_selection(config, &selection)?;
+    let title_job = match settings.session_titles.eligible_config() {
+        Ok(Some(title_config)) => {
+            options
+                .session
+                .cloned()
+                .map(|session| crate::sessions::titles::SessionTitleJob {
+                    paths: config.paths.clone(),
+                    session,
+                    cwd: options.cwd.to_path_buf(),
+                    config: title_config,
+                    first_prompt: options.prompt.to_string(),
+                    cancellation: cancellation.clone(),
+                    notifier: options.session_title_notifier.clone(),
+                })
+        }
+        Ok(None) => None,
+        Err(message) => {
+            let sanitized = crate::output::redact_sensitive_text(&message);
+            if let Err(persistence_error) = crate::sessions::try_record_session_event(
+                options.session,
+                options.cwd,
+                crate::sessions::SessionEventKind::Diagnostic,
+                serde_json::json!({"level":"warning", "message": sanitized}),
+            ) && let Some(sink) = options.output_sink.as_deref_mut()
+            {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: format!(
+                        "session persistence failed; future resume may be incomplete: {}",
+                        persistence_error
+                    ),
+                })?;
+            }
+            if let Some(sink) = options.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::Diagnostic {
+                    level: "warning".to_string(),
+                    message: sanitized,
+                })?;
+            }
+            None
+        }
+    };
+    let hook_settings = settings.hooks.clone();
+    let tool_settings = settings.tools.clone();
+    let base_tools =
+        crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings.clone())?
+            .with_skills(skills);
+    let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
+        options.cwd,
+        hook_settings,
+        &tool_settings,
+    )?;
+    let inherited_hooks = if hooks.is_inert() {
+        None
+    } else {
+        Some(hooks.clone())
+    };
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: agent.clone(),
+        provider: Arc::clone(&provider),
+        parent_tools: base_tools.clone(),
+        parent_cwd: options.cwd.to_path_buf(),
+        cancellation: cancellation.clone(),
+        profiles: subagent_profile_discovery.profiles,
+        sessions_root: options
+            .session
+            .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks,
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+    parent_agent_for_provider.run_print_with_tools_streaming_output_cancellable(
+        provider.as_ref(),
+        crate::agent::AgentRunRequest {
+            prompt: options.prompt,
+            tools: Some(&tools),
+            hooks: Some(&hooks),
+            session: options.session,
+            cwd: options.cwd,
+            output_sink: options.output_sink,
+            cancellation,
+            session_title_job: title_job,
+            semantic_progress_timeout: None,
+            invocation_mode: options.invocation_mode,
+            agent_id: options
+                .selected_primary_agent
+                .as_ref()
+                .map(|profile| profile.id.clone()),
+        },
+    )
+}
+
+#[cfg(test)]
+mod primary_agent_tests {
+    use super::*;
+    use crate::{
+        config::{McPaths, ProviderCredential},
+        instructions::InstructionFile,
+        model_catalog::ModelCatalogEntry,
+        skills::SkillDiscovery,
+    };
+    use std::{collections::BTreeMap, path::PathBuf};
+
+    fn profile() -> PrimaryAgentProfile {
+        PrimaryAgentProfile {
+            id: "tars".to_string(),
+            name: "TARS".to_string(),
+            description: "Tactical".to_string(),
+            path: PathBuf::new(),
+            prompt: "PRIMARY BODY".to_string(),
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct NoopTransport;
+
+    fn base_agent() -> AgentSession {
+        AgentSession::new(
+            "gpt-test",
+            &[] as &[InstructionFile],
+            &SkillDiscovery::default(),
+        )
+    }
+
+    fn base_config(paths: McPaths, provider: &str, model: &str) -> EffectiveConfig {
+        EffectiveConfig {
+            provider: Some(provider.to_string()),
+            model: Some(model.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::OAuth {
+                access: "test-token".to_string(),
+                account_id: Some("acct".to_string()),
+            }),
+            paths,
+        }
+    }
+
+    #[test]
+    fn unsupported_provider_validation_preserves_error_text() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            "unsupported",
+            "model-a",
+        );
+        let selection = ProviderSelection {
+            provider: "unsupported".to_string(),
+            model: "model-a".to_string(),
+        };
+
+        let error = supported_custom_provider(&config, &selection)
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            "unsupported provider 'unsupported'; supported providers: 'openai-codex' and configured custom providers"
+        );
+    }
+
+    #[test]
+    fn custom_provider_from_config_uses_selected_endpoint_mode() {
+        let chat = CustomProviderConfig {
+            label: "Chat Provider".to_string(),
+            base_url: "https://chat.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+            use_responses_endpoint: false,
+        };
+        let responses = CustomProviderConfig {
+            label: "Responses Provider".to_string(),
+            base_url: "https://responses.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+            use_responses_endpoint: true,
+        };
+        let request = crate::providers::ProviderRequest::new(
+            "model-a",
+            vec![crate::providers::ChatMessage::user("hello")],
+        );
+
+        let chat_http =
+            custom_provider_from_config("chat-provider", "model-a", None, &chat, NoopTransport)
+                .build_http_request(&request);
+        let responses_http = custom_provider_from_config(
+            "responses-provider",
+            "model-a",
+            None,
+            &responses,
+            NoopTransport,
+        )
+        .build_http_request(&request);
+
+        assert_eq!(chat_http.url, "https://chat.example/v1/chat/completions");
+        assert_eq!(responses_http.url, "https://responses.example/v1/responses");
+        assert!(chat_http.body.get("messages").is_some());
+        assert!(responses_http.body.get("input").is_some());
+    }
+
+    #[test]
+    fn cached_context_window_applies_only_for_supported_catalog_providers() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            OPENAI_CODEX_PROVIDER,
+            "gpt-test",
+        );
+        let mut entry = ModelCatalogEntry::new_codex("gpt-test");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache(&config.paths, OPENAI_CODEX_PROVIDER, &[entry])
+            .unwrap();
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-test".to_string(),
+        };
+        let mut budget = ContextBudget {
+            max_tokens: 10,
+            ..ContextBudget::default()
+        };
+
+        apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
+        assert_eq!(budget.max_tokens, 196_000);
+
+        config.provider = Some("unsupported".to_string());
+        let unsupported = ProviderSelection {
+            provider: "unsupported".to_string(),
+            model: "gpt-test".to_string(),
+        };
+        let mut budget = ContextBudget {
+            max_tokens: 10,
+            ..ContextBudget::default()
+        };
+        apply_cached_context_window_if_eligible(&mut budget, &config, &unsupported, None);
+        assert_eq!(budget.max_tokens, 10);
+    }
+
+    #[test]
+    fn primary_agent_none_preserves_main_prompt() {
+        let agent = base_agent();
+        let before = agent.system_prompt().to_string();
+        let after = append_primary_agent_to_main_prompt(agent, None);
+        assert_eq!(after.system_prompt(), before);
+    }
+
+    #[test]
+    fn selected_primary_agent_appends_to_provider_parent_prompt() {
+        let agent = base_agent();
+        let after = append_primary_agent_to_main_prompt(agent, Some(&profile()));
+        assert!(
+            after
+                .system_prompt()
+                .contains("Primary agent profile (TARS):")
+        );
+        assert!(after.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn selected_primary_agent_is_excluded_from_subagent_base_prompt() {
+        let agent = base_agent();
+        let plain = agent.clone();
+        let provider = append_primary_agent_to_main_prompt(agent, Some(&profile()));
+        assert!(provider.system_prompt().contains("PRIMARY BODY"));
+        assert!(!plain.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn system_prompt_modal_includes_selected_primary_agent_for_main_prompt() {
+        let agent = append_primary_agent_to_main_prompt(base_agent(), Some(&profile()));
+        assert!(agent.system_prompt().contains("PRIMARY BODY"));
+    }
+
+    #[test]
+    fn system_prompt_modal_none_preserves_existing_prompt() {
+        let agent = base_agent();
+        let before = agent.system_prompt().to_string();
+        let agent = append_primary_agent_to_main_prompt(agent, None);
+        assert_eq!(agent.system_prompt(), before);
+    }
+}

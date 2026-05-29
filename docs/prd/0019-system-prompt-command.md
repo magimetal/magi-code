@@ -62,10 +62,10 @@ Users need a bounded `/system-prompt` command that opens a read-only modal showi
 ## Technical Surface
 
 - **Command registry (`src/commands/mod.rs` or current command registry location):** Add `/system-prompt` metadata so TUI command recognition and autocomplete/help can advertise the command consistently with other supported slash commands.
-- **Mission Control TUI command handling (`src/tui/mod.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/state.rs`):** Route `/system-prompt` to read-only modal state rather than provider submission; preserve existing prompt/session state and prior focus behavior.
-- **Mission Control TUI rendering (`src/tui/render.rs` and related render modules):** Render a bounded modal with title, scrollable prompt panel, scroll indicators where appropriate, and close guidance.
+- **Mission Control TUI command handling (`src/tui/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/state/mod.rs`):** Route `/system-prompt` to read-only modal state rather than provider submission; preserve existing prompt/session state and prior focus behavior.
+- **Mission Control TUI rendering (`src/tui/render/mod.rs` and related render modules):** Render a bounded modal with title, scrollable prompt panel, scroll indicators where appropriate, and close guidance.
 - **Prompt assembly (`src/agent/prompt.rs` and call sites):** Reuse the existing fully computed system prompt construction path from PRD-0018 for the current runtime context; avoid adding a second divergent prompt builder for display.
-- **Instruction/runtime context (`src/agent.rs`, `src/agent_runner.rs`, `src/context/`, `src/skills/`, `src/tools/` as needed):** Provide only the read-only data required to compute the same prompt that provider requests would use.
+- **Instruction/runtime context (`src/agent/mod.rs`, `src/agent/runner.rs`, `src/context/`, `src/skills/`, `src/tools/` as needed):** Provide only the read-only data required to compute the same prompt that provider requests would use.
 - **Docs (`README.md`, `docs/prd/README.md`):** Record this PRD now and update user-facing command documentation when implemented.
 - **Tests (`src/commands/`, `src/tui/`, prompt assembly tests as appropriate):** Cover command registration, modal reducer/state transitions, render/input scroll behavior, close behavior, computed prompt content source, and non-submission/non-mutation guarantees.
 - **Related ADRs:** [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md) and [ADR-0013](../adr/0013-runtime-markdown-prompt-templates.md). No new ADR is expected if implementation only exposes existing prompt assembly read-only in the TUI.

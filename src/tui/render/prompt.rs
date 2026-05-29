@@ -1,0 +1,297 @@
+use super::{
+    bordered_block, overlay_block, padded_title_text, pane_text_area,
+    render_overlay_fill_horizontal,
+};
+use crate::tui::{
+    layout::TuiPane,
+    state::{MAX_AUTOCOMPLETE_VISIBLE_ROWS, MissionControlState, PROMPT_CURSOR_GLYPH},
+    theme::MATRIX_GREEN,
+};
+use ratatui::{
+    Frame,
+    layout::{Alignment, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Clear, Paragraph, Wrap},
+};
+
+pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let block = prompt_block(state.is_prompt_focused())
+        .title(prompt_agent_title(state))
+        .title(
+            padded_title_text(
+                "(enter) Submit - (shift-enter) Newline",
+                MATRIX_GREEN.muted(state.is_prompt_focused()),
+            )
+            .alignment(Alignment::Right),
+        )
+        .title_bottom(
+            padded_title_text(
+                prompt_metadata_title(state),
+                MATRIX_GREEN.muted(state.is_prompt_focused()),
+            )
+            .alignment(Alignment::Right),
+        );
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let text_area = pane_text_area(inner);
+    let visible_rows = text_area.height.max(1);
+    let wrap_width = text_area.width.max(1);
+    let input = Paragraph::new(prompt_lines(state))
+        .style(MATRIX_GREEN.pane())
+        .wrap(Wrap { trim: false })
+        .scroll((state.prompt_render_scroll(visible_rows, wrap_width), 0));
+    frame.render_widget(input, text_area);
+}
+
+fn prompt_lines(state: &MissionControlState) -> Vec<Line<'static>> {
+    let prompt_style = MATRIX_GREEN.pane();
+    let selection = state
+        .selection
+        .as_ref()
+        .filter(|selection| selection.pane == TuiPane::Prompt)
+        .and_then(|selection| selection.byte_range());
+    let cursor =
+        (state.is_prompt_focused() && state.prompt_cursor_visible).then_some(state.prompt_cursor);
+    lines_with_selection_and_cursor(
+        &state.input,
+        selection,
+        cursor,
+        prompt_style,
+        state.is_prompt_focused(),
+    )
+}
+
+fn lines_with_selection_and_cursor(
+    text: &str,
+    selection: Option<(usize, usize)>,
+    cursor: Option<usize>,
+    base_style: Style,
+    prompt_focused: bool,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line_start = 0usize;
+    for segment in text.split_inclusive('\n') {
+        let line = segment.strip_suffix('\n').unwrap_or(segment);
+        lines.push(line_with_selection_and_cursor(
+            line,
+            line_start,
+            selection,
+            cursor,
+            base_style,
+            prompt_focused,
+        ));
+        line_start += segment.len();
+    }
+    if text.is_empty() || text.ends_with('\n') {
+        lines.push(line_with_selection_and_cursor(
+            "",
+            text.len(),
+            selection,
+            cursor,
+            base_style,
+            prompt_focused,
+        ));
+    }
+    lines
+}
+
+fn line_with_selection_and_cursor(
+    line: &str,
+    line_start: usize,
+    selection: Option<(usize, usize)>,
+    cursor: Option<usize>,
+    base_style: Style,
+    prompt_focused: bool,
+) -> Line<'static> {
+    let line_end = line_start + line.len();
+    let mut points = vec![line_start, line_end];
+    if let Some((start, end)) = selection {
+        points.push(start.clamp(line_start, line_end));
+        points.push(end.clamp(line_start, line_end));
+    }
+    if let Some(cursor) = cursor {
+        points.push(cursor.clamp(line_start, line_end));
+    }
+    points.sort_unstable();
+    points.dedup();
+
+    let mut spans = Vec::new();
+    for window in points.windows(2) {
+        let start = window[0];
+        let end = window[1];
+        if let Some(cursor) = cursor.filter(|cursor| *cursor == start) {
+            let _ = cursor;
+            spans.push(Span::styled(
+                PROMPT_CURSOR_GLYPH.to_string(),
+                MATRIX_GREEN.cursor(prompt_focused),
+            ));
+        }
+        if start < end {
+            let selected =
+                selection.is_some_and(|(sel_start, sel_end)| start >= sel_start && end <= sel_end);
+            spans.push(Span::styled(
+                line[start - line_start..end - line_start].to_string(),
+                if selected {
+                    MATRIX_GREEN.selection()
+                } else {
+                    base_style
+                },
+            ));
+        }
+    }
+    if cursor == Some(line_end) {
+        spans.push(Span::styled(
+            PROMPT_CURSOR_GLYPH.to_string(),
+            MATRIX_GREEN.cursor(prompt_focused),
+        ));
+    }
+    Line::from(spans)
+}
+
+fn prompt_block(active: bool) -> Block<'static> {
+    bordered_block()
+        .border_style(MATRIX_GREEN.border(active))
+        .style(MATRIX_GREEN.app())
+}
+
+fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(" ", MATRIX_GREEN.title(state.is_prompt_focused())),
+        Span::styled(
+            "Prompt (Alt Alt)",
+            MATRIX_GREEN.title(state.is_prompt_focused()),
+        ),
+        Span::styled(
+            format!(
+                " - (shift-tab) Agent: {}",
+                state.selected_primary_agent_name()
+            ),
+            MATRIX_GREEN.muted(state.is_prompt_focused()),
+        ),
+        Span::styled(" ", MATRIX_GREEN.muted(state.is_prompt_focused())),
+    ])
+}
+
+fn prompt_metadata_title(state: &MissionControlState) -> String {
+    if !state.provider_ready {
+        return "Use /login to add a provider".to_string();
+    }
+
+    let provider = state.provider.trim();
+    let model = state.model.trim();
+    if provider.is_empty() && model.is_empty() {
+        String::new()
+    } else {
+        let mut parts = Vec::new();
+        if !provider.is_empty() {
+            parts.push(provider.to_string());
+        }
+        if !model.is_empty() {
+            parts.push(model.to_string());
+        }
+        parts.push(format!("Thinking: {} (alt-t)", state.thinking_label()));
+        parts.join(" · ")
+    }
+}
+
+pub(super) fn draw_autocomplete(
+    frame: &mut Frame<'_>,
+    terminal_area: Rect,
+    prompt_area: Rect,
+    state: &MissionControlState,
+) {
+    let Some(autocomplete) = &state.autocomplete else {
+        return;
+    };
+    if autocomplete.candidates.is_empty() || terminal_area.width == 0 || terminal_area.height == 0 {
+        return;
+    }
+
+    let visible_count = autocomplete
+        .candidates
+        .len()
+        .min(MAX_AUTOCOMPLETE_VISIBLE_ROWS);
+    let popup_height = (visible_count as u16)
+        .saturating_add(2)
+        .min(terminal_area.height);
+    if popup_height == 0 {
+        return;
+    }
+    let min_width = 24;
+    let popup_width = prompt_area.width.max(min_width).min(terminal_area.width);
+    let x = prompt_area.x.min(
+        terminal_area
+            .x
+            .saturating_add(terminal_area.width.saturating_sub(popup_width)),
+    );
+    let y = if prompt_area.y.saturating_sub(terminal_area.y) >= popup_height {
+        prompt_area.y.saturating_sub(popup_height)
+    } else {
+        prompt_area.y.saturating_add(prompt_area.height).min(
+            terminal_area
+                .y
+                .saturating_add(terminal_area.height.saturating_sub(popup_height)),
+        )
+    };
+    let area = Rect::new(x, y, popup_width, popup_height);
+
+    let selected = autocomplete
+        .selected
+        .min(autocomplete.candidates.len().saturating_sub(1));
+    let start = selected.saturating_add(1).saturating_sub(visible_count);
+    let lines: Vec<Line<'_>> = autocomplete
+        .candidates
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible_count)
+        .map(|(index, candidate)| {
+            let selected_style = index == selected;
+            let base = if selected_style {
+                MATRIX_GREEN.selection()
+            } else {
+                MATRIX_GREEN.panel_alt()
+            };
+            let name_style = if selected_style {
+                MATRIX_GREEN.selection().add_modifier(Modifier::BOLD)
+            } else {
+                Style::new()
+                    .fg(MATRIX_GREEN.green_bright)
+                    .bg(MATRIX_GREEN.panel_alt)
+                    .add_modifier(Modifier::BOLD)
+            };
+            let description_style = if selected_style {
+                MATRIX_GREEN.selection()
+            } else {
+                Style::new()
+                    .fg(MATRIX_GREEN.green_muted)
+                    .bg(MATRIX_GREEN.panel_alt)
+            };
+            Line::from(vec![
+                Span::styled(format!("{:<13}", candidate.display()), name_style),
+                Span::styled(candidate.description.clone(), description_style),
+                Span::styled(" ", base),
+            ])
+        })
+        .collect();
+
+    frame.render_widget(Clear, area);
+    let title = match autocomplete
+        .candidates
+        .first()
+        .map(|candidate| candidate.kind)
+    {
+        Some(crate::tui::state::AutocompleteKind::FileTag) => "File tags",
+        Some(crate::tui::state::AutocompleteKind::SkillTag) => "Skill tags",
+        _ => "Slash commands",
+    };
+    let block = overlay_block(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let text_area = render_overlay_fill_horizontal(frame, inner);
+    frame.render_widget(
+        Paragraph::new(lines).style(MATRIX_GREEN.panel_alt()),
+        text_area,
+    );
+}

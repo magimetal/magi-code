@@ -1578,7 +1578,7 @@ mod tests {
     fn bash_absolute_paths_are_allowed_by_default_and_rejected_when_disabled() {
         let (_temp, runtime) = runtime();
         assert!(
-            crate::shell_runtime::preflight_bash_cwd_scope(
+            crate::shell::runtime::preflight_bash_cwd_scope(
                 "cat /tmp/magi-code-marker",
                 runtime.bash_absolute_paths,
             )
@@ -1595,7 +1595,7 @@ mod tests {
             },
         )
         .unwrap();
-        let error = crate::shell_runtime::preflight_bash_cwd_scope(
+        let error = crate::shell::runtime::preflight_bash_cwd_scope(
             "cat /tmp/magi-code-marker",
             restricted.bash_absolute_paths,
         )
@@ -1603,7 +1603,7 @@ mod tests {
         .to_string();
         assert!(error.contains("tools.bash.absolute_paths"), "{error}");
         assert!(
-            crate::shell_runtime::preflight_bash_cwd_scope(
+            crate::shell::runtime::preflight_bash_cwd_scope(
                 "echo $HOME",
                 restricted.bash_absolute_paths,
             )

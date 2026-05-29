@@ -69,7 +69,7 @@ Mission Control sessions are currently identified to users by short session IDs.
 
 - **Configuration (`src/config/mod.rs`, `README.md`, `config/` examples):** Add typed non-secret `session_titles` settings with `enabled`, `provider`, and `model`; optional implementation details such as a bounded `max_chars` may exist but v1 user-visible title length remains 50 characters.
 - **Session persistence (`src/sessions/`, session JSONL events):** Add a durable session metadata event/contract for friendly titles. Session IDs and filenames remain the stable internal identity. Multiple title metadata events, if possible, should resolve by latest valid title.
-- **Agent/session orchestration (`src/agent.rs`, `src/agent_runner.rs`, CLI/TUI run paths):** Trigger title generation only after the first user message is durably recorded, and only for eligible sessions/settings.
+- **Agent/session orchestration (`src/agent/mod.rs`, `src/agent/runner.rs`, CLI/TUI run paths):** Trigger title generation only after the first user message is durably recorded, and only for eligible sessions/settings.
 - **Provider boundary (`src/providers/`):** Reuse existing provider/auth transport rules for the explicitly configured title provider/model without introducing auth fallbacks or tool-enabled assistant turns.
 - **Mission Control TUI (`src/tui/`, `src/output.rs` or event bridge):** Render friendly titles in active-session and session-picker surfaces and apply title update events only when their `session_id` matches the relevant display state.
 - **Related ADRs:** [ADR-0022](../adr/0022-session-title-metadata-and-generation-boundary.md) records the session metadata contract and the decision to persist generated titles as append-only metadata rather than renaming session files.

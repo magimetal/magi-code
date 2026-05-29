@@ -65,8 +65,8 @@ Full payload mode is also limited by the current 1 MiB stdin JSON cap. Large too
 
 ## Technical Surface
 
-- **Hook runtime (`src/hooks.rs`):** Build versioned hook payload envelope, attach run/session metadata, enforce redacted/full payload safety, and implement or coordinate large full-payload capture/overflow behavior.
-- **Agent runtime (`src/agent.rs`, `src/agent_runner.rs`, `src/agent/tool_lifecycle.rs`, `src/agent/session_persistence.rs`):** Provide stable session, provider/model, agent, invocation, turn, and message context to the hook execution seam without making it provider-visible.
+- **Hook runtime (`src/hooks/mod.rs`):** Build versioned hook payload envelope, attach run/session metadata, enforce redacted/full payload safety, and implement or coordinate large full-payload capture/overflow behavior.
+- **Agent runtime (`src/agent/mod.rs`, `src/agent/runner.rs`, `src/agent/tool_lifecycle.rs`, `src/agent/session_persistence.rs`):** Provide stable session, provider/model, agent, invocation, turn, and message context to the hook execution seam without making it provider-visible.
 - **Tool runtime (`src/tools/`):** Provide bounded affected-path metadata for tools with known path inputs/outputs without broadening cwd/root access.
 - **Sessions/context/cache (`src/sessions/`, `src/context/`, `src/persistence.rs`):** Keep hook metadata, capture references, and any full-payload capture artifacts local-only and excluded from provider replay/context/cache material.
 - **Subagents (`src/subagents/`, `src/tools/mod.rs`):** Ensure inherited child hooks receive child-local session/cwd/invocation metadata while parent `parallel_subagents` results remain sanitized.

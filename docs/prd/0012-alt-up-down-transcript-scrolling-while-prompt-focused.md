@@ -52,11 +52,11 @@ This matters for coding-agent workflows because users often need to reference pr
 
 ## Technical Surface
 
-- **TUI key handling (`src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/events.rs`):** Recognize prompt-focused Alt-Up and Alt-Down as transcript-scroll commands rather than prompt text-navigation commands.
-- **TUI state (`src/tui/state.rs`, `src/tui/transcript.rs`):** Reuse or adjust existing transcript viewport/scroll state so the shortcut moves transcript position while preserving prompt state.
-- **TUI rendering (`src/tui/render_transcript.rs`, `src/tui/render.rs`):** Ensure transcript viewport changes are reflected visually without moving prompt focus.
-- **Prompt editor (`src/tui/prompt.rs`, `src/tui/render_prompt.rs`):** Preserve existing prompt cursor, text, scroll, autocomplete, and submission behavior except where Alt-Up/Alt-Down are intentionally reserved for transcript scrolling.
-- **Sessions/provider runtime (`src/sessions/*`, `src/agent.rs`, `src/providers/*`):** No behavior change expected; verify prompt-only display state is not persisted or sent.
+- **TUI key handling (`src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/events/mod.rs`):** Recognize prompt-focused Alt-Up and Alt-Down as transcript-scroll commands rather than prompt text-navigation commands.
+- **TUI state (`src/tui/state/mod.rs`, `src/tui/transcript.rs`):** Reuse or adjust existing transcript viewport/scroll state so the shortcut moves transcript position while preserving prompt state.
+- **TUI rendering (`src/tui/render/transcript.rs`, `src/tui/render/mod.rs`):** Ensure transcript viewport changes are reflected visually without moving prompt focus.
+- **Prompt editor (`src/tui/prompt.rs`, `src/tui/render/prompt.rs`):** Preserve existing prompt cursor, text, scroll, autocomplete, and submission behavior except where Alt-Up/Alt-Down are intentionally reserved for transcript scrolling.
+- **Sessions/provider runtime (`src/sessions/*`, `src/agent/mod.rs`, `src/providers/*`):** No behavior change expected; verify prompt-only display state is not persisted or sent.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not expected unless implementation changes TUI focus architecture or input-routing strategy materially.
 
 ## UX Notes

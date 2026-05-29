@@ -72,10 +72,10 @@ Users need model selection to reflect the models available to their authenticate
 
 - **Providers (`src/providers/`, especially `src/providers/openai.rs`, `src/providers/mod.rs`, `src/providers/request.rs`, `src/providers/transport.rs`):** Add the OpenAI Codex model discovery request/response handling and preserve existing Codex response-streaming auth/header contracts. Related ADR: [ADR-0011](../adr/0011-dynamic-provider-model-catalog-discovery.md).
 - **Model cache/config (`src/config/`, `~/.mc/cache`, `~/.mc/settings.json` behavior):** Store non-secret discovered model data in the resolved user runtime tree; keep selected model in existing non-secret configuration semantics where persistence is intended; avoid credential material in cache or settings.
-- **Command registry and shell (`src/commands/mod.rs`, `src/shell.rs`, `src/cli/interactive.rs`):** Reintroduce `/model` as a supported command with cross-surface parity, direct `provider/model-name` parsing, actionable non-TUI no-argument usage, and unknown/invalid diagnostics.
-- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/render.rs`, related render modules):** Add modal state, rendering, key handling, scroll behavior, current-selection display, direct command switching, and cancellation behavior without making TUI state part of persisted sessions.
+- **Command registry and shell (`src/commands/mod.rs`, `src/shell/mod.rs`, `src/cli/interactive.rs`):** Reintroduce `/model` as a supported command with cross-surface parity, direct `provider/model-name` parsing, actionable non-TUI no-argument usage, and unknown/invalid diagnostics.
+- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/render/mod.rs`, related render modules):** Add modal state, rendering, key handling, scroll behavior, current-selection display, direct command switching, and cancellation behavior without making TUI state part of persisted sessions.
 - **Docs (`README.md`, `docs/prd/README.md`):** Document the new slash command and OpenAI Codex model discovery/cache behavior when implemented.
-- **Tests (`src/providers/*`, `src/config/*`, `src/commands/mod.rs`, `src/shell.rs`, `src/tui/*`, integration tests if present):** Cover provider discovery parsing, cache behavior, command dispatch/validation, modal state transitions, and direct switch outcomes.
+- **Tests (`src/providers/*`, `src/config/*`, `src/commands/mod.rs`, `src/shell/mod.rs`, `src/tui/*`, integration tests if present):** Cover provider discovery parsing, cache behavior, command dispatch/validation, modal state transitions, and direct switch outcomes.
 
 ## UX Notes
 

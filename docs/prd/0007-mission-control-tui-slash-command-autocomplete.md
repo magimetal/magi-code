@@ -55,11 +55,11 @@ Mission Control TUI currently accepts prompt text but does not help users discov
 ## Technical Surface
 
 - **Command registry (`src/commands/mod.rs`):** Use existing `CommandRegistry::list()` as the candidate source; no registry contract change expected unless TUI needs injected access to the registry.
-- **TUI state (`src/tui/state.rs`):** Add display-only autocomplete state such as visible suggestions, selected index, dismissal state, and active token range.
-- **TUI input (`src/tui/input.rs`):** Route prompt-focused keys for suggestion navigation, accept, and dismiss without breaking existing prompt editor behavior.
-- **TUI render (`src/tui/render.rs`):** Draw a bounded autocomplete popup near the prompt using ratatui widgets and existing layout calculations.
+- **TUI state (`src/tui/state/mod.rs`):** Add display-only autocomplete state such as visible suggestions, selected index, dismissal state, and active token range.
+- **TUI input (`src/tui/input/mod.rs`):** Route prompt-focused keys for suggestion navigation, accept, and dismiss without breaking existing prompt editor behavior.
+- **TUI render (`src/tui/render/mod.rs`):** Draw a bounded autocomplete popup near the prompt using ratatui widgets and existing layout calculations.
 - **TUI app loop (`src/tui/mod.rs`):** Ensure Mission Control has access to the command registry and updates autocomplete after prompt edits.
-- **README/TUI help (`README.md`, `src/tui/input.rs`, or `src/tui/render.rs`):** Update user-facing guidance for autocomplete controls and the current TUI slash-command execution limitation.
+- **README/TUI help (`README.md`, `src/tui/input/mod.rs`, or `src/tui/render/mod.rs`):** Update user-facing guidance for autocomplete controls and the current TUI slash-command execution limitation.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not required unless implementation changes the command execution architecture or adds dependencies.
 
 ## UX Notes

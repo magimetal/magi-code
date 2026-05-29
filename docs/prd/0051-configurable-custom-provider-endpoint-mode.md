@@ -62,11 +62,11 @@ Users need a per-custom-provider `settings.json` switch that keeps current Chat 
 ## Technical Surface
 
 - **Configuration (`src/config/custom_provider_config.rs`, `src/config/settings.rs`, `src/config/mod.rs`):** Add `use_responses_endpoint: bool` with serde default `false`, preserve non-secret settings semantics, and validate it as boolean config only.
-- **Provider construction (`src/agent_runner.rs`, compaction/session-title provider paths if applicable):** Pass selected custom provider endpoint mode into custom provider construction wherever assistant-style requests are built.
+- **Provider construction (`src/agent/runner.rs`, compaction/session-title provider paths if applicable):** Pass selected custom provider endpoint mode into custom provider construction wherever assistant-style requests are built.
 - **Provider implementation (`src/providers/openai.rs`, `src/providers/mod.rs`, `src/providers/request.rs`, `src/providers/stream.rs`):** Select Chat Completions or Responses endpoint/body/parser mode per custom-provider instance while preserving shared `ProviderEvent` output.
 - **Model catalog (`src/model_catalog.rs`):** Keep custom model discovery on `{base_url}/models`; endpoint mode must not change catalog URL selection.
 - **Docs/examples (`README.md`, `docs/features/configuration.md`, `docs/features/provider-authentication.md`, `config/example.settings.json`):** Document JSON placement and behavior boundaries without adding secret values.
-- **Tests (`src/config/*`, `src/providers/*`, `src/agent_runner.rs`, docs/example checks as appropriate):** Cover default compatibility, opt-in Responses behavior, mixed providers, auth boundaries, and event parsing.
+- **Tests (`src/config/*`, `src/providers/*`, `src/agent/runner.rs`, docs/example checks as appropriate):** Cover default compatibility, opt-in Responses behavior, mixed providers, auth boundaries, and event parsing.
 - **Related ADRs:** [ADR-0031](../adr/0031-custom-provider-endpoint-selection-config.md) records the provider-level endpoint selector, Chat Completions default, and custom-provider-only boundary.
 
 ## UX Notes

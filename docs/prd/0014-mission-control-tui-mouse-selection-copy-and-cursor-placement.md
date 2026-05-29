@@ -66,11 +66,11 @@ This feature adds app-owned mouse selection for visible prompt and transcript te
 
 ## Technical Surface
 
-- **TUI input and mouse routing (`src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/events.rs`, `src/tui/mod.rs`):** Interpret mouse down/drag/up coordinates for selectable panes, distinguish click placement from drag selection, and avoid interfering with existing scroll and keyboard handling.
-- **TUI layout and hit testing (`src/tui/layout.rs`, `src/tui/render.rs`, `src/tui/render_prompt.rs`, `src/tui/render_transcript.rs`):** Map terminal coordinates to prompt/transcript text positions using the current rendered layout, wrapped rows, viewport offsets, and pane bounds.
-- **TUI state (`src/tui/state.rs`, `src/tui/prompt.rs`, `src/tui/transcript.rs`):** Add display-only selection drag state, selected range metadata, toast state, and prompt cursor placement helpers while preserving canonical prompt/transcript data as the source of truth.
+- **TUI input and mouse routing (`src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/events/mod.rs`, `src/tui/mod.rs`):** Interpret mouse down/drag/up coordinates for selectable panes, distinguish click placement from drag selection, and avoid interfering with existing scroll and keyboard handling.
+- **TUI layout and hit testing (`src/tui/layout.rs`, `src/tui/render/mod.rs`, `src/tui/render/prompt.rs`, `src/tui/render/transcript.rs`):** Map terminal coordinates to prompt/transcript text positions using the current rendered layout, wrapped rows, viewport offsets, and pane bounds.
+- **TUI state (`src/tui/state/mod.rs`, `src/tui/prompt.rs`, `src/tui/transcript.rs`):** Add display-only selection drag state, selected range metadata, toast state, and prompt cursor placement helpers while preserving canonical prompt/transcript data as the source of truth.
 - **Clipboard integration (`src/tui/*` or a small isolated helper):** Write copied text to the system clipboard from the TUI path only, surface success/failure to the reducer, and avoid logging or persisting clipboard contents.
-- **Toast rendering (`src/tui/render.rs` or a dedicated toast renderer):** Add a small transient overlay/status widget that can display copy success or failure without obscuring prompt editing for longer than necessary.
+- **Toast rendering (`src/tui/render/mod.rs` or a dedicated toast renderer):** Add a small transient overlay/status widget that can display copy success or failure without obscuring prompt editing for longer than necessary.
 - **Tests (`src/tui/*`):** Cover coordinate-to-text mapping, drag lifecycle, selected text extraction, prompt cursor placement, toast state transitions, and display-only isolation from session/provider behavior where feasible.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0009: Reusable Terminal Markdown and Syntax Highlighting](../adr/0009-reusable-terminal-markdown-and-syntax-highlighting.md), [ADR-0010: TUI Mouse Selection, Clipboard, and Toast State](../adr/0010-tui-mouse-selection-clipboard-and-toast-state.md).
 

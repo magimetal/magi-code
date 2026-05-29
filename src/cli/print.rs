@@ -29,11 +29,11 @@ pub(super) fn run_print_mode(
     let stdout = io::stdout();
     let mut writer = stdout.lock();
     run_print_mode_streaming_with_runner(&mut writer, session, cwd, |session, cwd, sink| {
-        crate::agent_runner::run_provider_once_streaming(
+        crate::agent::runner::run_provider_once_streaming(
             config,
             instructions,
             skills,
-            crate::agent_runner::ProviderRunOptions {
+            crate::agent::runner::ProviderRunOptions {
                 settings: Some(settings.clone()),
                 prompt: &prompt,
                 session,

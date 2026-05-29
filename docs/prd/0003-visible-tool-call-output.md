@@ -71,10 +71,10 @@ This is needed because tool activity is part of the user-facing coding-agent exp
 
 ## Technical Surface
 
-- **Agent runtime (`src/agent.rs`):** Tool calls are observed via `ProviderEvent::ToolCall`, dispatched in `execute_tool_call`, accumulated in `AgentRunOutput.tool_results`, and recorded as `tool_call`/`tool_result` session events. Implementation should add a narrow visible tool-event/output sink around this existing path without changing provider continuation semantics.
+- **Agent runtime (`src/agent/mod.rs`):** Tool calls are observed via `ProviderEvent::ToolCall`, dispatched in `execute_tool_call`, accumulated in `AgentRunOutput.tool_results`, and recorded as `tool_call`/`tool_result` session events. Implementation should add a narrow visible tool-event/output sink around this existing path without changing provider continuation semantics.
 - **Tool runtime (`src/tools/mod.rs`):** Built-in tools return `ToolResult { tool_name, success, content, metadata }`. Formatting should use tool arguments plus tool result metadata/content to render tool-specific display without changing tool behavior.
 - **CLI print mode (`src/cli/mod.rs`):** One-shot execution currently wires visible assistant streaming; it must also wire visible tool-call rendering and avoid replaying formatted blocks after the run returns.
-- **Interactive shell (`src/shell.rs`, `src/cli/mod.rs`):** Prompt handling must write tool-call blocks to the shell writer during the turn while preserving prompt-loop control and error reporting.
+- **Interactive shell (`src/shell/mod.rs`, `src/cli/mod.rs`):** Prompt handling must write tool-call blocks to the shell writer during the turn while preserving prompt-loop control and error reporting.
 - **Sessions (`src/sessions/mod.rs`):** Existing JSONL event recording for tool calls/results must remain compatible for resume and compaction.
 - **Subagent runtime (`src/subagents/mod.rs`):** Parent-visible `parallel_subagents` tool output should be formatted as a tool block; child-session internals are not directly streamed into the parent unless already surfaced in the aggregate tool result.
 - **User documentation (`README.md`):** Update usage text after implementation to state that tool calls are shown as clearly delimited blocks with per-tool metadata and output.

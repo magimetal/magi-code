@@ -61,7 +61,7 @@ Users need a small, deterministic prompt-template surface: markdown files loaded
 ## Technical Surface
 
 - **Prompt assembly (`src/agent/prompt.rs`):** Replace hardcoded prompt construction with runtime fragment loading/rendering while preserving deterministic assembly and tests around final prompt content.
-- **CLI/runtime wiring (`src/cli/mod.rs`, `src/agent.rs`, `src/agent_runner.rs`, `src/subagents/mod.rs`, TUI call sites):** Pass any needed prompt-template roots or resolved runtime paths into prompt construction without changing provider behavior.
+- **CLI/runtime wiring (`src/cli/mod.rs`, `src/agent/mod.rs`, `src/agent/runner.rs`, `src/subagents/mod.rs`, TUI call sites):** Pass any needed prompt-template roots or resolved runtime paths into prompt construction without changing provider behavior.
 - **Config/runtime paths (`src/config/mod.rs`):** Expose or reuse the resolved `MC_HOME` prompt override directory (`prompts/`) consistently with existing runtime-file conventions.
 - **Bundled prompt files (`prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`):** Store default markdown fragments that preserve current capabilities and make template variables visible where needed.
 - **Tool/skill list generation (`src/tools/`, `src/skills/mod.rs`):** Provide deterministic rendered lists for `TOOLS_LIST` and `SKILLS_LIST` without changing tool execution or skill discovery semantics.

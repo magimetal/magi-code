@@ -52,7 +52,7 @@ Chosen: **Opt-in ratatui/crossterm Mission Control TUI with lifecycle events**.
 
 Rationale: Phase 4 should use ratatui for the user-facing full-screen UI and crossterm for terminal backend/input/lifecycle handling, but only behind an explicit `--tui` path. The default interactive shell, `--print`, non-TTY behavior, and plain/rich transcript fallback remain supported.
 
-The TUI architecture will use a display-only activity event model with stable IDs and parent IDs. Lifecycle events should include tool/subagent started, progress, delta, finished, and canceled states as observable. A pure reducer, likely under `src/tui/state.rs`, will turn those events into a Mission Control tree containing stable nodes, parent/child relationships, statuses, elapsed time, focus, expansion state, scroll offsets, and selected-detail state.
+The TUI architecture will use a display-only activity event model with stable IDs and parent IDs. Lifecycle events should include tool/subagent started, progress, delta, finished, and canceled states as observable. A pure reducer, likely under `src/tui/state/mod.rs`, will turn those events into a Mission Control tree containing stable nodes, parent/child relationships, statuses, elapsed time, focus, expansion state, scroll offsets, and selected-detail state.
 
 For communication between blocking execution and rendering, use a bounded `crossbeam-channel` event channel. `crossbeam-channel` is the preferred first dependency for the channel because it is mature, synchronous, runtime-free, supports bounded multi-producer/multi-consumer channels, has selection and timeout ergonomics, and matches the no-Tokio/no-async-runtime constraint. If implementation proves a different channel is materially safer, the change needs an explicit update or superseding ADR before landing.
 
@@ -75,11 +75,11 @@ The approved visual direction is the Mission Control split view from the roadmap
 ## Implementation Impact
 
 - **CLI boundary:** `src/cli/mod.rs` should add an explicit `--tui` launch path. TUI launch must require an interactive TTY and fall back or error clearly without affecting default line mode or `--print`.
-- **Shell boundary:** `src/shell.rs` remains the classic line-mode shell. The TUI may reuse prompt/session/provider construction code but must not replace the deterministic `BufRead`/`Write` test path.
+- **Shell boundary:** `src/shell/mod.rs` remains the classic line-mode shell. The TUI may reuse prompt/session/provider construction code but must not replace the deterministic `BufRead`/`Write` test path.
 - **Output events:** `src/output.rs` should add display-only lifecycle events with stable IDs and optional parent IDs for tools, subagents, batches, progress, deltas, finish, and cancellation.
-- **Agent/tool plumbing:** `src/agent.rs` and tool dispatch should emit lifecycle events around blocking tool calls while preserving final `ToolResult` output for plain transcript rendering and provider continuation.
+- **Agent/tool plumbing:** `src/agent/mod.rs` and tool dispatch should emit lifecycle events around blocking tool calls while preserving final `ToolResult` output for plain transcript rendering and provider continuation.
 - **Subagents:** `src/subagents/mod.rs` should publish nested batch/subagent lifecycle updates under the parent `parallel_subagents` tool ID without increasing the configured nesting depth or changing subagent safety boundaries.
-- **TUI subsystem:** Add isolated modules such as `src/tui/mod.rs`, `src/tui/state.rs`, `src/tui/render.rs`, and `src/tui/input.rs` for event loop, reducer state, ratatui rendering, and keyboard handling.
+- **TUI subsystem:** Add isolated modules such as `src/tui/mod.rs`, `src/tui/state/mod.rs`, `src/tui/render/mod.rs`, and `src/tui/input/mod.rs` for event loop, reducer state, ratatui rendering, and keyboard handling.
 - **Dependencies:** Add `ratatui`, `crossterm`, and `crossbeam-channel` during Phase 4 implementation, with versions/features/license reviewed at implementation time.
 - **Persistence:** No schema migration is expected. Session JSONL semantics must remain unchanged except for existing provider/tool events already persisted today.
 

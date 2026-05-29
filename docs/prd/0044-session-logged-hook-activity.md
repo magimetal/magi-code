@@ -54,11 +54,11 @@ Users need a local-only session history for hook lifecycle events so hook activi
 
 ## Technical Surface
 
-- **Hook runtime (`src/hooks.rs`):** Emit or return sanitized lifecycle events for start, success, and failure without changing matching, payload construction, command execution, or failure policies.
+- **Hook runtime (`src/hooks/mod.rs`):** Emit or return sanitized lifecycle events for start, success, and failure without changing matching, payload construction, command execution, or failure policies.
 - **Agent tool lifecycle (`src/agent/tool_lifecycle.rs`, `src/agent/session_persistence.rs`):** Persist lifecycle records best-effort to the active session and keep existing diagnostic/blocking semantics intact.
 - **Sessions and replay (`src/sessions/`, `src/context/mod.rs`, `src/persistence.rs`):** Add or extend local-only hook event handling so records are readable for UI/history but excluded from provider replay and context cache material.
 - **Mission Control replay/display (`src/tui/`, `src/output.rs`, `src/tool_display.rs` as applicable):** Render historical hook lifecycle records from session state without dispatching hooks again.
-- **Subagents (`src/subagents/`, `src/agent_runner.rs`):** Preserve or explicitly define hook boundaries for the parent `parallel_subagents` dispatch versus child subagent tool execution, with tests proving behavior.
+- **Subagents (`src/subagents/`, `src/agent/runner.rs`):** Preserve or explicitly define hook boundaries for the parent `parallel_subagents` dispatch versus child subagent tool execution, with tests proving behavior.
 - **Documentation (`README.md`, `docs/features/tool-call-hooks.md`, `docs/features/mission-control-tui.md` as applicable):** Document session logging, local-only privacy guarantees, replay behavior, and subagent hook defaults.
 - **Related ADRs:** [ADR-0021](../adr/0021-configurable-tool-call-bash-hooks.md) governs hook runtime safety; [ADR-0025](../adr/0025-config-controlled-tui-hook-visibility.md) governs TUI hook visibility; [ADR-0026](../adr/0026-session-persisted-hook-activity.md) governs session-persisted local-only hook activity.
 

@@ -64,19 +64,19 @@ Users need an inline `@filename` tagging flow that can be triggered anywhere in 
 
 ## Technical Surface
 
-- **TUI autocomplete (`src/tui/autocomplete.rs`):** Generalize the slash-command autocomplete model to support multiple candidate kinds, including slash commands and cwd-scoped file tags, without treating autocomplete as execution authority.
-- **TUI state (`src/tui/state.rs`):** Extend display-only autocomplete state with candidate kind, active token range, selected index, dismissal state, and rendered labels needed for file suggestions. Do not serialize this state.
-- **TUI prompt/input (`src/tui/input.rs`, `src/tui/prompt.rs`, `src/tui/keybindings.rs`):** Detect active `@` tokens at the cursor anywhere in prompt text, route navigation/accept/dismiss consistently with slash autocomplete, and replace only the active token on accept.
-- **TUI rendering (`src/tui/render.rs`):** Reuse the existing autocomplete popup layout and styling for file candidates, keeping it bounded and readable at small terminal sizes.
+- **TUI autocomplete (`src/tui/input/autocomplete.rs`):** Generalize the slash-command autocomplete model to support multiple candidate kinds, including slash commands and cwd-scoped file tags, without treating autocomplete as execution authority.
+- **TUI state (`src/tui/state/mod.rs`):** Extend display-only autocomplete state with candidate kind, active token range, selected index, dismissal state, and rendered labels needed for file suggestions. Do not serialize this state.
+- **TUI prompt/input (`src/tui/input/mod.rs`, `src/tui/prompt.rs`, `src/tui/input/keybindings.rs`):** Detect active `@` tokens at the cursor anywhere in prompt text, route navigation/accept/dismiss consistently with slash autocomplete, and replace only the active token on accept.
+- **TUI rendering (`src/tui/render/mod.rs`):** Reuse the existing autocomplete popup layout and styling for file candidates, keeping it bounded and readable at small terminal sizes.
 - **File candidate source:** Add or reuse a cwd-scoped file walking helper that returns relative file paths, avoids traversal outside cwd, handles hidden/ignored files according to the chosen policy, and enforces scan/result limits.
 - **Fuzzy matching/ranking:** Add deterministic matching for filename/path fragments. Prefer a small local implementation unless an existing dependency already provides suitable behavior; introduce a new dependency only if justified during implementation.
 - **README/TUI help (`README.md`, TUI help/status text):** Document how to trigger `@filename` autocomplete, controls, cwd scoping, tag insertion format, and limitations.
-- **Sessions/provider/runtime (`src/sessions/*`, `src/agent.rs`, `src/providers/*`, `src/tools/*`):** No structured behavior change expected; submitted prompt text may include `@relative/path` tags exactly as the user inserted them.
+- **Sessions/provider/runtime (`src/sessions/*`, `src/agent/mod.rs`, `src/providers/*`, `src/tools/*`):** No structured behavior change expected; submitted prompt text may include `@relative/path` tags exactly as the user inserted them.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not expected unless implementation adds a persistent indexing subsystem, broadens filesystem access policy, or introduces a significant autocomplete architecture/dependency decision.
 
 ## UX Notes
 
-- The inserted tag should use a stable relative path format, for example `@src/tui/input.rs`, so the assistant sees an unambiguous file reference in normal prompt text.
+- The inserted tag should use a stable relative path format, for example `@src/tui/input/mod.rs`, so the assistant sees an unambiguous file reference in normal prompt text.
 - Keep the interaction quiet: accepting a file suggestion edits the prompt only; it should not open the file, submit the prompt, add a transcript event, or trigger a tool call.
 - Ranking should favor exact basename matches, prefix basename matches, contiguous path fragment matches, then broader fuzzy matches. Determinism matters more than cleverness. Apparently users dislike roulette in their filename picker.
 - The popup should make it clear that results are file paths, not slash commands, while preserving the same keyboard controls.

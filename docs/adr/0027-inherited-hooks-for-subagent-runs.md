@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-05-26
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0045](../prd/0045-subagent-hook-inheritance.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [ADR-0026](0026-session-persisted-hook-activity.md); [`src/hooks.rs`](../../src/hooks.rs); [`src/subagents/mod.rs`](../../src/subagents/mod.rs); [`src/agent_runner.rs`](../../src/agent_runner.rs)
+- **Related:** [PRD-0045](../prd/0045-subagent-hook-inheritance.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [ADR-0026](0026-session-persisted-hook-activity.md); [`src/hooks/mod.rs`](../../src/hooks/mod.rs); [`src/subagents/mod.rs`](../../src/subagents/mod.rs); [`src/agent/runner.rs`](../../src/agent/runner.rs)
 - **Supersedes:** None
 
 ## Context

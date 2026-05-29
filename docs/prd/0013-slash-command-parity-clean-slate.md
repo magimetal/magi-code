@@ -56,11 +56,11 @@ Users want command parity now, even if that means fewer commands. The product di
 ## Technical Surface
 
 - **Command registry (`src/commands/mod.rs`):** Shrink built-ins to `New` and `Quit`; stop registering skill-backed slash commands; update registry/list/get tests to prove the reduced surface.
-- **Classic shell (`src/shell.rs`):** Remove built-in dispatch and handlers for model/auth/session/resume and skill slash commands; keep `/new`, `/quit`, normal prompt routing, empty input handling, and unknown-command diagnostics.
-- **TUI command integration (`src/tui/mod.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/render.rs`, `src/tui/render_prompt.rs`, `src/tui/state.rs`):** Keep `/new` and `/quit`; ensure autocomplete/help/render tests expect no removed command labels.
+- **Classic shell (`src/shell/mod.rs`):** Remove built-in dispatch and handlers for model/auth/session/resume and skill slash commands; keep `/new`, `/quit`, normal prompt routing, empty input handling, and unknown-command diagnostics.
+- **TUI command integration (`src/tui/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/render/mod.rs`, `src/tui/render/prompt.rs`, `src/tui/state/mod.rs`):** Keep `/new` and `/quit`; ensure autocomplete/help/render tests expect no removed command labels.
 - **CLI/config/session/skills (`src/cli/*`, `src/config/*`, `src/sessions/*`, `src/skills/*`, `src/agent/prompt.rs`):** Preserve non-slash-command functionality. Only remove code when it exists solely to support removed slash-command dispatch.
 - **Docs (`README.md`, historical PRD notes if needed):** Update user-facing command documentation to the two-command parity set and remove stale TUI limitation copy.
-- **Tests (`src/commands/mod.rs`, `src/shell.rs`, `src/tui/*`, `tests/foundation.rs` if impacted):** Replace old MVP command-set assertions with parity assertions and add rejection coverage for at least one removed command such as `/model` and one removed skill command such as `/skill:review`.
+- **Tests (`src/commands/mod.rs`, `src/shell/mod.rs`, `src/tui/*`, `tests/foundation.rs` if impacted):** Replace old MVP command-set assertions with parity assertions and add rejection coverage for at least one removed command such as `/model` and one removed skill command such as `/skill:review`.
 - **Related ADRs:** [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not expected unless implementation introduces a durable shared command architecture rather than reducing the existing surface.
 
 ## UX Notes
