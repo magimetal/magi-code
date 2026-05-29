@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, provider/model defaults, compaction model overrides, context limits, autocomplete, session titles, and auth-record boundaries.
+Configure local runtime state, settings precedence, non-secret options, provider/model defaults, compaction model overrides, context limits, autocomplete, session titles, skill discovery roots, and auth-record boundaries.
 
 ## Details
 
@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, compaction, context, TUI autocomplete/effects, tool, session-title, custom-provider, disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret provider, model, output, compaction, context, TUI autocomplete/effects, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
@@ -94,6 +94,9 @@ Configuration precedence:
       }
     ]
   },
+  "skills": {
+    "additional_paths": ["/Users/example/Dev/magi-skills/skills"]
+  },
   "custom_providers": {
     "local-provider": {
       "label": "Local Provider",
@@ -114,6 +117,7 @@ Configuration precedence:
 
 Notes:
 
+- `skills.additional_paths` is optional and non-secret. Each entry must be an absolute directory path containing `<skill-name>/SKILL.md` children. Relative entries are skipped and reported as skill-discovery diagnostics. Configured roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured roots override earlier configured roots for same-name skills.
 - `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. Explicit reasoning effort is sent for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`) and for custom providers only when cached catalog metadata from an exact `models.dev` namespace match explicitly marks reasoning effort as supported. For custom providers, that namespace comes from explicit `models_dev_provider`, or from the custom provider id (`custom_providers.<id>`) when `models_dev_provider` is omitted. Unsupported or unknown providers/models safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
 - `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires an exact namespace and exact model id match in `models.dev`; magi-code does not infer namespaces from labels, hosts, model prefixes, or base URLs. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
 - `custom_providers.<id>.use_responses_endpoint` is optional, non-secret, provider-local endpoint metadata. Omitted or `false` sends runtime requests to `{base_url}/chat/completions`; `true` sends runtime requests to `{base_url}/responses`. Model discovery still uses `{base_url}/models`. `base_url` remains the API root ending in `/v1`, not an endpoint URL. `/login custom-provider` does not prompt for this field; edit `settings.json` to opt in. `openai-codex` is separate and unaffected.
@@ -153,6 +157,7 @@ Notes:
 | Compaction provider/model | `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Optional non-secret ids for `/compact`; absent settings inherit the active assistant provider/model, while partial or blank overrides fail locally. |
 | Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
 | TUI effects mode | `tui.effects` | None | Optional non-secret Mission Control display setting: `off`, `reduced`, `standard`, or `full`. Defaults to `standard`; `standard` includes activity completion flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal; `full` currently matches `standard` for shipped effects. |
+| Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing `<skill-name>/SKILL.md` children; relative entries are skipped with diagnostics. |
 | Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 

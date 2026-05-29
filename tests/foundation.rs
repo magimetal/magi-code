@@ -1,7 +1,7 @@
 use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
     commands::{BuiltInCommand, CommandRegistry},
-    config::{CliConfigOverrides, McPaths, Settings, TuiEffectMode, TuiSettings},
+    config::{CliConfigOverrides, McPaths, Settings, SkillsSettings, TuiEffectMode, TuiSettings},
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
     instructions::{InstructionSourceKind, discover_agents},
     sessions::{SessionManager, validate_session_id},
@@ -43,6 +43,7 @@ fn documented_public_modules_remain_importable_for_compatibility() {
     assert!(settings.context.unwrap().enabled);
     assert_eq!(settings.thinking_level, Some(ThinkingLevel::Low));
     assert_eq!(settings.tui.effects, TuiEffectMode::Reduced);
+    let _skills_settings = SkillsSettings::default();
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));
     let _overrides = CliConfigOverrides::default();
@@ -60,6 +61,7 @@ fn documented_public_modules_remain_importable_for_compatibility() {
         mc_skills: paths.skills,
         repo_skills: paths.root.join(".agents/skills"),
         legacy_agents_skills: paths.root.join("legacy-skills"),
+        additional_paths: Vec::new(),
     });
     assert!(discovery.skills.is_empty());
 }

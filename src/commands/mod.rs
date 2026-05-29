@@ -125,6 +125,7 @@ mod tests {
             mc_skills,
             repo_skills: temp.path().join("missing-repo"),
             legacy_agents_skills: temp.path().join("missing-legacy"),
+            additional_paths: Vec::new(),
         });
         assert!(discovery.skills.contains_key("review"));
 

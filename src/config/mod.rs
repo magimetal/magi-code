@@ -23,7 +23,7 @@ pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub(crate) use settings::{CompactionConfig, SessionTitleConfig};
 pub use settings::{
-    CompactionSettings, SessionTitleSettings, Settings, TuiEffectMode, TuiSettings,
+    CompactionSettings, SessionTitleSettings, Settings, SkillsSettings, TuiEffectMode, TuiSettings,
     disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
     set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
