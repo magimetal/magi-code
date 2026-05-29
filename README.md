@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.19.3" src="https://img.shields.io/badge/version-0.19.3-blue">
+  <img alt="Version 0.19.4" src="https://img.shields.io/badge/version-0.19.4-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
@@ -167,6 +167,7 @@ Additional configuration notes:
 
 - `/compact` uses the active provider/model by default. To use a separate summary model, set both non-secret `compaction.provider` and `compaction.model`.
 - Custom provider settings may include optional non-secret `models_dev_provider` to opt into exact `models.dev` namespace enrichment for matching model ids. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace.
+- Custom provider settings may include optional non-secret `use_responses_endpoint`. Omitted or `false` keeps `{base_url}/chat/completions`; `true` uses `{base_url}/responses`. `base_url` must still be the `/v1` API root. `/login custom-provider` does not prompt for this field; edit `settings.json` to opt in. `openai-codex` is unaffected.
 - Explicit `models_dev_provider` overrides provider-id fallback. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
 - Enrichment never infers namespaces from labels, hosts, model prefixes, or base URLs. Output-token limits are not used as context budgets.
 - Hook commands are shell command strings. Python scripts work when invoked shell-compatibly, such as `python3 scripts/magi-hooks/audit.py` or an executable shebang script.

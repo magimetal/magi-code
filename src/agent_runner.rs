@@ -89,6 +89,23 @@ fn apply_cached_context_window_if_eligible(
     }
 }
 
+fn custom_provider_from_config<T>(
+    provider_id: &str,
+    model: &str,
+    api_key: Option<String>,
+    custom: &CustomProviderConfig,
+    transport: T,
+) -> OpenAiCompatibleProvider<T> {
+    OpenAiCompatibleProvider::custom(
+        provider_id.to_string(),
+        model.to_string(),
+        api_key,
+        custom.base_url.clone(),
+        custom.use_responses_endpoint,
+        transport,
+    )
+}
+
 pub(crate) fn provider_from_selection(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
@@ -114,11 +131,11 @@ pub(crate) fn provider_from_selection(
             let Some(custom) = selected_custom_provider else {
                 unreachable!("provider support checked above")
             };
-            Ok(Arc::new(OpenAiCompatibleProvider::custom(
-                provider_id.to_string(),
-                selection.model.clone(),
+            Ok(Arc::new(custom_provider_from_config(
+                provider_id,
+                &selection.model,
                 Some(key),
-                custom.base_url.clone(),
+                custom,
                 ReqwestHttpTransport,
             )))
         }
@@ -126,11 +143,11 @@ pub(crate) fn provider_from_selection(
             let Some(custom) = selected_custom_provider else {
                 unreachable!("provider support checked above")
             };
-            Ok(Arc::new(OpenAiCompatibleProvider::custom(
-                provider_id.to_string(),
-                selection.model.clone(),
+            Ok(Arc::new(custom_provider_from_config(
+                provider_id,
+                &selection.model,
                 None,
-                custom.base_url.clone(),
+                custom,
                 ReqwestHttpTransport,
             )))
         }
@@ -342,6 +359,9 @@ mod primary_agent_tests {
         }
     }
 
+    #[derive(Debug, Clone)]
+    struct NoopTransport;
+
     fn base_agent() -> AgentSession {
         AgentSession::new(
             "gpt-test",
@@ -388,6 +408,45 @@ mod primary_agent_tests {
             error,
             "unsupported provider 'unsupported'; supported providers: 'openai-codex' and configured custom providers"
         );
+    }
+
+    #[test]
+    fn custom_provider_from_config_uses_selected_endpoint_mode() {
+        let chat = CustomProviderConfig {
+            label: "Chat Provider".to_string(),
+            base_url: "https://chat.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+            use_responses_endpoint: false,
+        };
+        let responses = CustomProviderConfig {
+            label: "Responses Provider".to_string(),
+            base_url: "https://responses.example/v1".to_string(),
+            api_key_env_var: None,
+            models_dev_provider: None,
+            use_responses_endpoint: true,
+        };
+        let request = crate::providers::ProviderRequest::new(
+            "model-a",
+            vec![crate::providers::ChatMessage::user("hello")],
+        );
+
+        let chat_http =
+            custom_provider_from_config("chat-provider", "model-a", None, &chat, NoopTransport)
+                .build_http_request(&request);
+        let responses_http = custom_provider_from_config(
+            "responses-provider",
+            "model-a",
+            None,
+            &responses,
+            NoopTransport,
+        )
+        .build_http_request(&request);
+
+        assert_eq!(chat_http.url, "https://chat.example/v1/chat/completions");
+        assert_eq!(responses_http.url, "https://responses.example/v1/responses");
+        assert!(chat_http.body.get("messages").is_some());
+        assert!(responses_http.body.get("input").is_some());
     }
 
     #[test]

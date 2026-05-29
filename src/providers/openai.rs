@@ -47,7 +47,9 @@ pub struct OpenAiCompatibleProvider<T> {
     model: String,
     api_key: Option<String>,
     chat_completions_url: String,
+    responses_url: String,
     models_url: String,
+    use_responses_endpoint: bool,
     provider_id: String,
     transport: T,
 }
@@ -58,6 +60,7 @@ impl<T> OpenAiCompatibleProvider<T> {
         model: impl Into<String>,
         api_key: Option<String>,
         base_url: impl Into<String>,
+        use_responses_endpoint: bool,
         transport: T,
     ) -> Self {
         let base_url = base_url.into();
@@ -65,18 +68,31 @@ impl<T> OpenAiCompatibleProvider<T> {
             model: model.into(),
             api_key,
             chat_completions_url: format!("{base_url}/chat/completions"),
+            responses_url: format!("{base_url}/responses"),
             models_url: format!("{base_url}/models"),
+            use_responses_endpoint,
             provider_id: provider_id.into(),
             transport,
         }
     }
 
     pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
+        let (url, body) = if self.use_responses_endpoint {
+            (
+                self.responses_url.clone(),
+                openai_compatible_responses_body(&self.model, request),
+            )
+        } else {
+            (
+                self.chat_completions_url.clone(),
+                openai_compatible_chat_completions_body(&self.model, request),
+            )
+        };
         HttpRequest {
             method: "POST".to_string(),
-            url: self.chat_completions_url.clone(),
+            url,
             headers: sse_json_headers(self.api_key.as_deref()),
-            body: openai_compatible_chat_completions_body(&self.model, request),
+            body,
         }
     }
 
@@ -546,6 +562,31 @@ pub(crate) fn openai_compatible_chat_completions_body(
     body
 }
 
+pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRequest) -> Value {
+    let instructions = response_instructions(request);
+    let mut input = Vec::new();
+    for item in request.conversation_items() {
+        append_conversation_item_as_response_input(&mut input, item);
+    }
+    let mut body = json!({
+        "model": model,
+        "store": false,
+        "stream": request.stream,
+        "instructions": instructions,
+        "input": input,
+    });
+    if request.tools_enabled() {
+        body["tools"] = mvp_tool_definitions_json();
+        body["tool_choice"] = json!("auto");
+    }
+    if request.explicit_reasoning_supported()
+        && let Some(effort) = request.thinking_level.explicit_effort()
+    {
+        body["reasoning"] = json!({"effort": effort});
+    }
+    body
+}
+
 #[derive(Debug, Default)]
 struct ChatBodyBuildState {
     messages: Vec<Value>,
@@ -734,17 +775,7 @@ fn chat_content_value(content: Option<&Value>) -> Value {
 }
 
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
-    let instructions = request
-        .conversation_items()
-        .iter()
-        .filter_map(|item| match item {
-            ProviderConversationItem::Message(message) if message.role == MessageRole::System => {
-                Some(message.content.as_str())
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let instructions = response_instructions(request);
     let mut input = Vec::new();
     for item in request.conversation_items() {
         append_conversation_item_as_response_input(&mut input, item);
@@ -765,6 +796,20 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
     }
     insert_reasoning(&mut body, model, request.thinking_level);
     body
+}
+
+fn response_instructions(request: &ProviderRequest) -> String {
+    request
+        .conversation_items()
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::Message(message) if message.role == MessageRole::System => {
+                Some(message.content.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn append_conversation_item_as_response_input(
@@ -937,6 +982,7 @@ mod tests {
             "model-a",
             None,
             "http://localhost:8080/v1",
+            false,
             NoopTransport,
         );
         let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
@@ -962,6 +1008,7 @@ mod tests {
             "model-a",
             Some("runtime-key".to_string()),
             "http://localhost:8080/v1",
+            false,
             NoopTransport,
         );
         let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
@@ -979,6 +1026,214 @@ mod tests {
                 .get("authorization"),
             Some(&"Bearer runtime-key".to_string())
         );
+    }
+
+    #[test]
+    fn request_construction_selects_custom_chat_or_responses_endpoint_mode() {
+        let messages = vec![ChatMessage::system("system"), ChatMessage::user("hello")];
+        let request = ProviderRequest::new("ignored", messages);
+        let chat_provider = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            Some("runtime-key".to_string()),
+            "http://localhost:8080/v1",
+            false,
+            NoopTransport,
+        );
+        let chat = chat_provider.build_http_request(&request);
+        assert_eq!(chat.url, "http://localhost:8080/v1/chat/completions");
+        assert!(chat.body.get("messages").is_some());
+        assert!(chat.body.get("input").is_none());
+
+        let responses_provider = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            Some("runtime-key".to_string()),
+            "http://localhost:8080/v1",
+            true,
+            NoopTransport,
+        );
+        let responses = responses_provider.build_http_request(&request);
+        assert_eq!(responses.url, "http://localhost:8080/v1/responses");
+        let expected_bearer = ["Bearer", "runtime-key"].join(" ");
+        assert_eq!(responses.headers["authorization"], expected_bearer);
+        assert_eq!(responses.body["model"], "model-a");
+        assert_eq!(responses.body["store"], false);
+        assert_eq!(responses.body["stream"], true);
+        assert_eq!(responses.body["instructions"], "system");
+        assert_eq!(responses.body["input"][0]["role"], "user");
+        assert_eq!(responses.body["tool_choice"], "auto");
+        assert!(responses.body.get("tools").is_some());
+        assert!(responses.body.get("messages").is_none());
+        assert!(responses.body.get("reasoning_effort").is_none());
+        assert!(responses.body.get("include").is_none());
+        assert!(responses.body.get("text").is_none());
+        assert!(responses.body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn custom_responses_headers_stay_custom_provider_only() {
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
+        let no_key = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            None,
+            "http://localhost:8080/v1",
+            true,
+            NoopTransport,
+        )
+        .build_http_request(&request);
+        assert_eq!(
+            no_key.headers.keys().cloned().collect::<Vec<_>>(),
+            vec!["accept", "content-type", "user-agent"]
+        );
+        assert!(!no_key.headers.contains_key("authorization"));
+
+        let with_key = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            Some("runtime-key".to_string()),
+            "http://localhost:8080/v1",
+            true,
+            NoopTransport,
+        )
+        .build_http_request(&request);
+        assert_eq!(
+            with_key.headers.keys().cloned().collect::<Vec<_>>(),
+            vec!["accept", "authorization", "content-type", "user-agent"]
+        );
+        let expected_bearer = ["Bearer", "runtime-key"].join(" ");
+        assert_eq!(with_key.headers["authorization"], expected_bearer);
+        assert!(!with_key.headers.contains_key("chatgpt-account-id"));
+        assert!(!with_key.headers.contains_key("originator"));
+        assert!(!with_key.headers.contains_key("openai-beta"));
+    }
+
+    #[test]
+    fn custom_responses_catalog_request_still_targets_models() {
+        let provider = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            Some("runtime-key".to_string()),
+            "http://localhost:8080/v1",
+            true,
+            NoopTransport,
+        );
+
+        let http = provider.build_model_catalog_request();
+
+        assert_eq!(http.method, "GET");
+        assert_eq!(http.url, "http://localhost:8080/v1/models");
+        let expected_bearer = ["Bearer", "runtime-key"].join(" ");
+        assert_eq!(http.headers["authorization"], expected_bearer);
+        assert_eq!(http.body, Value::Null);
+    }
+
+    #[test]
+    fn custom_responses_body_preserves_tool_continuation_and_reasoning_shape() {
+        let request = ProviderRequest::from_conversation(
+            "model-a",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::system("sys")),
+                ProviderConversationItem::Message(ChatMessage::user("old")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": "{\"path\":\"a.txt\"}",
+                    "status": "completed"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_1".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "file contents".to_string(),
+                }),
+            ],
+        )
+        .with_thinking_level(crate::thinking::ThinkingLevel::High)
+        .with_explicit_reasoning_support(true);
+
+        let body = openai_compatible_responses_body("model-a", &request);
+        let input = body["input"].as_array().unwrap();
+
+        assert_eq!(body["instructions"], "sys");
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(input[0]["role"], "user");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[1]["call_id"], "call_1");
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(input[2]["call_id"], "call_1");
+        assert_eq!(input.len(), 3);
+
+        let unsupported = ProviderRequest::new("model-a", vec![ChatMessage::user("think")])
+            .with_thinking_level(crate::thinking::ThinkingLevel::High);
+        assert!(
+            openai_compatible_responses_body("model-a", &unsupported)
+                .get("reasoning")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn custom_responses_failure_diagnostic_redacts_secrets() {
+        let api_key = "runtime-header-secret";
+        let body_secret = ["sk", "fakeKeyOnlyForRedactionCoverage123"].join("-");
+        let jwt = "eyJfakeHeader.eyJfakePayload.fakeSignature";
+        let bearer = ["Bearer", "bodySecret123"].join(" ");
+        let account_id = "acct-secret-123";
+        let mut body_json = serde_json::Map::new();
+        body_json.insert("error".to_string(), Value::String("invalid".to_string()));
+        body_json.insert("api_key".to_string(), Value::String(body_secret.clone()));
+        body_json.insert("authorization".to_string(), Value::String(bearer));
+        body_json.insert("token".to_string(), Value::String(jwt.to_string()));
+        body_json.insert(
+            "accountId".to_string(),
+            Value::String(account_id.to_string()),
+        );
+        let response_body = Value::Object(body_json).to_string();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_bytes = [0_u8; 2048];
+            let _ = std::io::Read::read(&mut stream, &mut request_bytes);
+            let headers = format!(
+                "HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                response_body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, headers.as_bytes());
+            let _ = std::io::Write::write_all(&mut stream, response_body.as_bytes());
+        });
+        let provider = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            Some(api_key.to_string()),
+            base_url,
+            true,
+            crate::providers::ReqwestHttpTransport,
+        );
+
+        let error = provider
+            .stream(
+                ProviderRequest::new_without_tools("model-a", vec![ChatMessage::user("hello")]),
+                &mut |_| Ok(()),
+            )
+            .unwrap_err()
+            .to_string();
+        handle.join().unwrap();
+
+        assert!(error.contains("/v1/responses"), "{error}");
+        assert!(error.contains("401 Unauthorized"), "{error}");
+        assert!(error.contains("invalid"), "{error}");
+        assert!(!error.contains(api_key), "{error}");
+        assert!(!error.contains(&body_secret), "{error}");
+        assert!(!error.contains("bodySecret123"), "{error}");
+        assert!(!error.contains(jwt), "{error}");
+        assert!(!error.contains(account_id), "{error}");
     }
 
     #[test]
@@ -1041,12 +1296,26 @@ mod tests {
             "model-a",
             None,
             "http://localhost:8080/v1",
+            false,
             NoopTransport,
         );
         let chat_body = chat_provider.build_http_request(&request).body;
         assert!(chat_body.get("tools").is_none());
         assert!(chat_body.get("tool_choice").is_none());
         assert!(chat_body.get("parallel_tool_calls").is_none());
+
+        let responses_provider = OpenAiCompatibleProvider::custom(
+            "local-ai",
+            "model-a",
+            None,
+            "http://localhost:8080/v1",
+            true,
+            NoopTransport,
+        );
+        let responses_body = responses_provider.build_http_request(&request).body;
+        assert!(responses_body.get("tools").is_none());
+        assert!(responses_body.get("tool_choice").is_none());
+        assert!(responses_body.get("parallel_tool_calls").is_none());
 
         let codex_provider = OpenAiCodexProvider::new(
             "gpt-5",

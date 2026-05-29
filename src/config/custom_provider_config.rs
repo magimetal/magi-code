@@ -18,6 +18,8 @@ pub struct CustomProviderConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub models_dev_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub use_responses_endpoint: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +214,12 @@ pub fn make_custom_provider_config(
         base_url: normalize_custom_provider_base_url(base_url)?,
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
         models_dev_provider: None,
+        use_responses_endpoint: false,
     })
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn deserialize_optional_env_var<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>

@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-05-29
+
+### Added
+
+- Added provider-local `custom_providers.<id>.use_responses_endpoint` so custom OpenAI-compatible providers can opt into `{base_url}/responses`; omitted or `false` providers continue using `{base_url}/chat/completions`.
+
+### Documentation
+
+- Documented endpoint-mode placement, the `/v1` API-root rule, unchanged `{base_url}/models` discovery, no auto-detection, `openai-codex` separation, PRD-0051/ADR-0031 status, example settings, and README quick-start/configuration documentation refreshes since `v0.19.3`.
+
 ## [0.19.3] - 2026-05-27
 
 ### Fixed

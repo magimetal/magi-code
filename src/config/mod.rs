@@ -942,6 +942,32 @@ mod tests {
                 .as_deref(),
             Some("openrouter")
         );
+        assert!(!no_auth.custom_providers["local"].use_responses_endpoint);
+        let explicit_false: Settings = serde_json::from_str(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":false}}}"#,
+        )
+        .unwrap();
+        assert!(!explicit_false.custom_providers["local"].use_responses_endpoint);
+        let explicit_true: Settings = serde_json::from_str(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":true}}}"#,
+        )
+        .unwrap();
+        assert!(explicit_true.custom_providers["local"].use_responses_endpoint);
+        let serialized_true = serde_json::to_string(&explicit_true).unwrap();
+        assert!(serialized_true.contains("use_responses_endpoint"));
+        let invalid_endpoint_mode = serde_json::from_str::<Settings>(
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","use_responses_endpoint":"true"}}}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            invalid_endpoint_mode.contains("invalid type"),
+            "{invalid_endpoint_mode}"
+        );
+        assert!(
+            invalid_endpoint_mode.contains("boolean"),
+            "{invalid_endpoint_mode}"
+        );
         let whitespace: Settings = serde_json::from_str(
             r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","api_key_env_var":"   "}}}"#,
         )
@@ -950,6 +976,7 @@ mod tests {
         let serialized = serde_json::to_string(&no_auth).unwrap();
         assert!(!serialized.contains("api_key_env_var"));
         assert!(serialized.contains("models_dev_provider"));
+        assert!(!serialized.contains("use_responses_endpoint"));
     }
 
     #[test]
@@ -995,6 +1022,7 @@ mod tests {
         assert!(text.contains("custom_providers"));
         assert!(text.contains("base_url"));
         assert!(text.contains("api_key_env_var"));
+        assert!(!text.contains("use_responses_endpoint"));
         assert!(!text.contains("catalog_path"));
     }
 
@@ -1699,6 +1727,7 @@ mod tests {
                     base_url: "http://localhost:8080/v1".to_string(),
                     api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
                     models_dev_provider: None,
+                    use_responses_endpoint: false,
                 },
             )]),
             thinking_level: ThinkingLevel::Default,

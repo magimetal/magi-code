@@ -173,6 +173,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         )
     }
@@ -452,6 +453,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             CapturingTransport::default(),
         );
         let request = ProviderRequest::new(
@@ -733,6 +735,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             CapturingTransport::default(),
         );
         let request = ProviderRequest::new(
@@ -760,6 +763,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             CapturingTransport::default(),
         );
         let request = ProviderRequest::new(
@@ -807,6 +811,7 @@ mod tests {
             "gpt-5.5",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             CapturingTransport::default(),
         );
         let http = provider.build_http_request(&ProviderRequest::new(
@@ -834,6 +839,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -876,6 +882,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -911,6 +918,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -941,11 +949,12 @@ mod tests {
     }
 
     #[test]
-    fn stream_parser_does_not_duplicate_final_full_text_after_delta() {
+    fn responses_endpoint_provider_streams_response_text_events() {
         let transport = CapturingTransport {
             chunks: vec![concat!(
                 "data: {\"type\":\"response.output_text.delta\",\"delta\":\"MC_LIVE_OK_2026\"}\n\n",
                 "data: {\"type\":\"response.output_text.done\",\"text\":\"MC_LIVE_OK_2026\"}\n\n",
+                "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}\n\n",
                 "data: [DONE]\n\n"
             )
             .to_string()],
@@ -955,6 +964,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            true,
             transport,
         );
         let mut text = String::new();
@@ -977,10 +987,24 @@ mod tests {
                 .count(),
             1
         );
+        assert!(events.contains(&ProviderEvent::Usage(Usage {
+            input: 2,
+            output: 3,
+            cache_read: 0,
+            cache_write: 0,
+            total: 5,
+        })));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| **event == ProviderEvent::Done)
+                .count(),
+            1
+        );
     }
 
     #[test]
-    fn stream_parser_emits_responses_function_call_events() {
+    fn responses_endpoint_provider_streams_function_call_events() {
         let transport = CapturingTransport {
             chunks: vec![concat!(
                 "data: {\"type\":\"response.output_item.done\",",
@@ -997,6 +1021,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            true,
             transport,
         );
         let mut events = Vec::new();
@@ -1027,6 +1052,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -1067,6 +1093,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -1116,6 +1143,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -1148,6 +1176,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();
@@ -1185,6 +1214,7 @@ mod tests {
             "codex-test",
             Some("secret".to_string()),
             "https://provider.test/v1",
+            false,
             transport,
         );
         let mut events = Vec::new();

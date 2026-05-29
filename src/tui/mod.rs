@@ -2186,6 +2186,7 @@ mod tests {
                         base_url: "http://localhost:11434/v1".to_string(),
                         api_key_env_var: None,
                         models_dev_provider: None,
+                        use_responses_endpoint: false,
                     },
                 )]),
                 ..Default::default()
@@ -3476,6 +3477,7 @@ mod tests {
                 base_url: "http://localhost:11434/v1".to_string(),
                 api_key_env_var: None,
                 models_dev_provider: None,
+                use_responses_endpoint: false,
             },
         );
         crate::config::write_settings(

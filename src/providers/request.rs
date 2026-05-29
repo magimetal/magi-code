@@ -410,6 +410,7 @@ mod tests {
                 base_url: "http://localhost:8080/v1".to_string(),
                 api_key_env_var: None,
                 models_dev_provider: None,
+                use_responses_endpoint: false,
             },
         );
         let config = EffectiveConfig {

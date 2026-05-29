@@ -248,6 +248,7 @@ pub fn load_aggregated_catalog(
             providers::DEFAULT_CODEX_MODEL,
             api_key,
             custom.base_url.clone(),
+            custom.use_responses_endpoint,
             crate::providers::ReqwestHttpTransport,
         )
         .discover_model_catalog()
@@ -315,6 +316,7 @@ fn load_custom_provider_catalog(
         providers::DEFAULT_CODEX_MODEL,
         api_key,
         custom.base_url.clone(),
+        custom.use_responses_endpoint,
         crate::providers::ReqwestHttpTransport,
     )
     .discover_model_catalog()
@@ -979,6 +981,7 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: Some("openai".to_string()),
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
@@ -1023,6 +1026,7 @@ mod tests {
             base_url: "https://provider.example/v1".to_string(),
             api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
 
@@ -1060,6 +1064,7 @@ mod tests {
             base_url: "not a url".to_string(),
             api_key_env_var: None,
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("invalid-provider", "gpt-5.5");
 
@@ -1102,6 +1107,7 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("custom-openai", "gpt-5.5");
 
@@ -1142,6 +1148,7 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
@@ -1190,6 +1197,7 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
             models_dev_provider: Some("openrouter".to_string()),
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
 
@@ -1218,7 +1226,31 @@ mod tests {
             base_url: "http://127.0.0.1:1/v1".to_string(),
             api_key_env_var: None,
             models_dev_provider: models_dev_provider.map(str::to_string),
+            use_responses_endpoint: false,
         }
+    }
+
+    #[test]
+    fn model_catalog_cache_ignores_custom_provider_endpoint_mode() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let chat_mode = custom_provider_config_with_models_dev_provider(None);
+        write_custom_provider_catalog_cache(
+            &paths,
+            "local-ai",
+            &chat_mode,
+            &[ModelCatalogEntry::new("local-ai", "cached-model")],
+        )
+        .unwrap();
+
+        let responses_mode = CustomProviderConfig {
+            use_responses_endpoint: true,
+            ..chat_mode
+        };
+        let cached = read_custom_provider_catalog_cache(&paths, "local-ai", &responses_mode)
+            .expect("endpoint mode must not affect model catalog cache identity");
+
+        assert_eq!(cached.entries[0].model, "cached-model");
     }
 
     #[test]
@@ -1261,6 +1293,7 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let legacy_fingerprint = CatalogCacheFingerprint {
             models_dev_provider: None,
@@ -1286,6 +1319,7 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_string(),
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let old_fingerprint = CatalogCacheFingerprint {
             models_dev_provider: Some("openai".to_string()),
@@ -1352,6 +1386,7 @@ mod tests {
             base_url: "https://provider.example/v1".to_string(),
             api_key_env_var: None,
             models_dev_provider: None,
+            use_responses_endpoint: false,
         };
         let entry = ModelCatalogEntry::new("missing-provider", "gpt-test");
 
@@ -1600,6 +1635,7 @@ mod tests {
                             base_url: "http://127.0.0.1:1/v1".to_string(),
                             api_key_env_var: None,
                             models_dev_provider: None,
+                            use_responses_endpoint: false,
                         },
                     ),
                     (
@@ -1609,6 +1645,7 @@ mod tests {
                             base_url: "http://127.0.0.1:2/v1".to_string(),
                             api_key_env_var: None,
                             models_dev_provider: None,
+                            use_responses_endpoint: false,
                         },
                     ),
                 ]),
@@ -1666,6 +1703,7 @@ mod tests {
                         base_url: "http://localhost:8080/v1".to_string(),
                         api_key_env_var: Some(env_var.to_string()),
                         models_dev_provider: None,
+                        use_responses_endpoint: false,
                     },
                 )]),
                 ..Default::default()

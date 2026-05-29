@@ -16,6 +16,15 @@
     "provider": "openai-codex",
     "model": "gpt-5.5"
   },
+  "custom_providers": {
+    "hosted-provider": {
+      "label": "Hosted Provider",
+      "base_url": "https://provider.example/v1",
+      "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
+      "models_dev_provider": "openrouter",
+      "use_responses_endpoint": true
+    }
+  },
   "context": {
     "enabled": true,
     "max_tokens": 128000,
