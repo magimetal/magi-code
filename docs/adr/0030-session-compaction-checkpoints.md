@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-05-27
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0050](../prd/0050-session-compaction-slash-command.md); [ADR-0004](0004-use-token-aware-context-and-local-caching.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0013](0013-runtime-markdown-prompt-templates.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [`src/context/mod.rs`](../../src/context/mod.rs); [`src/sessions/mod.rs`](../../src/sessions/mod.rs); [`src/agent.rs`](../../src/agent.rs); [`src/commands/mod.rs`](../../src/commands/mod.rs); [`src/config/settings.rs`](../../src/config/settings.rs); [`prompts/`](../../prompts/)
+- **Related:** [PRD-0050](../prd/0050-session-compaction-slash-command.md); [ADR-0004](0004-use-token-aware-context-and-local-caching.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0013](0013-runtime-markdown-prompt-templates.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [`src/context/mod.rs`](../../src/context/mod.rs); [`src/sessions/mod.rs`](../../src/sessions/mod.rs); [`src/agent/mod.rs`](../../src/agent/mod.rs); [`src/commands/mod.rs`](../../src/commands/mod.rs); [`src/config/settings.rs`](../../src/config/settings.rs); [`prompts/`](../../prompts/)
 - **Supersedes:** None
 
 ## Context

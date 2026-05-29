@@ -64,9 +64,9 @@ This PRD defines a bounded v1 for primary agents: user-authored markdown profile
 
 ## Technical Surface
 
-- **Rust CLI crate:** main assistant session and prompt construction in `src/agent.rs` and `src/agent/prompt.rs`.
+- **Rust CLI crate:** main assistant session and prompt construction in `src/agent/mod.rs` and `src/agent/prompt.rs`.
 - **Profile discovery:** new primary-agent discovery should align with the existing markdown/frontmatter profile conventions in `src/subagents/profiles.rs` without changing subagent identity behavior.
-- **Mission Control TUI state/input/rendering:** selected primary agent state, `Shift-Tab` handling, and prompt border rendering in `src/tui/state.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/render_prompt.rs`, and adjacent TUI modules.
+- **Mission Control TUI state/input/rendering:** selected primary agent state, `Shift-Tab` handling, and prompt border rendering in `src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/render/prompt.rs`, and adjacent TUI modules.
 - **Prompt isolation:** child subagent construction in `src/subagents/` and related prompt plumbing must remain excluded from selected primary agent prompt append behavior.
 - **Config/state:** user-authored profile root under the Magi-code config directory; exact directory name and precedence should be documented during implementation.
 - **Documentation:** README/runtime configuration and TUI usage docs should describe profile file format, discovery location, `Shift-Tab` selection, `Agent: None` display, and main-assistant-only prompt scope.

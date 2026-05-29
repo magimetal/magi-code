@@ -72,12 +72,12 @@ Users need an explicit `/prune-sessions` slash command that deletes old local se
 ## Technical Surface
 
 - **Command registry (`src/commands/mod.rs`):** Add `BuiltInCommand::PruneSessions`, command name `prune-sessions`, user-facing description, listing/autocomplete expectations, and registry tests.
-- **Classic shell (`src/shell.rs`):** Parse optional days argument through existing built-in command argument flow, reject invalid argument forms before deletion, run pruning as a local command, and append sanitized diagnostics only on errors.
-- **Mission Control command routing (`src/tui/submit_command.rs`, `src/tui/mod.rs`, `src/tui/session_commands.rs`, `src/tui/session_history.rs`):** Recognize `/prune-sessions [days]`, require idle state, execute local pruning through shared logic, show concise success/failure toasts/status, and refresh session lists after deletion.
+- **Classic shell (`src/shell/mod.rs`):** Parse optional days argument through existing built-in command argument flow, reject invalid argument forms before deletion, run pruning as a local command, and append sanitized diagnostics only on errors.
+- **Mission Control command routing (`src/tui/input/submit_command.rs`, `src/tui/mod.rs`, `src/tui/sessions/commands.rs`, `src/tui/sessions/history.rs`):** Recognize `/prune-sessions [days]`, require idle state, execute local pruning through shared logic, show concise success/failure toasts/status, and refresh session lists after deletion.
 - **Session management (`src/sessions/mod.rs`):** Add a focused helper to list/prune eligible top-level session JSONL files by activity age, preserving `validate_session_id`, root-bounded path construction, active-session skip, tolerant timestamp handling, and partial-failure reporting.
 - **CLI/session startup (`src/cli/interactive.rs`, `src/cli/mod.rs` if needed):** Ensure command has access to configured `SessionManager` even when no active session exists, and ensure continued/resumed sessions handle missing pruned files through existing errors/selection behavior.
 - **Documentation (`README.md`, `docs/features/commands-and-interfaces.md`, `docs/features/sessions-context-cache.md`):** Document syntax, default retention, examples, destructive local deletion, active-session protection, and unsupported argument forms.
-- **Tests (`src/commands/mod.rs`, `src/shell.rs`, `src/tui/*`, `src/sessions/mod.rs`, docs/example checks as appropriate):** Cover shared command discovery, parse/dispatch, pruning behavior, safety bounds, TUI idle guard, result text, no-op errors, and documentation references.
+- **Tests (`src/commands/mod.rs`, `src/shell/mod.rs`, `src/tui/*`, `src/sessions/mod.rs`, docs/example checks as appropriate):** Cover shared command discovery, parse/dispatch, pruning behavior, safety bounds, TUI idle guard, result text, no-op errors, and documentation references.
 - **Related ADRs:** N/A for expected implementation; no ADR required unless pruning changes persistence architecture, session root layout, config schema, or runtime command ownership.
 
 ## UX Notes

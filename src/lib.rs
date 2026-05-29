@@ -1,6 +1,4 @@
 mod agent;
-mod agent_runner;
-mod cancellation;
 mod cli;
 pub mod commands;
 mod compaction;
@@ -16,10 +14,8 @@ mod primary_agents;
 mod providers;
 mod rendering;
 mod self_update;
-mod session_titles;
 pub mod sessions;
 mod shell;
-mod shell_runtime;
 pub mod skills;
 mod subagents;
 mod thinking;

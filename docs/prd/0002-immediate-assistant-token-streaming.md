@@ -61,10 +61,10 @@ This change is needed because the provider layer already uses streaming response
 
 ## Technical Surface
 
-- **Agent runtime (`src/agent.rs`):** Existing `ProviderEvent::TextDelta` handling already accumulates assistant text and records `assistant_chunk`; implementation should add a narrow user-visible streaming output path without weakening final-output accumulation or tool-loop continuation behavior.
+- **Agent runtime (`src/agent/mod.rs`):** Existing `ProviderEvent::TextDelta` handling already accumulates assistant text and records `assistant_chunk`; implementation should add a narrow user-visible streaming output path without weakening final-output accumulation or tool-loop continuation behavior.
 - **Provider layer (`src/providers/mod.rs`, `src/providers/stream.rs`, `src/providers/openai.rs`):** Providers already emit `ProviderEvent::TextDelta` from streamed Responses/Codex events. This PRD does not require changing provider request shape, auth, endpoints, or raw SSE parsing except for defects discovered while testing visible streaming.
 - **CLI print mode (`src/cli/mod.rs`):** Current print mode prints `output.text` after the agent turn returns. It must instead connect a streaming sink to the agent run and avoid reprinting already-streamed final text.
-- **Interactive shell (`src/shell.rs`, `src/cli/mod.rs`):** Current REPL prompt callback returns a complete `String` that is written after the turn. It must support streaming assistant text to the shell writer during the turn while preserving prompt-loop control and error reporting.
+- **Interactive shell (`src/shell/mod.rs`, `src/cli/mod.rs`):** Current REPL prompt callback returns a complete `String` that is written after the turn. It must support streaming assistant text to the shell writer during the turn while preserving prompt-loop control and error reporting.
 - **Commands (`src/commands/mod.rs`):** Slash-command behavior is not changed; normal prompts are the streaming surface.
 - **Sessions:** Existing JSONL event semantics must be preserved: chunks may be recorded as they arrive, and final assistant output remains available for resume/compaction continuity.
 - **User documentation (`README.md`):** Update feature/usage wording to state that assistant text streams during provider responses.

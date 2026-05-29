@@ -65,14 +65,14 @@ Users need an inline `$skillname` autocomplete flow that can trigger anywhere in
 
 ## Technical Surface
 
-- **TUI autocomplete (`src/tui/autocomplete.rs`):** Extend the shared autocomplete model used by slash commands and file tags to support a skill candidate kind, labels, insertion text, and bounded ranking without treating autocomplete as execution authority.
-- **TUI state (`src/tui/state.rs`):** Represent active skill-token range, candidate kind, selected index, dismissal state, and rendered labels as display-only state. Do not serialize this state.
-- **TUI prompt/input (`src/tui/input.rs`, `src/tui/prompt.rs`, `src/tui/keybindings.rs`):** Detect active `$` tokens at the cursor anywhere in prompt text, route navigation/accept/dismiss consistently with existing autocomplete, and replace only the active token on accept.
-- **TUI rendering (`src/tui/render.rs`):** Reuse the existing autocomplete popup layout and styling while visually identifying skill candidates and keeping displayed rows bounded.
+- **TUI autocomplete (`src/tui/input/autocomplete.rs`):** Extend the shared autocomplete model used by slash commands and file tags to support a skill candidate kind, labels, insertion text, and bounded ranking without treating autocomplete as execution authority.
+- **TUI state (`src/tui/state/mod.rs`):** Represent active skill-token range, candidate kind, selected index, dismissal state, and rendered labels as display-only state. Do not serialize this state.
+- **TUI prompt/input (`src/tui/input/mod.rs`, `src/tui/prompt.rs`, `src/tui/input/keybindings.rs`):** Detect active `$` tokens at the cursor anywhere in prompt text, route navigation/accept/dismiss consistently with existing autocomplete, and replace only the active token on accept.
+- **TUI rendering (`src/tui/render/mod.rs`):** Reuse the existing autocomplete popup layout and styling while visually identifying skill candidates and keeping displayed rows bounded.
 - **Skill discovery (`src/skills/*`, `src/config/*`):** Reuse existing skill discovery and disabled-skill filtering as the candidate source; do not add new skill-loading side effects during prompt editing.
 - **Fuzzy matching/ranking:** Reuse file autocomplete fuzzy matching where suitable, with ranking tuned for skill names. Prefer deterministic local logic over a new dependency unless implementation proves a dependency is justified.
 - **README/TUI help (`README.md`, TUI help/status text):** Document how to trigger `$skillname` autocomplete, controls, insertion format, disabled-skill filtering, and limitations.
-- **Sessions/provider/runtime (`src/sessions/*`, `src/agent.rs`, `src/providers/*`, `src/tools/*`):** No structured behavior change expected; submitted prompt text may include `$skill-name` tags exactly as the user inserted them.
+- **Sessions/provider/runtime (`src/sessions/*`, `src/agent/mod.rs`, `src/providers/*`, `src/tools/*`):** No structured behavior change expected; submitted prompt text may include `$skill-name` tags exactly as the user inserted them.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not expected unless implementation introduces persistent indexing, changes skill discovery semantics, or adds a significant autocomplete architecture/dependency decision.
 
 ## UX Notes

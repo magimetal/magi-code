@@ -60,11 +60,11 @@ Users need quick keyboard shortcuts to switch between the default transcript-foc
 ## Technical Surface
 
 - **TUI layout (`src/tui/layout.rs`):** Replace the fixed horizontal body split with layout mode-aware constraints for transcript-focused and activity-focused sizing. Keep the existing activity tree/detail vertical split unless scoped implementation evidence requires otherwise.
-- **TUI state (`src/tui/state.rs`):** Add display-only layout mode state to `MissionControlState`; do not serialize it to sessions or provider/tool payloads.
-- **TUI input/keybindings (`src/tui/keybindings.rs`, `src/tui/input.rs`):** Add context-safe Ctrl-Shift-Left/Ctrl-Shift-Right actions that switch layout modes without mutating prompt text or activity selection. Preserve Alt-Left/Alt-Right as secondary aliases where possible. Ensure no duplicate keybindings within the same context.
-- **TUI rendering (`src/tui/render.rs`, `src/tui/render_transcript.rs`, `src/tui/render_activity.rs`):** Ensure render paths use the layout-mode geometry and remain stable at narrow terminal widths.
-- **TUI help/documentation (`src/tui/keybindings.rs`, `README.md`):** Document the new primary Ctrl-Shift Mission Control shortcuts after implementation, noting Alt only as secondary aliases.
-- **Sessions/provider/runtime (`src/sessions/*`, `src/agent.rs`, `src/providers/*`, `src/tools/*`):** No behavior change expected; verify layout mode remains display-only.
+- **TUI state (`src/tui/state/mod.rs`):** Add display-only layout mode state to `MissionControlState`; do not serialize it to sessions or provider/tool payloads.
+- **TUI input/keybindings (`src/tui/input/keybindings.rs`, `src/tui/input/mod.rs`):** Add context-safe Ctrl-Shift-Left/Ctrl-Shift-Right actions that switch layout modes without mutating prompt text or activity selection. Preserve Alt-Left/Alt-Right as secondary aliases where possible. Ensure no duplicate keybindings within the same context.
+- **TUI rendering (`src/tui/render/mod.rs`, `src/tui/render/transcript.rs`, `src/tui/render/activity.rs`):** Ensure render paths use the layout-mode geometry and remain stable at narrow terminal widths.
+- **TUI help/documentation (`src/tui/input/keybindings.rs`, `README.md`):** Document the new primary Ctrl-Shift Mission Control shortcuts after implementation, noting Alt only as secondary aliases.
+- **Sessions/provider/runtime (`src/sessions/*`, `src/agent/mod.rs`, `src/providers/*`, `src/tools/*`):** No behavior change expected; verify layout mode remains display-only.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not expected unless implementation introduces a generalized layout persistence/configuration architecture or a broader TUI state model change.
 
 ## UX Notes

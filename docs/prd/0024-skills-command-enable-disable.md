@@ -72,10 +72,10 @@ Users need a `/skills` command that opens a Mission Control TUI modal listing di
 ## Technical Surface
 
 - **Command registry (`src/commands/mod.rs`):** Add `/skills` to the shared command list so autocomplete and command dispatch recognize it without bypassing registry parity rules.
-- **Mission Control TUI state/input/rendering (`src/tui/state.rs`, `src/tui/input.rs`, `src/tui/render*.rs`, related modal modules):** Add modal state for skill rows, focused index, toggle behavior, close behavior, and visual enabled/disabled markers.
+- **Mission Control TUI state/input/rendering (`src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/render/*`, related modal modules):** Add modal state for skill rows, focused index, toggle behavior, close behavior, and visual enabled/disabled markers.
 - **TUI command dispatch (`src/tui/mod.rs` and related command handling):** Route `/skills` to modal open behavior and prevent provider submission.
 - **Config/settings (`src/config/`, `src/cli/`, `persistence` helpers):** Add a non-secret `settings.json` field for disabled skill names, preserve unrelated settings, and write atomically using existing durable-write conventions.
-- **Skill discovery/filtering (`src/skills/mod.rs`, prompt construction in `src/agent.rs`/prompt modules):** Apply disabled-skill filtering after existing discovery/precedence resolution and before assistant-visible prompt/tool availability is constructed.
+- **Skill discovery/filtering (`src/skills/mod.rs`, prompt construction in `src/agent/mod.rs`/prompt modules):** Apply disabled-skill filtering after existing discovery/precedence resolution and before assistant-visible prompt/tool availability is constructed.
 - **Tool runtime/subagents (`src/tools/*`, `src/subagents/mod.rs`, runtime wiring):** Ensure the built-in `skill` tool and child agent contexts receive only enabled skills.
 - **Documentation (`README.md`, `docs/prd/README.md`):** Document user behavior and index this PRD.
 - **Related ADRs:** None identified for the Draft PRD. Create an ADR only if implementation introduces a broader configuration architecture or skill registry ownership change beyond persisted disabled-name filtering.

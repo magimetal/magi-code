@@ -100,7 +100,7 @@ Expected source-level impact:
 - `src/config/mod.rs`: keep provider/model selection precedence intact and continue treating model as non-secret. Add path helpers if needed for the model catalog cache under `McPaths.cache`.
 - `src/persistence.rs` / cache helpers: write catalog cache atomically and validate paths under the cache root. Do not use credential-file permissions as a substitute for redaction; the cache itself must be non-secret.
 - `src/context/`: context budget defaults may use enriched metadata later, but provider availability must not depend on context cache behavior.
-- `src/commands` / `src/shell.rs`: add `/model` command behavior through the catalog service. Command handling may update active model selection and optionally persisted settings only through existing config rules.
+- `src/commands` / `src/shell/mod.rs`: add `/model` command behavior through the catalog service. Command handling may update active model selection and optionally persisted settings only through existing config rules.
 - `src/tui/`: render model selection, stale status, and metadata through display-only state. Do not place provider fetching, auth, or cache writes inside TUI rendering/reducer code.
 - `README.md`: document `/model`, `provider/model-name` display IDs, cache location, offline fallback, refresh behavior, and the no-secret cache rule.
 

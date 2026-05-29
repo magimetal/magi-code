@@ -3,12 +3,12 @@
 - **Status:** Accepted
 - **Date:** 2026-05-21
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0032](../prd/0032-configurable-tool-call-bash-hooks.md); [PRD-0043](../prd/0043-tui-hook-visibility.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0020](0020-per-tool-absolute-path-settings-default-to-allowed.md); [`src/agent.rs`](../../src/agent.rs); [`src/tools/mod.rs`](../../src/tools/mod.rs); [`src/tools/bash.rs`](../../src/tools/bash.rs); [`src/config/mod.rs`](../../src/config/mod.rs)
+- **Related:** [PRD-0032](../prd/0032-configurable-tool-call-bash-hooks.md); [PRD-0043](../prd/0043-tui-hook-visibility.md); [ADR-0005](0005-subagent-parity-and-tool-safety-boundaries.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0020](0020-per-tool-absolute-path-settings-default-to-allowed.md); [`src/agent/mod.rs`](../../src/agent/mod.rs); [`src/tools/mod.rs`](../../src/tools/mod.rs); [`src/tools/bash.rs`](../../src/tools/bash.rs); [`src/config/mod.rs`](../../src/config/mod.rs)
 - **Supersedes:** None
 
 ## Context
 
-`magi-code` has a central tool-call workflow: providers stream tool calls, `src/agent.rs` records the call and emits local lifecycle events, `ToolRuntime` dispatches the named built-in tool, and the resulting tool output is sent back to the provider for continuation.
+`magi-code` has a central tool-call workflow: providers stream tool calls, `src/agent/mod.rs` records the call and emits local lifecycle events, `ToolRuntime` dispatches the named built-in tool, and the resulting tool output is sent back to the provider for continuation.
 
 Users need configurable before/after hooks around tool execution so local automation can inspect, log, approve, enrich, or integrate with external systems. [PRD-0032](../prd/0032-configurable-tool-call-bash-hooks.md) defines the product scope and acceptance criteria for this work. The requested behavior is security-biased by default: hook input should be redacted unless users explicitly opt into full payloads, hook failures should warn or be ignored by default, and users should be able to configure stricter failure behavior that blocks the tool call or fails the agent turn.
 
@@ -46,7 +46,7 @@ This is an architecture decision because hooks affect the tool execution pipelin
 
 Chosen: **Add a dedicated `HookRuntime` invoked around central tool dispatch**.
 
-`HookRuntime` should be configured from durable non-secret settings and called from the central orchestration path in or adjacent to `src/agent.rs::execute_tool_call`, before and after the existing `ToolRuntime` dispatch. It must not call the public `bash` tool to execute hook commands. Instead, it owns a small local process runner or shared lower-level process helper with hook-specific policy, bounds, and diagnostics. Configured hooks are shell command strings run by the platform shell; Python is supported by invoking it shell-compatibly, for example `python3 scripts/magi-hooks/audit.py` or an executable `./scripts/magi-hooks/audit.py` with a shebang.
+`HookRuntime` should be configured from durable non-secret settings and called from the central orchestration path in or adjacent to `src/agent/mod.rs::execute_tool_call`, before and after the existing `ToolRuntime` dispatch. It must not call the public `bash` tool to execute hook commands. Instead, it owns a small local process runner or shared lower-level process helper with hook-specific policy, bounds, and diagnostics. Configured hooks are shell command strings run by the platform shell; Python is supported by invoking it shell-compatibly, for example `python3 scripts/magi-hooks/audit.py` or an executable `./scripts/magi-hooks/audit.py` with a shebang.
 
 Hooks receive a JSON document on stdin. The default payload is a redacted schema containing enough metadata for safe automation, such as hook phase, tool name, call id/activity id, cwd, timestamp, and redacted argument/result summaries. Full arguments, full tool results, command bodies, file contents, stdout/stderr, environment-derived values, OAuth/API-key-like strings, account ids, bearer headers, auth codes, and similar sensitive material must be omitted or replaced with redaction markers by default.
 

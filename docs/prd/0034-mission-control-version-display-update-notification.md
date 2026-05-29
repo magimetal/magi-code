@@ -68,7 +68,7 @@ Mission Control currently identifies the app in the header as `MAGI-CODE` and sh
 
 ## Technical Surface
 
-- **Mission Control TUI (`src/tui/render_header.rs`, `src/tui/state.rs`, `src/tui/events.rs`, `src/tui/mod.rs`):** Render version text in the header; surface update-available or update-check-failed state as display-only TUI state/toasts without persisting it.
+- **Mission Control TUI (`src/tui/render/header.rs`, `src/tui/state/mod.rs`, `src/tui/events/mod.rs`, `src/tui/mod.rs`):** Render version text in the header; surface update-available or update-check-failed state as display-only TUI state/toasts without persisting it.
 - **Release/update check helper (`src/` module TBD):** Encapsulate GitHub release/tag lookup, SemVer comparison, timeout/error handling, prerelease filtering, and sanitized user-facing result data. Reuse existing blocking runtime style rather than introducing async casually.
 - **HTTP/provider boundary (`reqwest::blocking` existing dependency):** Use unauthenticated public GitHub metadata requests only; do not share provider transport/auth code or user credentials.
 - **Configuration/docs (`README.md`, `docs/release.md`):** Document the stable update command and startup network behavior. Any settings toggle, if added, must be non-secret and documented, but v1 does not require configurability unless implementation review identifies a privacy/product blocker.

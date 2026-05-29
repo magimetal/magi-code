@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-05-23
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0041](../prd/0041-full-structured-conversation-history-replay.md); [ADR-0004](0004-use-token-aware-context-and-local-caching.md); [`src/agent.rs`](../../src/agent.rs); [`src/context/mod.rs`](../../src/context/mod.rs); [`src/sessions/mod.rs`](../../src/sessions/mod.rs); [`src/providers/request.rs`](../../src/providers/request.rs); [`src/providers/openai.rs`](../../src/providers/openai.rs)
+- **Related:** [PRD-0041](../prd/0041-full-structured-conversation-history-replay.md); [ADR-0004](0004-use-token-aware-context-and-local-caching.md); [`src/agent/mod.rs`](../../src/agent/mod.rs); [`src/context/mod.rs`](../../src/context/mod.rs); [`src/sessions/mod.rs`](../../src/sessions/mod.rs); [`src/providers/request.rs`](../../src/providers/request.rs); [`src/providers/openai.rs`](../../src/providers/openai.rs)
 - **Supersedes:** None
 
 ## Context

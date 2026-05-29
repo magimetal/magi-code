@@ -1,3 +1,5 @@
+pub(crate) mod titles;
+
 use crate::output::{is_credential_like_key, redact_sensitive_text};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -411,7 +413,7 @@ pub fn sanitize_session_title(raw: &str) -> Option<String> {
     Some(
         title
             .chars()
-            .take(crate::session_titles::SESSION_TITLE_MAX_CHARS)
+            .take(crate::sessions::titles::SESSION_TITLE_MAX_CHARS)
             .collect(),
     )
 }

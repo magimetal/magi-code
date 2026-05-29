@@ -83,7 +83,7 @@ Note: A full unfiltered `cargo test` suite run is not claimed.
 ## Technical Surface
 
 - **Skill discovery (`src/skills/mod.rs`):** Reuse the existing discovered `Skill` records and their `path` values as the authoritative skill registry for tool resolution. No discovery precedence change is expected.
-- **Agent/session wiring (`src/agent.rs`, `src/agent_runner.rs`, `src/tui/mod.rs`, related runtime construction):** Ensure the tool runtime has access to the same `SkillDiscovery` instance used for prompt rendering in CLI and Mission Control TUI flows.
+- **Agent/session wiring (`src/agent/mod.rs`, `src/agent/runner.rs`, `src/tui/mod.rs`, related runtime construction):** Ensure the tool runtime has access to the same `SkillDiscovery` instance used for prompt rendering in CLI and Mission Control TUI flows.
 - **Tool runtime (`src/tools/mod.rs`, `src/tools/args.rs`, `src/tools/capability.rs`, possibly a new `src/tools/skill.rs`):** Add capability, JSON schema, argument validation, dispatch handling, content loading, output metadata, and safety checks.
 - **Prompt fragments (`prompts/tools.md`, `prompts/skills.md`, or current prompt templates):** Update tool/skill instructions only as needed so assistant behavior is aligned with the new on-demand loading path.
 - **Display/docs (`src/tool_display.rs`, `README.md`):** Add concise user-visible tool-call labeling and user-facing documentation for the new tool.

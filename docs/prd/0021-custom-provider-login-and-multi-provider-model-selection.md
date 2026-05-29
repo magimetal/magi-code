@@ -77,8 +77,8 @@ Users who run OpenAI-compatible endpoints, proxies, hosted inference gateways, l
 
 ## Technical Surface
 
-- **Command registry and shell (`src/commands/mod.rs`, `src/shell.rs`, `src/cli/interactive.rs`):** Extend `/login` provider dispatch for custom provider setup and ensure `/model` parsing remains command-routed, provider-qualified, and secret-safe.
-- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/render.rs`, related render modules):** Add or extend modal state for custom provider field entry, validation errors, confirmation/replacement behavior, provider status, and multi-provider model-picker grouping/navigation.
+- **Command registry and shell (`src/commands/mod.rs`, `src/shell/mod.rs`, `src/cli/interactive.rs`):** Extend `/login` provider dispatch for custom provider setup and ensure `/model` parsing remains command-routed, provider-qualified, and secret-safe.
+- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/render/mod.rs`, related render modules):** Add or extend modal state for custom provider field entry, validation errors, confirmation/replacement behavior, provider status, and multi-provider model-picker grouping/navigation.
 - **Auth/config (`src/config/`, resolved `~/.mc/settings.json` or adjacent provider config files):** Persist non-secret custom provider metadata, respect `MC_HOME`, preserve unrelated records, avoid secret storage, and reuse existing private/atomic write patterns where relevant.
 - **Providers (`src/providers/`, especially provider registry/catalog, request, transport, and model discovery modules):** Add a custom provider adapter for OpenAI-compatible base URLs, API-key environment-variable lookup, request construction, model discovery, diagnostics, and selection integration without coupling to OpenAI Codex OAuth transport.
 - **Model catalog/cache (`src/config/`, cache helpers, provider model discovery code):** Support multiple provider catalogs, per-provider failure/stale state, provider-labeled model identities, and non-secret cache persistence.

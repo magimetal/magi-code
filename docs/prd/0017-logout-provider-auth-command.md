@@ -68,8 +68,8 @@ Users need a `/logout` command that mirrors `/login` command discoverability and
 
 ## Technical Surface
 
-- **Command registry and interactive shell (`src/commands/mod.rs`, `src/shell.rs`, `src/cli/interactive.rs`):** Add `/logout` parsing/dispatch, direct provider argument handling, no-provider usage/list behavior, unknown-provider diagnostics, and provider non-submission guarantees.
-- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/render.rs`, related render modules):** Add display-only logout modal state, provider-list rendering, navigation, confirmation/cancellation, scroll behavior, status/toast messages, and handoff to auth removal without persisting TUI layout/focus state.
+- **Command registry and interactive shell (`src/commands/mod.rs`, `src/shell/mod.rs`, `src/cli/interactive.rs`):** Add `/logout` parsing/dispatch, direct provider argument handling, no-provider usage/list behavior, unknown-provider diagnostics, and provider non-submission guarantees.
+- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/render/mod.rs`, related render modules):** Add display-only logout modal state, provider-list rendering, navigation, confirmation/cancellation, scroll behavior, status/toast messages, and handoff to auth removal without persisting TUI layout/focus state.
 - **Auth/config (`src/config/mod.rs`, `~/.mc/auth.json`, `~/.mc/settings.json` behavior, `persistence` helpers):** Add or extend provider-keyed credential deletion paths, safe no-op reads, atomic/private writes, `MC_HOME` resolution, unrelated-record preservation, permission handling, and secret-safe diagnostics.
 - **Providers (`src/providers/`, especially `src/providers/request.rs` and OpenAI Codex auth readiness paths):** Ensure post-logout readiness observes removed credentials and requires re-login without stale in-memory credential use.
 - **Docs (`README.md`, `docs/prd/README.md`):** Document the new PRD now and update user-facing `/logout` command/auth behavior when implemented.

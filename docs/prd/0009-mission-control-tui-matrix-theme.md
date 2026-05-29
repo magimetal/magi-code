@@ -69,9 +69,9 @@ This PRD defines the first display-only theming pass for Mission Control TUI. It
 ## Technical Surface
 
 - **TUI theme module (`src/tui/theme.rs`):** Add a static built-in Matrix-green semantic theme and helper functions for ratatui `Color`/`Style` construction. Keep it internal to the TUI layer.
-- **TUI renderer (`src/tui/render.rs`):** Apply theme styles to blocks, titles, text spans, selected rows, activity status/kind marks, prompt/status/help, and autocomplete rendering. Existing layout and rendering structure should remain recognizable.
-- **TUI state (`src/tui/state.rs`):** No persistence or business-state change expected. Only reference state fields needed to select display styles.
-- **TUI input/app loop (`src/tui/input.rs`, `src/tui/mod.rs`):** No behavior change expected; only update if a render call needs a theme reference or default theme construction.
+- **TUI renderer (`src/tui/render/mod.rs`):** Apply theme styles to blocks, titles, text spans, selected rows, activity status/kind marks, prompt/status/help, and autocomplete rendering. Existing layout and rendering structure should remain recognizable.
+- **TUI state (`src/tui/state/mod.rs`):** No persistence or business-state change expected. Only reference state fields needed to select display styles.
+- **TUI input/app loop (`src/tui/input/mod.rs`, `src/tui/mod.rs`):** No behavior change expected; only update if a render call needs a theme reference or default theme construction.
 - **Dependencies (`Cargo.toml`):** No new dependency expected. Ratatui already supports RGB colors through its styling APIs.
 - **Documentation:** Update user-facing TUI documentation only if implementation changes visible help text or needs a brief note that Mission Control ships with a built-in Matrix theme.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not required unless implementation introduces runtime theme loading, persisted theme configuration, or a broader theming architecture.
@@ -93,7 +93,7 @@ This PRD defines the first display-only theming pass for Mission Control TUI. It
 
 - 2026-05-16 execution review verdict: PASS, with no required changes.
 - Verified commands reported by implementation/review: `cargo fmt --check`; `cargo test tui::theme` (1 passed); `cargo test tui::render` (21 passed); `cargo test tui` (111 passed); `cargo check`.
-- Delivered scope: static Matrix-green semantic theme in `src/tui/theme.rs`; private TUI theme module wiring in `src/tui/mod.rs`; semantic styling in `src/tui/render.rs` for panes, header, transcript, activity tree, detail pane, prompt, status line, help overlay, autocomplete, and multiline prompt-safe styling/tests.
+- Delivered scope: static Matrix-green semantic theme in `src/tui/theme.rs`; private TUI theme module wiring in `src/tui/mod.rs`; semantic styling in `src/tui/render/mod.rs` for panes, header, transcript, activity tree, detail pane, prompt, status line, help overlay, autocomplete, and multiline prompt-safe styling/tests.
 - Manual caveat: real-TTY visual validation was unavailable in the API environment and should be performed in the next interactive terminal pass.
 
 ## Revision History

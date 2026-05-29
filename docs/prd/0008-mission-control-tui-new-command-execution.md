@@ -51,11 +51,11 @@ Mission Control TUI can suggest slash commands, but most submitted slash command
 ## Technical Surface
 
 - **TUI app loop (`src/tui/mod.rs`):** Intercept submitted prompt text before provider worker creation; route `/new` to session creation and UI reset instead of `run_provider_once_streaming`.
-- **TUI state (`src/tui/state.rs`):** Provide or use a reset operation that clears transcript/activity/detail/autocomplete display state without persisting those display-only fields.
-- **TUI input (`src/tui/input.rs`):** Preserve existing submit, autocomplete, `/quit`, and active-run input rules while allowing `/new` command routing.
-- **Sessions (`src/sessions/mod.rs`, `src/shell.rs`):** Reuse the existing `SessionManager::create` / `ShellState` session-switching semantics where practical; avoid duplicating divergent session-id behavior.
+- **TUI state (`src/tui/state/mod.rs`):** Provide or use a reset operation that clears transcript/activity/detail/autocomplete display state without persisting those display-only fields.
+- **TUI input (`src/tui/input/mod.rs`):** Preserve existing submit, autocomplete, `/quit`, and active-run input rules while allowing `/new` command routing.
+- **Sessions (`src/sessions/mod.rs`, `src/shell/mod.rs`):** Reuse the existing `SessionManager::create` / `ShellState` session-switching semantics where practical; avoid duplicating divergent session-id behavior.
 - **Command registry (`src/commands/mod.rs`):** `/new` already exists as a built-in command and autocomplete candidate; no broad registry redesign is required for this PRD.
-- **README/TUI help (`README.md`, `src/tui/input.rs`, or `src/tui/render.rs`):** Update user-facing text so the execution boundary is explicit.
+- **README/TUI help (`README.md`, `src/tui/input/mod.rs`, or `src/tui/render/mod.rs`):** Update user-facing text so the execution boundary is explicit.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not required unless implementation introduces a general command execution architecture or changes session persistence semantics.
 
 ## UX Notes

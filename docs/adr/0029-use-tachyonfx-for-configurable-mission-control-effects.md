@@ -102,8 +102,8 @@ Dependency rules:
 - **Settings (`src/config/`, `config/example.settings.json`, docs):** Add a typed `tui.effects` mode with default `standard`, enum validation for `off|reduced|standard|full`, unknown top-level preservation, deserialization defaults for existing settings, and example/documentation updates. Store no secrets.
 - **TUI effects boundary (`src/tui/effects.rs` or equivalent):** Add effect keys, mode gates, constructors, target guards, and manager/tick ownership. Keep it private to the TUI subsystem.
 - **Event loop (`src/tui/mod.rs`):** Create the effect manager from effective config, track elapsed tick time, trigger effects from input/output state transitions, process after `render::draw`, and keep `needs_redraw` true while effects run.
-- **Rendering/targeting (`src/tui/render.rs`, `src/tui/layout.rs`, `src/tui/toast.rs`, `src/tui/render_*`):** Expose or reuse target rectangles for toast, modals, panes, prompt, activity rows, and transcript rows without making pure draw functions own animation state.
-- **Display state (`src/tui/state.rs` and child modules):** Keep any effect trigger metadata ephemeral and display-only. Do not add effect fields to session persistence or provider-facing structures.
+- **Rendering/targeting (`src/tui/render/mod.rs`, `src/tui/layout.rs`, `src/tui/toast.rs`, `src/tui/render/*`):** Expose or reuse target rectangles for toast, modals, panes, prompt, activity rows, and transcript rows without making pure draw functions own animation state.
+- **Display state (`src/tui/state/mod.rs` and child modules):** Keep any effect trigger metadata ephemeral and display-only. Do not add effect fields to session persistence or provider-facing structures.
 - **Feature docs:** Update Mission Control/configuration docs when implementation ships so users can discover `tui.effects` behavior and accessibility modes.
 
 ## Verification

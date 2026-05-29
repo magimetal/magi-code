@@ -68,13 +68,13 @@ This is needed now because classic CLI streaming and visible tool blocks already
 
 ## Technical Surface
 
-- **Agent runtime (`src/agent.rs`):** Existing `AgentOutputSink` emits `OutputEvent::AssistantDelta`, `OutputEvent::ToolResult`, and `ActivityEvent` tool lifecycle notifications around tool dispatch. This feature should use those events without changing provider continuation or tool-loop semantics.
+- **Agent runtime (`src/agent/mod.rs`):** Existing `AgentOutputSink` emits `OutputEvent::AssistantDelta`, `OutputEvent::ToolResult`, and `ActivityEvent` tool lifecycle notifications around tool dispatch. This feature should use those events without changing provider continuation or tool-loop semantics.
 - **Provider layer (`src/providers/mod.rs`, `src/providers/stream.rs`, `src/providers/openai.rs`):** Providers already expose streamed `ProviderEvent` values. This PRD does not require auth, endpoint, or request-shape changes.
 - **Output contracts (`src/output.rs`):** `OutputEvent`, `ActivityEvent`, `ActivityId`, `ActivityStatus`, `ToolDisplaySummary`, and sender/backpressure policy are the display contract for TUI updates.
-- **TUI event sink (`src/tui/events.rs`):** `TuiOutputSink` should deliver assistant deltas, user prompts, tool results, and activity lifecycle events with appropriate critical/best-effort behavior.
+- **TUI event sink (`src/tui/events/mod.rs`):** `TuiOutputSink` should deliver assistant deltas, user prompts, tool results, and activity lifecycle events with appropriate critical/best-effort behavior.
 - **TUI app loop (`src/tui/mod.rs`):** Event draining and redraw cadence must keep visible updates prompt without blocking provider/tool execution.
-- **TUI state reducer (`src/tui/state.rs`):** State must accumulate transcript text, activity tree nodes, focused details, status, and preview updates deterministically under out-of-order-safe lifecycle events.
-- **TUI rendering/input (`src/tui/render.rs`, `src/tui/input.rs`, `src/tui/terminal.rs`):** Rendering should reflect live state changes and preserve terminal restoration; input behavior should remain stable while a run is active.
+- **TUI state reducer (`src/tui/state/mod.rs`):** State must accumulate transcript text, activity tree nodes, focused details, status, and preview updates deterministically under out-of-order-safe lifecycle events.
+- **TUI rendering/input (`src/tui/render/mod.rs`, `src/tui/input/mod.rs`, `src/tui/terminal.rs`):** Rendering should reflect live state changes and preserve terminal restoration; input behavior should remain stable while a run is active.
 - **Tool runtime (`src/tools/mod.rs`):** Tool behavior remains unchanged. Any live output preview must be display-only and must not alter `ToolResult` content sent to providers or sessions.
 - **Subagent runtime (`src/subagents/mod.rs`):** Parent-visible lifecycle/status updates may flow to TUI through existing activity sender paths; child-session internals are out of scope for v1.
 - **Sessions (`src/sessions/mod.rs`):** Session recording remains the source for persistence/resume and must not receive TUI-only render artifacts.

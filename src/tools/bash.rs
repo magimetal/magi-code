@@ -7,7 +7,7 @@ use super::{
         spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
     },
 };
-use crate::shell_runtime::{self, ShellStdin};
+use crate::shell::runtime::{self, ShellStdin};
 use serde_json::json;
 use std::{
     sync::{
@@ -25,9 +25,9 @@ impl ToolRuntime {
             .effective_command()
             .expect("validated command")
             .to_string();
-        shell_runtime::preflight_bash_cwd_scope(&command, self.bash_absolute_paths)?;
+        runtime::preflight_bash_cwd_scope(&command, self.bash_absolute_paths)?;
         let timeout = Duration::from_secs(args.timeout.unwrap_or(30));
-        let mut child = shell_runtime::spawn_platform_shell(&command, &self.cwd, ShellStdin::Null)?;
+        let mut child = runtime::spawn_platform_shell(&command, &self.cwd, ShellStdin::Null)?;
         let stdout_pipe = child
             .stdout
             .take()

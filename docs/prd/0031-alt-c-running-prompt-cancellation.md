@@ -62,10 +62,10 @@ Users need a clear, low-friction cancellation action for the active running prom
 
 ## Technical Surface
 
-- **TUI input (`src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/events.rs`):** Reserve Alt-C for running prompt cancellation in Mission Control and route it without mutating prompt editor text.
-- **TUI state (`src/tui/state.rs`):** Track the current running prompt text, cancellation availability, canceling/canceled status, and clearing behavior after completion/cancellation.
-- **TUI rendering (`src/tui/render_transcript.rs`, `src/tui/render.rs`):** Render the running prompt text on the transcript border and render the darker-green non-bold `(alt-c to cancel)` hint beside the bottom-left transcript status/activity label only while active.
-- **Agent/runtime cancellation boundary (`src/agent.rs`, `src/agent_runner.rs`, `src/providers/*`, `src/tools/*`):** Provide a safe cancellation signal or cancellation-aware lifecycle path for the active turn without widening tool or provider safety boundaries.
+- **TUI input (`src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/events/mod.rs`):** Reserve Alt-C for running prompt cancellation in Mission Control and route it without mutating prompt editor text.
+- **TUI state (`src/tui/state/mod.rs`):** Track the current running prompt text, cancellation availability, canceling/canceled status, and clearing behavior after completion/cancellation.
+- **TUI rendering (`src/tui/render/transcript.rs`, `src/tui/render/mod.rs`):** Render the running prompt text on the transcript border and render the darker-green non-bold `(alt-c to cancel)` hint beside the bottom-left transcript status/activity label only while active.
+- **Agent/runtime cancellation boundary (`src/agent/mod.rs`, `src/agent/runner.rs`, `src/providers/*`, `src/tools/*`):** Provide a safe cancellation signal or cancellation-aware lifecycle path for the active turn without widening tool or provider safety boundaries.
 - **Output/activity events (`src/output.rs`, `src/tool_display.rs`):** Surface canceling/canceled status to transcript/activity views using safe display-only metadata.
 - **Sessions (`src/sessions/*`):** Preserve durable transcript semantics and avoid persisting TUI-only border/hint/focus/render artifacts.
 - **Documentation (`README.md`):** After implementation, document the Mission Control Alt-C cancellation shortcut and its limits.

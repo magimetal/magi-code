@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-05-26
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0044](../prd/0044-session-logged-hook-activity.md); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [ADR-0025](0025-config-controlled-tui-hook-visibility.md); [`src/hooks.rs`](../../src/hooks.rs); [`src/sessions/mod.rs`](../../src/sessions/mod.rs); [`src/subagents/mod.rs`](../../src/subagents/mod.rs)
+- **Related:** [PRD-0044](../prd/0044-session-logged-hook-activity.md); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [ADR-0023](0023-use-full-structured-conversation-replay-for-session-continuity.md); [ADR-0025](0025-config-controlled-tui-hook-visibility.md); [`src/hooks/mod.rs`](../../src/hooks/mod.rs); [`src/sessions/mod.rs`](../../src/sessions/mod.rs); [`src/subagents/mod.rs`](../../src/subagents/mod.rs)
 - **Supersedes:** ADR-0025
 
 ## Context

@@ -93,11 +93,11 @@ impl InteractivePromptContext<'_> {
         }
         let mut sink = super::CliOutputSink::with_mode(writer, self.mode)
             .suppress_session_header(self.rich_header_rendered);
-        let result = crate::agent_runner::run_provider_once_streaming(
+        let result = crate::agent::runner::run_provider_once_streaming(
             &config,
             self.instructions,
             self.skills,
-            crate::agent_runner::ProviderRunOptions {
+            crate::agent::runner::ProviderRunOptions {
                 settings: None,
                 prompt,
                 session: state.current_session.as_ref(),

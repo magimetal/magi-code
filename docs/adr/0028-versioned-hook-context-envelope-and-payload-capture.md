@@ -3,12 +3,12 @@
 - **Status:** Accepted
 - **Date:** 2026-05-26
 - **Decision Maker:** Magi Metal
-- **Related:** [Issue #19](https://github.com/magimetal/magi-code/issues/19); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [ADR-0026](0026-session-persisted-hook-activity.md); [ADR-0027](0027-inherited-hooks-for-subagent-runs.md); [`src/hooks.rs`](../../src/hooks.rs); [`docs/features/tool-call-hooks.md`](../features/tool-call-hooks.md)
+- **Related:** [Issue #19](https://github.com/magimetal/magi-code/issues/19); [ADR-0021](0021-configurable-tool-call-bash-hooks.md); [ADR-0026](0026-session-persisted-hook-activity.md); [ADR-0027](0027-inherited-hooks-for-subagent-runs.md); [`src/hooks/mod.rs`](../../src/hooks/mod.rs); [`docs/features/tool-call-hooks.md`](../features/tool-call-hooks.md)
 - **Supersedes:** None
 
 ## Context
 
-`magi-code` hooks currently receive one JSON object on stdin. `src/hooks.rs` builds that payload directly from hook phase, hook label, tool name/call id, cwd, payload mode, request arguments, and optional result. Stdin is capped at 1 MiB (`HOOK_MAX_STDIN_BYTES`). If a trusted full payload exceeds that cap, the hook fails before spawning.
+`magi-code` hooks currently receive one JSON object on stdin. `src/hooks/mod.rs` builds that payload directly from hook phase, hook label, tool name/call id, cwd, payload mode, request arguments, and optional result. Stdin is capped at 1 MiB (`HOOK_MAX_STDIN_BYTES`). If a trusted full payload exceeds that cap, the hook fails before spawning.
 
 Issue #19 requires hook context metadata closer to systems such as OpenCode/git-ai while avoiding large payload truncation. The current monolithic stdin payload mixes stable execution context with potentially large request/result bodies. That makes large file writes, command output, or full-result capture compete with essential context fields for the same stdin byte budget.
 

@@ -5,7 +5,7 @@ use super::{
     turn_state::AgentTurnState,
 };
 use crate::{
-    cancellation::AgentCancellation,
+    agent::cancellation::AgentCancellation,
     hooks::{HookAction, HookDiagnostic, HookLifecycleRecord, HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,

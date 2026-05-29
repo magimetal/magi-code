@@ -75,9 +75,9 @@ This feature introduces an opt-in full-screen Mission Control TUI for interactiv
 ## Technical Surface
 
 - **CLI entrypoint (`src/cli/mod.rs`):** Add `--tui` opt-in routing, TTY checks, and preservation of classic/print paths.
-- **Interactive shell (`src/shell.rs`):** Integrate or delegate prompt handling for TUI mode without replacing deterministic classic shell tests.
+- **Interactive shell (`src/shell/mod.rs`):** Integrate or delegate prompt handling for TUI mode without replacing deterministic classic shell tests.
 - **Output/rendering (`src/output.rs`, `src/tool_display.rs`):** Add or consume display-only lifecycle events for tool/subagent start, progress, finish, and cancellation where available.
-- **Agent runtime (`src/agent.rs`):** Emit display lifecycle events without changing provider continuation, tool dispatch semantics, or session event payloads.
+- **Agent runtime (`src/agent/mod.rs`):** Emit display lifecycle events without changing provider continuation, tool dispatch semantics, or session event payloads.
 - **Subagent runtime (`src/subagents/mod.rs`):** Surface parent/child lifecycle updates for `parallel_subagents` without changing configured nesting or child-session semantics.
 - **TUI module (`src/tui/*`):** Add isolated ratatui state reducer, renderer, input handling, and terminal lifecycle management.
 - **Dependencies (`Cargo.toml`):** Add `ratatui` and a terminal backend such as `crossterm` only for the TUI phase, with version/license/default-feature justification during implementation.

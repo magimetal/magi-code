@@ -1,8 +1,8 @@
 pub(crate) mod profiles;
 
 use crate::{
+    agent::cancellation::{AgentCancellation, AgentCancellationHandle},
     agent::{AgentOutputSink, AgentRunRequest, AgentSession},
-    cancellation::{AgentCancellation, AgentCancellationHandle},
     hooks::{HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
@@ -1819,7 +1819,7 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(crate::cancellation::is_run_canceled(&error));
+        assert!(crate::agent::cancellation::is_run_canceled(&error));
         assert_eq!(provider.requests.lock().unwrap().len(), 1);
     }
 
@@ -2055,7 +2055,7 @@ mod tests {
             path: PathBuf::new(),
             prompt: "PRIMARY AGENT SECRET BODY MUST NOT LEAK".to_string(),
         };
-        let main_agent = crate::agent_runner::append_primary_agent_to_main_prompt(
+        let main_agent = crate::agent::runner::append_primary_agent_to_main_prompt(
             cfg.parent_agent.clone(),
             Some(&primary),
         );

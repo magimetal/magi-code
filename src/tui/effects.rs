@@ -1,6 +1,6 @@
 use super::{
     layout::layout_for,
-    render_activity, render_transcript,
+    render,
     state::{ActivityCompletionTrigger, ActivityMovementTrigger, MissionControlState},
     theme::MATRIX_GREEN,
 };
@@ -12,7 +12,7 @@ use ratatui::{
     Frame,
     layout::{Margin, Rect},
 };
-use render_transcript::AssistantRevealIdentity;
+use render::transcript::AssistantRevealIdentity;
 use std::{
     collections::{BTreeMap, VecDeque},
     time::{Duration, Instant},
@@ -275,7 +275,7 @@ impl TuiEffects {
         }
         let layout = layout_for(terminal_area, state);
         let Some(target) =
-            render_transcript::assistant_reveal_target_area(layout.transcript, state)
+            render::transcript::assistant_reveal_target_area(layout.transcript, state)
         else {
             return;
         };
@@ -406,7 +406,7 @@ impl TuiEffects {
             return;
         }
         let layout = layout_for(terminal_area, state);
-        match render_transcript::assistant_reveal_target_area(layout.transcript, state) {
+        match render::transcript::assistant_reveal_target_area(layout.transcript, state) {
             Some(target) if target.identity == active_identity => {
                 if let Some(active_target) = self.assistant_reveal_target.as_ref() {
                     active_target.area_ref.set(target.area);
@@ -553,7 +553,7 @@ fn visible_activity_effect_area(
     if !activity_tree_effects_visible(state) {
         return None;
     }
-    render_activity::activity_tree_row_area(activity_tree_area, state, id)
+    render::activity::activity_tree_row_area(activity_tree_area, state, id)
 }
 
 fn transcript_effects_visible(state: &MissionControlState) -> bool {

@@ -66,7 +66,7 @@ Users configuring OpenAI-compatible custom providers need a guided setup flow th
 
 ## Technical Surface
 
-- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`, `src/tui/render.rs`, related modal/render modules):** Replace the single-field pipe-delimited custom-provider setup modal with step-based state, rendering, navigation, validation, cancel/back handling, and confirmation messaging.
+- **Mission Control TUI (`src/tui/mod.rs`, `src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`, `src/tui/render/mod.rs`, related modal/render modules):** Replace the single-field pipe-delimited custom-provider setup modal with step-based state, rendering, navigation, validation, cancel/back handling, and confirmation messaging.
 - **Custom provider setup/login (`src/login.rs`, `src/commands/mod.rs`, TUI command dispatch):** Preserve `/login` command routing while adapting TUI custom-provider setup to submit structured values from the multi-step modal.
 - **Config/provider registry (`src/config/`, `src/providers/`):** Support custom provider definitions whose API-key environment-variable field is optional while preserving non-secret persistence and runtime secret redaction.
 - **Validation helpers:** Reuse or centralize provider ID derivation, reserved ID checks, base URL validation, and optional environment-variable-name validation so TUI behavior matches persisted config rules.

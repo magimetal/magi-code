@@ -61,10 +61,10 @@ Developers need immediate, low-noise observability when a `write` or `edit` tool
 
 ## Technical Surface
 
-- **Agent runtime (`src/agent.rs`):** Tool dispatch already has a start boundary before `execute_tool_call` and a final result boundary after completion. Implementation should ensure `write`/`edit` start events are delivered to display surfaces before mutation execution and final events reconcile the same call/activity id.
+- **Agent runtime (`src/agent/mod.rs`):** Tool dispatch already has a start boundary before `execute_tool_call` and a final result boundary after completion. Implementation should ensure `write`/`edit` start events are delivered to display surfaces before mutation execution and final events reconcile the same call/activity id.
 - **Output contracts (`src/output.rs`):** `OutputEvent::ToolStarted`, `OutputEvent::ToolResult`, `ActivityEvent::Started`, `ActivityEvent::Finished`, `ActivityStatus`, and tool display summaries are the likely display contract. Pending status may require renderer support or a narrow status summary extension, but must stay display-only.
 - **Tool display (`src/tool_display.rs`, `src/output.rs`):** Pending labels/metadata should reuse existing safe label and redaction behavior. `write` must avoid full content display; `edit` must avoid replacement payload display.
-- **Mission Control TUI (`src/tui/events.rs`, `src/tui/state.rs`, `src/tui/render_activity.rs`, `src/tui/render_transcript.rs`):** Event delivery and reducers should create/update a single activity row for each `write`/`edit` lifecycle and keep transcript/detail rendering synchronized.
+- **Mission Control TUI (`src/tui/events/mod.rs`, `src/tui/state/mod.rs`, `src/tui/render/activity.rs`, `src/tui/render/transcript.rs`):** Event delivery and reducers should create/update a single activity row for each `write`/`edit` lifecycle and keep transcript/detail rendering synchronized.
 - **Tool runtime (`src/tools/mod.rs`):** `write` and `edit` execution semantics, validation, cwd/root guards, absolute path handling, and returned `ToolResult` content remain unchanged.
 - **Sessions (`src/sessions/mod.rs`):** Session recording remains the durable transcript source; pending UI state must not introduce incompatible persisted events unless a separate ADR/PRD explicitly changes session contracts.
 - **Documentation (`README.md`):** After implementation, document that mutating `write`/`edit` calls are visible while running and then resolve to success/failure.

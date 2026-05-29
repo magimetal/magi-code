@@ -57,7 +57,7 @@ Mission Control should offer opt-in visibility for hook execution so users can s
 
 ## Technical Surface
 
-- **Hook runtime (`src/hooks.rs`, hook execution seam):** Emit or return sanitized lifecycle status for start, success, and failure without changing hook execution order, payload construction, or policies.
+- **Hook runtime (`src/hooks/mod.rs`, hook execution seam):** Emit or return sanitized lifecycle status for start, success, and failure without changing hook execution order, payload construction, or policies.
 - **Configuration (`src/config/mod.rs`, `config/example.settings.json`, docs):** Add the non-secret opt-in setting and preserve default-off behavior.
 - **Mission Control state/rendering (`src/tui/`, `src/tool_display.rs` as applicable):** Display hook activity in the activity tree/transcript/detail area using existing status patterns for running/success/failure.
 - **Sessions/local diagnostics (`src/sessions/`, `src/persistence.rs` if touched):** Keep successful hook visibility local-only and sanitized; do not replay hook activity to providers.

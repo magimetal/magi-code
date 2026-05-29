@@ -17,7 +17,7 @@ Observed implementation surfaces at decision time:
 - `src/config/mod.rs` defines the active config root plus `prompts/` and `subagents/` paths under `~/.mc` or `$MC_HOME`.
 - `src/subagents/profiles.rs` provides the existing Markdown/frontmatter discovery pattern for bounded local profile files.
 - `src/agent/prompt.rs` builds the base system prompt from prompt fragments, skills, subagent guidance, and dynamic instructions.
-- `src/agent_runner.rs` currently creates a plain parent agent used as the inherited subagent base and a provider-facing parent agent with subagent-profile guidance.
+- `src/agent/runner.rs` currently creates a plain parent agent used as the inherited subagent base and a provider-facing parent agent with subagent-profile guidance.
 - `src/tui/` owns Mission Control state, rendering, and keybinding behavior.
 
 ## Decision Drivers
@@ -89,9 +89,9 @@ Selection persistence is not decided here. The minimum accepted behavior is proc
 
 - **Config:** Add a `primary-agents/` path under the existing config root (`~/.mc` or `$MC_HOME`). Absence of the directory is valid and yields only the `None` selection.
 - **Profile loading:** Implement a primary-agent profile loader using the subagent profile discovery pattern in `src/subagents/profiles.rs`, but keep types and root paths distinct so primary and subagent identities cannot be selected across domains.
-- **Agent prompt assembly:** Add a main-session-only append point near `src/agent.rs`, `src/agent/prompt.rs`, and/or `src/agent_runner.rs`. Preserve the current two-agent distinction: subagent inherited base prompt remains unmodified; provider-facing main prompt receives the selected primary-agent body.
+- **Agent prompt assembly:** Add a main-session-only append point near `src/agent/mod.rs`, `src/agent/prompt.rs`, and/or `src/agent/runner.rs`. Preserve the current two-agent distinction: subagent inherited base prompt remains unmodified; provider-facing main prompt receives the selected primary-agent body.
 - **TUI state/rendering:** Add primary-agent discovery/selection state under `src/tui/`, render the active label/id, include `None`, and cycle deterministically with the chosen keybinding behavior.
-- **Keybindings/help:** Update `src/tui/keybindings.rs` and help/status text so the primary-agent cycling shortcut is accurately documented and does not conflict silently with focus navigation.
+- **Keybindings/help:** Update `src/tui/input/keybindings.rs` and help/status text so the primary-agent cycling shortcut is accurately documented and does not conflict silently with focus navigation.
 - **Sessions/cache/auditability:** Provider requests and any system-prompt inspection/debug surface for the main session should reflect the effective selected prompt. Child session prompt records must not include it.
 - **Migration/ops:** No migration is required. Existing installations behave as `None` until profiles are added and selected.
 

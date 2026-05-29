@@ -63,11 +63,11 @@ Mission Control users also need to see the currently selected thinking level and
 ## Technical Surface
 
 - **Configuration (`src/config/*`, `src/model_catalog.rs`, README settings docs):** Add a non-secret selected thinking/reasoning setting and any model capability metadata/fallback rules needed to validate it for the active provider/model.
-- **CLI/runtime selection (`src/cli/*`, `src/agent.rs`, `src/agent_runner.rs`):** Resolve the effective thinking level before each assistant turn and pass it through typed request state without making TUI required.
+- **CLI/runtime selection (`src/cli/*`, `src/agent/mod.rs`, `src/agent/runner.rs`):** Resolve the effective thinking level before each assistant turn and pass it through typed request state without making TUI required.
 - **Provider request boundary (`src/providers/request.rs`, `src/providers/openai.rs`, provider tests):** Serialize provider-specific reasoning fields only when supported; keep unsupported providers free of unknown request fields.
 - **Model catalog/capabilities (`src/model_catalog.rs`):** Surface available thinking levels for the selected model if provider discovery or known model rules can supply them; invalidate or default safely when model selection changes.
-- **Mission Control state/input (`src/tui/state.rs`, `src/tui/input.rs`, `src/tui/keybindings.rs`):** Store display-only current/effective thinking level state, implement `Alt-T` cycling, and preserve existing prompt/modal/autocomplete behavior.
-- **Mission Control rendering/help (`src/tui/render*.rs`, `src/tui/input.rs` help text):** Show the current thinking level in compact prompt-border text and document the keybinding without leaking hidden reasoning.
+- **Mission Control state/input (`src/tui/state/mod.rs`, `src/tui/input/mod.rs`, `src/tui/input/keybindings.rs`):** Store display-only current/effective thinking level state, implement `Alt-T` cycling, and preserve existing prompt/modal/autocomplete behavior.
+- **Mission Control rendering/help (`src/tui/render/*`, `src/tui/input/mod.rs` help text):** Show the current thinking level in compact prompt-border text and document the keybinding without leaking hidden reasoning.
 - **Sessions/cache (`src/sessions/*`, `src/context/*`):** Ensure transient TUI cycling state is not serialized; include only intentional non-secret configuration inputs in cache keys if reasoning level affects provider output.
 - **Related ADRs:** [ADR-0007: Opt-in Ratatui Mission Control TUI](../adr/0007-opt-in-ratatui-mission-control-tui.md). A new ADR is not expected for straightforward settings, TUI, and provider request plumbing.
 

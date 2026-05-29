@@ -75,7 +75,7 @@ Expected source and documentation impact:
 - `src/config/settings.rs`: preserve unknown fields as before and validate/default the new known custom-provider field through existing settings load paths.
 - `src/providers/openai.rs`: carry custom-provider endpoint mode into provider construction and build either `/chat/completions` plus Chat Completions body or `/responses` plus Responses body.
 - `src/providers/stream.rs`: ensure the selected endpoint mode uses the matching streaming event parser, reusing existing Responses parsing behavior where compatible.
-- `src/agent_runner.rs` and `src/model_catalog.rs`: pass the provider-level endpoint mode into runtime provider construction while leaving `/models` discovery unchanged.
+- `src/agent/runner.rs` and `src/model_catalog.rs`: pass the provider-level endpoint mode into runtime provider construction while leaving `/models` discovery unchanged.
 - `README.md`: document `custom_providers.<id>.use_responses_endpoint`, default `false`, and example placement without including credentials.
 
 ## Verification
