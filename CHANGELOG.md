@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `parallel_subagents` runtime validation so tasks may omit `identity` while explicit invalid identities still fail before child execution.
+
 ## [0.21.0] - 2026-05-29
 
 ### Added

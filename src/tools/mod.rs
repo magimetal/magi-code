@@ -1306,6 +1306,7 @@ mod tests {
             4
         );
         let task_properties = &tasks["items"]["properties"];
+        assert_eq!(tasks["items"]["required"], json!(["intent"]));
         assert!(task_properties.get("identity").is_some());
         assert!(
             parallel["description"]
@@ -1318,6 +1319,42 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("not the same as identity")
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_accepts_missing_identity_before_dispatch() {
+        let (_temp, runtime) = runtime();
+        let captured_arguments = Arc::new(Mutex::new(None));
+        let captured_by_runner = Arc::clone(&captured_arguments);
+        let runtime = runtime.with_parallel_subagents(move |arguments, _context| {
+            *captured_by_runner.lock().unwrap() = Some(arguments);
+            ToolResult {
+                tool_name: "parallel_subagents".to_string(),
+                success: true,
+                content: "runner called".to_string(),
+                metadata: json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
+            }
+        });
+
+        let result = runtime.dispatch(
+            "parallel_subagents",
+            json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.content, "runner called");
+        let arguments = captured_arguments
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("runner should receive validated arguments");
+        let task = &arguments["tasks"][0];
+        assert_eq!(task["intent"], "inspect");
+        assert!(
+            task.get("identity").is_none(),
+            "missing identity must stay omitted before dispatch: {arguments}"
         );
     }
 

@@ -47,6 +47,7 @@ const DEFAULT_SCHEDULER_STALL_AFTER: Duration = Duration::from_secs(300);
 pub struct SubagentTask {
     pub intent: String,
     pub agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
     pub context: Option<String>,
     pub cwd: Option<PathBuf>,
