@@ -42,6 +42,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.22.0`
+
+`v0.22.0` is a minor release because it includes user-visible Mission Control session-switching improvements, a CLI `--version` release-verification flag, plus a focused `parallel_subagents` validation fix.
+
+Before tagging `v0.22.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.22.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.22.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.22.0` changelog calls out:
+   - Mission Control `/sessions` two-column switcher with selected-session preview, modal-local list/preview focus, keyboard preview scrolling, mouse preview scrolling, and documentation updates.
+   - CLI `magi-code --version` output for local release verification and installed-version checks.
+   - `parallel_subagents` runtime validation allowing omitted `identity` while still rejecting explicit invalid identities before child execution.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.22.0`.
+8. Publish a GitHub Release for `v0.22.0` using the changelog notes.
+
+Do not tag `v0.22.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.21.0`, or from a dirty working tree.
+
 ## First release: `v0.1.0`
 
 Before tagging `v0.1.0`:

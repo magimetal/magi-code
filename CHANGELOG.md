@@ -6,9 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-05-30
+
 ### Added
 
 - Added a two-column Mission Control `/sessions` switcher with selected-session preview, modal-local list/preview focus, keyboard and mouse preview scrolling, and updated user documentation.
+- Added `magi-code --version` so release verification and installed binaries can report the embedded Cargo package version.
 
 ### Fixed
 

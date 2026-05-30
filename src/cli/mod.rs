@@ -67,7 +67,11 @@ impl<W: Write> crate::agent::AgentOutputSink for CliOutputSink<'_, W> {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "magi-code", about = "Local CLI coding agent MVP foundation")]
+#[command(
+    name = "magi-code",
+    about = "Local CLI coding agent MVP foundation",
+    version
+)]
 pub struct CliArgs {
     #[arg(
         long,

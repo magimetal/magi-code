@@ -10,14 +10,14 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="Version 0.21.0" src="https://img.shields.io/badge/version-0.21.0-blue">
+  <img alt="Version 0.22.0" src="https://img.shields.io/badge/version-0.22.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
 </p>
 
-> **TL;DR:** install the moving development snapshot, run `magi-code`, use `/login` to connect a provider, then launch from the repository you want the agent to work in.
+> **TL;DR:** install the latest stable release tag, run `magi-code`, use `/login` to connect a provider, then launch from the repository you want the agent to work in.
 
 ---
 
@@ -62,16 +62,22 @@ Built-in `read` accepts a bounded `paths` list of known UTF-8 files:
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional but recommended for fastest searches.
 
-Install the moving development snapshot from `main`:
+Install the latest stable release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.22.0 --locked
 ```
 
 Run from the repository you want the agent to work in:
 
 ```sh
 magi-code
+```
+
+Check installed version:
+
+```sh
+magi-code --version
 ```
 
 Set up a provider from the interactive shell:
@@ -93,7 +99,7 @@ Run one prompt for scripts or logs:
 magi-code --print "Summarize this repository."
 ```
 
-Update the moving snapshot by running `--update`:
+Update to the latest stable release:
 
 ```sh
 magi-code --update

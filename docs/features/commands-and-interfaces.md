@@ -18,6 +18,7 @@ magi-code --resume <SESSION_ID>   # resume a specific session
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --api-key <KEY>         # process-local API-key override; do not use for openai-codex OAuth
+magi-code --version               # print the installed magi-code version and exit
 magi-code --print "Prompt"        # one-shot prompt with plain streamed output
 magi-code "Prompt"                # same one-shot behavior using a trailing prompt
 magi-code --update                # update installed Cargo binary from authenticated SSH release source
