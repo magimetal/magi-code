@@ -1,13 +1,16 @@
 use super::history;
 use crate::{
     commands::BuiltInCommand,
-    sessions::{Session, SessionManager, parse_prune_sessions_days},
+    sessions::{
+        Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
+    },
     shell::{ShellState, handle_builtin},
     tui::{TuiEvent, state},
 };
 use crossbeam_channel::Receiver;
 use std::{
     fs,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -19,7 +22,7 @@ pub(crate) fn session_picker_rows(
     manager: &SessionManager,
     active_session_id: Option<&str>,
 ) -> anyhow::Result<Vec<state::SessionPickerRow>> {
-    let mut sessions = manager.list()?;
+    let mut sessions = manager.list_metadata_activity()?;
     sessions.reverse();
     Ok(sessions
         .into_iter()
@@ -28,10 +31,225 @@ pub(crate) fn session_picker_rows(
             state::SessionPickerRow {
                 label: session_title_label(&session),
                 is_current: active_session_id == Some(id.as_str()),
+                preview: None,
                 id,
             }
         })
         .collect())
+}
+
+pub(crate) const SESSION_PREVIEW_MESSAGE_MAX_CHARS: usize = 2_000;
+pub(crate) const SESSION_PREVIEW_MAX_FORWARD_EVENTS: usize = 256;
+pub(crate) const SESSION_PREVIEW_MAX_RECENT_EVENTS: usize = 256;
+pub(crate) const SESSION_PREVIEW_MAX_SCAN_BYTES: u64 = 256 * 1024;
+
+pub(crate) fn load_session_preview(session: &Session) -> state::SessionPreviewState {
+    match load_session_preview_inner(session) {
+        Ok(preview) => preview,
+        Err(error) => state::SessionPreviewState::Error(compact_preview_error(&error.to_string())),
+    }
+}
+
+fn load_session_preview_inner(session: &Session) -> anyhow::Result<state::SessionPreviewState> {
+    if !session.path().exists() {
+        return Ok(state::SessionPreviewState::Empty);
+    }
+    let first = scan_first_preview_message(session)?;
+    let recent = scan_recent_preview_message(session)?;
+    let limited = first.limited || recent.limited;
+    match (first.message, recent.message) {
+        (Some(first), Some(recent)) if first == recent => {
+            if limited {
+                Ok(state::SessionPreviewState::Partial(
+                    state::SessionPreviewPartial {
+                        first: Some(first),
+                        most_recent: None,
+                        reason: "scan bounds reached",
+                    },
+                ))
+            } else {
+                Ok(state::SessionPreviewState::Ready(state::SessionPreview {
+                    first,
+                    most_recent: None,
+                }))
+            }
+        }
+        (Some(first), Some(recent)) => {
+            if limited {
+                Ok(state::SessionPreviewState::Partial(
+                    state::SessionPreviewPartial {
+                        first: Some(first),
+                        most_recent: Some(recent),
+                        reason: "scan bounds reached",
+                    },
+                ))
+            } else {
+                Ok(state::SessionPreviewState::Ready(state::SessionPreview {
+                    first,
+                    most_recent: Some(recent),
+                }))
+            }
+        }
+        (Some(first), None) => Ok(if limited {
+            state::SessionPreviewState::Partial(state::SessionPreviewPartial {
+                first: Some(first),
+                most_recent: None,
+                reason: "scan bounds reached",
+            })
+        } else {
+            state::SessionPreviewState::Ready(state::SessionPreview {
+                first,
+                most_recent: None,
+            })
+        }),
+        (None, Some(recent)) => Ok(state::SessionPreviewState::Partial(
+            state::SessionPreviewPartial {
+                first: None,
+                most_recent: Some(recent),
+                reason: "scan bounds reached before first message",
+            },
+        )),
+        (None, None) => Ok(if limited {
+            state::SessionPreviewState::Partial(state::SessionPreviewPartial {
+                first: None,
+                most_recent: None,
+                reason: "scan bounds reached",
+            })
+        } else {
+            state::SessionPreviewState::Empty
+        }),
+    }
+}
+
+#[derive(Debug)]
+struct PreviewScanResult {
+    message: Option<state::PreviewMessage>,
+    limited: bool,
+}
+
+fn scan_first_preview_message(session: &Session) -> anyhow::Result<PreviewScanResult> {
+    let file = fs::File::open(session.path())?;
+    let mut bytes_read = 0u64;
+    let mut events_read = 0usize;
+    for (index, line) in BufReader::new(file).lines().enumerate() {
+        if events_read >= SESSION_PREVIEW_MAX_FORWARD_EVENTS {
+            return Ok(PreviewScanResult {
+                message: None,
+                limited: true,
+            });
+        }
+        let line = line?;
+        let line_bytes = line.len() as u64 + 1;
+        if bytes_read.saturating_add(line_bytes) > SESSION_PREVIEW_MAX_SCAN_BYTES {
+            return Ok(PreviewScanResult {
+                message: None,
+                limited: true,
+            });
+        }
+        bytes_read = bytes_read.saturating_add(line_bytes);
+        if line.trim().is_empty() {
+            continue;
+        }
+        events_read = events_read.saturating_add(1);
+        let event = parse_preview_event(&line, index + 1)?;
+        if let Some(message) = preview_message_from_event(&event) {
+            return Ok(PreviewScanResult {
+                message: Some(message),
+                limited: false,
+            });
+        }
+    }
+    Ok(PreviewScanResult {
+        message: None,
+        limited: false,
+    })
+}
+
+fn scan_recent_preview_message(session: &Session) -> anyhow::Result<PreviewScanResult> {
+    let mut file = fs::File::open(session.path())?;
+    let len = file.metadata()?.len();
+    let start = len.saturating_sub(SESSION_PREVIEW_MAX_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buffer = Vec::new();
+    file.take(SESSION_PREVIEW_MAX_SCAN_BYTES)
+        .read_to_end(&mut buffer)?;
+    if start > 0 {
+        if let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            buffer.drain(..=newline);
+        } else {
+            buffer.clear();
+        }
+    }
+    let text = String::from_utf8_lossy(&buffer);
+    let lines = text.lines().collect::<Vec<_>>();
+    let mut events_read = 0usize;
+    for (reverse_index, line) in lines.iter().rev().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if events_read >= SESSION_PREVIEW_MAX_RECENT_EVENTS {
+            return Ok(PreviewScanResult {
+                message: None,
+                limited: true,
+            });
+        }
+        events_read = events_read.saturating_add(1);
+        let event = parse_preview_event(line, lines.len().saturating_sub(reverse_index))?;
+        if let Some(message) = preview_message_from_event(&event) {
+            return Ok(PreviewScanResult {
+                message: Some(message),
+                limited: start > 0,
+            });
+        }
+    }
+    Ok(PreviewScanResult {
+        message: None,
+        limited: start > 0,
+    })
+}
+
+fn parse_preview_event(line: &str, line_number: usize) -> anyhow::Result<SessionEvent> {
+    serde_json::from_str::<SessionEvent>(line)
+        .map_err(|error| anyhow::anyhow!("malformed session event at line {line_number}: {error}"))
+}
+
+fn preview_message_from_event(event: &SessionEvent) -> Option<state::PreviewMessage> {
+    let role = match event.kind()? {
+        SessionEventKind::UserInput => "user",
+        SessionEventKind::AssistantOutput => "assistant",
+        _ => return None,
+    };
+    let text = event.payload.get("text")?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(state::PreviewMessage {
+        role,
+        text: bounded_preview_text(text),
+    })
+}
+
+fn bounded_preview_text(text: &str) -> String {
+    let sanitized = crate::tui::transcript::sanitize_preview(text);
+    let mut chars = sanitized.chars();
+    let mut bounded = chars
+        .by_ref()
+        .take(SESSION_PREVIEW_MESSAGE_MAX_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        bounded.push('…');
+    }
+    bounded
+}
+
+fn compact_preview_error(error: &str) -> String {
+    crate::tui::transcript::sanitize_preview(error)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(1)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(crate) fn execute_switch_session_command(
@@ -102,9 +320,16 @@ pub(crate) fn execute_prune_sessions_command(
         if picker.rows.is_empty() {
             picker.selected = 0;
             picker.scroll = 0;
+            picker.preview_scroll = 0;
         } else {
             picker.selected = picker.selected.min(picker.rows.len() - 1);
             picker.scroll = picker.scroll.min(picker.selected);
+            picker.preview_scroll = 0;
+            if let Some(row) = picker.rows.get_mut(picker.selected)
+                && let Ok(session) = shell_state.session_manager.open(&row.id)
+            {
+                row.preview = Some(load_session_preview(&session));
+            }
         }
     }
     apply_footer_context(
@@ -129,13 +354,39 @@ pub(crate) fn apply_footer_context(
 }
 
 fn session_title_label(session: &Session) -> String {
-    match crate::sessions::latest_session_title(session)
-        .ok()
-        .flatten()
-    {
+    match latest_session_title_for_picker(session) {
         Some(title) => format!("{}  [{}]", title, short_session_id(session.id())),
         None => short_session_id(session.id()),
     }
+}
+
+fn latest_session_title_for_picker(session: &Session) -> Option<String> {
+    let mut file = fs::File::open(session.path()).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(SESSION_PREVIEW_MAX_SCAN_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buffer = Vec::new();
+    file.take(SESSION_PREVIEW_MAX_SCAN_BYTES)
+        .read_to_end(&mut buffer)
+        .ok()?;
+    if start > 0 {
+        if let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            buffer.drain(..=newline);
+        } else {
+            buffer.clear();
+        }
+    }
+    let text = String::from_utf8_lossy(&buffer);
+    text.lines()
+        .rev()
+        .take(SESSION_PREVIEW_MAX_RECENT_EVENTS)
+        .filter_map(|line| serde_json::from_str::<SessionEvent>(line).ok())
+        .find_map(|event| {
+            (event.kind() == Some(SessionEventKind::SessionTitle))
+                .then(|| event.payload.get("title")?.as_str())
+                .flatten()
+                .and_then(crate::sessions::sanitize_session_title)
+        })
 }
 
 fn short_session_id(session_id: &str) -> String {
@@ -263,6 +514,201 @@ mod tests {
         );
         assert!(!rows[0].is_current);
         assert!(rows[1].is_current);
+    }
+
+    #[test]
+    fn session_preview_extracts_first_and_most_recent_messages_with_redaction() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("preview-session").unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "session_title",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"title":"Ignore me"}),
+            ))
+            .unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"first prompt sk-1234567890abcdef1234567890abcdef"}),
+            ))
+            .unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"content":"ignore tool"}),
+            ))
+            .unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "assistant_output",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"latest answer bearer secret-token"}),
+            ))
+            .unwrap();
+
+        let preview = load_session_preview(&session);
+
+        let state::SessionPreviewState::Ready(preview) = preview else {
+            panic!("expected ready preview");
+        };
+        assert_eq!(preview.first.role, "user");
+        assert!(preview.first.text.contains("first prompt"));
+        assert!(
+            !preview
+                .first
+                .text
+                .contains("sk-1234567890abcdef1234567890abcdef")
+        );
+        let recent = preview.most_recent.unwrap();
+        assert_eq!(recent.role, "assistant");
+        assert!(recent.text.contains("latest answer"));
+        assert!(!recent.text.contains("secret-token"));
+    }
+
+    #[test]
+    fn session_preview_single_message_is_not_duplicated() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("single-preview-session").unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"only message"}),
+            ))
+            .unwrap();
+
+        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+            panic!("expected ready preview");
+        };
+
+        assert_eq!(preview.first.text, "only message");
+        assert!(preview.most_recent.is_none());
+    }
+
+    #[test]
+    fn session_preview_many_irrelevant_events_is_bounded() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("bounded-preview-session").unwrap();
+        for index in 0..(SESSION_PREVIEW_MAX_FORWARD_EVENTS + 20) {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({"message": format!("ignore {index}")}),
+                ))
+                .unwrap();
+        }
+
+        let preview = load_session_preview(&session);
+
+        assert!(matches!(preview, state::SessionPreviewState::Partial(_)));
+    }
+
+    #[test]
+    fn session_preview_large_session_is_bounded() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("large-preview-session").unwrap();
+        for index in 0..(SESSION_PREVIEW_MAX_FORWARD_EVENTS + 1) {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({"message": "x".repeat(32), "index": index}),
+                ))
+                .unwrap();
+        }
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "assistant_output",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"tail answer"}),
+            ))
+            .unwrap();
+
+        let preview = load_session_preview(&session);
+
+        let state::SessionPreviewState::Partial(partial) = preview else {
+            panic!("expected partial preview");
+        };
+        assert!(partial.first.is_none());
+        assert_eq!(partial.most_recent.unwrap().text, "tail answer");
+    }
+
+    #[test]
+    fn session_preview_malformed_payload_is_sanitized() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("malformed-preview-session").unwrap();
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            "not json with /tmp/private/path and sk-1234567890abcdef\n",
+        )
+        .unwrap();
+
+        let preview = load_session_preview(&session);
+
+        let state::SessionPreviewState::Error(error) = preview else {
+            panic!("expected preview error");
+        };
+        assert!(error.contains("malformed session event"));
+        assert!(!error.contains("/tmp/private/path"));
+        assert!(!error.contains("sk-1234567890abcdef"));
+    }
+
+    #[test]
+    fn session_preview_empty_when_no_conversational_messages() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("empty-preview-session").unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "session_title",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"title":"Only title"}),
+            ))
+            .unwrap();
+
+        assert!(matches!(
+            load_session_preview(&session),
+            state::SessionPreviewState::Empty
+        ));
+    }
+
+    #[test]
+    fn session_picker_rows_do_not_preload_every_preview() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("no-eager-preview-session").unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"not loaded yet"}),
+            ))
+            .unwrap();
+
+        let rows = session_picker_rows(&manager, None).unwrap();
+
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].preview.is_none());
     }
 
     #[test]
@@ -426,11 +872,13 @@ mod tests {
                     id: old.id().into(),
                     label: old.id().into(),
                     is_current: false,
+                    preview: None,
                 },
                 state::SessionPickerRow {
                     id: active.id().into(),
                     label: active.id().into(),
                     is_current: true,
+                    preview: None,
                 },
             ],
             4,
@@ -517,6 +965,7 @@ mod tests {
                 id: active.id().into(),
                 label: active.id().into(),
                 is_current: true,
+                preview: None,
             }],
             1,
         );

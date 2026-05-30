@@ -110,7 +110,7 @@ Supported slash commands:
 | `/new` | Start a new session. |
 | `/prune-sessions [days]` | Delete old local session JSONL files; default is sessions older than 30 days, custom days must be one positive integer, and the active session is skipped. |
 | `/quit` | Exit magi-code. |
-| `/sessions` | Switch active Mission Control session; classic shell reports it is TUI-only. |
+| `/sessions` | Open a two-column Mission Control session switcher with selected-session preview; classic shell reports it is TUI-only. |
 | `/skills` | Manage assistant skill availability; classic shell reports it is TUI-only. |
 | `/system-prompt` | Show the current computed system prompt in Mission Control. |
 

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added a two-column Mission Control `/sessions` switcher with selected-session preview, modal-local list/preview focus, keyboard and mouse preview scrolling, and updated user documentation.
+
 ### Fixed
 
 - Fixed `parallel_subagents` runtime validation so tasks may omit `identity` while explicit invalid identities still fail before child execution.

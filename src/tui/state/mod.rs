@@ -48,10 +48,12 @@ use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
 use modal::ModalState;
 pub(crate) use modal::{
-    AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, SessionPickerRow, SkillToggleRow,
+    AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, PreviewMessage,
+    SessionPickerFocus, SessionPickerRow, SessionPickerState, SessionPreview,
+    SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
 };
 #[cfg(test)]
-pub(crate) use modal::{LoginPickerState, ModelPickerState, SessionPickerState, SkillsModalState};
+pub(crate) use modal::{LoginPickerState, ModelPickerState, SkillsModalState};
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
 #[cfg(test)]
@@ -1474,6 +1476,7 @@ mod tests {
             id: id.to_string(),
             label: id.to_string(),
             is_current: false,
+            preview: None,
         }
     }
 
@@ -1584,6 +1587,8 @@ mod tests {
             rows: vec![session_row("a"), session_row("b"), session_row("c")],
             selected,
             scroll,
+            focus: SessionPickerFocus::List,
+            preview_scroll: 0,
         };
         session.clamp(visible_rows);
         assert_eq!((session.selected, session.scroll), expected);
@@ -1623,6 +1628,8 @@ mod tests {
             rows: Vec::new(),
             selected: 4,
             scroll: 3,
+            focus: SessionPickerFocus::List,
+            preview_scroll: 0,
         };
         session.clamp(5);
         assert_eq!((session.selected, session.scroll), (0, 0));
@@ -1669,11 +1676,13 @@ mod tests {
                     id: "session-abcdef12".to_string(),
                     label: "abcd...ef12".to_string(),
                     is_current: true,
+                    preview: None,
                 },
                 SessionPickerRow {
                     id: "session-other99".to_string(),
                     label: "othe...er99".to_string(),
                     is_current: false,
+                    preview: None,
                 },
             ],
             crate::tui::input::DEFAULT_PICKER_VISIBLE_ROWS as usize,
@@ -1699,6 +1708,7 @@ mod tests {
                 id: "session-stale99".to_string(),
                 label: "stal...le99".to_string(),
                 is_current: false,
+                preview: None,
             }],
             crate::tui::input::DEFAULT_PICKER_VISIBLE_ROWS as usize,
         );
@@ -3091,6 +3101,7 @@ mod tests {
                     id: format!("session-{index}"),
                     label: format!("session-{index}"),
                     is_current: false,
+                    preview: None,
                 })
                 .collect(),
             2,
@@ -3113,6 +3124,7 @@ mod tests {
                     id: format!("session-{index}"),
                     label: format!("session-{index}"),
                     is_current: false,
+                    preview: None,
                 })
                 .collect(),
             1,
@@ -3132,6 +3144,7 @@ mod tests {
                 id: "abc".into(),
                 label: "abc".into(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );

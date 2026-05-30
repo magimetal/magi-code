@@ -33,7 +33,7 @@ use self::{
     },
     sessions::commands::{
         apply_footer_context, execute_new_session_command, execute_prune_sessions_command,
-        execute_switch_session_command, session_picker_rows,
+        execute_switch_session_command, load_session_preview, session_picker_rows,
     },
     worker::{
         WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
@@ -391,6 +391,17 @@ fn picker_viewport(list_area: Option<ratatui::layout::Rect>) -> Option<input::Pi
     })
 }
 
+fn session_picker_viewport(
+    terminal_area: ratatui::layout::Rect,
+) -> Option<input::SessionPickerViewport> {
+    render::sessions_modal_areas(terminal_area).map(|areas| input::SessionPickerViewport {
+        list_rows: areas.list.height.max(1),
+        preview_rows: areas.preview.map(|area| area.height.max(1)).unwrap_or(1),
+        preview_width: areas.preview.map(|area| area.width.max(1)).unwrap_or(1),
+        preview_visible: areas.preview.is_some(),
+    })
+}
+
 fn session_picker_visible_rows(terminal_area: ratatui::layout::Rect) -> usize {
     picker_visible_rows(render::sessions_modal_list_area(terminal_area))
 }
@@ -705,8 +716,7 @@ impl MissionControlApp {
                                 picker.notice.is_some(),
                             ))
                         });
-                    let sessions_modal_viewport =
-                        picker_viewport(render::sessions_modal_list_area(last_area));
+                    let sessions_modal_viewport = session_picker_viewport(last_area);
                     let skills_modal_viewport =
                         picker_viewport(render::skills_modal_list_area(last_area));
                     match input::handle_key_with_all_viewports(
@@ -842,6 +852,9 @@ impl MissionControlApp {
                         }
                         input::InputAction::None => {}
                     }
+                    if state.session_picker_visible() {
+                        self.refresh_selected_session_preview(&mut state);
+                    }
                     if state.focus_pane != focus_before {
                         effects.trigger_focus_border(last_area, &state);
                     }
@@ -875,6 +888,11 @@ impl MissionControlApp {
                         needs_redraw |=
                             apply_copy_request(&text, &mut state, &mut clipboard, Instant::now());
                     } else if result.changed {
+                        needs_redraw = true;
+                    }
+                    if state.session_picker_visible()
+                        && self.refresh_selected_session_preview(&mut state)
+                    {
                         needs_redraw = true;
                     }
                     if state.focus_pane != focus_before {
@@ -922,12 +940,27 @@ impl MissionControlApp {
         match session_picker_rows(&self.state.session_manager, self.state.active_session_id()) {
             Ok(rows) => {
                 ui_state.open_session_picker(rows, session_picker_visible_rows(terminal_area));
+                self.refresh_selected_session_preview(ui_state);
                 ui_state.status = "select session".to_string();
             }
             Err(error) => {
                 ui_state.status = format!("failed to list sessions: {error}");
             }
         }
+    }
+
+    fn refresh_selected_session_preview(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        let Some(session_id) = ui_state.selected_session_preview_needs_load() else {
+            return false;
+        };
+        let preview = match self.state.session_manager.open(&session_id) {
+            Ok(session) => load_session_preview(&session),
+            Err(error) => state::SessionPreviewState::Error(error.to_string()),
+        };
+        ui_state.set_session_preview(&session_id, preview)
     }
 
     fn set_skill_enabled(
@@ -4279,6 +4312,7 @@ mod tests {
                 id: target.id().to_string(),
                 label: target.id().to_string(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );

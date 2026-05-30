@@ -43,7 +43,7 @@ Interactive slash commands:
 | `/prune-sessions [days]` | Delete old local top-level session JSONL files. With no argument it prunes sessions older than 30 days; with one positive integer such as `/prune-sessions 7` it uses that many days. Invalid, zero, signed, fractional, or multiple arguments are a no-op usage error. The active session is never deleted, Mission Control rejects pruning while a prompt/tool run is active, and failures are reported by count/session id. |
 | `/model <provider>/<model-name>` | Validate against discovered or cached provider catalog, switch active provider/model, and persist settings. |
 | `/model` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. |
-| `/sessions` | Open a Mission Control session switcher; classic shell reports that it is TUI-only. |
+| `/sessions` | Open a two-column Mission Control session switcher with selected-session preview; classic shell reports that it is TUI-only. |
 | `/skills` | Open the Mission Control skill enable/disable modal; classic shell reports that it is TUI-only. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
@@ -51,6 +51,8 @@ Interactive slash commands:
 `/compact` is maintenance command, not chat input. It uses the active provider/model unless `settings.json` contains both non-blank `compaction.provider` and `compaction.model`, loads summary instructions from bundled `prompts/compact.md` or `~/.mc/prompts/compact.md`, runs without tools/tool definitions, and preserves historical tool call/result replay inside the compaction request. `/new` starts a fresh session; `/compact` keeps current session file and appends one checkpoint event.
 
 `/prune-sessions [days]` is destructive local cleanup, not chat input. It scans only regular top-level `*.jsonl` session files under `~/.mc/sessions`, computes age from latest valid event timestamp with file mtime fallback, deletes files strictly older than the retention window, skips the active session, and reports deleted/skipped/failed counts. Deleted session files cannot be resumed through `magi-code`.
+
+`/sessions` is Mission Control-only and opens an expanded switcher. Large terminals show a session list on the left and selected-session preview on the right. Preview shows first and most recent conversational user/assistant messages when found within bounded reads; metadata, hook, diagnostic, and tool-only events are ignored and preview text is sanitized/redacted before display. While modal is open, `Tab`/terminal-delivered `Shift-Tab` moves focus between list and preview, `Up`/`Down` moves list or scrolls preview by focus, mouse wheel scrolls hovered column, `Enter` switches, and `Esc` closes without switching.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 

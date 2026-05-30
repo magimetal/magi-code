@@ -1,4 +1,7 @@
-use super::{InputAction, PickerViewport, SystemPromptViewport, printable_char_for_text_input};
+use super::{
+    InputAction, PickerViewport, SessionPickerViewport, SystemPromptViewport,
+    printable_char_for_text_input,
+};
 use crate::tui::state::{AuthPickerMode, MissionControlState};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -7,7 +10,7 @@ pub(super) struct ModalKeyViewports {
     pub(super) system_prompt: SystemPromptViewport,
     pub(super) login_picker: PickerViewport,
     pub(super) model_picker: PickerViewport,
-    pub(super) sessions_modal: PickerViewport,
+    pub(super) sessions_modal: SessionPickerViewport,
     pub(super) skills_modal: PickerViewport,
 }
 
@@ -70,15 +73,92 @@ pub(super) fn handle_modal_key(
 fn handle_session_picker_key(
     key: KeyEvent,
     state: &mut MissionControlState,
-    viewport: PickerViewport,
+    viewport: SessionPickerViewport,
 ) -> InputAction {
+    let focus = state
+        .modals
+        .session_picker
+        .as_ref()
+        .map(|picker| picker.focus)
+        .unwrap_or(crate::tui::state::SessionPickerFocus::List);
+    let focus = if viewport.preview_visible {
+        focus
+    } else {
+        crate::tui::state::SessionPickerFocus::List
+    };
     match (key.code, key.modifiers) {
+        (KeyCode::Tab, KeyModifiers::NONE) => {
+            if viewport.preview_visible {
+                state.session_picker_focus_next();
+            }
+            InputAction::None
+        }
+        (KeyCode::BackTab, modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            if viewport.preview_visible {
+                state.session_picker_focus_previous();
+            }
+            InputAction::None
+        }
         (KeyCode::Up, KeyModifiers::NONE) => {
-            state.session_picker_up(viewport.visible_rows as usize);
+            match focus {
+                crate::tui::state::SessionPickerFocus::List => {
+                    state.session_picker_up(viewport.list_rows as usize);
+                }
+                crate::tui::state::SessionPickerFocus::Preview => {
+                    state.session_picker_preview_up_by(
+                        1,
+                        viewport.preview_rows,
+                        viewport.preview_width,
+                    );
+                }
+            }
             InputAction::None
         }
         (KeyCode::Down, KeyModifiers::NONE) => {
-            state.session_picker_down(viewport.visible_rows as usize);
+            match focus {
+                crate::tui::state::SessionPickerFocus::List => {
+                    state.session_picker_down(viewport.list_rows as usize);
+                }
+                crate::tui::state::SessionPickerFocus::Preview => {
+                    state.session_picker_preview_down_by(
+                        1,
+                        viewport.preview_rows,
+                        viewport.preview_width,
+                    );
+                }
+            }
+            InputAction::None
+        }
+        (KeyCode::PageUp, KeyModifiers::NONE) => {
+            match focus {
+                crate::tui::state::SessionPickerFocus::List => {
+                    state.session_picker_page_up(viewport.list_rows as usize);
+                }
+                crate::tui::state::SessionPickerFocus::Preview => {
+                    state.session_picker_preview_up_by(
+                        viewport.preview_rows,
+                        viewport.preview_rows,
+                        viewport.preview_width,
+                    );
+                }
+            }
+            InputAction::None
+        }
+        (KeyCode::PageDown, KeyModifiers::NONE) => {
+            match focus {
+                crate::tui::state::SessionPickerFocus::List => {
+                    state.session_picker_page_down(viewport.list_rows as usize);
+                }
+                crate::tui::state::SessionPickerFocus::Preview => {
+                    state.session_picker_preview_down_by(
+                        viewport.preview_rows,
+                        viewport.preview_rows,
+                        viewport.preview_width,
+                    );
+                }
+            }
             InputAction::None
         }
         (KeyCode::Enter, KeyModifiers::NONE) => {

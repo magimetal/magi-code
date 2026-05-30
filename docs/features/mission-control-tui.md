@@ -32,8 +32,8 @@ The update check is Mission Control-only, ignores prereleases and `main`, does n
 | `Alt-2` | Focus Activity Tree. Plain `Up` / `Down` move activity selection. |
 | `Alt-3` | Focus Selected Activity Detail. Plain `Up` / `Down` scroll selected detail. |
 | `Alt Alt` | Focus Prompt when the terminal delivers standalone Alt key events twice within the timing window. Terminal-dependent; `Esc` remains a compatibility prompt-focus alias. |
-| `Tab` | Accept autocomplete suggestions only when autocomplete is visible. No normal pane focus cycling. |
-| `Shift-Tab` | Cycle primary-agent selection (`None`, then discovered profiles). |
+| `Tab` | Accept autocomplete suggestions only when autocomplete is visible. In the `/sessions` modal, move focus between session list and preview. No normal pane focus cycling. |
+| `Shift-Tab` | Cycle primary-agent selection normally. In the `/sessions` modal, move focus back to the session list when the terminal delivers `BackTab`; terminal-dependent. |
 | `Alt-T` | Cycle the active model's thinking level and persist it. Unsupported providers/models show a diagnostic and keep provider defaults. |
 | `Ctrl-T` | Compatibility alias: focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
@@ -46,6 +46,8 @@ The update check is Mission Control-only, ignores prereleases and `main`, does n
 During a running prompt, the transcript bottom status border shows `(alt-c to cancel)` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
 
 During OpenAI Codex login, Mission Control shows wrapped OAuth instructions in a modal. `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, and pasted fallback input is treated as transient/redacted.
+
+The `/sessions` modal opens as an expanded session switcher. When terminal space permits, left column lists sessions newest-first and marks current session; right column previews selected session with first and most recent user/assistant conversational messages. Preview ignores tool-only, hook, context-cache, title, and diagnostic events, and displayed text is sanitized/redacted. Controls: `Tab`/terminal-delivered `Shift-Tab` changes modal focus, `Up`/`Down` moves list or scrolls preview by focus, mouse wheel scrolls hovered column, `Enter` switches from either focus, and `Esc` closes without switching.
 
 ---
 

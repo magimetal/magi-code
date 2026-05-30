@@ -40,17 +40,51 @@ pub(crate) fn handle_mouse_event(
     use crossterm::event::{MouseButton, MouseEventKind};
 
     if state.session_picker_visible() {
-        let changed = matches!(
-            mouse.kind,
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-        ) && render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
-            point_in_rect(mouse.column, mouse.row, area)
-                && match mouse.kind {
-                    MouseEventKind::ScrollUp => state.session_picker_up(area.height as usize),
-                    MouseEventKind::ScrollDown => state.session_picker_down(area.height as usize),
-                    _ => false,
+        let changed = match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                if render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
+                    point_in_rect(mouse.column, mouse.row, area)
+                        && match mouse.kind {
+                            MouseEventKind::ScrollUp => {
+                                state.session_picker_up(area.height as usize)
+                            }
+                            MouseEventKind::ScrollDown => {
+                                state.session_picker_down(area.height as usize)
+                            }
+                            _ => false,
+                        }
+                }) {
+                    true
+                } else {
+                    render::sessions_modal_preview_area(terminal_area).is_some_and(|area| {
+                        point_in_rect(mouse.column, mouse.row, area)
+                            && match mouse.kind {
+                                MouseEventKind::ScrollUp => state.session_picker_preview_up_by(
+                                    state::MOUSE_WHEEL_SCROLL_ROWS,
+                                    area.height.max(1),
+                                    area.width.max(1),
+                                ),
+                                MouseEventKind::ScrollDown => state.session_picker_preview_down_by(
+                                    state::MOUSE_WHEEL_SCROLL_ROWS,
+                                    area.height.max(1),
+                                    area.width.max(1),
+                                ),
+                                _ => false,
+                            }
+                    })
                 }
-        });
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                render::sessions_modal_list_area(terminal_area).is_some_and(|area| {
+                    point_in_rect(mouse.column, mouse.row, area)
+                        && state.session_picker_select_visible_row(
+                            (mouse.row - area.y) as usize,
+                            area.height.max(1) as usize,
+                        )
+                })
+            }
+            _ => false,
+        };
         return MouseHandlingResult::changed(changed);
     }
 
@@ -934,6 +968,7 @@ mod tests {
                     id: format!("session-{index}"),
                     label: format!("session-{index}"),
                     is_current: false,
+                    preview: None,
                 })
                 .collect(),
             2,
@@ -968,6 +1003,7 @@ mod tests {
                     id: format!("session-{index}"),
                     label: format!("session-{index}"),
                     is_current: false,
+                    preview: None,
                 })
                 .collect(),
             2,
@@ -1012,6 +1048,55 @@ mod tests {
         assert_eq!(state.activity_scroll, 4);
         assert_eq!(state.detail_scroll, 5);
         assert_eq!(state.help_scroll, 6);
+    }
+
+    #[test]
+    fn session_picker_preview_mouse_wheel_scrolls_preview_and_blocks_fallthrough() {
+        let mut state = state::MissionControlState::default();
+        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        state.open_session_picker(
+            vec![state::SessionPickerRow {
+                id: "session-a".to_string(),
+                label: "session-a".to_string(),
+                is_current: false,
+                preview: None,
+            }],
+            2,
+        );
+        state.set_session_preview(
+            "session-a",
+            state::SessionPreviewState::Ready(state::SessionPreview {
+                first: state::PreviewMessage {
+                    role: "user",
+                    text: (0..40)
+                        .map(|index| format!("preview line {index}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                },
+                most_recent: None,
+            }),
+        );
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let preview = render::sessions_modal_preview_area(area).unwrap();
+        let result = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::ScrollDown,
+                column: preview.x,
+                row: preview.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+
+        assert!(result.changed);
+        let picker = state.modals.session_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 0);
+        assert!(picker.preview_scroll > 0);
+        assert_eq!(state.transcript_scroll, 0);
+        assert_eq!(state.activity_scroll, 0);
+        assert_eq!(state.detail_scroll, 0);
+        assert_eq!(state.help_scroll, 0);
     }
 
     #[test]

@@ -231,6 +231,31 @@ impl SessionManager {
         Ok(sessions.into_iter().map(|(session, _)| session).collect())
     }
 
+    pub(crate) fn list_metadata_activity(&self) -> anyhow::Result<Vec<Session>> {
+        if !self.root.exists() {
+            return Ok(Vec::new());
+        }
+        let mut sessions = fs::read_dir(&self.root)?
+            .filter_map(Result::ok)
+            .filter_map(|entry| session_from_entry(entry.path()))
+            .filter_map(|(id, path)| validate_session_id(id).ok().map(|id| Session { id, path }))
+            .map(|session| {
+                let activity_time = session
+                    .path
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                (session, activity_time)
+            })
+            .collect::<Vec<_>>();
+        sessions.sort_by(|(left, left_activity), (right, right_activity)| {
+            left_activity
+                .cmp(right_activity)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        Ok(sessions.into_iter().map(|(session, _)| session).collect())
+    }
+
     pub fn most_recent(&self) -> anyhow::Result<Option<Session>> {
         Ok(self.list()?.into_iter().last())
     }

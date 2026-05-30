@@ -87,6 +87,25 @@ impl PickerViewport {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SessionPickerViewport {
+    pub(crate) list_rows: u16,
+    pub(crate) preview_rows: u16,
+    pub(crate) preview_width: u16,
+    pub(crate) preview_visible: bool,
+}
+
+impl SessionPickerViewport {
+    fn safe(self) -> Self {
+        Self {
+            list_rows: self.list_rows.max(1),
+            preview_rows: self.preview_rows.max(1),
+            preview_width: self.preview_width.max(1),
+            preview_visible: self.preview_visible,
+        }
+    }
+}
+
 const DEFAULT_PROMPT_VIEWPORT: PromptViewport = PromptViewport {
     visible_rows: 1,
     wrap_width: 80,
@@ -110,6 +129,13 @@ const DEFAULT_SYSTEM_PROMPT_VIEWPORT: SystemPromptViewport = SystemPromptViewpor
 pub(crate) const DEFAULT_PICKER_VISIBLE_ROWS: u16 = 10;
 const DEFAULT_PICKER_VIEWPORT: PickerViewport = PickerViewport {
     visible_rows: DEFAULT_PICKER_VISIBLE_ROWS,
+};
+
+const DEFAULT_SESSION_PICKER_VIEWPORT: SessionPickerViewport = SessionPickerViewport {
+    list_rows: DEFAULT_PICKER_VISIBLE_ROWS,
+    preview_rows: DEFAULT_PICKER_VISIBLE_ROWS,
+    preview_width: 80,
+    preview_visible: true,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -166,7 +192,7 @@ pub(crate) struct KeyViewports {
     pub(crate) system_prompt: Option<SystemPromptViewport>,
     pub(crate) login_picker: Option<PickerViewport>,
     pub(crate) model_picker: Option<PickerViewport>,
-    pub(crate) sessions_modal: Option<PickerViewport>,
+    pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) skills_modal: Option<PickerViewport>,
 }
 
@@ -298,7 +324,7 @@ fn handle_key_inner_at(
         .safe();
     let sessions_modal_viewport = viewports
         .sessions_modal
-        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .unwrap_or(DEFAULT_SESSION_PICKER_VIEWPORT)
         .safe();
     let skills_modal_viewport = viewports
         .skills_modal
@@ -1446,6 +1472,7 @@ mod tests {
                 id: "session-a".into(),
                 label: "session-a".into(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );
@@ -1531,6 +1558,7 @@ mod tests {
                 id: "session-a".into(),
                 label: "session-a".into(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );
@@ -2835,11 +2863,13 @@ mod tests {
                     id: "session-a".into(),
                     label: "session-a".into(),
                     is_current: false,
+                    preview: None,
                 },
                 crate::tui::state::SessionPickerRow {
                     id: "session-b".into(),
                     label: "session-b".into(),
                     is_current: false,
+                    preview: None,
                 },
             ],
             1,
@@ -2853,6 +2883,109 @@ mod tests {
     }
 
     #[test]
+    fn session_picker_tab_focus_and_preview_arrows_do_not_move_list() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![
+                crate::tui::state::SessionPickerRow {
+                    id: "session-a".into(),
+                    label: "session-a".into(),
+                    is_current: false,
+                    preview: None,
+                },
+                crate::tui::state::SessionPickerRow {
+                    id: "session-b".into(),
+                    label: "session-b".into(),
+                    is_current: false,
+                    preview: None,
+                },
+            ],
+            2,
+        );
+        state.set_session_preview(
+            "session-a",
+            crate::tui::state::SessionPreviewState::Ready(crate::tui::state::SessionPreview {
+                first: crate::tui::state::PreviewMessage {
+                    role: "user",
+                    text: "one two three four five six seven eight nine ten".to_string(),
+                },
+                most_recent: None,
+            }),
+        );
+        let viewports = KeyViewports {
+            sessions_modal: Some(SessionPickerViewport {
+                list_rows: 2,
+                preview_rows: 1,
+                preview_width: 8,
+                preview_visible: true,
+            }),
+            ..KeyViewports::default()
+        };
+
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Tab), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert_eq!(
+            state.modals.session_picker.as_ref().unwrap().focus,
+            crate::tui::state::SessionPickerFocus::Preview
+        );
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Down), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        let picker = state.modals.session_picker.as_ref().unwrap();
+        assert_eq!(picker.selected, 0);
+        assert!(picker.preview_scroll > 0);
+
+        assert_eq!(
+            handle_key_with_all_viewports(
+                modified_key(KeyCode::BackTab, KeyModifiers::SHIFT),
+                &mut state,
+                viewports,
+                &[]
+            ),
+            InputAction::None
+        );
+        assert_eq!(
+            state.modals.session_picker.as_ref().unwrap().focus,
+            crate::tui::state::SessionPickerFocus::List
+        );
+    }
+
+    #[test]
+    fn session_picker_tab_keeps_list_focus_when_preview_column_hidden() {
+        let mut state = MissionControlState::default();
+        state.open_session_picker(
+            vec![crate::tui::state::SessionPickerRow {
+                id: "session-a".into(),
+                label: "session-a".into(),
+                is_current: false,
+                preview: None,
+            }],
+            1,
+        );
+        let viewports = KeyViewports {
+            sessions_modal: Some(SessionPickerViewport {
+                list_rows: 1,
+                preview_rows: 1,
+                preview_width: 1,
+                preview_visible: false,
+            }),
+            ..KeyViewports::default()
+        };
+
+        assert_eq!(
+            handle_key_with_all_viewports(key(KeyCode::Tab), &mut state, viewports, &[]),
+            InputAction::None
+        );
+        assert_eq!(
+            state.modals.session_picker.as_ref().unwrap().focus,
+            crate::tui::state::SessionPickerFocus::List
+        );
+    }
+
+    #[test]
     fn session_picker_enter_selects_focused_row_and_empty_enter_noops() {
         let mut state = MissionControlState::default();
         state.open_session_picker(
@@ -2860,6 +2993,7 @@ mod tests {
                 id: "session-a".into(),
                 label: "session-a".into(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );
@@ -2884,6 +3018,7 @@ mod tests {
                 id: "session-a".into(),
                 label: "session-a".into(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );
@@ -3076,6 +3211,7 @@ mod tests {
                 id: "session-a".to_string(),
                 label: "session-a".to_string(),
                 is_current: false,
+                preview: None,
             }],
             1,
         );

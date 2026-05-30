@@ -11,7 +11,7 @@ use super::{
 };
 use ratatui::{
     Frame,
-    layout::{Alignment, Margin, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
@@ -69,6 +69,12 @@ enum ModalHeight {
 }
 
 const SYSTEM_PROMPT_MODAL: ModalSpec = ModalSpec {
+    min_width: 12,
+    min_height: 5,
+    width_ratio: (9, 10),
+    height: ModalHeight::Ratio(4, 5),
+};
+const SESSIONS_MODAL: ModalSpec = ModalSpec {
     min_width: 12,
     min_height: 5,
     width_ratio: (9, 10),
@@ -196,8 +202,60 @@ fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SessionModalAreas {
+    pub(crate) help: Rect,
+    pub(crate) list: Rect,
+    pub(crate) preview: Option<Rect>,
+}
+
+pub(crate) fn sessions_modal_areas(area: Rect) -> Option<SessionModalAreas> {
+    let text_area = modal_text_area(area, "Sessions — Preview", SESSIONS_MODAL)?;
+    if text_area.height < 2 {
+        return None;
+    }
+    let help = Rect::new(text_area.x, text_area.y, text_area.width, 1);
+    let content = Rect::new(
+        text_area.x,
+        text_area.y.saturating_add(1),
+        text_area.width,
+        text_area.height.saturating_sub(1),
+    );
+    if content.height == 0 {
+        return None;
+    }
+    if content.width >= 50 && content.height >= 3 {
+        let columns = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Percentage(35),
+                Constraint::Length(1),
+                Constraint::Percentage(64),
+            ])
+            .split(content);
+        let list = block_inner(columns[0]);
+        let preview = block_inner(columns[2]);
+        if list.width > 0 && list.height > 0 && preview.width > 0 && preview.height > 0 {
+            return Some(SessionModalAreas {
+                help,
+                list,
+                preview: Some(preview),
+            });
+        }
+    }
+    Some(SessionModalAreas {
+        help,
+        list: block_inner(content),
+        preview: None,
+    })
+}
+
 pub(crate) fn sessions_modal_list_area(area: Rect) -> Option<Rect> {
-    picker_modal_list_area(area, "Sessions", 1)
+    sessions_modal_areas(area).map(|areas| areas.list)
+}
+
+pub(crate) fn sessions_modal_preview_area(area: Rect) -> Option<Rect> {
+    sessions_modal_areas(area).and_then(|areas| areas.preview)
 }
 
 pub(crate) fn skills_modal_list_area(area: Rect) -> Option<Rect> {
@@ -212,6 +270,15 @@ pub(crate) fn model_picker_list_area(area: Rect, has_notice: bool) -> Option<Rec
 pub(crate) fn auth_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
     let header_rows = 1 + u16::from(has_notice);
     picker_modal_list_area(area, "Login Providers", header_rows)
+}
+
+fn block_inner(area: Rect) -> Rect {
+    Rect::new(
+        area.x.saturating_add(1),
+        area.y.saturating_add(1),
+        area.width.saturating_sub(2),
+        area.height.saturating_sub(2),
+    )
 }
 
 fn picker_modal_list_area(area: Rect, title: &'static str, header_rows: u16) -> Option<Rect> {
@@ -231,29 +298,92 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
     let Some(picker) = &state.modals.session_picker else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Sessions", PICKER_MODAL) else {
+    let Some(text_area) = draw_modal_panel(frame, area, "Sessions — Preview", SESSIONS_MODAL)
+    else {
         return;
     };
-    if text_area.height == 0 {
+    let Some(areas) = sessions_modal_areas(area) else {
         return;
-    }
+    };
     frame.render_widget(
-        Paragraph::new("Up/Down move • Mouse wheel scroll • Enter switch • Esc close")
-            .style(MATRIX_GREEN.muted(false)),
-        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+        Paragraph::new(
+            "Tab focus • Up/Down move/scroll • Mouse wheel scroll • Enter switch • Esc close",
+        )
+        .style(MATRIX_GREEN.muted(false)),
+        areas.help,
     );
-    let list_y = text_area.y.saturating_add(1);
-    let list_height = text_area
-        .y
-        .saturating_add(text_area.height)
-        .saturating_sub(list_y);
-    if list_height == 0 {
+    let content_area = Rect::new(
+        text_area.x,
+        text_area.y.saturating_add(1),
+        text_area.width,
+        text_area.height.saturating_sub(1),
+    );
+    let list_block_area = if areas.preview.is_some() {
+        Rect::new(
+            areas.list.x.saturating_sub(1),
+            areas.list.y.saturating_sub(1),
+            areas.list.width.saturating_add(2),
+            areas.list.height.saturating_add(2),
+        )
+    } else {
+        content_area
+    };
+    let list_focused =
+        areas.preview.is_none() || picker.focus == crate::tui::state::SessionPickerFocus::List;
+    frame.render_widget(
+        Block::default()
+            .title("Sessions")
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(MATRIX_GREEN.border(list_focused))
+            .style(MATRIX_GREEN.pane()),
+        list_block_area,
+    );
+    draw_session_list(frame, areas.list, picker);
+    if let Some(preview_area) = areas.preview {
+        let preview_block_area = Rect::new(
+            preview_area.x.saturating_sub(1),
+            preview_area.y.saturating_sub(1),
+            preview_area.width.saturating_add(2),
+            preview_area.height.saturating_add(2),
+        );
+        let preview_focused = picker.focus == crate::tui::state::SessionPickerFocus::Preview;
+        frame.render_widget(
+            Block::default()
+                .title("Preview")
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(MATRIX_GREEN.border(preview_focused))
+                .style(MATRIX_GREEN.pane()),
+            preview_block_area,
+        );
+        if preview_area.height > 0 && preview_area.width > 0 {
+            let preview_text = state.session_picker_preview_text();
+            let scroll =
+                state.session_picker_preview_render_scroll(preview_area.height, preview_area.width);
+            frame.render_widget(
+                Paragraph::new(preview_text)
+                    .style(MATRIX_GREEN.pane())
+                    .wrap(Wrap { trim: false })
+                    .scroll((scroll, 0)),
+                preview_area,
+            );
+        }
+    }
+}
+
+fn draw_session_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    picker: &crate::tui::state::SessionPickerState,
+) {
+    if area.height == 0 || area.width == 0 {
         return;
     }
     if picker.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No saved sessions found").style(MATRIX_GREEN.pane()),
-            Rect::new(text_area.x, list_y, text_area.width, list_height),
+            area,
         );
         return;
     }
@@ -261,7 +391,7 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
         .rows
         .iter()
         .skip(picker.scroll)
-        .take(list_height as usize)
+        .take(area.height as usize)
         .map(|row| {
             let marker = if row.is_current {
                 "● current "
@@ -281,7 +411,7 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
             .style(MATRIX_GREEN.pane())
             .highlight_style(MATRIX_GREEN.selection())
             .highlight_symbol("> "),
-        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        area,
         &mut list_state,
     );
 }
@@ -821,7 +951,11 @@ mod tests {
         assert_eq!(system_prompt_text_area(area), Some(Rect::new(7, 6, 86, 19)));
         assert_eq!(
             sessions_modal_list_area(area),
-            Some(Rect::new(12, 9, 76, 13))
+            Some(Rect::new(8, 7, 28, 17))
+        );
+        assert_eq!(
+            sessions_modal_preview_area(area),
+            Some(Rect::new(39, 7, 53, 17))
         );
         assert_eq!(
             model_picker_list_area(area, true),
@@ -920,17 +1054,19 @@ mod tests {
                     id: "abcd1234efgh".into(),
                     label: "abcd...efgh".into(),
                     is_current: true,
+                    preview: None,
                 },
                 crate::tui::state::SessionPickerRow {
                     id: "wxyz9876lmno".into(),
                     label: "wxyz...lmno".into(),
                     is_current: false,
+                    preview: None,
                 },
             ],
             TEST_PICKER_VISIBLE_ROWS,
         );
         state.modals.session_picker.as_mut().unwrap().selected = 1;
-        let backend = TestBackend::new(80, 20);
+        let backend = TestBackend::new(120, 30);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -948,10 +1084,20 @@ mod tests {
     }
 
     #[test]
+    fn sessions_modal_uses_two_columns_when_space_permits() {
+        let areas = sessions_modal_areas(ratatui::layout::Rect::new(0, 0, 100, 30)).unwrap();
+        let preview = areas.preview.unwrap();
+
+        assert!(areas.list.width < preview.width);
+        assert!(areas.list.height > 0);
+        assert!(preview.height > 0);
+    }
+
+    #[test]
     fn sessions_modal_empty_state_and_small_terminal_do_not_panic() {
         let mut state = MissionControlState::default();
         state.open_session_picker(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
-        let backend = TestBackend::new(80, 20);
+        let backend = TestBackend::new(120, 30);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let rendered = terminal
@@ -977,6 +1123,7 @@ mod tests {
                 id: "safe-session".into(),
                 label: "safe-session".into(),
                 is_current: false,
+                preview: None,
             }],
             TEST_PICKER_VISIBLE_ROWS,
         );
