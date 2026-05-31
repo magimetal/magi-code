@@ -61,6 +61,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 #[cfg(test)]
 use std::fs;
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     process::Command,
     sync::{
@@ -117,6 +118,7 @@ const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
 const CANCEL_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
+const ASSISTANT_VISUAL_PACE_CHARS: usize = 32;
 static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
@@ -154,107 +156,278 @@ struct DrainResult {
     assistant_reveal: bool,
 }
 
+#[derive(Debug, Default)]
+struct VisualPacer {
+    pending_assistant: String,
+    pending_activity: VecDeque<ActivityEvent>,
+}
+
+impl VisualPacer {
+    fn enqueue_assistant_delta(&mut self, text: String) {
+        let text = crate::tui::transcript::sanitize_preview(&text);
+        if !text.is_empty() {
+            self.pending_assistant.push_str(&text);
+        }
+    }
+
+    fn enqueue_activity(&mut self, event: ActivityEvent) {
+        self.pending_activity.push_back(event);
+    }
+
+    #[cfg(test)]
+    fn has_pending(&self) -> bool {
+        !self.pending_assistant.is_empty() || !self.pending_activity.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.pending_assistant.clear();
+        self.pending_activity.clear();
+    }
+
+    fn flush_pending(&mut self, state: &mut state::MissionControlState) -> DrainResult {
+        let mut result = DrainResult::default();
+        if !self.pending_assistant.is_empty() {
+            let text = std::mem::take(&mut self.pending_assistant);
+            state.apply_output_event(&OutputEvent::AssistantDelta { text });
+            result.changed = true;
+        }
+        while let Some(event) = self.pending_activity.pop_front() {
+            apply_activity_event_to_state(state, event, &mut result);
+        }
+        result
+    }
+
+    fn apply_next_step(&mut self, state: &mut state::MissionControlState) -> DrainResult {
+        let mut result = DrainResult::default();
+        if !self.pending_assistant.is_empty() {
+            let chunk = self.take_assistant_chunk();
+            state.apply_output_event(&OutputEvent::AssistantDelta { text: chunk });
+            result.changed = true;
+        }
+        self.apply_next_activity_step(state, &mut result);
+        result
+    }
+
+    fn take_assistant_chunk(&mut self) -> String {
+        let end = self
+            .pending_assistant
+            .char_indices()
+            .nth(ASSISTANT_VISUAL_PACE_CHARS)
+            .map(|(index, _)| index)
+            .unwrap_or(self.pending_assistant.len());
+        self.pending_assistant.drain(..end).collect()
+    }
+
+    fn apply_next_activity_step(
+        &mut self,
+        state: &mut state::MissionControlState,
+        result: &mut DrainResult,
+    ) {
+        while let Some(event) = self.pending_activity.pop_front() {
+            let visible_before = state.visible_nodes().len();
+            apply_activity_event_to_state(state, event, result);
+            if state.visible_nodes().len() > visible_before {
+                break;
+            }
+        }
+    }
+}
+
+impl DrainResult {
+    fn merge(&mut self, other: DrainResult) {
+        self.changed |= other.changed;
+        self.run_finished |= other.run_finished;
+        self.activity_completions.extend(other.activity_completions);
+        self.activity_movements.extend(other.activity_movements);
+        self.assistant_reveal |= other.assistant_reveal;
+    }
+}
+
+#[cfg(test)]
 fn drain_tui_events(
     receiver: &Receiver<TuiEvent>,
     state: &mut state::MissionControlState,
 ) -> DrainResult {
+    let mut pacer = VisualPacer::default();
+    let mut result = drain_tui_events_with_pacer(receiver, state, &mut pacer);
+    while pacer.has_pending() {
+        result.merge(pacer.apply_next_step(state));
+    }
+    result
+}
+
+fn drain_tui_events_with_pacer(
+    receiver: &Receiver<TuiEvent>,
+    state: &mut state::MissionControlState,
+    pacer: &mut VisualPacer,
+) -> DrainResult {
     let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
         match event {
-            TuiEvent::Output(event) => state.apply_output_event(&event),
-            TuiEvent::Activity(event) => {
-                let movement_trigger = activity_movement_trigger_for_event(state, &event);
-                if let Some(trigger) = state.apply_activity_event(event) {
-                    result.activity_completions.push(trigger);
-                }
-                if let Some(trigger) = movement_trigger {
-                    result.activity_movements.push(trigger);
-                }
+            TuiEvent::Output(OutputEvent::AssistantDelta { text }) => {
+                pacer.enqueue_assistant_delta(text);
             }
-            TuiEvent::Error(error) => {
-                state.finish_assistant_streaming();
+            TuiEvent::Output(event) => {
+                if output_event_flushes_pending(&event) {
+                    result.merge(pacer.flush_pending(state));
+                }
+                apply_output_event_to_state(state, event, &mut result);
+            }
+            TuiEvent::Activity(event) => {
+                pacer.enqueue_activity(event);
+            }
+            event => {
+                if tui_event_flushes_pending(&event) {
+                    result.merge(pacer.flush_pending(state));
+                }
+                apply_control_event_to_state(state, event, &mut result);
+            }
+        }
+    }
+    result.merge(pacer.apply_next_step(state));
+    result
+}
+
+fn output_event_flushes_pending(event: &OutputEvent) -> bool {
+    matches!(
+        event,
+        OutputEvent::SessionHeader { .. }
+            | OutputEvent::UserPrompt { .. }
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ToolStarted { .. }
+            | OutputEvent::ToolResult { .. }
+            | OutputEvent::Diagnostic { .. }
+            | OutputEvent::HookDiagnostic { .. }
+    )
+}
+
+fn tui_event_flushes_pending(event: &TuiEvent) -> bool {
+    matches!(
+        event,
+        TuiEvent::Error(_)
+            | TuiEvent::ModelCatalog { .. }
+            | TuiEvent::LoginInstructions(_)
+            | TuiEvent::CompactionFinished { .. }
+            | TuiEvent::LoginFinished { .. }
+            | TuiEvent::Done
+            | TuiEvent::RunCanceled { .. }
+            | TuiEvent::RunFinished
+    )
+}
+
+fn apply_output_event_to_state(
+    state: &mut state::MissionControlState,
+    event: OutputEvent,
+    result: &mut DrainResult,
+) {
+    state.apply_output_event(&event);
+    result.changed = true;
+}
+
+fn apply_activity_event_to_state(
+    state: &mut state::MissionControlState,
+    event: ActivityEvent,
+    result: &mut DrainResult,
+) {
+    let movement_trigger = activity_movement_trigger_for_event(state, &event);
+    if let Some(trigger) = state.apply_activity_event(event) {
+        result.activity_completions.push(trigger);
+    }
+    if let Some(trigger) = movement_trigger {
+        result.activity_movements.push(trigger);
+    }
+    result.changed = true;
+}
+
+fn apply_control_event_to_state(
+    state: &mut state::MissionControlState,
+    event: TuiEvent,
+    result: &mut DrainResult,
+) {
+    match event {
+        TuiEvent::Error(error) => {
+            state.finish_assistant_streaming();
+            state.record_error_transcript(&error);
+            state.status = error;
+        }
+        TuiEvent::ModelCatalog {
+            result: catalog_result,
+            visible_rows,
+        } => match catalog_result {
+            Ok(catalog) => {
+                state.open_model_picker(catalog.entries, catalog.notice, visible_rows);
+                state.status = if catalog.stale {
+                    "model catalog loaded from stale cache".to_string()
+                } else {
+                    "model catalog loaded".to_string()
+                };
+            }
+            Err(error) => {
                 state.record_error_transcript(&error);
                 state.status = error;
             }
-            TuiEvent::ModelCatalog {
-                result,
-                visible_rows,
-            } => match result {
-                Ok(catalog) => {
-                    state.open_model_picker(catalog.entries, catalog.notice, visible_rows);
-                    state.status = if catalog.stale {
-                        "model catalog loaded from stale cache".to_string()
-                    } else {
-                        "model catalog loaded".to_string()
-                    };
-                }
-                Err(error) => {
-                    state.record_error_transcript(&error);
-                    state.status = error;
-                }
-            },
-            TuiEvent::LoginInstructions(instructions) => {
-                state.set_login_instructions(instructions.url, instructions.message);
-                state.status = "OpenAI Codex login waiting for browser callback or pasted redirect"
-                    .to_string();
-            }
-            TuiEvent::CompactionFinished { result } => match result {
-                Ok(Some(result)) => {
-                    state.status = crate::compaction::compaction_success_message(&result);
-                }
-                Ok(None) => {
-                    state.status =
-                        "compaction produced empty summary; no checkpoint was written".to_string();
-                }
-                Err(error) => {
-                    state.record_error_transcript(&error);
-                    state.status = error;
-                }
-            },
-            TuiEvent::LoginFinished {
-                provider_id,
-                result,
-            } => match result {
-                Ok(message) => {
-                    state.clear_active_login();
-                    if state.provider == provider_id {
-                        state.provider_ready = true;
-                    }
-                    state.status = message;
-                }
-                Err(error) => {
-                    state.clear_active_login();
-                    state.record_error_transcript(&error);
-                    state.status = error;
-                }
-            },
-            TuiEvent::Done => {
-                state.finish_assistant_streaming();
-                state.status = "run complete".to_string();
-                result.assistant_reveal = has_current_run_completed_assistant_entry(state);
-            }
-            TuiEvent::RunCanceled { prompt } => {
-                state.finish_assistant_streaming();
-                let preview = crate::tui::transcript::sanitize_preview(&prompt);
-                state.mark_running_prompt_canceled();
-                state.record_canceled_transcript(&preview);
-                state.status = format!("canceled: {preview}");
-            }
-            TuiEvent::RunFinished => {
-                state.finish_assistant_streaming();
-                state.clear_running_prompt();
-                result.run_finished = true;
-            }
-            TuiEvent::SessionTitleUpdated { session_id, title } => {
-                state.apply_session_title_update(&session_id, &title);
-            }
-            TuiEvent::UpdateCheck(result_value) => {
-                state.apply_update_check_result(result_value, Instant::now());
-            }
+        },
+        TuiEvent::LoginInstructions(instructions) => {
+            state.set_login_instructions(instructions.url, instructions.message);
+            state.status =
+                "OpenAI Codex login waiting for browser callback or pasted redirect".to_string();
         }
-        result.changed = true;
+        TuiEvent::CompactionFinished { result: outcome } => match outcome {
+            Ok(Some(result_value)) => {
+                state.status = crate::compaction::compaction_success_message(&result_value);
+            }
+            Ok(None) => {
+                state.status =
+                    "compaction produced empty summary; no checkpoint was written".to_string();
+            }
+            Err(error) => {
+                state.record_error_transcript(&error);
+                state.status = error;
+            }
+        },
+        TuiEvent::LoginFinished {
+            provider_id,
+            result: outcome,
+        } => match outcome {
+            Ok(message) => {
+                state.clear_active_login();
+                if state.provider == provider_id {
+                    state.provider_ready = true;
+                }
+                state.status = message;
+            }
+            Err(error) => {
+                state.clear_active_login();
+                state.record_error_transcript(&error);
+                state.status = error;
+            }
+        },
+        TuiEvent::Done => {
+            state.finish_assistant_streaming();
+            state.status = "run complete".to_string();
+            result.assistant_reveal = has_current_run_completed_assistant_entry(state);
+        }
+        TuiEvent::RunCanceled { prompt } => {
+            state.finish_assistant_streaming();
+            let preview = crate::tui::transcript::sanitize_preview(&prompt);
+            state.mark_running_prompt_canceled();
+            state.record_canceled_transcript(&preview);
+            state.status = format!("canceled: {preview}");
+        }
+        TuiEvent::RunFinished => {
+            state.finish_assistant_streaming();
+            state.clear_running_prompt();
+            result.run_finished = true;
+        }
+        TuiEvent::SessionTitleUpdated { session_id, title } => {
+            state.apply_session_title_update(&session_id, &title);
+        }
+        TuiEvent::UpdateCheck(result_value) => {
+            state.apply_update_check_result(result_value, Instant::now());
+        }
+        TuiEvent::Output(_) | TuiEvent::Activity(_) => {}
     }
-    result
+    result.changed = true;
 }
 
 fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
@@ -609,8 +782,9 @@ impl MissionControlApp {
         let mut last_prompt_cursor_blink = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut effects = effects::TuiEffects::new(configured_tui_effect_mode(&self.config));
+        let mut pacer = VisualPacer::default();
         loop {
-            let drain_result = drain_tui_events(&receiver, &mut state);
+            let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
             let mut assistant_reveal_from_worker_fallback = false;
             if drain_result.run_finished {
                 let worker_finished = self.join_completed_worker(&mut state);
@@ -735,7 +909,9 @@ impl MissionControlApp {
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
-                            if self.submit(prompt, &mut state, &receiver, last_area) {
+                            if self.submit_with_pacer(
+                                prompt, &mut state, &receiver, last_area, &mut pacer,
+                            ) {
                                 effects.trigger_prompt_submit(last_area, &state);
                             }
                         }
@@ -743,6 +919,8 @@ impl MissionControlApp {
                             self.select_model(&model_id, &mut state);
                         }
                         input::InputAction::SelectSession(session_id) => {
+                            pacer.flush_pending(&mut state);
+                            pacer.clear();
                             match execute_switch_session_command(
                                 &mut self.state,
                                 &mut state,
@@ -1100,6 +1278,7 @@ impl MissionControlApp {
         }
     }
 
+    #[cfg(test)]
     fn submit(
         &mut self,
         prompt: String,
@@ -1107,12 +1286,24 @@ impl MissionControlApp {
         receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
+        let mut pacer = VisualPacer::default();
+        self.submit_with_pacer(prompt, ui_state, receiver, terminal_area, &mut pacer)
+    }
+
+    fn submit_with_pacer(
+        &mut self,
+        prompt: String,
+        ui_state: &mut state::MissionControlState,
+        receiver: &Receiver<TuiEvent>,
+        terminal_area: ratatui::layout::Rect,
+        pacer: &mut VisualPacer,
+    ) -> bool {
         if self
             .worker
             .as_ref()
             .is_some_and(|worker| worker.handle.is_finished())
         {
-            let drain_result = drain_tui_events(receiver, ui_state);
+            let drain_result = drain_tui_events_with_pacer(receiver, ui_state, pacer);
             if drain_result.run_finished {
                 self.join_completed_worker(ui_state);
             }
@@ -1209,7 +1400,9 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::New => {
+                pacer.flush_pending(ui_state);
                 let _ = drain_stale_tui_events(receiver);
+                pacer.clear();
                 match execute_new_session_command(&mut self.state, ui_state) {
                     Ok(status) => ui_state.status = status,
                     Err(error) => {
@@ -2389,6 +2582,134 @@ mod tests {
     #[test]
     fn input_poll_interval_keeps_output_latency_bounded() {
         assert!(LOW_LATENCY_EVENT_POLL_INTERVAL <= Duration::from_millis(10));
+    }
+
+    #[test]
+    fn visual_pacer_reveals_activity_starts_one_at_a_time() {
+        let (sender, receiver) = bounded::<TuiEvent>(3);
+        for index in 0..3 {
+            sender
+                .send(TuiEvent::Activity(ActivityEvent::Started {
+                    id: crate::output::ActivityId::new(format!("tool-{index}")),
+                    parent_id: None,
+                    kind: crate::output::ActivityKind::Tool,
+                    status: ActivityStatus::Running,
+                    metadata: crate::output::ActivityMetadata::new(format!("tool {index}")),
+                }))
+                .unwrap();
+        }
+
+        let mut state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+
+        let first = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        assert!(first.changed);
+        assert_eq!(state.visible_nodes().len(), 1);
+        assert_eq!(first.activity_movements.len(), 1);
+
+        let second = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        assert!(second.changed);
+        assert_eq!(state.visible_nodes().len(), 2);
+        assert_eq!(second.activity_movements.len(), 1);
+
+        let third = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        assert!(third.changed);
+        assert_eq!(state.visible_nodes().len(), 3);
+        assert_eq!(third.activity_movements.len(), 1);
+    }
+
+    #[test]
+    fn visual_pacer_preserves_activity_started_then_terminal_order() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        let id = crate::output::ActivityId::new("tool-1");
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Started {
+                id: id.clone(),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new("running"),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Finished {
+                id: id.clone(),
+                status: ActivityStatus::Success,
+                metadata: Some(crate::output::ActivityMetadata::new("done")),
+            }))
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+
+        let started = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        assert_eq!(
+            state.nodes.get(&id).unwrap().status,
+            ActivityStatus::Running
+        );
+        assert_eq!(
+            started.activity_movements,
+            vec![state::ActivityMovementTrigger::new(id.clone())]
+        );
+        assert!(started.activity_completions.is_empty());
+
+        let finished = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        assert_eq!(
+            state.nodes.get(&id).unwrap().status,
+            ActivityStatus::Success
+        );
+        assert_eq!(finished.activity_completions.len(), 1);
+    }
+
+    #[test]
+    fn visual_pacer_paces_assistant_delta_on_char_boundaries() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let text = "😀".repeat(ASSISTANT_VISUAL_PACE_CHARS + 2);
+        sender
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta { text }))
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+        drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+
+        let streamed = state.transcript[0].trim_start_matches("assistant: ");
+        assert_eq!(streamed.chars().count(), ASSISTANT_VISUAL_PACE_CHARS);
+        assert!(pacer.has_pending());
+
+        drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let streamed = state.transcript[0].trim_start_matches("assistant: ");
+        assert_eq!(streamed.chars().count(), ASSISTANT_VISUAL_PACE_CHARS + 2);
+    }
+
+    #[test]
+    fn visual_pacer_flushes_assistant_before_tool_started() {
+        let (sender, receiver) = bounded::<TuiEvent>(2);
+        let text = "x".repeat(ASSISTANT_VISUAL_PACE_CHARS + 8);
+        sender
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta {
+                text: text.clone(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Output(OutputEvent::ToolStarted {
+                call: Box::new(crate::providers::ToolCall {
+                    id: "call-1".to_string(),
+                    name: "bash".to_string(),
+                    arguments: serde_json::json!({"command":"echo hi"}),
+                }),
+                label: "bash".to_string(),
+            }))
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+
+        assert!(result.changed);
+        assert_eq!(state.transcript[0], format!("assistant: {text}"));
+        assert!(state.transcript[1].starts_with("tool: ⟳ bash"));
+        assert!(!pacer.has_pending());
     }
 
     #[test]

@@ -25,7 +25,6 @@ const RUNNING_STATUS_STATIC: &str = "run";
 const MAX_ACTIVITY_COMPLETION_EFFECTS: usize = 16;
 const MAX_ACTIVITY_MOVEMENT_EFFECTS: usize = 16;
 const ACTIVITY_MOVEMENT_PER_ID_INTERVAL: Duration = Duration::from_millis(120);
-const ACTIVITY_MOVEMENT_GLOBAL_INTERVAL: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum TuiFxKey {
@@ -69,7 +68,6 @@ pub(crate) struct TuiEffects {
     activity_movement_targets: BTreeMap<ActivityId, ActivityEffectTarget>,
     activity_movement_order: VecDeque<ActivityId>,
     activity_movement_last_by_id: BTreeMap<ActivityId, Instant>,
-    activity_movement_last_global: Option<Instant>,
     assistant_reveal_target: Option<AssistantRevealEffectTarget>,
     last_assistant_reveal_identity: Option<AssistantRevealIdentity>,
 }
@@ -90,7 +88,6 @@ impl TuiEffects {
             activity_movement_targets: BTreeMap::new(),
             activity_movement_order: VecDeque::new(),
             activity_movement_last_by_id: BTreeMap::new(),
-            activity_movement_last_global: None,
             assistant_reveal_target: None,
             last_assistant_reveal_identity: None,
         }
@@ -356,19 +353,12 @@ impl TuiEffects {
 
     fn allow_activity_movement_trigger(&mut self, id: &ActivityId, now: Instant) -> bool {
         if self
-            .activity_movement_last_global
-            .is_some_and(|last| now.duration_since(last) < ACTIVITY_MOVEMENT_GLOBAL_INTERVAL)
-        {
-            return false;
-        }
-        if self
             .activity_movement_last_by_id
             .get(id)
             .is_some_and(|last| now.duration_since(*last) < ACTIVITY_MOVEMENT_PER_ID_INTERVAL)
         {
             return false;
         }
-        self.activity_movement_last_global = Some(now);
         self.activity_movement_last_by_id.insert(id.clone(), now);
         true
     }
@@ -422,7 +412,6 @@ impl TuiEffects {
         self.activity_movement_targets.clear();
         self.activity_movement_order.clear();
         self.activity_movement_last_by_id.clear();
-        self.activity_movement_last_global = None;
     }
 
     fn cancel_assistant_reveal(&mut self) {
@@ -980,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn activity_movement_is_rate_limited_by_global_and_activity_id() {
+    fn activity_movement_is_rate_limited_per_activity_id_not_globally() {
         let state = state_with_activities(3);
         let mut effects = TuiEffects::new(TuiEffectMode::Standard);
         let first = ActivityMovementTrigger::new(ActivityId::new("tool-0"));
@@ -989,23 +978,19 @@ mod tests {
         effects.trigger_activity_movement(Rect::new(0, 0, 120, 40), &state, &first);
         effects.trigger_activity_movement(Rect::new(0, 0, 120, 40), &state, &second);
 
-        assert_eq!(effects.activity_movement_targets.len(), 1);
+        assert_eq!(effects.activity_movement_targets.len(), 2);
         assert!(
             effects
                 .activity_movement_targets
                 .contains_key(&ActivityId::new("tool-0"))
         );
+        assert!(
+            effects
+                .activity_movement_targets
+                .contains_key(&ActivityId::new("tool-1"))
+        );
 
-        let old = Instant::now()
-            - ACTIVITY_MOVEMENT_PER_ID_INTERVAL
-            - ACTIVITY_MOVEMENT_GLOBAL_INTERVAL
-            - std::time::Duration::from_millis(1);
-        effects.activity_movement_last_global = Some(old);
-        effects
-            .activity_movement_last_by_id
-            .insert(ActivityId::new("tool-1"), old);
-        effects.trigger_activity_movement(Rect::new(0, 0, 120, 40), &state, &second);
-
+        effects.trigger_activity_movement(Rect::new(0, 0, 120, 40), &state, &first);
         assert_eq!(effects.activity_movement_targets.len(), 2);
     }
 
