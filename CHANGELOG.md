@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added PRD-0054 issue #40 hash context injection tags: top-level `#tree` and `#git-status` prompts now append bounded guarded bash context after submission, with Mission Control `#` autocomplete.
 
+### Fixed
+
+- Fixed issue #46 skill discovery so direct skill roots also find one-level grouped `<folder>/<skill-name>/SKILL.md` layouts across user, configured, legacy, and repository roots.
+
 ## [0.22.0] - 2026-05-30
 
 ### Added
