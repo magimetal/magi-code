@@ -135,7 +135,8 @@ User customization files:
 | --- | --- |
 | `~/.mc/AGENTS.md` | Global user instructions. |
 | `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
-| `~/.mc/settings.json` `skills.additional_paths` | Optional absolute external roots containing `<skill-name>/SKILL.md` skill directories. |
+| `~/.mc/skills/<folder>/<skill-name>/SKILL.md` | User-level skills grouped one folder deep; skill name remains `<skill-name>`. |
+| `~/.mc/settings.json` `skills.additional_paths` | Optional absolute external roots containing direct `<skill-name>/SKILL.md` skill directories or one-level `<folder>/<skill-name>/SKILL.md` groups. |
 | `~/.mc/primary-agents/<agent-id>.md` | Mission Control primary-agent profiles for main-assistant selection. |
 | `~/.mc/subagents/<identity-id>.md` | Prompt-only subagent identity profiles. |
 
@@ -178,6 +179,7 @@ Important local paths:
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
 | `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
+| `~/.mc/skills/<folder>/<skill-name>/SKILL.md` | User-level skills grouped one folder deep; skill name remains `<skill-name>`. |
 | `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
 | `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
@@ -194,7 +196,7 @@ Precedence, highest to lowest:
 
 Additional configuration notes:
 
-- `skills.additional_paths` accepts absolute directory paths containing `<skill-name>/SKILL.md` children. These roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured paths override earlier configured paths for same-name skills, while active-repository skills still override all user/configured roots.
+- `skills.additional_paths` accepts absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. These roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured paths override earlier configured paths for same-name skills, while active-repository skills still override all user/configured roots. Skill discovery does not recurse beyond one grouping folder.
 - `/compact` uses the active provider/model by default. To use a separate summary model, set both non-secret `compaction.provider` and `compaction.model`.
 - Custom provider settings may include optional non-secret `models_dev_provider` to opt into exact `models.dev` namespace enrichment for matching model ids. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace.
 - Custom provider settings may include optional non-secret `use_responses_endpoint`. Omitted or `false` keeps `{base_url}/chat/completions`; `true` uses `{base_url}/responses`. `base_url` must still be the `/v1` API root. `/login custom-provider` does not prompt for this field; edit `settings.json` to opt in. `openai-codex` is unaffected.
