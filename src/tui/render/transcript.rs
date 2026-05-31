@@ -50,7 +50,11 @@ pub(super) fn draw_transcript(
     if let Some(context_usage) = state.context_usage {
         block = block.title(
             padded_title_text(
-                context_usage_title(context_usage.current_tokens, context_usage.max_tokens),
+                context_usage_title(
+                    context_usage.current_tokens,
+                    context_usage.max_tokens,
+                    context_usage.reasoning_tokens,
+                ),
                 MATRIX_GREEN.title(state.is_transcript_focused()),
             )
             .alignment(Alignment::Right),
@@ -137,11 +141,19 @@ fn transcript_scroll_label(
     }
 }
 
-fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
-    match current_tokens.saturating_mul(100).checked_div(max_tokens) {
+fn context_usage_title(
+    current_tokens: usize,
+    max_tokens: usize,
+    reasoning_tokens: Option<usize>,
+) -> String {
+    let mut title = match current_tokens.saturating_mul(100).checked_div(max_tokens) {
         Some(percent) => format!("ctx {current_tokens} / {max_tokens} · {percent}%"),
         None => format!("ctx {current_tokens}"),
+    };
+    if let Some(reasoning_tokens) = reasoning_tokens {
+        title.push_str(&format!(" · thinking {reasoning_tokens}"));
     }
+    title
 }
 
 fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {

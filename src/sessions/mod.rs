@@ -21,6 +21,7 @@ pub(crate) enum SessionEventKind {
     AssistantChunk,
     AssistantOutput,
     ProviderResponseItem,
+    ReasoningSummary,
     ToolCall,
     ToolResult,
     HookDiagnostic,
@@ -38,6 +39,7 @@ impl SessionEventKind {
             Self::AssistantChunk => "assistant_chunk",
             Self::AssistantOutput => "assistant_output",
             Self::ProviderResponseItem => "provider_response_item",
+            Self::ReasoningSummary => "reasoning_summary",
             Self::ToolCall => "tool_call",
             Self::ToolResult => "tool_result",
             Self::HookDiagnostic => "hook_diagnostic",
@@ -55,6 +57,7 @@ impl SessionEventKind {
             "assistant_chunk" => Some(Self::AssistantChunk),
             "assistant_output" => Some(Self::AssistantOutput),
             "provider_response_item" => Some(Self::ProviderResponseItem),
+            "reasoning_summary" => Some(Self::ReasoningSummary),
             "tool_call" => Some(Self::ToolCall),
             "tool_result" => Some(Self::ToolResult),
             "hook_diagnostic" => Some(Self::HookDiagnostic),
@@ -1281,6 +1284,7 @@ mod tests {
             Some(SessionEventKind::HookLifecycle)
         );
         assert!(SessionEventKind::HookLifecycle.is_local_only());
+        assert!(!SessionEventKind::ReasoningSummary.is_local_only());
         assert!(!SessionEventKind::ToolResult.is_local_only());
         assert_eq!(
             SessionEvent::new(

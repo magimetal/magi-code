@@ -17,11 +17,14 @@ pub struct Usage {
     pub cache_read: u64,
     pub cache_write: u64,
     pub total: u64,
+    pub reasoning_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ProviderEvent {
     TextDelta(String),
+    ReasoningSummaryDelta(String),
+    ReasoningSummaryComplete(String),
     ToolCall(ToolCall),
     ResponseItem(Value),
     Usage(Usage),
@@ -40,6 +43,8 @@ pub(crate) struct StreamParser {
     tool_calls: BTreeMap<String, PendingToolCall>,
     chat_tool_call_indices: BTreeMap<String, String>,
     emitted_response_item_keys: BTreeSet<String>,
+    reasoning_summary_text: String,
+    completed_reasoning_summary_text: Option<String>,
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
@@ -61,6 +66,8 @@ struct ParserSemanticState {
     tool_calls: BTreeMap<String, PendingToolCall>,
     chat_tool_call_indices: BTreeMap<String, String>,
     emitted_response_item_keys: BTreeSet<String>,
+    reasoning_summary_text: String,
+    completed_reasoning_summary_text: Option<String>,
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
@@ -99,6 +106,8 @@ impl StreamParser {
             tool_calls: self.tool_calls.clone(),
             chat_tool_call_indices: self.chat_tool_call_indices.clone(),
             emitted_response_item_keys: self.emitted_response_item_keys.clone(),
+            reasoning_summary_text: self.reasoning_summary_text.clone(),
+            completed_reasoning_summary_text: self.completed_reasoning_summary_text.clone(),
             emitted_text_delta: self.emitted_text_delta,
             saw_terminal_completion: self.saw_terminal_completion,
             emitted_done: self.emitted_done,
@@ -163,17 +172,30 @@ impl StreamParser {
             .into());
         }
         let is_terminal_completion = is_whole_response_completion(&value, item_type);
-        if !matches!(item_type, "response.function_call_arguments.delta")
-            && let Some(delta) = self.text_delta_from_event(&value, item_type)
+        if let Some(summary) = self.reasoning_summary_delta_from_event(&value, item_type) {
+            self.reasoning_summary_text.push_str(summary);
+            events.push(ProviderEvent::ReasoningSummaryDelta(summary.to_string()));
+        }
+        if let Some(summary) = self.reasoning_summary_done_from_event(&value, item_type) {
+            events.extend(self.reconcile_reasoning_summary_complete(summary));
+        }
+        if !matches!(
+            item_type,
+            "response.function_call_arguments.delta"
+                | "response.reasoning_summary_text.delta"
+                | "response.reasoning_summary_text.done"
+        ) && let Some(delta) = self.text_delta_from_event(&value, item_type)
         {
             self.emitted_text_delta = true;
             events.push(ProviderEvent::TextDelta(delta.to_string()));
         }
-        events.extend(
-            self.parse_response_items(&value, item_type)
-                .into_iter()
-                .map(ProviderEvent::ResponseItem),
-        );
+        let response_items = self.parse_response_items(&value, item_type);
+        for item in response_items {
+            if let Some(summary) = reasoning_summary_text(&item) {
+                events.extend(self.reconcile_reasoning_summary_complete(&summary));
+            }
+            events.push(ProviderEvent::ResponseItem(item));
+        }
         let tool_calls = self.parse_tool_calls(&value)?;
         if value
             .pointer("/choices/0/finish_reason")
@@ -197,12 +219,64 @@ impl StreamParser {
     }
 
     fn done_event(&mut self) -> Vec<ProviderEvent> {
-        if self.emitted_done {
-            Vec::new()
-        } else {
-            self.emitted_done = true;
-            vec![ProviderEvent::Done]
+        let mut events = Vec::new();
+        if !self.reasoning_summary_text.trim().is_empty()
+            && self.completed_reasoning_summary_text.as_deref()
+                != Some(self.reasoning_summary_text.as_str())
+        {
+            self.completed_reasoning_summary_text = Some(self.reasoning_summary_text.clone());
+            events.push(ProviderEvent::ReasoningSummaryComplete(
+                self.reasoning_summary_text.clone(),
+            ));
         }
+        if !self.emitted_done {
+            self.emitted_done = true;
+            events.push(ProviderEvent::Done);
+        }
+        events
+    }
+
+    fn reasoning_summary_delta_from_event<'a>(
+        &self,
+        value: &'a Value,
+        item_type: &str,
+    ) -> Option<&'a str> {
+        (item_type == "response.reasoning_summary_text.delta")
+            .then(|| value.pointer("/delta").and_then(Value::as_str))
+            .flatten()
+    }
+
+    fn reasoning_summary_done_from_event<'a>(
+        &self,
+        value: &'a Value,
+        item_type: &str,
+    ) -> Option<&'a str> {
+        (item_type == "response.reasoning_summary_text.done")
+            .then(|| value.pointer("/text").and_then(Value::as_str))
+            .flatten()
+    }
+
+    fn reconcile_reasoning_summary_complete(&mut self, summary: &str) -> Vec<ProviderEvent> {
+        if summary.trim().is_empty()
+            || self.completed_reasoning_summary_text.as_deref() == Some(summary)
+        {
+            return Vec::new();
+        }
+
+        let mut events = Vec::new();
+        if let Some(suffix) = summary.strip_prefix(&self.reasoning_summary_text) {
+            if !suffix.is_empty() {
+                self.reasoning_summary_text.push_str(suffix);
+                events.push(ProviderEvent::ReasoningSummaryDelta(suffix.to_string()));
+            }
+        } else {
+            self.reasoning_summary_text.clear();
+            self.reasoning_summary_text.push_str(summary);
+        }
+
+        self.completed_reasoning_summary_text = Some(summary.to_string());
+        events.push(ProviderEvent::ReasoningSummaryComplete(summary.to_string()));
+        events
     }
 
     fn text_delta_from_event<'a>(&self, value: &'a Value, item_type: &str) -> Option<&'a str> {
@@ -598,6 +672,22 @@ fn response_item_key(item: &Value) -> Option<String> {
         })
 }
 
+fn reasoning_summary_text(item: &Value) -> Option<String> {
+    if item.get("type").and_then(Value::as_str) != Some("reasoning") {
+        return None;
+    }
+    let parts = item
+        .get("summary")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("summary_text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .filter(|text| !text.trim().is_empty())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
 fn chat_tool_call_response_item(tool_calls: &[ToolCall]) -> Value {
     let tool_calls = tool_calls
         .iter()
@@ -679,12 +769,17 @@ fn parse_usage(value: &Value) -> Option<Usage> {
         .get("total_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(input + output);
+    let reasoning_tokens = usage
+        .get("output_tokens_details")
+        .and_then(|details| details.get("reasoning_tokens"))
+        .and_then(Value::as_u64);
     Some(Usage {
         input,
         output,
         cache_read,
         cache_write,
         total,
+        reasoning_tokens,
     })
 }
 
@@ -832,6 +927,7 @@ mod tests {
                     cache_read: 0,
                     cache_write: 0,
                     total: 5,
+                    ..Usage::default()
                 }),
                 ProviderEvent::Done,
             ]
@@ -846,7 +942,8 @@ mod tests {
                 "output_tokens": 4,
                 "input_tokens_details": {"cached_tokens": 6},
                 "cache_write_tokens": 2,
-                "total_tokens": 14
+                "total_tokens": 14,
+                "output_tokens_details": {"reasoning_tokens": 23}
             }
         }))
         .unwrap();
@@ -858,6 +955,7 @@ mod tests {
                 cache_read: 6,
                 cache_write: 2,
                 total: 14,
+                reasoning_tokens: Some(23),
             }
         );
 
@@ -878,6 +976,7 @@ mod tests {
                 cache_read: 7,
                 cache_write: 0,
                 total: 16,
+                reasoning_tokens: None,
             }
         );
 
@@ -891,6 +990,157 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(both.cache_read, 3);
+        let nested_response_usage = parse_usage(&json!({
+            "response": {
+                "usage": {
+                    "input_tokens": 12,
+                    "output_tokens": 6,
+                    "total_tokens": 18,
+                    "output_tokens_details": {"reasoning_tokens": 5}
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(nested_response_usage.reasoning_tokens, Some(5));
+    }
+
+    #[test]
+    fn reasoning_summary_events_are_distinct_and_deduplicated() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}"#,
+                "\n\n",
+                r#"data: {"type":"response.output_item.done","item":{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}],"encrypted_content":"opaque"}}"#,
+                "\n\n",
+                r#"data: {"type":"response.completed","response":{"output":[{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}],"encrypted_content":"opaque"}]}}"#,
+                "\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, ProviderEvent::ReasoningSummaryComplete(_)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::ReasoningSummaryDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "thinking"
+        );
+        assert!(events.contains(&ProviderEvent::ReasoningSummaryComplete(
+            "thinking".to_string()
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ResponseItem(item)
+                if item.get("encrypted_content").and_then(Value::as_str) == Some("opaque")
+        )));
+        assert!(events.contains(&ProviderEvent::Done));
+    }
+
+    #[test]
+    fn reasoning_summary_done_after_delta_completes_without_duplicate_delta() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}"#,
+                "\n\n",
+                r#"data: {"type":"response.reasoning_summary_text.done","text":"thinking"}"#,
+                "\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::ReasoningSummaryDelta("thinking".to_string()),
+                ProviderEvent::ReasoningSummaryComplete("thinking".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn reasoning_summary_delta_without_done_completes_at_stream_done() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events,
+            vec![
+                ProviderEvent::ReasoningSummaryDelta("thinking".to_string()),
+                ProviderEvent::ReasoningSummaryComplete("thinking".to_string()),
+                ProviderEvent::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn multiple_reasoning_summary_deltas_build_one_coherent_summary() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"type":"response.reasoning_summary_text.delta","delta":"think"}"#,
+                "\n\n",
+                r#"data: {"type":"response.reasoning_summary_text.delta","delta":"ing"}"#,
+                "\n\n",
+                r#"data: {"type":"response.reasoning_summary_text.done","text":"thinking"}"#,
+                "\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::ReasoningSummaryDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "thinking"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, ProviderEvent::ReasoningSummaryComplete(_)))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn reasoning_item_without_summary_emits_no_visible_summary() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(
+                r#"data: {"type":"response.output_item.done","item":{"id":"rs_2","type":"reasoning","encrypted_content":"opaque"}}
+
+"#,
+            )
+            .unwrap();
+
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ReasoningSummaryDelta(_) | ProviderEvent::ReasoningSummaryComplete(_)
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ResponseItem(item)
+                if item.get("encrypted_content").and_then(Value::as_str) == Some("opaque")
+        )));
     }
 
     #[test]

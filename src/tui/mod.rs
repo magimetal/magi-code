@@ -293,6 +293,8 @@ fn output_event_flushes_pending(event: &OutputEvent) -> bool {
         event,
         OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ToolStarted { .. }
             | OutputEvent::ToolResult { .. }
@@ -2223,6 +2225,32 @@ mod tests {
     }
 
     #[test]
+    fn thinking_summary_flushes_pending_assistant_delta_before_transcript_insert() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut ui_state = state::MissionControlState::default();
+        sender
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta {
+                text: "partial".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Output(OutputEvent::ThinkingSummaryComplete {
+                text: "provider summary".to_string(),
+            }))
+            .unwrap();
+
+        drain_tui_events(&receiver, &mut ui_state);
+
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "assistant: partial".to_string(),
+                "thinking: provider summary".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn model_catalog_event_opens_picker_with_captured_viewport_rows() {
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut ui_state = state::MissionControlState {
@@ -3807,6 +3835,7 @@ mod tests {
             context_usage: Some(state::ContextUsageState {
                 current_tokens: 12_345,
                 max_tokens: 128_000,
+                reasoning_tokens: None,
             }),
             ..Default::default()
         };
@@ -3821,6 +3850,7 @@ mod tests {
             Some(state::ContextUsageState {
                 current_tokens: 12_345,
                 max_tokens: 196_000,
+                reasoning_tokens: None,
             })
         );
         let saved = crate::config::read_settings(&app.config.paths).unwrap();
@@ -3940,6 +3970,7 @@ mod tests {
             context_usage: Some(state::ContextUsageState {
                 current_tokens: 12_345,
                 max_tokens: 128_000,
+                reasoning_tokens: None,
             }),
             ..Default::default()
         };
@@ -3951,6 +3982,7 @@ mod tests {
             Some(state::ContextUsageState {
                 current_tokens: 12_345,
                 max_tokens: 64_000,
+                reasoning_tokens: None,
             })
         );
     }

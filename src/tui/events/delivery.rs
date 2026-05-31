@@ -14,10 +14,13 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
     match event {
         // Streaming deltas can flood bounded TUI channels; final reconciliation
         // events remain critical so readable state is recoverable.
-        OutputEvent::AssistantDelta { .. } => EventDelivery::BestEffort,
+        OutputEvent::AssistantDelta { .. } | OutputEvent::ThinkingSummaryDelta { .. } => {
+            EventDelivery::BestEffort
+        }
         OutputEvent::SessionHeader { .. }
         | OutputEvent::UserPrompt { .. }
         | OutputEvent::ContextUsage { .. }
+        | OutputEvent::ThinkingSummaryComplete { .. }
         | OutputEvent::AssistantComplete { .. }
         | OutputEvent::Diagnostic { .. }
         | OutputEvent::HookDiagnostic { .. }
@@ -73,13 +76,21 @@ mod tests {
     use crate::output::{ActivityId, ActivityMetadata, ActivityStatus};
 
     #[test]
-    fn output_delivery_marks_only_assistant_delta_best_effort() {
+    fn output_delivery_marks_streaming_deltas_best_effort() {
         assert_eq!(
             output_event_delivery(&OutputEvent::AssistantDelta { text: "x".into() }),
             EventDelivery::BestEffort
         );
         assert_eq!(
             output_event_delivery(&OutputEvent::AssistantComplete { text: "x".into() }),
+            EventDelivery::Critical
+        );
+        assert_eq!(
+            output_event_delivery(&OutputEvent::ThinkingSummaryDelta { text: "x".into() }),
+            EventDelivery::BestEffort
+        );
+        assert_eq!(
+            output_event_delivery(&OutputEvent::ThinkingSummaryComplete { text: "x".into() }),
             EventDelivery::Critical
         );
         assert_eq!(
