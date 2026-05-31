@@ -10,7 +10,7 @@
 
 Mission Control currently uses the right column for activity tree/detail behavior. That keeps tool and run activity visible, but it leaves no first-class place to inspect the repository's changed files and diffs while composing or monitoring an agent turn. Users need a right-column tab strip that preserves the existing Activity experience and adds a Git pane for local change review without leaving the TUI.
 
-Issue #63 asks for a focused Mission Control enhancement: add `[Activity 12] [Git 3]`-style tabs, let `Tab` switch Activity/Git only when autocomplete and modals are not active, keep existing autocomplete `Tab`, modal `Tab`, and `Shift-Tab` primary-agent cycling behavior intact, and render changed files plus selected-file diffs from Git commands collected outside render code.
+Issue #63 asks for a focused Mission Control enhancement: add `[Tab] Activity 12 [Tab] Git 3`-style tabs, let `Tab` switch Activity/Git only when autocomplete and modals are not active, keep existing autocomplete `Tab`, modal `Tab`, and `Shift-Tab` primary-agent cycling behavior intact, and render changed files plus selected-file diffs from Git commands collected outside render code.
 
 ## User Stories
 
@@ -24,7 +24,7 @@ Issue #63 asks for a focused Mission Control enhancement: add `[Activity 12] [Gi
 
 ### In Scope
 
-- Add a right-column tab strip with Activity and Git tabs, including counts such as `[Activity 12] [Git 3]`.
+- Add a right-column tab strip with Activity and Git tabs, including counts such as `[Tab] Activity 12 [Tab] Git 3`.
 - Keep Activity as the default right-column tab and preserve existing activity tree/detail behavior except for the vertical layout offset required by the tab strip.
 - Add display-only Mission Control state for the active right-column tab and Git pane selection/scroll positions without serializing that state into sessions or provider payloads.
 - Make plain `Tab` cycle Activity/Git only when no modal and no autocomplete popup is active.
@@ -88,7 +88,7 @@ Issue #63 asks for a focused Mission Control enhancement: add `[Activity 12] [Gi
 
 ## UX Notes
 
-- Tab strip should read like compact terminal controls: `[Activity 12] [Git 3]`, with active tab visually distinct using existing Mission Control theme conventions.
+- Tab strip should read like compact terminal controls: `[Tab] Activity 12 [Tab] Git 3`, with active tab visually distinct using existing Mission Control theme conventions.
 - Activity count should reflect the existing activity tree/run items already visible in the Activity surface. Git count should reflect changed-file count from parsed porcelain status.
 - `Tab` switching is a fallback action. Autocomplete and modal handlers keep priority because users already rely on `Tab` there. `Shift-Tab` keeps primary-agent cycling. Simple constraint. Fewer surprises. Crew survives.
 - Git tab should show a clear empty message such as `No changed files` for a clean repository.

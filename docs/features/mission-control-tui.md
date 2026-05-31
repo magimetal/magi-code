@@ -45,7 +45,7 @@ The update check is Mission Control-only, ignores prereleases and `main`, does n
 
 During a running prompt, the transcript bottom status border shows `[Alt-C] to cancel` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
 
-The right-column tab strip renders `[Activity N] [Git M]`. Click either label to switch panes. Git count is changed-file count from `git status --porcelain`; clean repositories show `No changed files`. Selecting a Git row shows index and worktree diff sections for that file. Untracked files show a no-diff message until tracked by Git.
+The right-column tab strip renders `[Tab] Activity N [Tab] Git M`. Click either label to switch panes. Git count is changed-file count from `git status --porcelain`; clean repositories show `No changed files`. Selecting a Git row shows index and worktree diff sections for that file. Untracked files show a no-diff message until tracked by Git.
 
 During OpenAI Codex login, Mission Control shows wrapped OAuth instructions in a modal. `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, and pasted fallback input is treated as transient/redacted.
 

@@ -131,7 +131,7 @@ pub(crate) fn handle_mouse_event(
         (Some(render::TuiPane::RightTabs), MouseEventKind::Down(MouseButton::Left)) => {
             let Some(tab) = layout
                 .pane_area(render::TuiPane::RightTabs)
-                .and_then(|area| right_tab_at(mouse.column, area, state))
+                .and_then(|area| render::right_tab_at_column(mouse.column, area, state))
             else {
                 return MouseHandlingResult::changed(state.clear_selection());
             };
@@ -404,29 +404,6 @@ pub(crate) fn apply_copy_request(
         state.show_copy_failure_toast(now);
     }
     true
-}
-
-fn right_tab_at(
-    column: u16,
-    area: ratatui::layout::Rect,
-    state: &state::MissionControlState,
-) -> Option<RightColumnTab> {
-    if column < area.x || column >= area.x.saturating_add(area.width) {
-        return None;
-    }
-    let offset = column.saturating_sub(area.x) as usize;
-    let activity = format!("[Activity {}]", state.nodes.len());
-    let git = format!("[Git {}]", state.git_changed_count());
-    let activity_len = activity.chars().count();
-    let git_start = activity_len.saturating_add(1);
-    let git_end = git_start.saturating_add(git.chars().count());
-    if offset < activity_len {
-        Some(RightColumnTab::Activity)
-    } else if offset >= git_start && offset < git_end {
-        Some(RightColumnTab::Git)
-    } else {
-        None
-    }
 }
 
 fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
@@ -774,10 +751,17 @@ mod tests {
             .pane_area(render::TuiPane::RightTabs)
             .unwrap();
 
+        let activity_label = "[Tab] Activity 0";
+        let git_label = "[Tab] Git 0";
+        let start = tabs.x
+            + tabs
+                .width
+                .saturating_sub((activity_label.len() + 1 + git_label.len()) as u16);
+
         let git = handle_mouse_event(
             crossterm::event::MouseEvent {
                 kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: tabs.x + "[Activity 0] ".len() as u16,
+                column: start + activity_label.len() as u16 + 1,
                 row: tabs.y,
                 modifiers: crossterm::event::KeyModifiers::NONE,
             },
@@ -793,7 +777,7 @@ mod tests {
         let activity = handle_mouse_event(
             crossterm::event::MouseEvent {
                 kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                column: tabs.x,
+                column: start,
                 row: tabs.y,
                 modifiers: crossterm::event::KeyModifiers::NONE,
             },

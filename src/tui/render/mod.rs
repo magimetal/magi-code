@@ -70,18 +70,55 @@ fn draw_right_tabs(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
     }
     let activity_active = state.right_column_tab() == RightColumnTab::Activity;
     let git_active = state.right_column_tab() == RightColumnTab::Git;
+    let (activity, git) = right_tab_labels(state);
     let line = Line::from(vec![
-        Span::styled(
-            format!("[Activity {}]", state.nodes.len()),
-            MATRIX_GREEN.title(activity_active),
-        ),
+        Span::styled(activity, MATRIX_GREEN.right_tab(activity_active)),
         Span::raw(" "),
-        Span::styled(
-            format!("[Git {}]", state.git_changed_count()),
-            MATRIX_GREEN.title(git_active),
-        ),
+        Span::styled(git, MATRIX_GREEN.right_tab(git_active)),
     ]);
-    frame.render_widget(Paragraph::new(line).style(MATRIX_GREEN.app()), area);
+    frame.render_widget(
+        Paragraph::new(line)
+            .style(MATRIX_GREEN.app())
+            .alignment(Alignment::Right),
+        area,
+    );
+}
+
+fn right_tab_labels(state: &MissionControlState) -> (String, String) {
+    (
+        format!("[Tab] Activity {}", state.nodes.len()),
+        format!("[Tab] Git {}", state.git_changed_count()),
+    )
+}
+
+pub(crate) fn right_tab_at_column(
+    column: u16,
+    area: Rect,
+    state: &MissionControlState,
+) -> Option<RightColumnTab> {
+    if area.height == 0
+        || area.width == 0
+        || column < area.x
+        || column >= area.x.saturating_add(area.width)
+    {
+        return None;
+    }
+    let (activity, git) = right_tab_labels(state);
+    let activity_width = activity.len() as u16;
+    let git_width = git.len() as u16;
+    let total_width = activity_width.saturating_add(1).saturating_add(git_width);
+    let start = area.x + area.width.saturating_sub(total_width);
+    let activity_end = start.saturating_add(activity_width);
+    let git_start = activity_end.saturating_add(1);
+    let git_end = git_start.saturating_add(git_width);
+
+    if column >= start && column < activity_end {
+        Some(RightColumnTab::Activity)
+    } else if column >= git_start && column < git_end {
+        Some(RightColumnTab::Git)
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1131,16 +1168,34 @@ mod tests {
         let backend = TestBackend::new(100, 30);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
-        let rendered = terminal
-            .backend()
-            .buffer()
+        let buffer = terminal.backend().buffer().clone();
+        let rendered = buffer
             .content()
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(rendered.contains("[Activity 1]"), "{rendered}");
-        assert!(rendered.contains("[Git 1]"), "{rendered}");
+        let activity = find_text(&buffer, "[Tab] Activity 1").expect("activity tab");
+        let git = find_text(&buffer, "[Tab] Git 1").expect("git tab");
+        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+        let expected_start = layout.right_tabs.x
+            + layout
+                .right_tabs
+                .width
+                .saturating_sub(("[Tab] Activity 1".len() + 1 + "[Tab] Git 1".len()) as u16);
+
+        assert_eq!(activity, (expected_start, layout.right_tabs.y));
+        assert_eq!(
+            git,
+            (
+                expected_start + "[Tab] Activity 1 ".len() as u16,
+                layout.right_tabs.y
+            )
+        );
+        assert_eq!(buffer[(activity.0, activity.1)].bg, MATRIX_GREEN.selection);
+        assert_eq!(buffer[(git.0, git.1)].bg, MATRIX_GREEN.panel_alt);
+        assert!(!rendered.contains("[Activity 1]"), "{rendered}");
+        assert!(!rendered.contains("[Git 1]"), "{rendered}");
         assert!(rendered.contains("Activity Tree"), "{rendered}");
         assert!(rendered.contains("Selected Activity Detail"), "{rendered}");
         assert!(!rendered.contains("Git Changes"), "{rendered}");
@@ -2015,10 +2070,11 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
+        let prompt_area = layout_for(Rect::new(0, 0, 40, 20), &state).prompt;
 
-        let ab = find_text(buffer, "ab").unwrap();
-        let cursor = find_text(buffer, "█").unwrap();
-        let cd = find_text(buffer, "cd").unwrap();
+        let ab = find_text_in_area(buffer, prompt_area, "ab").unwrap();
+        let cursor = find_text_in_area(buffer, prompt_area, "█").unwrap();
+        let cd = find_text_in_area(buffer, prompt_area, "cd").unwrap();
         assert_eq!(ab.1, cursor.1);
         assert_eq!(cursor.1, cd.1);
         assert!(ab.0 < cursor.0 && cursor.0 < cd.0);
