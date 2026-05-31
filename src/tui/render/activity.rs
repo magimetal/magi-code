@@ -1,4 +1,4 @@
-use super::{pane_text_area, themed_block};
+use super::{bordered_block, hotkey_line, pane_text_area, themed_block};
 use crate::{
     output::{ActivityId, ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
@@ -9,7 +9,7 @@ use crate::{
 };
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Alignment, Rect},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
@@ -48,10 +48,20 @@ fn activity_tree_text_area(area: Rect) -> Rect {
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
-    let block = themed_block(
-        format!("Activity Tree (Alt-2) · {}", state.nodes.len()),
-        activity_focused,
-    );
+    let block = bordered_block()
+        .border_style(MATRIX_GREEN.border(activity_focused))
+        .style(MATRIX_GREEN.app())
+        .title(hotkey_line(
+            " Activity Tree [Alt-2] ",
+            MATRIX_GREEN.title(activity_focused),
+        ))
+        .title(
+            super::padded_title_text(
+                format!("{} Activities", state.nodes.len()),
+                MATRIX_GREEN.title(activity_focused),
+            )
+            .alignment(Alignment::Right),
+        );
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
@@ -114,7 +124,10 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
 
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let active = state.is_activity_detail_focused();
-    let block = themed_block("Selected Activity Detail (Alt-3)", active);
+    let block = themed_block("", active).title(hotkey_line(
+        " Selected Activity Detail [Alt-3] ",
+        MATRIX_GREEN.title(active),
+    ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
@@ -166,6 +179,7 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
 mod tests {
     use super::*;
     use crate::rendering::DisplayRole;
+    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
     fn state_with_activity(count: usize) -> MissionControlState {
         let mut state = MissionControlState::default();
@@ -179,6 +193,63 @@ mod tests {
             });
         }
         state
+    }
+
+    fn rendered_tree_buffer(state: &MissionControlState) -> ratatui::buffer::Buffer {
+        let backend = TestBackend::new(80, 8);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_tree(frame, Rect::new(0, 0, 80, 8), state))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
+        let width = buffer.area.width;
+        let height = buffer.area.height;
+        for y in 0..height {
+            let row = (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>();
+            if let Some(index) = row.find(needle) {
+                let x = row[..index].chars().count() as u16;
+                return Some((x, y));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn activity_tree_header_uses_split_count_and_dim_hotkey() {
+        let state = state_with_activity(2);
+        let buffer = rendered_tree_buffer(&state);
+        let title = find_text(&buffer, "Activity Tree [Alt-2]").expect("left title");
+        let count = find_text(&buffer, "2 Activities").expect("right title");
+        let hotkey = find_text(&buffer, "[Alt-2]").expect("hotkey");
+
+        assert_eq!(title.1, 0);
+        assert_eq!(count.1, 0);
+        assert!(count.0 > title.0);
+        assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+        assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
+        assert_eq!(buffer[count].fg, MATRIX_GREEN.green_muted);
+    }
+
+    #[test]
+    fn selected_activity_detail_title_uses_dim_bracketed_hotkey() {
+        let state = state_with_activity(1);
+        let backend = TestBackend::new(80, 8);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 80, 8), &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let title = find_text(buffer, "Selected Activity Detail [Alt-3]").expect("detail title");
+        let hotkey = find_text(buffer, "[Alt-3]").expect("detail hotkey");
+
+        assert_eq!(title.1, 0);
+        assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
+        assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use super::{
-    bordered_block, overlay_block, padded_title_text, pane_text_area,
+    bordered_block, hotkey_line, hotkey_span, overlay_block, pane_text_area,
     render_overlay_fill_horizontal,
 };
 use crate::tui::{
@@ -19,19 +19,13 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let block = prompt_block(state.is_prompt_focused())
         .title(prompt_agent_title(state))
         .title(
-            padded_title_text(
-                "(enter) Submit - (shift-enter) Newline",
+            hotkey_line(
+                " [Enter] Submit - [Shift-Enter] Newline ",
                 MATRIX_GREEN.muted(state.is_prompt_focused()),
             )
             .alignment(Alignment::Right),
         )
-        .title_bottom(
-            padded_title_text(
-                prompt_metadata_title(state),
-                MATRIX_GREEN.muted(state.is_prompt_focused()),
-            )
-            .alignment(Alignment::Right),
-        );
+        .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
@@ -158,30 +152,28 @@ fn prompt_block(active: bool) -> Block<'static> {
 fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
     Line::from(vec![
         Span::styled(" ", MATRIX_GREEN.title(state.is_prompt_focused())),
+        Span::styled("Prompt ", MATRIX_GREEN.title(state.is_prompt_focused())),
+        hotkey_span("[Alt Alt]"),
+        Span::styled(" - ", MATRIX_GREEN.muted(state.is_prompt_focused())),
+        hotkey_span("[Shift-Tab]"),
         Span::styled(
-            "Prompt (Alt Alt)",
-            MATRIX_GREEN.title(state.is_prompt_focused()),
-        ),
-        Span::styled(
-            format!(
-                " - (shift-tab) Agent: {}",
-                state.selected_primary_agent_name()
-            ),
+            format!(" Agent: {}", state.selected_primary_agent_name()),
             MATRIX_GREEN.muted(state.is_prompt_focused()),
         ),
         Span::styled(" ", MATRIX_GREEN.muted(state.is_prompt_focused())),
     ])
 }
 
-fn prompt_metadata_title(state: &MissionControlState) -> String {
+fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
+    let muted = MATRIX_GREEN.muted(state.is_prompt_focused());
     if !state.provider_ready {
-        return "Use /login to add a provider".to_string();
+        return Line::styled(" Use /login to add a provider ", muted);
     }
 
     let provider = state.provider.trim();
     let model = state.model.trim();
     if provider.is_empty() && model.is_empty() {
-        String::new()
+        Line::default()
     } else {
         let mut parts = Vec::new();
         if !provider.is_empty() {
@@ -190,8 +182,16 @@ fn prompt_metadata_title(state: &MissionControlState) -> String {
         if !model.is_empty() {
             parts.push(model.to_string());
         }
-        parts.push(format!("Thinking: {} (alt-t)", state.thinking_label()));
-        parts.join(" · ")
+        let prefix = format!(
+            " {} · Thinking: {} ",
+            parts.join(" · "),
+            state.thinking_label()
+        );
+        Line::from(vec![
+            Span::styled(prefix, muted),
+            hotkey_span("[Alt-T]"),
+            Span::styled(" ", muted),
+        ])
     }
 }
 
