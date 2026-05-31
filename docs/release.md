@@ -42,6 +42,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.24.0`
+
+`v0.24.0` is a minor release because it includes user-visible configuration, tool, provider reasoning, profiling, and Mission Control UX capabilities.
+
+Before tagging `v0.24.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.24.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.24.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.24.0` changelog calls out:
+   - Codex reasoning summaries shown live in CLI and Mission Control, replayed from sessions, and surfaced with optional reasoning-token usage.
+   - `edit.allow_multiple_matches` opt-in for repeated exact replacements while preserving default ambiguity safety.
+   - Credential-free CPU hotspot profiling workflow with synthetic fixtures and comparison guidance.
+   - `tools.bash.shell_expansion` setting for normal shell expansion with strict preflight opt-out.
+   - Mission Control visual intake smoothing for streamed assistant text and queued activity rows.
+   - Skill prompt injection fix for frontmatter descriptions in `{{SKILLS_LIST}}`.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.24.0`.
+8. Publish a GitHub Release for `v0.24.0` using the changelog notes.
+
+Do not tag `v0.24.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.23.0`, or from a dirty working tree.
+
 ## Release `v0.23.0`
 
 `v0.23.0` is a minor release because it includes user-visible prompt context injection, prompt-template runtime fact variables, Mission Control chrome polish, skill discovery repair, and subagent activity-detail improvements.

@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-05-31
+
 ### Changed
 
 - Smoothed Mission Control visual intake so streamed assistant text reveals in bounded character-safe steps and queued activity rows appear one at a time with row flash feedback.
