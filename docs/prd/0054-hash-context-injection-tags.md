@@ -102,10 +102,10 @@ stderr:
 
 ## Completion Notes
 
-Implementation completed with a crate-private prompt injection registry/expander, shared top-level agent expansion for `Print`, `Shell`, and `MissionControl` invocation modes, provider-truthful session persistence of the effective prompt, context-budget checks after injection, and Mission Control `#` autocomplete sourced from the same registry. Subagent invocation mode remains unexpanded. Automated parser, rendering, provider-path, budget, and autocomplete coverage was added. Manual real-TTY Mission Control smoke remains recommended for popup placement and terminal key delivery.
+Implementation completed in commit `ed9b7c488cef6418dcdd61b6355a5da2d86c1826` and PR #42 (`Closes #40`) with a crate-private prompt injection registry/expander for standalone `#tree` and `#git-status`, shared top-level expansion for print mode, classic shell, and Mission Control invocation modes only, provider-truthful session persistence of the effective prompt, context-budget checks after injection, and Mission Control `#` autocomplete sourced from the same registry. Subagent invocation mode remains unexpanded. Automated parser, rendering, provider-path, budget, autocomplete, docs, and changelog coverage was added. Manual real-TTY Mission Control smoke remains recommended for popup placement and terminal key delivery.
 
 ## Revision History
 
-- 2026-05-31: Completed implementation for issue #40 with `#tree` / `#git-status` expansion, Mission Control autocomplete, docs, changelog, and automated verification.
+- 2026-05-31: Completed implementation for issue #40 in commit `ed9b7c488cef6418dcdd61b6355a5da2d86c1826` and PR #42 (`Closes #40`): standalone `#tree` / `#git-status` expansion, top-level print/classic/Mission Control integration, Mission Control autocomplete, docs, changelog, and automated verification; manual real-TTY Mission Control smoke remains a documented caveat.
 - 2026-05-31: Moved PRD-0054 to Active before implementation and resolved token-boundary scope to exact supported standalone hash tags only.
 - 2026-05-30: Draft created for issue #40 `#` context injection tags.
