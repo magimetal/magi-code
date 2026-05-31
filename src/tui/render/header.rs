@@ -1,4 +1,4 @@
-use super::{overlay_block, render_overlay_fill};
+use super::{hotkey_line, overlay_block, render_overlay_fill};
 use crate::{
     tui::{input, state::MissionControlState, theme::MATRIX_GREEN},
     update_check::CURRENT_VERSION,
@@ -39,12 +39,9 @@ pub(super) fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         area,
     );
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            "F1 help",
-            MATRIX_GREEN.status_line(),
-        )))
-        .style(MATRIX_GREEN.status_line())
-        .alignment(Alignment::Right),
+        Paragraph::new(hotkey_line("[F1] help", MATRIX_GREEN.status_line()))
+            .style(MATRIX_GREEN.status_line())
+            .alignment(Alignment::Right),
         area,
     );
 }
@@ -85,15 +82,17 @@ mod tests {
         render_header_lines(state).join("\n")
     }
 
-    fn render_status_text(state: MissionControlState) -> String {
+    fn render_status_buffer(state: MissionControlState) -> ratatui::buffer::Buffer {
         let backend = TestBackend::new(100, 1);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| draw_status(frame, Rect::new(0, 0, 100, 1), &state))
             .unwrap();
-        terminal
-            .backend()
-            .buffer()
+        terminal.backend().buffer().clone()
+    }
+
+    fn render_status_text(state: MissionControlState) -> String {
+        render_status_buffer(state)
             .content()
             .iter()
             .map(|cell| cell.symbol())
@@ -116,6 +115,20 @@ mod tests {
         assert!(!text.contains("Model:"), "{text}");
         assert!(!text.contains("openai-codex/gpt-5"), "{text}");
         assert!(!text.contains("Thinking:"), "{text}");
+    }
+
+    #[test]
+    fn status_help_hint_uses_bracketed_dim_hotkey() {
+        let buffer = render_status_buffer(MissionControlState::default());
+        let text = buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        let index = text.find("[F1] help").expect("help hint") as u16;
+
+        assert_eq!(buffer[(index, 0)].fg, MATRIX_GREEN.green_dim);
+        assert!(!buffer[(index, 0)].modifier.contains(Modifier::BOLD));
     }
 
     #[test]

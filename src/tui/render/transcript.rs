@@ -1,4 +1,4 @@
-use super::{padded_title_text, pane_text_area, themed_block};
+use super::{hotkey_line, hotkey_span, padded_title_text, pane_text_area, themed_block};
 use crate::{
     rendering::{DisplayLine, RenderInputKind, render},
     tui::{
@@ -79,8 +79,8 @@ pub(super) fn draw_transcript(
 }
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
-    padded_title_text(
-        "Transcript (Alt-1)",
+    hotkey_line(
+        " Transcript [Alt-1] ",
         MATRIX_GREEN.title(state.is_transcript_focused()),
     )
 }
@@ -94,10 +94,7 @@ fn transcript_status_title(
     }
 
     let title_style = MATRIX_GREEN.title(state.is_transcript_focused());
-    let hint_style = Style::new()
-        .fg(MATRIX_GREEN.green_dim)
-        .bg(MATRIX_GREEN.background)
-        .remove_modifier(Modifier::BOLD);
+    let hint_text_style = title_style;
     let mut spans = Vec::new();
     spans.push(Span::styled(" ".to_string(), title_style));
     if let Some(running_status) = running_status {
@@ -110,7 +107,9 @@ fn transcript_status_title(
         spans.push(Span::styled(state.status.clone(), title_style));
     }
     if state.running_prompt_cancelable() {
-        spans.push(Span::styled(" (alt-c to cancel)".to_string(), hint_style));
+        spans.push(Span::styled(" ".to_string(), hint_text_style));
+        spans.push(hotkey_span("[Alt-C]"));
+        spans.push(Span::styled(" to cancel".to_string(), hint_text_style));
     }
     spans.push(Span::styled(" ".to_string(), title_style));
     Some(Line::from(spans))
@@ -744,9 +743,9 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert_eq!(text, " Transcript (Alt-1) ");
+        assert_eq!(text, " Transcript [Alt-1] ");
         assert!(!text.contains("inspect repo"));
-        assert!(!text.contains("(alt-c to cancel)"));
+        assert!(!text.contains("[Alt-C] to cancel"));
     }
 
     #[test]
@@ -765,11 +764,11 @@ mod tests {
             .collect::<String>();
 
         assert!(text.contains("running prompt…"));
-        assert!(text.contains("(alt-c to cancel)"));
+        assert!(text.contains("[Alt-C] to cancel"));
         let hint = status
             .spans
             .iter()
-            .find(|span| span.content.as_ref() == " (alt-c to cancel)")
+            .find(|span| span.content.as_ref() == "[Alt-C]")
             .expect("hint span");
         assert_eq!(hint.style.fg, Some(MATRIX_GREEN.green_dim));
         assert!(!hint.style.add_modifier.contains(Modifier::BOLD));
@@ -783,7 +782,7 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect::<String>();
-        assert_eq!(idle, " Transcript (Alt-1) ");
+        assert_eq!(idle, " Transcript [Alt-1] ");
 
         let mut state = MissionControlState {
             status: "running prompt…".to_string(),
@@ -798,7 +797,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
         assert!(canceling.contains("running prompt…"));
-        assert!(!canceling.contains("alt-c to cancel"));
+        assert!(!canceling.contains("[Alt-C] to cancel"));
     }
 
     #[test]
@@ -817,10 +816,10 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Transcript (Alt-1)").expect("top title");
-        assert!(find_text(buffer, "Transcript (Alt-1) · inspect").is_none());
+        let title = find_text(buffer, "Transcript [Alt-1]").expect("top title");
+        assert!(find_text(buffer, "Transcript [Alt-1] · inspect").is_none());
         let status = find_text(buffer, "running prompt…").expect("bottom status");
-        let hint = find_text(buffer, "(alt-c to cancel)").expect("bottom hint");
+        let hint = find_text(buffer, "[Alt-C]").expect("bottom hint");
 
         assert_eq!(title.1, area.y);
         assert_eq!(status.1, area.y + area.height - 1);

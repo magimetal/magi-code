@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added PRD-0054 issue #40 hash context injection tags: top-level `#tree` and `#git-status` prompts now append bounded guarded bash context after submission, with Mission Control `#` autocomplete.
 
+### Changed
+
+- Changed Mission Control visible hotkey labels to bracketed muted-green text and split the Activity Tree header into `Activity Tree [Alt-2]` plus a right-aligned activity count.
+
 ## [0.22.0] - 2026-05-30
 
 ### Added
@@ -267,7 +271,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added full structured conversation history replay for sessions, rebuilding prior provider-visible user, assistant, tool-call, and tool-result records in chronological order before the current prompt instead of flattening continuity into a recent text block (PRD-0041; ADR-0023).
 - Added durable provider response-item persistence and ordered replay serialization for OpenAI Codex Responses and OpenAI-compatible chat completions, including explicit legacy replay notes when older session events cannot be reconstructed exactly.
 - Added PRD-0040 thinking-level control with non-secret `thinking_level` settings for `default`, `low`, `medium`, and `high`, provider-safe OpenAI Codex `reasoning.effort` serialization for supported models, and omission of unsupported/default reasoning fields.
-- Added Mission Control Thinking display in the prompt border with the `(alt-t)` hint and `Alt-T` cycling for supported model levels.
+- Added Mission Control Thinking display in the prompt border with the `[Alt-T]` hint and `Alt-T` cycling for supported model levels.
 
 ### Changed
 
@@ -401,7 +405,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Cached Mission Control transcript display projections and visual row counts, and coalesced CLI assistant-delta flushes to reduce redraw and streaming overhead without changing output order.
-- Updated the Mission Control prompt pane border help to show `(enter) Submit - (shift-enter) Newline` with muted non-bold styling aligned to the agent selector hint.
+- Updated the Mission Control prompt pane border help to show `[Enter] Submit - [Shift-Enter] Newline` with muted non-bold styling aligned to the agent selector hint.
 - Hardened provider and model-catalog network behavior with explicit timeouts, observable catalog diagnostics, and stale/base catalog fallback preservation when optional enrichment fails.
 - Rejected credential-bearing custom provider base URLs, sanitized provider error endpoint reporting, and preserved custom provider request routing without leaking userinfo or query secrets.
 - Documented the intentional public crate compatibility surface, Cargo dependency/feature posture, and normalized provider user-agent headers to the crate package version.

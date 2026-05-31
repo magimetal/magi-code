@@ -375,22 +375,26 @@ pub(super) fn default_keybindings() -> &'static [KeyBinding] {
     DEFAULT_KEYBINDINGS
 }
 
+fn bracketed_label(label: &str) -> String {
+    format!("[{label}]")
+}
+
 pub(super) fn help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: Alt-1 Transcript, Alt-2 Activity Tree, Alt-3 Selected Activity Detail, Alt Alt Prompt (terminal-dependent).".to_string(),
-        "Prompt: type normally when focused; Enter submits; Shift-Enter inserts a newline; arrows move the cursor.".to_string(),
-        "Transcript: with Transcript focused, Up/Down scroll transcript; Alt-Up/Alt-Down still scroll transcript while Prompt is focused.".to_string(),
-        "Activity Tree: with Activity Tree focused, Up/Down move selection; Alt-E/Alt-C expand/collapse all; Alt-F/Alt-R select failed/running.".to_string(),
-        "Selected Activity Detail: with Selected Activity Detail focused, Up/Down/PageUp/PageDown scroll detail.".to_string(),
+        "Focus: [Alt-1] Transcript, [Alt-2] Activity Tree, [Alt-3] Selected Activity Detail, [Alt Alt] Prompt (terminal-dependent).".to_string(),
+        "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor.".to_string(),
+        "Transcript: with Transcript focused, [Up]/[Down] scroll transcript; [Alt-Up]/[Alt-Down] still scroll transcript while Prompt is focused.".to_string(),
+        "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
+        "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
-        "Compatibility aliases: Ctrl-T focuses activity tree; Esc focuses prompt and closes help; Shift-Tab cycles primary agent selection; Alt-T cycles thinking level.".to_string(),
-        "Layout: Ctrl-Shift-Right uses activity-focused columns; Ctrl-Shift-Left restores transcript-focused columns. Alt-Right/Alt-Left remain secondary aliases where terminals deliver them.".to_string(),
-        "Help: F1 toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
-        "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; Up/Down navigate; Tab/Enter accept only when suggestions are visible; Esc dismiss.".to_string(),
-        "System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll.".to_string(),
-        "Sessions modal: two columns when space permits; Tab/Shift-Tab focus list or preview; Up/Down moves list or scrolls preview; mouse wheel scrolls hovered column; Enter switches; Esc closes. Shift-Tab depends on terminal delivery.".to_string(),
+        "Compatibility aliases: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Shift-Tab] cycles primary agent selection; [Alt-T] cycles thinking level.".to_string(),
+        "Layout: [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them.".to_string(),
+        "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
+        "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
+        "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
+        "Sessions modal: two columns when space permits; [Tab]/[Shift-Tab] focus list or preview; [Up]/[Down] moves list or scrolls preview; mouse wheel scrolls hovered column; [Enter] switches; [Esc] closes. [Shift-Tab] depends on terminal delivery.".to_string(),
         "TUI slash commands: /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects models; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
         "Mouse: wheel follows the hovered scrollable pane; click activity items to select, click selected parents to expand/collapse.".to_string(),
         "".to_string(),
@@ -407,11 +411,37 @@ pub(super) fn help_text() -> String {
             .iter()
             .filter(|binding| binding.context == context)
         {
-            lines.push(format!("  {:<16} {}", binding.label, binding.description));
+            lines.push(format!(
+                "  {:<18} {}",
+                bracketed_label(binding.label),
+                binding.description
+            ));
         }
         lines.push(String::new());
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_text_brackets_visible_key_labels() {
+        let help = help_text();
+        for label in [
+            "[Alt-1]",
+            "[Shift-Enter]",
+            "[Alt-C]",
+            "[Ctrl-Shift-Right]",
+            "[Enter]",
+            "[Esc]",
+        ] {
+            assert!(help.contains(label), "missing {label}");
+        }
+        assert!(help.contains("[Alt Alt] Prompt"));
+        assert!(help.contains("  [Enter]"));
+    }
 }
 
 pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<TuiAction> {

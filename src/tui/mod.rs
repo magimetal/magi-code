@@ -806,7 +806,7 @@ impl MissionControlApp {
                                 Some(url) if !url.is_empty() => match open_url_in_browser(url) {
                                     Ok(()) => "opened OAuth URL in browser".to_string(),
                                     Err(error) => format!(
-                                        "could not open browser: {error}; press Ctrl-Y to copy URL"
+                                        "could not open browser: {error}; press [Ctrl-Y] to copy URL"
                                     ),
                                 },
                                 _ => "OAuth URL is not ready yet".to_string(),
@@ -1844,7 +1844,7 @@ impl MissionControlApp {
                         api_key_env_var,
                     );
                     ui_state.status = format!(
-                        "custom provider '{provider_id}' already exists; press Enter to replace or Esc to cancel"
+                        "custom provider '{provider_id}' already exists; press [Enter] to replace or [Esc] to cancel"
                     );
                     return;
                 }

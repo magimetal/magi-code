@@ -2555,23 +2555,23 @@ mod tests {
         }
         assert!(help.contains("type normally"));
         assert!(help.contains("arrows move the cursor"));
-        assert!(help.contains("with Transcript focused, Up/Down scroll transcript"));
-        assert!(help.contains("Ctrl-Shift-Right uses activity-focused columns"));
-        assert!(help.contains("Alt-Right/Alt-Left remain secondary aliases"));
+        assert!(help.contains("with Transcript focused, [Up]/[Down] scroll transcript"));
+        assert!(help.contains("[Ctrl-Shift-Right] uses activity-focused columns"));
+        assert!(help.contains("[Alt-Right]/[Alt-Left] remain secondary aliases"));
         assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));
         assert!(!help.contains("Alt-Up/Alt-Down or mouse wheel over Prompt"));
         assert!(!help.contains("scroll prompt up"));
         assert!(!help.contains("scroll prompt down"));
         assert!(help.contains("mouse wheel over Help scrolls this text"));
         assert!(help.contains("Mouse: wheel follows the hovered scrollable pane"));
-        assert!(help.contains("System prompt modal: Esc/q close; Up/Down/Alt-Up/Alt-Down/PageUp/PageDown/Home/End and mouse wheel scroll."));
+        assert!(help.contains("System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll."));
         assert!(help.contains("@ anywhere tags cwd files with fuzzy matching"));
         assert!(help.contains("$ anywhere tags enabled skills with fuzzy matching"));
         assert!(help.contains("/login openai-codex authenticates"));
         assert!(help.contains("/logout openai-codex removes local auth"));
         assert!(help.contains("/new starts a fresh session"));
         assert!(help.contains("/quit exits"));
-        assert!(help.contains("Alt-T cycles thinking level"));
+        assert!(help.contains("[Alt-T] cycles thinking level"));
         assert!(!help.contains("Ctrl-Shift-T"));
         assert!(!help.contains("future work in TUI mode"));
     }
@@ -3378,7 +3378,7 @@ mod primary_agent_input_tests {
     fn tui_keybinding_help_mentions_primary_agent_cycle() {
         let help = help_text();
         assert!(
-            help.contains("Shift-Tab cycles primary agent selection"),
+            help.contains("[Shift-Tab] cycles primary agent selection"),
             "{help}"
         );
     }

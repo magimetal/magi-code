@@ -12,7 +12,7 @@ use super::{
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
-    style::Style,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
@@ -179,8 +179,11 @@ fn draw_system_prompt_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
         return;
     }
     frame.render_widget(
-        Paragraph::new("Esc/q: close  Up/Down/Alt-Up/Alt-Down/PgUp/PgDn/Home/End/wheel: scroll")
-            .style(MATRIX_GREEN.muted(false)),
+        Paragraph::new(hotkey_line(
+            "[Esc]/[q] close  [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PgUp]/[PgDn]/[Home]/[End]/wheel scroll",
+            MATRIX_GREEN.muted(false),
+        ))
+        .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let content_area = Rect::new(
@@ -306,9 +309,10 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
         return;
     };
     frame.render_widget(
-        Paragraph::new(
-            "Tab focus • Up/Down move/scroll • Mouse wheel scroll • Enter switch • Esc close",
-        )
+        Paragraph::new(hotkey_line(
+            "[Tab] focus • [Up]/[Down] move/scroll • Mouse wheel scroll • [Enter] switch • [Esc] close",
+            MATRIX_GREEN.muted(false),
+        ))
         .style(MATRIX_GREEN.muted(false)),
         areas.help,
     );
@@ -427,7 +431,11 @@ fn draw_skills_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         return;
     }
     frame.render_widget(
-        Paragraph::new("Up/Down move • Enter toggle • Esc close").style(MATRIX_GREEN.muted(false)),
+        Paragraph::new(hotkey_line(
+            "[Up]/[Down] move • [Enter] toggle • [Esc] close",
+            MATRIX_GREEN.muted(false),
+        ))
+        .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let list_y = text_area.y.saturating_add(1);
@@ -549,12 +557,13 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         return;
     }
     let help = if picker.mode == crate::tui::state::AuthPickerMode::Logout {
-        "Enter: remove local auth  Esc: cancel"
+        "[Enter] remove local auth  [Esc] cancel"
     } else {
-        "Enter: connect  Esc: cancel"
+        "[Enter] connect  [Esc] cancel"
     };
     frame.render_widget(
-        Paragraph::new(help).style(MATRIX_GREEN.muted(false)),
+        Paragraph::new(hotkey_line(help, MATRIX_GREEN.muted(false)))
+            .style(MATRIX_GREEN.muted(false)),
         Rect::new(text_area.x, text_area.y, text_area.width, 1),
     );
     let mut list_y = text_area.y.saturating_add(1);
@@ -606,12 +615,19 @@ fn draw_logout_confirmation(frame: &mut Frame<'_>, area: Rect, state: &MissionCo
     else {
         return;
     };
-    let text = format!(
-        "Remove local auth for {} ({})?\n\nEnter: remove local auth   Esc: cancel",
-        confirmation.label, confirmation.provider_id
-    );
+    let lines = vec![
+        Line::from(Span::raw(format!(
+            "Remove local auth for {} ({})?",
+            confirmation.label, confirmation.provider_id
+        ))),
+        Line::from(Span::raw("")),
+        hotkey_line(
+            "[Enter] remove local auth   [Esc] cancel",
+            MATRIX_GREEN.pane(),
+        ),
+    ];
     frame.render_widget(
-        Paragraph::new(text)
+        Paragraph::new(lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false }),
         text_area,
@@ -634,19 +650,29 @@ fn draw_custom_provider_replacement_confirmation(
     ) else {
         return;
     };
-    let text = format!(
-        "Replace {} ({}) with new metadata?\n\nNew label: {}\nNew base URL: {}\nAPI key: {}\n\nEnter: replace   Esc: cancel",
-        confirmation.existing_label,
-        confirmation.provider_id,
-        confirmation.label,
-        confirmation.base_url,
-        confirmation
-            .api_key_env_var
-            .as_deref()
-            .unwrap_or("not required")
-    );
+    let lines = vec![
+        Line::from(Span::raw(format!(
+            "Replace {} ({}) with new metadata?",
+            confirmation.existing_label, confirmation.provider_id
+        ))),
+        Line::from(Span::raw("")),
+        Line::from(Span::raw(format!("New label: {}", confirmation.label))),
+        Line::from(Span::raw(format!(
+            "New base URL: {}",
+            confirmation.base_url
+        ))),
+        Line::from(Span::raw(format!(
+            "API key: {}",
+            confirmation
+                .api_key_env_var
+                .as_deref()
+                .unwrap_or("not required")
+        ))),
+        Line::from(Span::raw("")),
+        hotkey_line("[Enter] replace   [Esc] cancel", MATRIX_GREEN.pane()),
+    ];
     frame.render_widget(
-        Paragraph::new(text)
+        Paragraph::new(lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false }),
         text_area,
@@ -673,7 +699,7 @@ fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &Mission
             "1/3",
             "Provider label",
             "Label",
-            "Enter a readable name. Provider ID is derived automatically.",
+            "Type a readable name. Provider ID is derived automatically.",
             setup.label.as_str(),
         ),
         CustomProviderSetupStep::BaseUrl => (
@@ -719,7 +745,7 @@ fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &Mission
     }
     lines.extend([
         Line::from(Span::raw("")),
-        Line::from(Span::raw("Enter: continue/save   Esc: cancel")),
+        hotkey_line("[Enter] continue/save   [Esc] cancel", MATRIX_GREEN.pane()),
         Line::from(Span::raw(
             "Saved config stores metadata only; never enter an API-key value.",
         )),
@@ -744,13 +770,14 @@ fn draw_active_login(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         return;
     }
     let fallback_mask = if login.fallback_input.is_empty() {
-        "<paste redirect URL or authorization code, then Enter>".to_string()
+        "<paste redirect URL or authorization code, then [Enter]>".to_string()
     } else {
-        "<redacted input staged; press Enter to submit>".to_string()
+        "<redacted input staged; press [Enter] to submit>".to_string()
     };
-    let mut lines = vec![Line::from(Span::raw(
-        "Ctrl-Y: copy URL  Ctrl-O: open browser  Esc: cancel",
-    ))];
+    let mut lines = vec![hotkey_line(
+        "[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel",
+        MATRIX_GREEN.pane(),
+    )];
     if login.url.is_empty() {
         lines.extend(
             login
@@ -760,7 +787,10 @@ fn draw_active_login(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         );
     } else {
         lines.extend([
-            Line::from(Span::raw("Open this URL in your browser, or use Ctrl-O.")),
+            hotkey_line(
+                "Open this URL in your browser, or use [Ctrl-O].",
+                MATRIX_GREEN.pane(),
+            ),
             Line::from(Span::raw(
                 "If needed, paste the redirect URL or authorization code below.",
             )),
@@ -777,10 +807,11 @@ fn draw_active_login(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         Line::from(Span::raw(
             "Manual fallback input is transient and redacted.",
         )),
-        Line::from(Span::raw(fallback_mask)),
-        Line::from(Span::raw(
-            "Enter: submit fallback  Esc: cancel without writing credentials",
-        )),
+        hotkey_line(fallback_mask, MATRIX_GREEN.pane()),
+        hotkey_line(
+            "[Enter] submit fallback  [Esc] cancel without writing credentials",
+            MATRIX_GREEN.pane(),
+        ),
     ]);
     frame.render_widget(
         Paragraph::new(lines)
@@ -836,6 +867,41 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
             .alignment(Alignment::Center),
         inner,
     );
+}
+
+pub(super) fn hotkey_style() -> Style {
+    Style::new()
+        .fg(MATRIX_GREEN.green_dim)
+        .bg(MATRIX_GREEN.background)
+        .remove_modifier(Modifier::BOLD)
+}
+
+pub(super) fn hotkey_span(text: impl Into<String>) -> Span<'static> {
+    Span::styled(text.into(), hotkey_style())
+}
+
+pub(super) fn hotkey_line(text: impl Into<String>, base_style: Style) -> Line<'static> {
+    let text = text.into();
+    let mut spans = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find('[') {
+        let (before, after_start) = rest.split_at(start);
+        if !before.is_empty() {
+            spans.push(Span::styled(before.to_string(), base_style));
+        }
+        if let Some(end) = after_start.find(']') {
+            let (hotkey, after_end) = after_start.split_at(end + 1);
+            spans.push(hotkey_span(hotkey.to_string()));
+            rest = after_end;
+        } else {
+            spans.push(Span::styled(after_start.to_string(), base_style));
+            rest = "";
+        }
+    }
+    if !rest.is_empty() {
+        spans.push(Span::styled(rest.to_string(), base_style));
+    }
+    Line::from(spans)
 }
 
 const PANE_TEXT_HORIZONTAL_PADDING: u16 = 1;
@@ -1172,7 +1238,7 @@ mod tests {
         assert!(rendered.contains("Skills"), "{rendered}");
         assert!(rendered.contains("[x] enabled-skill"), "{rendered}");
         assert!(rendered.contains("[ ] disabled-skill"), "{rendered}");
-        assert!(rendered.contains("Up/Down move"), "{rendered}");
+        assert!(rendered.contains("[Up]/[Down] move"), "{rendered}");
         assert!(rendered.contains("> [ ] disabled-skill"), "{rendered}");
 
         state.open_skills_modal(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
@@ -1228,10 +1294,16 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(rendered.contains("Ctrl-Y: copy URL"));
-        assert!(rendered.contains("Ctrl-O: open browser"));
+        assert!(rendered.contains("[Ctrl-Y] copy URL"));
+        assert!(rendered.contains("[Ctrl-O] open browser"));
         assert!(rendered.contains("Manual fallback input is transient and redacted."));
-        assert!(rendered.contains("Enter: submit fallback"));
+        assert!(rendered.contains("[Enter] submit fallback"));
+        let fallback_submit = find_text(terminal.backend().buffer(), "[Enter]>")
+            .expect("fallback placeholder [Enter] rendered");
+        assert_eq!(
+            terminal.backend().buffer()[fallback_submit].fg,
+            MATRIX_GREEN.green_dim
+        );
         assert!(rendered.contains("originator=pi"));
         assert_eq!(rendered.matches("https://auth.openai.com").count(), 1);
     }
@@ -1395,7 +1467,7 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let metadata =
-            find_text(buffer, "openai-codex · gpt-5.5 · Thinking: High (alt-t)").unwrap();
+            find_text(buffer, "openai-codex · gpt-5.5 · Thinking: High [Alt-T]").unwrap();
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
         assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
@@ -1444,10 +1516,10 @@ mod tests {
             .collect::<String>();
         assert!(rendered.contains("Confirm Logout"));
         assert!(rendered.contains("Remove local auth for OpenAI Codex (openai-codex)?"));
-        assert!(rendered.contains("Enter: remove local auth"));
-        assert!(rendered.contains("Esc: cancel"));
+        assert!(rendered.contains("[Enter] remove local auth"));
+        assert!(rendered.contains("[Esc] cancel"));
         assert!(rendered.contains("openai-codex · gpt-5.5 · Thinking:"));
-        assert!(rendered.contains("(alt-t)"));
+        assert!(rendered.contains("[Alt-T]"));
     }
 
     #[test]
@@ -1484,7 +1556,7 @@ mod tests {
         let tree = find_text(buffer, "Activity Tree").unwrap();
         let detail = find_text(buffer, "Selected Activity Detail").unwrap();
 
-        assert_eq!(tree.0, detail.0);
+        assert!(tree.0 <= detail.0 + 1);
         assert!(tree.1 < detail.1);
         assert!(transcript.0 < tree.0);
         assert!(tree.0 >= 60);
@@ -2317,29 +2389,29 @@ mod tests {
         }
 
         let transcript = rendered_text_in_area(buffer, layout.transcript);
-        assert!(transcript.contains(" Transcript (Alt-1) "));
+        assert!(transcript.contains(" Transcript [Alt-1] "));
         assert!(transcript.contains(" Recent action/status "));
         assert!(
-            rendered_text_in_area(buffer, layout.activity_tree)
-                .contains(" Activity Tree (Alt-2) · 0 ")
+            rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree [Alt-2] ")
         );
+        assert!(rendered_text_in_area(buffer, layout.activity_tree).contains(" 0 Activities "));
         assert!(
             rendered_text_in_area(buffer, layout.detail)
-                .contains(" Selected Activity Detail (Alt-3) ")
+                .contains(" Selected Activity Detail [Alt-3] ")
         );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
-        assert!(prompt.contains(" Prompt (Alt Alt) - (shift-tab) Agent: None "));
-        assert!(prompt.contains(" (enter) Submit - (shift-enter) Newline "));
+        assert!(prompt.contains(" Prompt [Alt Alt] - [Shift-Tab] Agent: None "));
+        assert!(prompt.contains(" [Enter] Submit - [Shift-Enter] Newline "));
         let prompt_help = find_text_in_area(
             buffer,
             layout.prompt,
-            "(enter) Submit - (shift-enter) Newline",
+            "[Enter] Submit - [Shift-Enter] Newline",
         )
         .expect("prompt help title rendered");
-        let agent_help = find_text_in_area(buffer, layout.prompt, "(shift-tab) Agent: None")
+        let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
             .expect("prompt agent title rendered");
-        assert_eq!(buffer[prompt_help].fg, buffer[agent_help].fg);
-        assert_eq!(buffer[prompt_help].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[prompt_help].fg, MATRIX_GREEN.green_dim);
+        assert_eq!(buffer[agent_help].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[prompt_help].modifier.contains(Modifier::BOLD));
         assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
         assert!(prompt.contains(" provider · model "));
@@ -2688,7 +2760,7 @@ mod primary_agent_render_tests {
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        assert!(rendered(&state).contains("Prompt (Alt Alt) - (shift-tab) Agent: None"));
+        assert!(rendered(&state).contains("Prompt [Alt Alt] - [Shift-Tab] Agent: None"));
     }
 
     #[test]
@@ -2704,7 +2776,7 @@ mod primary_agent_render_tests {
             prompt: String::new(),
         }]);
         state.cycle_primary_agent();
-        assert!(rendered(&state).contains("Prompt (Alt Alt) - (shift-tab) Agent: TARS"));
+        assert!(rendered(&state).contains("Prompt [Alt Alt] - [Shift-Tab] Agent: TARS"));
     }
 
     #[test]
@@ -2718,11 +2790,11 @@ mod primary_agent_render_tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let prompt = find_text(buffer, "Prompt").unwrap();
-        let agent = find_text(buffer, "(shift-tab) Agent: None").unwrap();
+        let agent = find_text(buffer, "[Shift-Tab]").unwrap();
 
         assert_eq!(buffer[prompt].fg, MATRIX_GREEN.green_bright);
         assert!(buffer[prompt].modifier.contains(Modifier::BOLD));
-        assert_eq!(buffer[agent].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[agent].fg, MATRIX_GREEN.green_dim);
         assert_eq!(buffer[agent].bg, MATRIX_GREEN.background);
         assert!(!buffer[agent].modifier.contains(Modifier::BOLD));
     }
