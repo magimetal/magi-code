@@ -1,6 +1,6 @@
 [package]
 name = "magi-code"
-version = "0.24.0"
+version = "0.25.0"
 edition = "2024"
 rust-version = "1.88.0"
 description = "magi-code CLI coding agent MVP foundation"

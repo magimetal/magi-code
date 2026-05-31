@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-05-31
+
 ### Added
 
 - Added Issue #63 / PRD-0057 Mission Control right-column Activity/Git tabs with display-only changed-file counts, Git file list, selected diff view, tab/click switching, and bounded redacted Git collection outside render code.
