@@ -78,6 +78,8 @@ pub trait AgentOutputSink {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
@@ -487,6 +489,7 @@ impl AgentSession {
                 sink.output_event(OutputEvent::ContextUsage {
                     current_tokens: estimate_provider_request_input_tokens(&request),
                     max_tokens: self.context_budget.max_tokens,
+                    reasoning_tokens: None,
                 })?;
             }
             let tool_calls = collect_provider_events(

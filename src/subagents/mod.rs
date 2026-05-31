@@ -1005,6 +1005,8 @@ impl AgentOutputSink for SubagentActivitySink {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),

@@ -2,6 +2,7 @@
 pub(crate) struct ContextUsageState {
     pub(crate) current_tokens: usize,
     pub(crate) max_tokens: usize,
+    pub(crate) reasoning_tokens: Option<usize>,
 }
 
 pub(super) fn transcript_tool_row(

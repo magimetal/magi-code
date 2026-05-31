@@ -66,6 +66,22 @@ pub(crate) fn hydrate_session_history(
                     ui_state.apply_output_event(&OutputEvent::AssistantComplete { text });
                 }
             }
+            Some(SessionEventKind::ReasoningSummary) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                if let Some(text) = event
+                    .payload
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    ui_state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+                        text: text.to_string(),
+                    });
+                }
+            }
             Some(SessionEventKind::ToolCall) => {
                 flush_pending_assistant_history(
                     ui_state,
@@ -339,6 +355,44 @@ mod tests {
                 "assistant: shared prefix".to_string(),
                 "you: second prompt".to_string(),
                 "assistant: shared prefix and new content".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_replays_reasoning_summary_in_order() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "reasoning-session";
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "user_input",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"first prompt"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "reasoning_summary",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"provider summary"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "assistant_output",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"answer"}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events);
+
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "you: first prompt".to_string(),
+                "thinking: provider summary".to_string(),
+                "assistant: answer".to_string(),
             ]
         );
     }

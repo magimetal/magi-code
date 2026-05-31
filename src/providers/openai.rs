@@ -1049,11 +1049,15 @@ fn has_function_call_output(input: &[Value], call_id: &str) -> bool {
 }
 
 fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinking::ThinkingLevel) {
-    if crate::thinking::supports_explicit_reasoning(crate::providers::OPENAI_CODEX_PROVIDER, model)
-        && let Some(effort) = thinking_level.explicit_effort()
+    if !crate::thinking::supports_explicit_reasoning(crate::providers::OPENAI_CODEX_PROVIDER, model)
     {
-        body["reasoning"] = json!({"effort": effort});
+        return;
     }
+    let mut reasoning = json!({"summary": "auto"});
+    if let Some(effort) = thinking_level.explicit_effort() {
+        reasoning["effort"] = json!(effort);
+    }
+    body["reasoning"] = reasoning;
 }
 
 #[cfg(test)]
@@ -1661,15 +1665,14 @@ mod tests {
                 .with_thinking_level(level);
             let body = codex_responses_body("gpt-5", &request);
             assert_eq!(body["reasoning"]["effort"], expected);
+            assert_eq!(body["reasoning"]["summary"], "auto");
         }
 
         let default = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::Default);
-        assert!(
-            codex_responses_body("gpt-5", &default)
-                .get("reasoning")
-                .is_none()
-        );
+        let default_body = codex_responses_body("gpt-5", &default);
+        assert_eq!(default_body["reasoning"]["summary"], "auto");
+        assert!(default_body["reasoning"].get("effort").is_none());
 
         let unsupported = ProviderRequest::new("gpt-4.1", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::High);
@@ -1688,6 +1691,7 @@ mod tests {
         let body = openai_compatible_chat_completions_body("gpt-5", &request);
         assert_eq!(body["reasoning_effort"], "high");
         assert!(body.get("reasoning").is_none());
+        assert!(body.get("summary").is_none());
 
         let default = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
             .with_thinking_level(crate::thinking::ThinkingLevel::Default)
@@ -1695,6 +1699,11 @@ mod tests {
         let default_body = openai_compatible_chat_completions_body("gpt-5", &default);
         assert!(default_body.get("reasoning_effort").is_none());
         assert!(default_body.get("reasoning").is_none());
+        assert!(default_body.get("summary").is_none());
+
+        let responses_body = openai_compatible_responses_body("gpt-5", &request);
+        assert_eq!(responses_body["reasoning"]["effort"], "high");
+        assert!(responses_body["reasoning"].get("summary").is_none());
     }
 
     #[test]
