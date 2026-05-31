@@ -1,5 +1,6 @@
 pub(crate) mod cancellation;
 mod prompt;
+pub(crate) mod prompt_injections;
 mod provider_stream;
 pub(crate) mod runner;
 mod session_persistence;
@@ -170,6 +171,13 @@ pub struct AgentRunOutput {
 struct InitialConversation {
     conversation: Vec<ProviderConversationItem>,
     session_read_diagnostics: Vec<SessionReadDiagnostic>,
+}
+
+fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
+    matches!(
+        invocation_mode,
+        InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl
+    )
 }
 
 impl AgentSession {
@@ -386,7 +394,23 @@ impl AgentSession {
     ) -> anyhow::Result<AgentRunOutput> {
         let cancellation = run.cancellation;
         cancellation.check()?;
-        let initial_conversation = self.build_initial_conversation(run.prompt, run.session)?;
+        let effective_prompt = if should_expand_prompt_context(run.invocation_mode) {
+            run.tools.and_then(|tools| {
+                crate::agent::prompt_injections::expand_prompt_with_context_injections(
+                    run.prompt,
+                    |definition| {
+                        tools.dispatch(
+                            "bash",
+                            json!({"command": definition.command, "timeout": 30}),
+                        )
+                    },
+                )
+            })
+        } else {
+            None
+        };
+        let provider_prompt = effective_prompt.as_deref().unwrap_or(run.prompt);
+        let initial_conversation = self.build_initial_conversation(provider_prompt, run.session)?;
         let base_conversation = initial_conversation.conversation;
         let initial_request = self.request_from_conversation(base_conversation.clone(), None);
         self.ensure_request_context_fits(&initial_request)?;
@@ -395,7 +419,10 @@ impl AgentSession {
             session_persistence.warn_once(&mut run.output_sink, &error)?;
         }
         session_persistence
-            .record_required(SessionEventKind::UserInput, json!({"text": run.prompt}))
+            .record_required(
+                SessionEventKind::UserInput,
+                json!({"text": provider_prompt}),
+            )
             .map_err(|error| {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
             })?;

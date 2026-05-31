@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 pub(crate) fn tui_autocomplete_candidates(
     commands: &CommandRegistry,
 ) -> Vec<state::AutocompleteCandidate> {
-    commands
+    let mut candidates = commands
         .list()
         .into_iter()
         .filter(|command| {
@@ -32,6 +32,17 @@ pub(crate) fn tui_autocomplete_candidates(
                 command.name.clone(),
                 command.description.clone(),
             )
+        })
+        .collect::<Vec<_>>();
+    candidates.extend(tui_context_injection_autocomplete_candidates());
+    candidates
+}
+
+fn tui_context_injection_autocomplete_candidates() -> Vec<state::AutocompleteCandidate> {
+    crate::agent::prompt_injections::definitions()
+        .iter()
+        .map(|definition| {
+            state::AutocompleteCandidate::context_injection(definition.name, definition.description)
         })
         .collect()
 }
@@ -244,18 +255,29 @@ mod tests {
                 "quit",
                 "sessions",
                 "skills",
-                "system-prompt"
+                "system-prompt",
+                "tree",
+                "git-status"
             ]
         );
         assert!(names.contains(&"model"));
         assert!(names.contains(&"login"));
         assert!(names.contains(&"sessions"));
         assert!(names.contains(&"system-prompt"));
-        assert!(
-            candidates
-                .iter()
-                .all(|candidate| candidate.kind == state::AutocompleteKind::SlashCommand)
-        );
+        assert!(candidates.iter().any(|candidate| {
+            candidate.kind == state::AutocompleteKind::ContextInjection
+                && candidate.name == "git-status"
+                && candidate.description == "current Git status"
+        }));
+        assert!(candidates.iter().any(|candidate| {
+            candidate.kind == state::AutocompleteKind::ContextInjection
+                && candidate.name == "tree"
+                && candidate.description == "current directory tree"
+        }));
+        assert!(candidates.iter().all(|candidate| matches!(
+            candidate.kind,
+            state::AutocompleteKind::SlashCommand | state::AutocompleteKind::ContextInjection
+        )));
     }
 
     #[test]

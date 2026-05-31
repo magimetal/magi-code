@@ -950,6 +950,130 @@ fn agent_run_request_invocation_mode_reaches_hook_payload() {
     }
 }
 
+#[test]
+fn top_level_prompt_context_injections_reach_provider_and_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::from_system_prompt(
+        String::new(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: false,
+            ..ContextBudget::default()
+        }),
+    );
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "inspect #git-status",
+                tools: Some(&tools),
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+            },
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let messages = requests[0].messages();
+    let prompt = &messages.last().unwrap().content;
+    assert!(prompt.starts_with("inspect #git-status\n\n<context_injections>"));
+    assert!(prompt.contains("name=\"git-status\""));
+    assert!(prompt.contains("command=\"git status\""));
+    assert!(prompt.contains("success=\"false\""));
+    let events = session.read_events().unwrap();
+    assert_eq!(events[0].event_type, "user_input");
+    assert_eq!(events[0].payload["text"], *prompt);
+}
+
+#[test]
+fn subagent_invocation_does_not_expand_hash_context_tags() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::from_system_prompt(
+        String::new(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: false,
+            ..ContextBudget::default()
+        }),
+    );
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "child sees #git-status",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Subagent,
+                agent_id: None,
+            },
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(
+        requests[0].messages().last().unwrap().content,
+        "child sees #git-status"
+    );
+}
+
+#[test]
+fn context_budget_checks_effective_injected_prompt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::from_system_prompt(
+        String::new(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: true,
+            max_tokens: 10,
+            reserve_tokens: 0,
+            keep_recent_tokens: 0,
+        }),
+    );
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "#git-status",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Shell,
+                agent_id: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("exceeding threshold 10 tokens"), "{error}");
+    assert!(provider.requests().is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {

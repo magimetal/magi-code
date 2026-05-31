@@ -99,6 +99,15 @@ Run one prompt for scripts or logs:
 magi-code --print "Summarize this repository."
 ```
 
+Add bounded local context to top-level prompts with supported hash tags:
+
+```text
+Review current changes. #git-status
+Map repository layout first. #tree
+```
+
+`#tree` injects bounded `tree` output and `#git-status` injects bounded `git status` output after submission, before the provider request is built. Tags work in `--print`, classic shell, and Mission Control prompts; Mission Control autocompletes them with `#`. Commands run from the active working directory under the existing guarded bash execution, and failures are included as bounded context blocks instead of aborting the prompt.
+
 Update to the latest stable release:
 
 ```sh
