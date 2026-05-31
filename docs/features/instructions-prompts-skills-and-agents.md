@@ -29,7 +29,7 @@ Supported template variables are exact and case-sensitive. Whitespace inside bra
 | `{{operating_system}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Friendly runtime OS name such as `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>` for other Rust target OS values. |
 | `{{terminal_environment}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Bounded terminal summary from allowlisted non-secret indicators only: `TERM_PROGRAM`, `TERM`, and `COLORTERM`; falls back to `terminal environment is unspecified`. |
 | `{{TOOLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated built-in tool list. |
-| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated enabled skill list, or `- none`. |
+| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated enabled skill list as `- skill-name`, or `- skill-name: description` when skill frontmatter has a non-empty `description` after trimming; renders `- none` when no skills are enabled. |
 | `{{LIST_SUBAGENTS}}` | `subagents.md` only | Generated subagent identity metadata without profile prompt bodies. |
 
 Runtime facts are local and bounded. They do not call providers or the network, read credential files, or expose arbitrary environment variables.
