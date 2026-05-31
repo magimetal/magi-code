@@ -398,6 +398,7 @@ pub(crate) struct HookRuntime {
     settings: HookSettings,
     cwd: PathBuf,
     bash_absolute_paths: bool,
+    bash_shell_expansion: bool,
     path_policies: HookPathPolicies,
 }
 
@@ -442,6 +443,7 @@ impl HookRuntime {
             settings,
             cwd,
             bash_absolute_paths,
+            bash_shell_expansion: true,
             path_policies: HookPathPolicies::default(),
         })
     }
@@ -456,12 +458,14 @@ impl HookRuntime {
             settings,
             cwd,
             bash_absolute_paths: tool_settings.bash.absolute_paths,
+            bash_shell_expansion: tool_settings.bash.shell_expansion,
             path_policies: HookPathPolicies::from_tool_settings(tool_settings),
         })
     }
 
     pub(crate) fn clone_for_cwd(&self, cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
         Self::new(cwd, self.settings.clone(), self.bash_absolute_paths).map(|mut cloned| {
+            cloned.bash_shell_expansion = self.bash_shell_expansion;
             cloned.path_policies = self.path_policies;
             cloned
         })
@@ -545,9 +549,11 @@ impl HookRuntime {
                     }
                 };
             let payload_text = payload_artifacts.stdin_json.clone();
-            if let Err(error) =
-                runtime::preflight_bash_cwd_scope(&hook.command, self.bash_absolute_paths)
-            {
+            if let Err(error) = runtime::preflight_bash_cwd_scope(
+                &hook.command,
+                self.bash_absolute_paths,
+                self.bash_shell_expansion,
+            ) {
                 let diagnostic = self.diagnostic(
                     phase,
                     call,

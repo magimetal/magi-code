@@ -58,6 +58,8 @@ Built-in `read` accepts a bounded `paths` list of known UTF-8 files:
 
 `paths` accepts 1 to 8 files. Each file keeps the 1 MiB read cap and 2,000-line maximum; multi-file `ToolResult.content` is also capped at 1 MiB including headers, separators, content, and per-file `ERROR:` text. `offset`/`limit` apply to every requested path. `read` does not search or expand globs; use `ffgrep` to discover files/content, then `read` known paths.
 
+`bash` / `shell` runs through the host shell with bounded output and configurable preflight. `tools.bash.shell_expansion` defaults to `true` for normal `$VAR`, `~`, command-substitution, and brace expansion; set it to `false` in `~/.mc/settings.json` to reject those expansion characters before execution.
+
 ## Quick start
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional but recommended for fastest searches.

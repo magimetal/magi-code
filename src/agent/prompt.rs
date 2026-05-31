@@ -254,8 +254,19 @@ fn render_skills_list(skills: &SkillDiscovery) -> String {
     }
     skills
         .skills
-        .keys()
-        .map(|name| format!("- {name}"))
+        .iter()
+        .map(|(name, skill)| {
+            skill
+                .frontmatter
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|description| !description.is_empty())
+                .map_or_else(
+                    || format!("- {name}"),
+                    |description| format!("- {name}: {description}"),
+                )
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -438,6 +449,15 @@ mod tests {
         }
     }
 
+    fn skill_with_description(name: &str, description: &str) -> Skill {
+        let mut skill = skill(name);
+        skill.frontmatter.insert(
+            "description".to_string(),
+            Value::String(description.to_string()),
+        );
+        skill
+    }
+
     fn defaults() -> PromptTemplateDefaults<'static> {
         PromptTemplateDefaults {
             system: "SYSTEM",
@@ -606,10 +626,27 @@ mod tests {
     fn skills_list_is_deterministic_and_empty_is_none() {
         let mut skills = SkillDiscovery::default();
         skills.skills.insert("zeta".to_string(), skill("zeta"));
-        skills.skills.insert("alpha".to_string(), skill("alpha"));
+        skills.skills.insert(
+            "alpha".to_string(),
+            skill_with_description("alpha", "Alpha skill"),
+        );
 
         assert_eq!(render_skills_list(&SkillDiscovery::default()), "- none");
-        assert_eq!(render_skills_list(&skills), "- alpha\n- zeta");
+        assert_eq!(render_skills_list(&skills), "- alpha: Alpha skill\n- zeta");
+    }
+
+    #[test]
+    fn skills_list_uses_name_fallback_for_empty_or_whitespace_descriptions() {
+        let mut skills = SkillDiscovery::default();
+        skills
+            .skills
+            .insert("empty".to_string(), skill_with_description("empty", ""));
+        skills.skills.insert(
+            "whitespace".to_string(),
+            skill_with_description("whitespace", " \n\t "),
+        );
+
+        assert_eq!(render_skills_list(&skills), "- empty\n- whitespace");
     }
 
     #[test]
@@ -647,7 +684,7 @@ mod tests {
             );
         }
         assert!(tools.contains("- `read`: Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."), "{tools}");
-        assert!(tools.contains("- `bash`: Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."), "{tools}");
+        assert!(tools.contains("- `bash`: Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");
     }
 
