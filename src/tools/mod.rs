@@ -84,9 +84,25 @@ absolute_path_tool_settings!(
     EditToolSettings,
     WriteToolSettings,
     FfgrepToolSettings,
-    BashToolSettings,
     ParallelSubagentsToolSettings,
 );
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BashToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+    #[serde(default = "default_true")]
+    pub shell_expansion: bool,
+}
+
+impl Default for BashToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+            shell_expansion: true,
+        }
+    }
+}
 
 fn default_true() -> bool {
     true
@@ -101,6 +117,7 @@ pub struct ToolRuntime {
     write_absolute_paths: bool,
     ffgrep_absolute_paths: bool,
     bash_absolute_paths: bool,
+    bash_shell_expansion: bool,
     parallel_subagents_absolute_paths: bool,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     skills: Arc<BTreeMap<String, crate::skills::Skill>>,
@@ -118,6 +135,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
             .field("bash_absolute_paths", &self.bash_absolute_paths)
+            .field("bash_shell_expansion", &self.bash_shell_expansion)
             .field(
                 "parallel_subagents_absolute_paths",
                 &self.parallel_subagents_absolute_paths,
@@ -151,6 +169,7 @@ impl ToolRuntime {
             write_absolute_paths: settings.write.absolute_paths,
             ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
+            bash_shell_expansion: settings.bash.shell_expansion,
             parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             skills: Arc::new(BTreeMap::new()),
@@ -185,6 +204,7 @@ impl ToolRuntime {
             write_absolute_paths: self.write_absolute_paths,
             ffgrep_absolute_paths: self.ffgrep_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
+            bash_shell_expansion: self.bash_shell_expansion,
             parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
             mutation_locks: Arc::clone(&self.mutation_locks),
             skills: Arc::clone(&self.skills),
@@ -299,6 +319,7 @@ mod tests {
         assert!(defaults.write.absolute_paths);
         assert!(defaults.ffgrep.absolute_paths);
         assert!(defaults.bash.absolute_paths);
+        assert!(defaults.bash.shell_expansion);
         assert!(defaults.parallel_subagents.absolute_paths);
 
         let omitted: ToolSettings = serde_json::from_value(json!({
@@ -317,7 +338,7 @@ mod tests {
             "edit": {"absolute_paths": false},
             "write": {"absolute_paths": false},
             "ffgrep": {"absolute_paths": false},
-            "bash": {"absolute_paths": false},
+            "bash": {"absolute_paths": false, "shell_expansion": false},
             "parallel_subagents": {"absolute_paths": false}
         }))
         .unwrap();
@@ -326,6 +347,7 @@ mod tests {
         assert!(!false_values.write.absolute_paths);
         assert!(!false_values.ffgrep.absolute_paths);
         assert!(!false_values.bash.absolute_paths);
+        assert!(!false_values.bash.shell_expansion);
         assert!(!false_values.parallel_subagents.absolute_paths);
 
         let temp = TempDir::new().unwrap();
@@ -338,6 +360,7 @@ mod tests {
         assert!(!runtime.write_absolute_paths);
         assert!(!runtime.ffgrep_absolute_paths);
         assert!(!runtime.bash_absolute_paths);
+        assert!(!runtime.bash_shell_expansion);
         assert!(!runtime.parallel_subagents_absolute_paths);
     }
 
@@ -1231,7 +1254,7 @@ mod tests {
         let bash_description = bash["description"].as_str().unwrap();
         assert!(bash_description.contains("Unix"));
         assert!(bash_description.contains("PowerShell"));
-        assert!(bash_description.contains("conservative cwd-scope preflight"));
+        assert!(bash_description.contains("configurable cwd-scope preflight"));
     }
 
     #[test]
@@ -1591,13 +1614,6 @@ mod tests {
             "cd .. && pwd",
             "type '..\\magi-code-outside-marker'",
             "type \"..\\magi-code-outside-marker\"",
-            "cd $HOME && pwd",
-            "echo escaped > $HOME/magi-code-outside-marker",
-            "cd ${HOME} && pwd",
-            "echo $(pwd)",
-            "echo `pwd`",
-            "echo ~",
-            "echo {a,b}",
             "cd subdir && pwd",
         ] {
             let result = runtime.dispatch("bash", json!({"command": command}));
@@ -1618,6 +1634,7 @@ mod tests {
             crate::shell::runtime::preflight_bash_cwd_scope(
                 "cat /tmp/magi-code-marker",
                 runtime.bash_absolute_paths,
+                runtime.bash_shell_expansion,
             )
             .is_ok()
         );
@@ -1627,6 +1644,7 @@ mod tests {
             ToolSettings {
                 bash: BashToolSettings {
                     absolute_paths: false,
+                    ..BashToolSettings::default()
                 },
                 ..ToolSettings::default()
             },
@@ -1635,19 +1653,44 @@ mod tests {
         let error = crate::shell::runtime::preflight_bash_cwd_scope(
             "cat /tmp/magi-code-marker",
             restricted.bash_absolute_paths,
+            restricted.bash_shell_expansion,
         )
         .unwrap_err()
         .to_string();
         assert!(error.contains("tools.bash.absolute_paths"), "{error}");
+    }
+
+    #[test]
+    fn bash_shell_expansion_is_allowed_by_default_and_rejected_when_disabled() {
+        let (_temp, runtime) = runtime();
         assert!(
             crate::shell::runtime::preflight_bash_cwd_scope(
                 "echo $HOME",
-                restricted.bash_absolute_paths,
+                runtime.bash_absolute_paths,
+                runtime.bash_shell_expansion,
             )
-            .unwrap_err()
-            .to_string()
-            .contains("denied shell expansion")
+            .is_ok()
         );
+
+        let restricted = ToolRuntime::new_with_settings(
+            runtime.cwd.clone(),
+            ToolSettings {
+                bash: BashToolSettings {
+                    shell_expansion: false,
+                    ..BashToolSettings::default()
+                },
+                ..ToolSettings::default()
+            },
+        )
+        .unwrap();
+        let error = crate::shell::runtime::preflight_bash_cwd_scope(
+            "echo $HOME",
+            restricted.bash_absolute_paths,
+            restricted.bash_shell_expansion,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("tools.bash.shell_expansion"), "{error}");
     }
 
     #[cfg(unix)]

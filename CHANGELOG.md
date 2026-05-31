@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed issue #51 skill prompt injection so `{{SKILLS_LIST}}` includes each skill's frontmatter description when present.
+### Added
+
+- Added `tools.bash.shell_expansion` settings support, defaulting to `true`, so bash/shell commands can use normal shell expansion while strict preflight can still be restored by setting it to `false`.
 
 ## [0.23.0] - 2026-05-31
 
