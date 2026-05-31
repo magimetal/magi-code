@@ -69,7 +69,7 @@ Configuration precedence:
     "edit": { "absolute_paths": true },
     "write": { "absolute_paths": true },
     "ffgrep": { "absolute_paths": true },
-    "bash": { "absolute_paths": true },
+    "bash": { "absolute_paths": true, "shell_expansion": true },
     "parallel_subagents": { "absolute_paths": true }
   },
   "hooks": {
@@ -135,7 +135,8 @@ Notes:
   Activity completion and movement effects target only visible activity tree rows; assistant reveal targets only visible final assistant transcript rows after `Done`/worker final reconciliation, never streamed assistant deltas. Hidden modal/help states, scrolled-away rows, active transcript selection, and too-small targets skip or cancel without animation. Success flashes green; failure flashes lavender. Canceled activity does not trigger completion flash. Activity movement never triggers for preview deltas or preview-only final previews. Effect state stays out of sessions, provider payloads, tool payloads, hook payloads, and subagent results.
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
-- `bash` / `shell` still runs through the host shell with conservative preflight and is not an OS sandbox; `tools.bash.absolute_paths` only controls absolute path tokens, not OS-level isolation.
+- `tools.bash.shell_expansion` defaults to `true`, so the `bash` / `shell` tool permits normal shell expansion such as `$VAR`, `~`, command substitution, and brace expansion. Set it to `false` to restore the stricter cwd preflight that rejects `$`, `~`, backticks, `{`, and `}` before execution.
+- `bash` / `shell` still runs through the host shell with configurable preflight and is not an OS sandbox; `tools.bash.absolute_paths` and `tools.bash.shell_expansion` only control pre-execution checks, not OS-level isolation.
 - `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hooks: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`.
 - `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
@@ -159,6 +160,7 @@ Notes:
 | Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
 | TUI effects mode | `tui.effects` | None | Optional non-secret Mission Control display setting: `off`, `reduced`, `standard`, or `full`. Defaults to `standard`; `standard` includes activity completion flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal; `full` currently matches `standard` for shipped effects. |
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |
+| Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
