@@ -354,16 +354,24 @@ impl ToolRuntime {
             if matches.is_empty() {
                 anyhow::bail!("edit {index} old_text not found");
             }
-            if matches.len() > 1 {
+            if !args.allow_multiple_matches && matches.len() > 1 {
                 anyhow::bail!(
                     "edit {index} old_text is ambiguous ({} matches)",
                     matches.len()
                 );
             }
-            let start = matches[0].0;
-            let end = start + edit.old_text.len();
-            ranges.push((start, end, index));
+            let selected_matches = if args.allow_multiple_matches {
+                matches.as_slice()
+            } else {
+                &matches[..1]
+            };
+            for (start, _) in selected_matches {
+                let start = *start;
+                let end = start + edit.old_text.len();
+                ranges.push((start, end, index));
+            }
         }
+        let replacement_count = ranges.len();
         ranges.sort_by_key(|range| range.0);
         for pair in ranges.windows(2) {
             if pair[0].1 > pair[1].0 {
@@ -404,8 +412,8 @@ impl ToolRuntime {
         Ok(ToolResult {
             tool_name: tool_name::EDIT.to_string(),
             success: true,
-            content: format!("applied {} edits", args.edits.len()),
-            metadata: json!({(meta::PATH): path, (meta::EDITS): args.edits.len()}),
+            content: edit_success_content(args.edits.len(), replacement_count),
+            metadata: json!({(meta::PATH): path, (meta::EDITS): args.edits.len(), (meta::REPLACEMENTS): replacement_count}),
             display: ToolResultDisplay {
                 edit_diff: Some(edit_diff),
             },
@@ -452,6 +460,14 @@ fn append_notice_with_cap(output: &mut String, notice: &str) {
         end -= 1;
     }
     output.push_str(&notice[..end]);
+}
+
+fn edit_success_content(edit_count: usize, replacement_count: usize) -> String {
+    if edit_count == replacement_count {
+        return format!("applied {edit_count} edits");
+    }
+    let edit_unit = if edit_count == 1 { "edit" } else { "edits" };
+    format!("applied {replacement_count} replacements across {edit_count} {edit_unit}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

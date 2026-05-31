@@ -115,6 +115,8 @@ pub(crate) struct WriteArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditArgs {
     pub(crate) path: String,
+    #[serde(default)]
+    pub(crate) allow_multiple_matches: bool,
     pub(crate) edits: Vec<TextEdit>,
 }
 

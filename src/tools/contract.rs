@@ -7,6 +7,7 @@ pub(crate) mod arg_key {
     pub(crate) const CMD: &str = "cmd";
     pub(crate) const TIMEOUT: &str = "timeout";
     pub(crate) const EDITS: &str = "edits";
+    pub(crate) const ALLOW_MULTIPLE_MATCHES: &str = "allow_multiple_matches";
     pub(crate) const CONTENT: &str = "content";
     pub(crate) const PATTERN: &str = "pattern";
     pub(crate) const CONTEXT: &str = "context";
@@ -35,6 +36,7 @@ pub(crate) mod display_label {
     pub(crate) const TIMED_OUT: &str = "TIMED_OUT";
     pub(crate) const CLEANUP_WARNING: &str = "CLEANUP_WARNING";
     pub(crate) const EDIT_COUNT: &str = "EDIT_COUNT";
+    pub(crate) const REPLACEMENTS: &str = "REPLACEMENTS";
     pub(crate) const CONTENT_BYTES: &str = "CONTENT_BYTES";
     pub(crate) const PATTERN: &str = "PATTERN";
     pub(crate) const CONTEXT: &str = "CONTEXT";
@@ -64,6 +66,7 @@ pub(crate) mod metadata_key {
     pub(crate) const BYTE_LIMIT: &str = "byte_limit";
     pub(crate) const LINE_LIMIT: &str = "line_limit";
     pub(crate) const EDITS: &str = "edits";
+    pub(crate) const REPLACEMENTS: &str = "replacements";
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const TIMED_OUT: &str = "timed_out";
     pub(crate) const STDOUT: &str = "stdout";
