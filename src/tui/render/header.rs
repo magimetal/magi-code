@@ -61,6 +61,23 @@ fn footer_left_text(state: &MissionControlState) -> String {
     parts.join(" - ")
 }
 
+pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    frame.render_widget(Clear, area);
+    let block = overlay_block("Help");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let text_area = render_overlay_fill(frame, inner);
+    let help_text = input::help_text();
+    let scroll = state.help_render_scroll(text_area.height, text_area.width.max(1), &help_text);
+    frame.render_widget(
+        Paragraph::new(help_text)
+            .style(MATRIX_GREEN.panel_alt())
+            .wrap(Wrap { trim: false })
+            .scroll((scroll, 0)),
+        text_area,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,21 +183,4 @@ mod tests {
         assert!(text.contains("Sess: session"), "{text}");
         assert!(!text.contains("Update available"), "{text}");
     }
-}
-
-pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    frame.render_widget(Clear, area);
-    let block = overlay_block("Help");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let text_area = render_overlay_fill(frame, inner);
-    let help_text = input::help_text();
-    let scroll = state.help_render_scroll(text_area.height, text_area.width.max(1), &help_text);
-    frame.render_widget(
-        Paragraph::new(help_text)
-            .style(MATRIX_GREEN.panel_alt())
-            .wrap(Wrap { trim: false })
-            .scroll((scroll, 0)),
-        text_area,
-    );
 }

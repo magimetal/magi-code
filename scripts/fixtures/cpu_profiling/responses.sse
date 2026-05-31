@@ -1,0 +1,14 @@
+data: {"type":"response.output_text.delta","delta":"alpha "}
+
+data: {"type":"response.output_text.delta","delta":"beta "}
+
+data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","call_id":"call_1","delta":"{\"paths\":[\"README.md\"],"}
+
+data: {"type":"response.function_call_arguments.delta","call_id":"call_1","delta":"\"offset\":1,\"limit\":10}"}
+
+data: {"type":"response.function_call_arguments.done","call_id":"call_1","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":"{\"paths\":[\"README.md\"],\"offset\":1,\"limit\":10}"}}
+
+data: {"type":"response.completed","response":{"output":[{"type":"reasoning","id":"rs_1","summary":[]}],"usage":{"input_tokens":12,"output_tokens":8,"total_tokens":20}}}
+

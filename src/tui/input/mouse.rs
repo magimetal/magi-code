@@ -960,8 +960,10 @@ mod tests {
 
     #[test]
     fn session_picker_mouse_wheel_scrolls_list_and_blocks_fallthrough() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        let mut state = state::MissionControlState {
+            transcript: vec!["hello\nworld\nagain".to_string()],
+            ..Default::default()
+        };
         state.open_session_picker(
             (0..4)
                 .map(|index| state::SessionPickerRow {
@@ -992,11 +994,13 @@ mod tests {
 
     #[test]
     fn session_picker_mouse_wheel_at_bounds_is_bounded() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
-        state.activity_scroll = 4;
-        state.detail_scroll = 5;
-        state.help_scroll = 6;
+        let mut state = state::MissionControlState {
+            transcript: vec!["hello\nworld\nagain".to_string()],
+            activity_scroll: 4,
+            detail_scroll: 5,
+            help_scroll: 6,
+            ..Default::default()
+        };
         state.open_session_picker(
             (0..3)
                 .map(|index| state::SessionPickerRow {
@@ -1052,8 +1056,10 @@ mod tests {
 
     #[test]
     fn session_picker_preview_mouse_wheel_scrolls_preview_and_blocks_fallthrough() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        let mut state = state::MissionControlState {
+            transcript: vec!["hello\nworld\nagain".to_string()],
+            ..Default::default()
+        };
         state.open_session_picker(
             vec![state::SessionPickerRow {
                 id: "session-a".to_string(),
@@ -1101,8 +1107,10 @@ mod tests {
 
     #[test]
     fn skills_modal_mouse_blocks_fallthrough() {
-        let mut state = state::MissionControlState::default();
-        state.transcript = vec!["hello\nworld\nagain".to_string()];
+        let mut state = state::MissionControlState {
+            transcript: vec!["hello\nworld\nagain".to_string()],
+            ..Default::default()
+        };
         state.open_skills_modal(
             vec![state::SkillToggleRow {
                 name: "review".to_string(),

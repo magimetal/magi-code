@@ -363,7 +363,7 @@ mod tests {
 
         assert!(discovery.skills.contains_key("valid"));
         assert!(discovery.diagnostics.iter().any(|diagnostic| {
-            diagnostic.path == PathBuf::from("relative-skills")
+            diagnostic.path == Path::new("relative-skills")
                 && diagnostic
                     .message
                     .contains("additional skill path must be absolute")

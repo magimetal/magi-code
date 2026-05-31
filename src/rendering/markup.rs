@@ -3,7 +3,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 #[cfg(test)]
 thread_local! {
-    static PULLDOWN_RENDER_COUNT: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    static PULLDOWN_RENDER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn render_markdown(input: &str) -> Vec<DisplayLine> {

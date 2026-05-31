@@ -152,6 +152,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Settings, paths, env vars | [Configuration](docs/features/configuration.md) |
 | Provider login/logout | [Provider authentication](docs/features/provider-authentication.md) |
 | Prompt-cache audit scripts | [Prompt-cache audit scripts](docs/features/prompt-cache-audit-scripts.md) |
+| CPU hotspot profiling | [CPU hotspot profiling](docs/features/cpu-hotspot-profiling.md) |
 | CLI flags and slash commands | [Commands and interfaces](docs/features/commands-and-interfaces.md) |
 | Mission Control interface | [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Sessions, context, cache | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
@@ -209,6 +210,7 @@ Additional configuration notes:
 - Hook commands are shell command strings. Python scripts work when invoked shell-compatibly, such as `python3 scripts/magi-hooks/audit.py` or an executable shebang script.
 - Hook stdin uses a versioned `magi-code.tool_hook` schema with context metadata, best-effort `affected_paths`, and safe large full-payload `payload_ref`/`omitted_too_large` handling while preserving legacy `request`/`result` summaries.
 - Hook lifecycle start/success/failure records persist as local-only session history when hooks run and sessions are enabled. Inherited subagent hook records stay in child session JSONL and out of parent provider replay/results.
+- CPU hotspot profiling defaults to a credential-free, offline maintainer workflow using synthetic fixtures and an isolated `MC_HOME`; see [CPU hotspot profiling](docs/features/cpu-hotspot-profiling.md).
 - Mission Control effects are configured with non-secret `tui.effects: "off"|"reduced"|"standard"|"full"` and default to `standard`:
   - `off`: disables TachyonFX effect creation, processing, and animation.
   - `reduced`: keeps a static running indicator plus finite focus, submit, and visible-row activity completion color flashes with no activity motion or assistant reveal.

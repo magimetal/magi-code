@@ -1217,33 +1217,34 @@ mod tests {
         let result = result("read", true, "ok", json!({}));
         let summary = tool_display_summary(&call, &result);
         let mut output = CountingWriter::new();
-        let mut renderer = PlainOutputRenderer::new(&mut output);
+        {
+            let mut renderer = PlainOutputRenderer::new(&mut output);
 
-        renderer
-            .render(&OutputEvent::AssistantDelta {
-                text: "a".to_string(),
-            })
-            .unwrap();
-        renderer
-            .render(&OutputEvent::AssistantDelta {
-                text: "b".to_string(),
-            })
-            .unwrap();
-        assert_eq!(renderer.writer.flushes, 0);
-        renderer
-            .render(&OutputEvent::ToolResult {
-                call: Box::new(call),
-                result: Box::new(result),
-                summary: Box::new(summary),
-            })
-            .unwrap();
-        renderer
-            .render(&OutputEvent::AssistantDelta {
-                text: "c".to_string(),
-            })
-            .unwrap();
-        renderer.finish().unwrap();
-        drop(renderer);
+            renderer
+                .render(&OutputEvent::AssistantDelta {
+                    text: "a".to_string(),
+                })
+                .unwrap();
+            renderer
+                .render(&OutputEvent::AssistantDelta {
+                    text: "b".to_string(),
+                })
+                .unwrap();
+            assert_eq!(renderer.writer.flushes, 0);
+            renderer
+                .render(&OutputEvent::ToolResult {
+                    call: Box::new(call),
+                    result: Box::new(result),
+                    summary: Box::new(summary),
+                })
+                .unwrap();
+            renderer
+                .render(&OutputEvent::AssistantDelta {
+                    text: "c".to_string(),
+                })
+                .unwrap();
+            renderer.finish().unwrap();
+        }
 
         let text = output.text();
         assert!(text.contains("ab\n--- TOOL START: read ---"));
@@ -1254,27 +1255,28 @@ mod tests {
     #[test]
     fn rich_renderer_coalesces_assistant_delta_flushes_until_finish() {
         let mut output = CountingWriter::new();
-        let mut renderer = RichTranscriptRenderer::new(
-            &mut output,
-            RichStyle {
-                color: false,
-                unicode: false,
-            },
-        );
+        {
+            let mut renderer = RichTranscriptRenderer::new(
+                &mut output,
+                RichStyle {
+                    color: false,
+                    unicode: false,
+                },
+            );
 
-        renderer
-            .render(&OutputEvent::AssistantDelta {
-                text: "hello".to_string(),
-            })
-            .unwrap();
-        renderer
-            .render(&OutputEvent::AssistantDelta {
-                text: " world".to_string(),
-            })
-            .unwrap();
-        assert_eq!(renderer.writer.flushes, 0);
-        renderer.finish().unwrap();
-        drop(renderer);
+            renderer
+                .render(&OutputEvent::AssistantDelta {
+                    text: "hello".to_string(),
+                })
+                .unwrap();
+            renderer
+                .render(&OutputEvent::AssistantDelta {
+                    text: " world".to_string(),
+                })
+                .unwrap();
+            assert_eq!(renderer.writer.flushes, 0);
+            renderer.finish().unwrap();
+        }
 
         assert!(output.text().contains("Assistant\n  hello world\n"));
         assert_eq!(output.flushes, 1);

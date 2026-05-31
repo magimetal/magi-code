@@ -1,10 +1,10 @@
 mod activity;
-mod effects;
+pub(crate) mod effects;
 mod events;
 mod input;
 mod layout;
 mod prompt;
-mod render;
+pub(crate) mod render;
 mod screens;
 mod sessions;
 pub(crate) mod state;
@@ -2235,7 +2235,7 @@ mod tests {
                 result: Ok(crate::model_catalog::CatalogForUi {
                     entries: (0..6)
                         .map(|index| {
-                            crate::model_catalog::ModelCatalogEntry::new_codex(&format!(
+                            crate::model_catalog::ModelCatalogEntry::new_codex(format!(
                                 "gpt-{index}"
                             ))
                         })

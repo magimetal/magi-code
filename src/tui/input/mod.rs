@@ -1208,8 +1208,10 @@ mod tests {
 
     #[test]
     fn shifted_printable_modal_text_entry_inserts_shifted_text() {
-        let mut custom = MissionControlState::default();
-        custom.input = "draft".to_string();
+        let mut custom = MissionControlState {
+            input: "draft".to_string(),
+            ..Default::default()
+        };
         custom.start_custom_provider_setup();
         assert_eq!(
             handle_key(
@@ -2825,7 +2827,7 @@ mod tests {
         state.open_model_picker(
             (0..6)
                 .map(|index| {
-                    crate::model_catalog::ModelCatalogEntry::new_codex(&format!("gpt-{index}"))
+                    crate::model_catalog::ModelCatalogEntry::new_codex(format!("gpt-{index}"))
                 })
                 .collect(),
             None,
@@ -2855,8 +2857,10 @@ mod tests {
 
     #[test]
     fn session_picker_keys_take_priority_over_prompt_and_autocomplete() {
-        let mut state = MissionControlState::default();
-        state.input = "keep".to_string();
+        let mut state = MissionControlState {
+            input: "keep".to_string(),
+            ..Default::default()
+        };
         state.open_session_picker(
             vec![
                 crate::tui::state::SessionPickerRow {
@@ -3031,9 +3035,11 @@ mod tests {
 
     #[test]
     fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
-        let mut state = MissionControlState::default();
-        state.input = "keep".to_string();
-        state.transcript_scroll = 3;
+        let mut state = MissionControlState {
+            input: "keep".to_string(),
+            transcript_scroll: 3,
+            ..Default::default()
+        };
         state.open_skills_modal(
             vec![
                 crate::tui::state::SkillToggleRow {
@@ -3104,8 +3110,10 @@ mod tests {
 
     #[test]
     fn logout_confirmation_keys_confirm_cancel_and_own_input() {
-        let mut state = MissionControlState::default();
-        state.input = "draft".to_string();
+        let mut state = MissionControlState {
+            input: "draft".to_string(),
+            ..Default::default()
+        };
         state.open_logout_confirmation("openai-codex".to_string(), "OpenAI Codex".to_string());
 
         assert!(matches!(
@@ -3126,8 +3134,10 @@ mod tests {
 
     #[test]
     fn custom_provider_replacement_keys_confirm_cancel_and_own_input() {
-        let mut state = MissionControlState::default();
-        state.input = "draft".to_string();
+        let mut state = MissionControlState {
+            input: "draft".to_string(),
+            ..Default::default()
+        };
         state.open_custom_provider_replacement_confirmation(
             "custom-local".to_string(),
             "Old Local".to_string(),
@@ -3163,8 +3173,10 @@ mod tests {
 
     #[test]
     fn custom_provider_setup_keys_edit_setup_only_and_submit_or_cancel() {
-        let mut state = MissionControlState::default();
-        state.input = "draft".to_string();
+        let mut state = MissionControlState {
+            input: "draft".to_string(),
+            ..Default::default()
+        };
         state.start_custom_provider_setup();
 
         assert_eq!(
