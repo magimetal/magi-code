@@ -176,12 +176,14 @@ Important local paths:
 | `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete/effects, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
-| `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
+| `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including strict `{{...}}` variables documented in [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), plus `compact.md` for `/compact` summaries. |
 | `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
 | `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
 | `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
 | `~/.mc/sessions` | JSONL session artifacts. `/prune-sessions [days]` deletes eligible old top-level session files from this directory only; deleted sessions cannot be resumed through `magi-code`. |
+
+Prompt-template variables use exact, case-sensitive `{{...}}` syntax. Supported variables are `{{has_ripgrep}}`, `{{operating_system}}`, `{{terminal_environment}}`, `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, and subagents-only `{{LIST_SUBAGENTS}}`; malformed or unknown variables fail instead of rendering empty text.
 
 ### Configuration precedence
 
