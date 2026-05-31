@@ -42,6 +42,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.23.0`
+
+`v0.23.0` is a minor release because it includes user-visible prompt context injection, prompt-template runtime fact variables, Mission Control chrome polish, skill discovery repair, and subagent activity-detail improvements.
+
+Before tagging `v0.23.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.23.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.23.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.23.0` changelog calls out:
+   - Prompt-template runtime fact variables: `{{has_ripgrep}}`, `{{operating_system}}`, and `{{terminal_environment}}`.
+   - Hash context injection tags: `#tree` and `#git-status` with guarded bounded context and Mission Control autocomplete.
+   - Mission Control visible hotkey label/header polish.
+   - Subagent parent activity details showing full child prompt/context with redaction.
+   - Grouped one-level skill discovery across direct skill roots.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.23.0`.
+8. Publish a GitHub Release for `v0.23.0` using the changelog notes.
+
+Do not tag `v0.23.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.22.0`, or from a dirty working tree.
+
 ## Release `v0.22.0`
 
 `v0.22.0` is a minor release because it includes user-visible Mission Control session-switching improvements, a CLI `--version` release-verification flag, plus a focused `parallel_subagents` validation fix.

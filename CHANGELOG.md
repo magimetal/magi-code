@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-05-31
+
 ### Added
 
 - Added PRD-0055 issue #41 prompt-template runtime fact variables: `{{has_ripgrep}}`, `{{operating_system}}`, and `{{terminal_environment}}`, with strict exact syntax and bounded local terminal/OS/ripgrep detection.
@@ -14,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Changed Mission Control visible hotkey labels to bracketed muted-green text and split the Activity Tree header into `Activity Tree [Alt-2]` plus a right-aligned activity count.
+
 ### Fixed
 
 - Fixed Mission Control subagent parent activity details to show the full prompt and context sent to child subagents, while keeping credential-looking content redacted in selected activity detail.
