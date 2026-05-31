@@ -124,6 +124,7 @@ pub struct ProviderRequest {
     pub thinking_level: ThinkingLevel,
     explicit_reasoning_supported: bool,
     semantic_progress_timeout: Option<Duration>,
+    prompt_cache_key: Option<String>,
 }
 
 impl ProviderRequest {
@@ -268,6 +269,15 @@ impl ProviderRequest {
         self.semantic_progress_timeout
     }
 
+    pub(crate) fn with_prompt_cache_key(mut self, key: impl Into<String>) -> Self {
+        self.prompt_cache_key = Some(key.into());
+        self
+    }
+
+    pub(crate) fn prompt_cache_key(&self) -> Option<&str> {
+        self.prompt_cache_key.as_deref()
+    }
+
     fn from_messages(
         model: impl Into<String>,
         messages: Vec<ChatMessage>,
@@ -293,6 +303,7 @@ impl ProviderRequest {
             thinking_level: ThinkingLevel::Default,
             explicit_reasoning_supported: false,
             semantic_progress_timeout: None,
+            prompt_cache_key: None,
         }
     }
 
@@ -397,6 +408,33 @@ mod tests {
             request.conversation_items()[2],
             ProviderConversationItem::ToolResult(_)
         ));
+    }
+
+    #[test]
+    fn provider_request_prompt_cache_key_defaults_to_none() {
+        let request = ProviderRequest::new("model", vec![ChatMessage::user("hello")]);
+
+        assert_eq!(request.prompt_cache_key(), None);
+    }
+
+    #[test]
+    fn provider_request_prompt_cache_key_builder_preserves_metadata_setters() {
+        let request = ProviderRequest::new("model", vec![ChatMessage::user("hello")])
+            .with_prompt_cache_key("magi-code-session-0123456789abcdef0123456789abcdef")
+            .with_thinking_level(crate::thinking::ThinkingLevel::High)
+            .with_explicit_reasoning_support(true)
+            .with_semantic_progress_timeout(Duration::from_secs(7));
+
+        assert_eq!(
+            request.prompt_cache_key(),
+            Some("magi-code-session-0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(request.thinking_level, crate::thinking::ThinkingLevel::High);
+        assert!(request.explicit_reasoning_supported());
+        assert_eq!(
+            request.semantic_progress_timeout(),
+            Some(Duration::from_secs(7))
+        );
     }
 
     #[test]

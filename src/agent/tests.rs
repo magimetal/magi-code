@@ -464,6 +464,71 @@ fn read_call(id: &str) -> ProviderEvent {
     })
 }
 
+fn expected_prompt_cache_key_for_session_id(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(session_id.as_bytes());
+    format!("magi-code-session-{digest:x}")
+        .chars()
+        .take("magi-code-session-".len() + 32)
+        .collect()
+}
+
+#[test]
+fn agent_prompt_cache_key_session_requests_reuse_bounded_hash() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("cache_read"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let expected = expected_prompt_cache_key_for_session_id(session.id());
+    assert_eq!(requests.len(), 2);
+    assert_eq!(expected.len(), "magi-code-session-".len() + 32);
+    assert!(expected.starts_with("magi-code-session-"));
+    assert!(!expected.contains(session.id()));
+    assert_eq!(requests[0].prompt_cache_key(), Some(expected.as_str()));
+    assert_eq!(requests[1].prompt_cache_key(), Some(expected.as_str()));
+}
+
+#[test]
+fn agent_prompt_cache_key_sessionless_requests_omit_key() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(&provider, "prompt", None, None, temp.path(), None)
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].prompt_cache_key(), None);
+}
+
 #[test]
 fn session_persistence_warning_is_emitted_once_per_run() {
     let temp = tempfile::TempDir::new().unwrap();

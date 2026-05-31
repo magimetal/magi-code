@@ -41,6 +41,7 @@ use crate::{
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -178,6 +179,14 @@ fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
         invocation_mode,
         InvocationMode::Print | InvocationMode::Shell | InvocationMode::MissionControl
     )
+}
+
+fn prompt_cache_key_for_session_id(session_id: &str) -> String {
+    let digest = Sha256::digest(session_id.as_bytes());
+    format!("magi-code-session-{digest:x}")
+        .chars()
+        .take("magi-code-session-".len() + 32)
+        .collect()
 }
 
 impl AgentSession {
@@ -412,7 +421,14 @@ impl AgentSession {
         let provider_prompt = effective_prompt.as_deref().unwrap_or(run.prompt);
         let initial_conversation = self.build_initial_conversation(provider_prompt, run.session)?;
         let base_conversation = initial_conversation.conversation;
-        let initial_request = self.request_from_conversation(base_conversation.clone(), None);
+        let prompt_cache_key = run
+            .session
+            .map(|session| prompt_cache_key_for_session_id(session.id()));
+        let initial_request = self.request_from_conversation(
+            base_conversation.clone(),
+            None,
+            prompt_cache_key.as_deref(),
+        );
         self.ensure_request_context_fits(&initial_request)?;
         let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
         if let Err(error) = self.record_context_cache(&initial_request, run.session, run.cwd) {
@@ -461,8 +477,11 @@ impl AgentSession {
             cancellation.check()?;
             let mut request_conversation = base_conversation.clone();
             request_conversation.extend(turn_state.request_items());
-            let request =
-                self.request_from_conversation(request_conversation, run.semantic_progress_timeout);
+            let request = self.request_from_conversation(
+                request_conversation,
+                run.semantic_progress_timeout,
+                prompt_cache_key.as_deref(),
+            );
             self.ensure_request_context_fits(&request)?;
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ContextUsage {
@@ -565,10 +584,14 @@ impl AgentSession {
         &self,
         conversation: Vec<ProviderConversationItem>,
         semantic_progress_timeout: Option<Duration>,
+        prompt_cache_key: Option<&str>,
     ) -> ProviderRequest {
-        let request = ProviderRequest::from_conversation(self.model.clone(), conversation)
+        let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
             .with_explicit_reasoning_support(self.explicit_reasoning_supported);
+        if let Some(prompt_cache_key) = prompt_cache_key {
+            request = request.with_prompt_cache_key(prompt_cache_key);
+        }
         match semantic_progress_timeout {
             Some(timeout) => request.with_semantic_progress_timeout(timeout),
             None => request,

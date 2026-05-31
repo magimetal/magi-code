@@ -667,6 +667,9 @@ pub(crate) fn openai_compatible_chat_completions_body(
         "stream": request.stream,
         "messages": state.messages,
     });
+    if request.stream {
+        body["stream_options"] = json!({"include_usage": true});
+    }
     if request.tools_enabled() {
         body["tools"] = chat_completion_tools_json();
         body["tool_choice"] = json!("auto");
@@ -693,6 +696,9 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         "input": input,
         "include": ["reasoning.encrypted_content"],
     });
+    if let Some(prompt_cache_key) = request.prompt_cache_key() {
+        body["prompt_cache_key"] = json!(prompt_cache_key);
+    }
     if request.tools_enabled() {
         body["tools"] = mvp_tool_definitions_json();
         body["tool_choice"] = json!("auto");
@@ -907,6 +913,9 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         "text": {"verbosity": "low"},
         "include": ["reasoning.encrypted_content"],
     });
+    if let Some(prompt_cache_key) = request.prompt_cache_key() {
+        body["prompt_cache_key"] = json!(prompt_cache_key);
+    }
     if request.tools_enabled() {
         body["tools"] = mvp_tool_definitions_json();
         body["tool_choice"] = json!("auto");
@@ -1241,6 +1250,44 @@ mod tests {
         );
         assert!(responses.body.get("text").is_none());
         assert!(responses.body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn prompt_cache_responses_and_codex_bodies_include_key_when_present() {
+        let base_request = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")]);
+        let request = base_request
+            .clone()
+            .with_prompt_cache_key("magi-code-session-0123456789abcdef0123456789abcdef");
+
+        let custom_with_key = openai_compatible_responses_body("model-a", &request);
+        let custom_without_key = openai_compatible_responses_body("model-a", &base_request);
+        let codex_with_key = codex_responses_body("gpt-5", &request);
+
+        assert_eq!(
+            custom_with_key["prompt_cache_key"],
+            "magi-code-session-0123456789abcdef0123456789abcdef"
+        );
+        assert!(custom_without_key.get("prompt_cache_key").is_none());
+        assert_eq!(
+            codex_with_key["prompt_cache_key"],
+            "magi-code-session-0123456789abcdef0123456789abcdef"
+        );
+    }
+
+    #[test]
+    fn prompt_cache_chat_body_requests_stream_usage_without_cache_key() {
+        let mut streaming = ProviderRequest::new("model-a", vec![ChatMessage::user("hello")])
+            .with_prompt_cache_key("magi-code-session-0123456789abcdef0123456789abcdef");
+        streaming.stream = true;
+        let mut non_streaming = streaming.clone();
+        non_streaming.stream = false;
+
+        let streaming_body = openai_compatible_chat_completions_body("model-a", &streaming);
+        let non_streaming_body = openai_compatible_chat_completions_body("model-a", &non_streaming);
+
+        assert_eq!(streaming_body["stream_options"]["include_usage"], true);
+        assert!(streaming_body.get("prompt_cache_key").is_none());
+        assert!(non_streaming_body.get("stream_options").is_none());
     }
 
     #[test]

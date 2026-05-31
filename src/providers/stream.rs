@@ -664,6 +664,11 @@ fn parse_usage(value: &Value) -> Option<Usage> {
     let cache_read = usage
         .get("input_tokens_details")
         .and_then(|details| details.get("cached_tokens"))
+        .or_else(|| {
+            usage
+                .get("prompt_tokens_details")
+                .and_then(|details| details.get("cached_tokens"))
+        })
         .and_then(Value::as_u64)
         .unwrap_or_default();
     let cache_write = usage
@@ -831,6 +836,61 @@ mod tests {
                 ProviderEvent::Done,
             ]
         );
+    }
+
+    #[test]
+    fn prompt_cache_usage_parser_reads_response_and_chat_cached_tokens() {
+        let response_usage = parse_usage(&json!({
+            "usage": {
+                "input_tokens": 10,
+                "output_tokens": 4,
+                "input_tokens_details": {"cached_tokens": 6},
+                "cache_write_tokens": 2,
+                "total_tokens": 14
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            response_usage,
+            Usage {
+                input: 10,
+                output: 4,
+                cache_read: 6,
+                cache_write: 2,
+                total: 14,
+            }
+        );
+
+        let chat_usage = parse_usage(&json!({
+            "usage": {
+                "prompt_tokens": 11,
+                "completion_tokens": 5,
+                "prompt_tokens_details": {"cached_tokens": 7},
+                "total_tokens": 16
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            chat_usage,
+            Usage {
+                input: 11,
+                output: 5,
+                cache_read: 7,
+                cache_write: 0,
+                total: 16,
+            }
+        );
+
+        let both = parse_usage(&json!({
+            "usage": {
+                "input_tokens": 8,
+                "output_tokens": 1,
+                "input_tokens_details": {"cached_tokens": 3},
+                "prompt_tokens_details": {"cached_tokens": 9}
+            }
+        }))
+        .unwrap();
+        assert_eq!(both.cache_read, 3);
     }
 
     #[test]

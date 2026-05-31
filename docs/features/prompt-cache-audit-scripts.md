@@ -46,17 +46,20 @@ Exit codes:
 | `1` | Audit completed with `FAIL` findings, or `--strict` promoted `WARN` to failing exit semantics. |
 | `2` | Usage error, missing/unreadable source file, invalid fixture/body data, or self-test failure. |
 
-`--json` emits one object with `schema_version`, `repo`, `generated_at`, `overall_status`, `strict`, and `findings`. Each finding includes stable fields such as `id`, `status`, `severity`, `category`, `provider`, `file`, `symbol`, `evidence`, `expected`, `impact`, `suggested_fix`, and `references`. Current repo gaps still produce valid JSON but exit `1`.
+`--json` emits one object with `schema_version`, `repo`, `generated_at`, `overall_status`, `strict`, and `findings`. Each finding includes stable fields such as `id`, `status`, `severity`, `category`, `provider`, `file`, `symbol`, `evidence`, `expected`, `impact`, `suggested_fix`, and `references`.
 
-Current expected static result for this repo: `PASS=7`, `WARN=1`, `FAIL=4`, overall `FAIL`.
+Current expected static result for this repo after prompt-cache provider support: `Overall: PASS` with `PASS=12`, `WARN=0`, `FAIL=0`.
 
-| Finding id | Current status | Why it matters |
-| --- | --- | --- |
-| `request.cache_scope` | `FAIL` | Provider request model lacks stable non-secret cache/session scope. |
-| `responses.prompt_cache_key` | `FAIL` | Custom Responses body does not emit `prompt_cache_key`. |
-| `codex.cache_scope` | `FAIL` | Codex body/headers lack selected stable cache-scope evidence. |
-| `usage.cached_tokens.chat` | `FAIL` | Chat Completions `prompt_tokens_details.cached_tokens` is not parsed. |
-| `chat.stream_usage` | `WARN` | Some Chat Completions providers omit usage telemetry without `stream_options.include_usage`. |
+Implemented static evidence includes:
+
+- `request.cache_scope`: `ProviderRequest` carries a crate-private stable prompt cache key.
+- `responses.prompt_cache_key`: custom Responses bodies emit `prompt_cache_key` when request scope exists.
+- `codex.cache_scope`: Codex Responses bodies emit the same `prompt_cache_key` when request scope exists.
+- `usage.cached_tokens.chat`: Chat Completions `prompt_tokens_details.cached_tokens` maps to `Usage.cache_read`.
+- `chat.stream_usage`: streaming Chat Completions requests include `stream_options.include_usage` so providers can return usage telemetry.
+- Agent session runs derive bounded cache scope as `magi-code-session-{first_32_hex_sha256(session.id())}`. Raw session ids, cwd, account data, timestamps, random values, and prompt text are not included.
+
+Chat Completions bodies intentionally do not emit `prompt_cache_key`; only Responses-compatible request shapes receive that field.
 
 Do not interpret `PASS` findings as proof of live provider cache hits. Static audit proves source evidence only.
 
@@ -116,10 +119,12 @@ python3 scripts/audit_prompt_cache.py --help
 python3 scripts/check_prompt_cache_live.py --help
 python3 scripts/audit_prompt_cache.py --self-test
 python3 scripts/check_prompt_cache_live.py --self-test
+python3 scripts/audit_prompt_cache.py --repo .
+python3 scripts/audit_prompt_cache.py --repo . --strict
 python3 scripts/audit_prompt_cache.py --repo . --json
 ```
 
-The final command currently exits `1` because provider runtime gaps are intentionally unfixed. Use JSON output and finding ids as acceptance criteria when later provider work is implemented.
+Expected static audit result for this repo is `Overall: PASS` and `WARN=0 FAIL=0`. If a later change reintroduces `FAIL` or `WARN`, use JSON output and finding ids as acceptance criteria for the repair.
 
 ---
 

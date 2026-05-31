@@ -758,7 +758,10 @@ def run_self_test() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         good = Path(temp_dir) / "good"
         write_fixture_repo(good)
-        statuses = {item["id"]: item["status"] for item in audit(good.resolve(), strict=True)["findings"]}  # type: ignore[index]
+        good_result = audit(good.resolve(), strict=True)
+        assert good_result["overall_status"] == "PASS", good_result
+        assert all(item["status"] == "PASS" for item in good_result["findings"]), good_result
+        statuses = {item["id"]: item["status"] for item in good_result["findings"]}  # type: ignore[index]
         assert statuses["stable_prefix.system_first"] == "PASS", statuses
         assert statuses["stable_prefix.user_after_replay"] == "PASS", statuses
         assert statuses["stable_prefix.no_obvious_ephemeral_prefix"] == "PASS", statuses
