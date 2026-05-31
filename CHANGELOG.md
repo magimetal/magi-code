@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed issue #51 skill prompt injection so `{{SKILLS_LIST}}` includes each skill's frontmatter description when present.
+
 ## [0.23.0] - 2026-05-31
 
 ### Added
