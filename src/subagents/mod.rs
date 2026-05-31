@@ -894,6 +894,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
 
 fn subagent_task_activity_metadata(id: &str, task: &SubagentTask) -> ActivityMetadata {
     let mut metadata = ActivityMetadata::new(format!("{} · {}", id, task.intent));
+    metadata.detail = Some(subagent_prompt(id, task));
     if let Some(identity) = &task.identity {
         metadata
             .fields
@@ -2605,6 +2606,35 @@ mod tests {
             assert!(!parent_result_content.contains("CHILD_TUI_HOOK_MARKER"));
             assert!(!parent_result_content.contains("hook_lifecycle"));
         }
+    }
+
+    #[test]
+    fn subagent_task_activity_metadata_includes_prompt_detail() {
+        let task = SubagentTask {
+            intent: "inspect parent detail payload".into(),
+            agent: Some("issue-43-plan".into()),
+            identity: Some("frontend-dev".into()),
+            context: Some("first context line\nsecond context line".into()),
+            cwd: None,
+        };
+
+        let metadata = subagent_task_activity_metadata("g1", &task);
+        let expected_prompt = subagent_prompt("g1", &task);
+
+        assert_eq!(metadata.label, "g1 · inspect parent detail payload");
+        assert_eq!(
+            metadata.fields,
+            vec![
+                ("identity".to_string(), "frontend-dev".to_string()),
+                ("agent".to_string(), "issue-43-plan".to_string()),
+            ]
+        );
+        assert_eq!(metadata.detail.as_deref(), Some(expected_prompt.as_str()));
+        assert!(
+            expected_prompt.contains("Subagent g1 task intent:\ninspect parent detail payload")
+        );
+        assert!(expected_prompt.contains("Agent label/persona: issue-43-plan"));
+        assert!(expected_prompt.contains("Task context:\nfirst context line\nsecond context line"));
     }
 
     #[test]
