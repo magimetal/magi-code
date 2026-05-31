@@ -3187,14 +3187,16 @@ mod tests {
 
     #[test]
     fn session_picker_open_hides_autocomplete_and_clamps_empty_state() {
-        let mut state = MissionControlState::default();
-        state.autocomplete = Some(AutocompleteState {
-            candidates: vec![AutocompleteCandidate::slash_command("sessions", "switch")],
-            selected: 0,
-            token_start: 0,
-            token_end: 2,
-            token: "/s".into(),
-        });
+        let mut state = MissionControlState {
+            autocomplete: Some(AutocompleteState {
+                candidates: vec![AutocompleteCandidate::slash_command("sessions", "switch")],
+                selected: 0,
+                token_start: 0,
+                token_end: 2,
+                token: "/s".into(),
+            }),
+            ..Default::default()
+        };
         state.open_session_picker(Vec::new(), 3);
         let picker = state.modals.session_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 0);

@@ -14,6 +14,8 @@ pub use stream::{ProviderEvent, ToolCall, Usage};
 pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
 
 #[cfg(test)]
+pub(crate) use stream::StreamParser;
+#[cfg(test)]
 pub(crate) use transport::dispatch_utf8_bytes;
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";

@@ -1712,7 +1712,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let global_root = temp.path().join("global-mc-home");
         fs::create_dir_all(&global_root).unwrap();
-        fs::write(&global_root.join("settings.json"), r#"{}"#).unwrap();
+        fs::write(global_root.join("settings.json"), r#"{}"#).unwrap();
         set_env_var("MC_HOME", &global_root);
 
         let config = EffectiveConfig {

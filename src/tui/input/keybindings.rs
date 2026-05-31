@@ -422,6 +422,16 @@ pub(super) fn help_text() -> String {
     lines.join("\n")
 }
 
+pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<TuiAction> {
+    DEFAULT_KEYBINDINGS
+        .iter()
+        .find(|binding| {
+            (binding.context == KeyContext::Global || binding.context == active_context)
+                && binding.key.matches(key)
+        })
+        .map(|binding| binding.action)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,14 +452,4 @@ mod tests {
         assert!(help.contains("[Alt Alt] Prompt"));
         assert!(help.contains("  [Enter]"));
     }
-}
-
-pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Option<TuiAction> {
-    DEFAULT_KEYBINDINGS
-        .iter()
-        .find(|binding| {
-            (binding.context == KeyContext::Global || binding.context == active_context)
-                && binding.key.matches(key)
-        })
-        .map(|binding| binding.action)
 }

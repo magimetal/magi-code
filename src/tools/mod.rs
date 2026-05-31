@@ -494,7 +494,7 @@ mod tests {
         let result = runtime.dispatch("read", json!({"paths":["big.txt", "small.txt"]}));
 
         assert!(!result.success);
-        assert!(result.content.as_bytes().len() <= FILE_READ_MAX_BYTES as usize);
+        assert!(result.content.len() <= FILE_READ_MAX_BYTES as usize);
         assert!(result.content.contains("aggregate read output limit"));
         assert_eq!(result.metadata["aggregate_truncated"], true);
     }

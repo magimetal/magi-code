@@ -1,0 +1,10 @@
+data: {"choices":[{"delta":{"content":"hello "}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_chat_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"printf synthetic\""}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}
+
+data: {"choices":[{"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":7,"completion_tokens":5,"total_tokens":12}}
+
+data: [DONE]
+

@@ -11,6 +11,8 @@ mod model_catalog;
 mod output;
 mod persistence;
 mod primary_agents;
+#[cfg(test)]
+mod profile_harness;
 mod providers;
 mod rendering;
 mod self_update;
