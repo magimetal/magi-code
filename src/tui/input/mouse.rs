@@ -1,11 +1,16 @@
 use super::clipboard;
-use crate::tui::{input, render, state};
+use crate::tui::{
+    git::GitRefreshReason,
+    input, render,
+    state::{self, RightColumnTab},
+};
 use std::{ops::Not, time::Instant};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct MouseHandlingResult {
     pub(crate) changed: bool,
     pub(crate) copy: Option<String>,
+    pub(crate) git_refresh: Option<GitRefreshReason>,
 }
 
 impl MouseHandlingResult {
@@ -13,6 +18,7 @@ impl MouseHandlingResult {
         Self {
             changed,
             copy: None,
+            git_refresh: None,
         }
     }
 
@@ -20,6 +26,7 @@ impl MouseHandlingResult {
         Self {
             changed: true,
             copy: Some(text),
+            git_refresh: None,
         }
     }
 }
@@ -28,7 +35,7 @@ impl Not for MouseHandlingResult {
     type Output = bool;
 
     fn not(self) -> Self::Output {
-        !self.changed && self.copy.is_none()
+        !self.changed && self.copy.is_none() && self.git_refresh.is_none()
     }
 }
 
@@ -121,6 +128,21 @@ pub(crate) fn handle_mouse_event(
     let pane = layout.pane_at(mouse.column, mouse.row);
 
     match (pane, mouse.kind) {
+        (Some(render::TuiPane::RightTabs), MouseEventKind::Down(MouseButton::Left)) => {
+            let Some(tab) = layout
+                .pane_area(render::TuiPane::RightTabs)
+                .and_then(|area| right_tab_at(mouse.column, area, state))
+            else {
+                return MouseHandlingResult::changed(state.clear_selection());
+            };
+            let changed = state.clear_selection() | state.set_right_column_tab(tab);
+            MouseHandlingResult {
+                changed,
+                copy: None,
+                git_refresh: (tab == RightColumnTab::Git)
+                    .then_some(GitRefreshReason::StatusAndSelectedDiff),
+            }
+        }
         (Some(render::TuiPane::Transcript), MouseEventKind::ScrollUp) => {
             MouseHandlingResult::changed(layout.pane_area(render::TuiPane::Transcript).is_some_and(
                 |area| {
@@ -146,7 +168,11 @@ pub(crate) fn handle_mouse_event(
                     .is_some_and(|area| {
                         let text_area =
                             render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                        state.scroll_activity_tree_mouse_up(text_area.height)
+                        if state.right_column_tab() == RightColumnTab::Git {
+                            state.scroll_git_files_mouse_up(text_area.height)
+                        } else {
+                            state.scroll_activity_tree_mouse_up(text_area.height)
+                        }
                     }),
             )
         }
@@ -157,7 +183,11 @@ pub(crate) fn handle_mouse_event(
                     .is_some_and(|area| {
                         let text_area =
                             render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                        state.scroll_activity_tree_mouse_down(text_area.height)
+                        if state.right_column_tab() == RightColumnTab::Git {
+                            state.scroll_git_files_mouse_down(text_area.height)
+                        } else {
+                            state.scroll_activity_tree_mouse_down(text_area.height)
+                        }
                     }),
             )
         }
@@ -167,11 +197,26 @@ pub(crate) fn handle_mouse_event(
                 text_cell(mouse.column, mouse.row, render::TuiPane::ActivityTree, area)
             })
             .map(|(row, _, text_area)| {
-                let selection_changed = state.clear_selection();
-                let focus_changed = !state.is_activity_tree_focused();
-                state.focus_activity_tree();
-                let activity_changed = state.click_activity_tree_row(row, text_area.height.max(1));
-                MouseHandlingResult::changed(selection_changed || focus_changed || activity_changed)
+                if state.right_column_tab() == RightColumnTab::Git {
+                    let selection_changed = state.clear_selection();
+                    let focus_changed = !state.is_activity_tree_focused();
+                    state.focus_activity_tree();
+                    let selected = state.click_git_file_row(row, text_area.height.max(1));
+                    MouseHandlingResult {
+                        changed: selection_changed || focus_changed || selected,
+                        copy: None,
+                        git_refresh: selected.then_some(GitRefreshReason::SelectedDiffOnly),
+                    }
+                } else {
+                    let selection_changed = state.clear_selection();
+                    let focus_changed = !state.is_activity_tree_focused();
+                    state.focus_activity_tree();
+                    let activity_changed =
+                        state.click_activity_tree_row(row, text_area.height.max(1));
+                    MouseHandlingResult::changed(
+                        selection_changed || focus_changed || activity_changed,
+                    )
+                }
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Detail), MouseEventKind::ScrollUp) => {
@@ -179,7 +224,11 @@ pub(crate) fn handle_mouse_event(
                 |area| {
                     let text_area =
                         render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    state.scroll_detail_mouse_up(text_area.height, text_area.width.max(1))
+                    if state.right_column_tab() == RightColumnTab::Git {
+                        state.scroll_git_diff_mouse_up(text_area.height, text_area.width.max(1))
+                    } else {
+                        state.scroll_detail_mouse_up(text_area.height, text_area.width.max(1))
+                    }
                 },
             ))
         }
@@ -188,7 +237,11 @@ pub(crate) fn handle_mouse_event(
                 |area| {
                     let text_area =
                         render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                    state.scroll_detail_mouse_down(text_area.height, text_area.width.max(1))
+                    if state.right_column_tab() == RightColumnTab::Git {
+                        state.scroll_git_diff_mouse_down(text_area.height, text_area.width.max(1))
+                    } else {
+                        state.scroll_detail_mouse_down(text_area.height, text_area.width.max(1))
+                    }
                 },
             ))
         }
@@ -351,6 +404,29 @@ pub(crate) fn apply_copy_request(
         state.show_copy_failure_toast(now);
     }
     true
+}
+
+fn right_tab_at(
+    column: u16,
+    area: ratatui::layout::Rect,
+    state: &state::MissionControlState,
+) -> Option<RightColumnTab> {
+    if column < area.x || column >= area.x.saturating_add(area.width) {
+        return None;
+    }
+    let offset = column.saturating_sub(area.x) as usize;
+    let activity = format!("[Activity {}]", state.nodes.len());
+    let git = format!("[Git {}]", state.git_changed_count());
+    let activity_len = activity.chars().count();
+    let git_start = activity_len.saturating_add(1);
+    let git_end = git_start.saturating_add(git.chars().count());
+    if offset < activity_len {
+        Some(RightColumnTab::Activity)
+    } else if offset >= git_start && offset < git_end {
+        Some(RightColumnTab::Git)
+    } else {
+        None
+    }
 }
 
 fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
@@ -688,6 +764,88 @@ mod tests {
             area,
             &mut state,
         ));
+    }
+
+    #[test]
+    fn mouse_click_switches_right_column_tabs() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState::default();
+        let tabs = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::RightTabs)
+            .unwrap();
+
+        let git = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: tabs.x + "[Activity 0] ".len() as u16,
+                row: tabs.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert_eq!(state.right_column_tab(), RightColumnTab::Git);
+        assert_eq!(
+            git.git_refresh,
+            Some(GitRefreshReason::StatusAndSelectedDiff)
+        );
+
+        let activity = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: tabs.x,
+                row: tabs.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+        assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
+        assert_eq!(activity.git_refresh, None);
+    }
+
+    #[test]
+    fn git_file_click_selects_visible_row_and_refreshes_diff() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState::default();
+        state.set_right_column_tab(RightColumnTab::Git);
+        state.replace_git_status(
+            state::GitPaneStatus::Ready,
+            vec![
+                state::GitChangedFile {
+                    status: "M".into(),
+                    path: "a".into(),
+                    staged: false,
+                    unstaged: true,
+                    untracked: false,
+                },
+                state::GitChangedFile {
+                    status: "M".into(),
+                    path: "b".into(),
+                    staged: false,
+                    unstaged: true,
+                    untracked: false,
+                },
+            ],
+        );
+        let list = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::ActivityTree)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::ActivityTree, list);
+
+        let result = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x,
+                row: text.y + 1,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+
+        assert_eq!(state.git_pane.selected, 1);
+        assert_eq!(result.git_refresh, Some(GitRefreshReason::SelectedDiffOnly));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 pub(in crate::tui) mod activity;
+mod git;
 mod header;
 mod prompt;
 pub(in crate::tui) mod transcript;
@@ -6,7 +7,7 @@ pub(in crate::tui) mod transcript;
 pub(crate) use super::layout::{TuiPane, layout_for};
 use super::{
     effects::TuiEffectFrame,
-    state::{CustomProviderSetupStep, MissionControlState},
+    state::{CustomProviderSetupStep, MissionControlState, RightColumnTab},
     theme::MATRIX_GREEN,
 };
 use ratatui::{
@@ -32,8 +33,17 @@ pub(crate) fn draw_with_effects(
 
     header::draw_header(frame, layout.header, state);
     transcript::draw_transcript(frame, layout.transcript, state, effects);
-    activity::draw_tree(frame, layout.activity_tree, state);
-    activity::draw_detail(frame, layout.detail, state);
+    draw_right_tabs(frame, layout.right_tabs, state);
+    match state.right_column_tab() {
+        RightColumnTab::Activity => {
+            activity::draw_tree(frame, layout.activity_tree, state);
+            activity::draw_detail(frame, layout.detail, state);
+        }
+        RightColumnTab::Git => {
+            git::draw_file_list(frame, layout.activity_tree, state);
+            git::draw_diff_detail(frame, layout.detail, state);
+        }
+    }
 
     prompt::draw_prompt(frame, layout.prompt, state);
     prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
@@ -52,6 +62,26 @@ pub(crate) fn draw_with_effects(
     draw_active_login(frame, frame.area(), state);
     draw_custom_provider_replacement_confirmation(frame, frame.area(), state);
     draw_toast(frame, frame.area(), state);
+}
+
+fn draw_right_tabs(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let activity_active = state.right_column_tab() == RightColumnTab::Activity;
+    let git_active = state.right_column_tab() == RightColumnTab::Git;
+    let line = Line::from(vec![
+        Span::styled(
+            format!("[Activity {}]", state.nodes.len()),
+            MATRIX_GREEN.title(activity_active),
+        ),
+        Span::raw(" "),
+        Span::styled(
+            format!("[Git {}]", state.git_changed_count()),
+            MATRIX_GREEN.title(git_active),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(line).style(MATRIX_GREEN.app()), area);
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -982,7 +1012,7 @@ pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner:
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
-    if matches!(pane, TuiPane::Status | TuiPane::Header) {
+    if matches!(pane, TuiPane::Status | TuiPane::Header | TuiPane::RightTabs) {
         return area;
     }
     let block_inner = inset_when_space_allows(area, 1, 1);
@@ -991,7 +1021,7 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
             pane_text_area(block_inner)
         }
         TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Header | TuiPane::Status => area,
+        TuiPane::Header | TuiPane::Status | TuiPane::RightTabs => area,
     }
 }
 
@@ -1075,6 +1105,55 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered_with_help.contains("Help"));
+    }
+
+    #[test]
+    fn right_column_tabs_render_counts_and_default_activity() {
+        let mut state = MissionControlState::default();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("a1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("bash echo"),
+        });
+        state.replace_git_status(
+            crate::tui::state::GitPaneStatus::Ready,
+            vec![crate::tui::state::GitChangedFile {
+                status: "M".to_string(),
+                path: "src/lib.rs".to_string(),
+                staged: false,
+                unstaged: true,
+                untracked: false,
+            }],
+        );
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+
+        assert!(rendered.contains("[Activity 1]"), "{rendered}");
+        assert!(rendered.contains("[Git 1]"), "{rendered}");
+        assert!(rendered.contains("Activity Tree"), "{rendered}");
+        assert!(rendered.contains("Selected Activity Detail"), "{rendered}");
+        assert!(!rendered.contains("Git Changes"), "{rendered}");
+    }
+
+    #[test]
+    fn right_column_tabs_handle_small_terminals() {
+        for (width, height) in [(8, 4), (12, 5), (20, 8)] {
+            let state = MissionControlState::default();
+            let backend = TestBackend::new(width, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+        }
     }
 
     #[test]
