@@ -1,5 +1,6 @@
 pub(crate) mod cancellation;
 mod prompt;
+pub(crate) mod prompt_injections;
 mod provider_stream;
 pub(crate) mod runner;
 mod session_persistence;
@@ -395,7 +396,7 @@ impl AgentSession {
         cancellation.check()?;
         let effective_prompt = if should_expand_prompt_context(run.invocation_mode) {
             run.tools.and_then(|tools| {
-                crate::prompt_injections::expand_prompt_with_context_injections(
+                crate::agent::prompt_injections::expand_prompt_with_context_injections(
                     run.prompt,
                     |definition| {
                         tools.dispatch(

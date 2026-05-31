@@ -39,7 +39,7 @@ pub(crate) fn tui_autocomplete_candidates(
 }
 
 fn tui_context_injection_autocomplete_candidates() -> Vec<state::AutocompleteCandidate> {
-    crate::prompt_injections::definitions()
+    crate::agent::prompt_injections::definitions()
         .iter()
         .map(|definition| {
             state::AutocompleteCandidate::context_injection(definition.name, definition.description)
