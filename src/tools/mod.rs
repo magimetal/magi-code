@@ -286,7 +286,7 @@ impl ToolRuntime {
 mod tests {
     use super::*;
     use crate::tools::args::{
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_MAX_COUNT,
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FILE_EDIT_MAX_COUNT,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
         FILE_WRITE_MAX_BYTES, FfgrepFallbackLimits, WebSearchArgs,
     };
@@ -362,6 +362,32 @@ mod tests {
         assert!(!runtime.bash_absolute_paths);
         assert!(!runtime.bash_shell_expansion);
         assert!(!runtime.parallel_subagents_absolute_paths);
+    }
+
+    #[test]
+    fn edit_args_allow_multiple_matches_defaults_false_and_accepts_explicit_values() {
+        let omitted: EditArgs = serde_json::from_value(json!({
+            "path": "a.txt",
+            "edits": [{"oldText": "old", "newText": "new"}]
+        }))
+        .unwrap();
+        assert!(!omitted.allow_multiple_matches);
+
+        let explicit_false: EditArgs = serde_json::from_value(json!({
+            "path": "a.txt",
+            "allow_multiple_matches": false,
+            "edits": [{"oldText": "old", "newText": "new"}]
+        }))
+        .unwrap();
+        assert!(!explicit_false.allow_multiple_matches);
+
+        let explicit_true: EditArgs = serde_json::from_value(json!({
+            "path": "a.txt",
+            "allow_multiple_matches": true,
+            "edits": [{"oldText": "old", "newText": "new"}]
+        }))
+        .unwrap();
+        assert!(explicit_true.allow_multiple_matches);
     }
 
     #[test]
@@ -958,24 +984,132 @@ mod tests {
     fn edit_rejects_ambiguous_missing_and_overlap() {
         let (temp, runtime) = runtime();
         fs::write(temp.path().join("a.txt"), "abc abc xyz").unwrap();
-        assert!(
-            !runtime
-                .dispatch(
-                    "edit",
-                    json!({"path":"a.txt","edits":[{"oldText":"abc","newText":"x"}]})
-                )
-                .success
+        let ambiguous = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"abc","newText":"x"}]}),
         );
+        assert!(!ambiguous.success);
         assert!(
-            !runtime
-                .dispatch(
-                    "edit",
-                    json!({"path":"a.txt","edits":[{"oldText":"missing","newText":"x"}]})
-                )
-                .success
+            ambiguous.content.contains("ambiguous (2 matches)"),
+            "{}",
+            ambiguous.content
         );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "abc abc xyz"
+        );
+
+        let missing = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","edits":[{"oldText":"missing","newText":"x"}]}),
+        );
+        assert!(!missing.success);
+        assert!(missing.content.contains("old_text not found"));
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "abc abc xyz"
+        );
+
         fs::write(temp.path().join("a.txt"), "abcdef").unwrap();
-        assert!(!runtime.dispatch("edit", json!({"path":"a.txt","edits":[{"oldText":"abc","newText":"x"},{"oldText":"bcd","newText":"y"}]})).success);
+        let overlap = runtime.dispatch("edit", json!({"path":"a.txt","edits":[{"oldText":"abc","newText":"x"},{"oldText":"bcd","newText":"y"}]}));
+        assert!(!overlap.success);
+        assert!(overlap.content.contains("overlap"));
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "abcdef"
+        );
+    }
+
+    #[test]
+    fn edit_explicit_false_keeps_ambiguous_failure() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "same same").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","allow_multiple_matches":false,"edits":[{"oldText":"same","newText":"other"}]}),
+        );
+
+        assert!(!result.success);
+        assert!(
+            result.content.contains("ambiguous (2 matches)"),
+            "{}",
+            result.content
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "same same"
+        );
+    }
+
+    #[test]
+    fn edit_allow_multiple_matches_replaces_all_occurrences() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "red blue red blue red").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","allow_multiple_matches":true,"edits":[{"oldText":"red","newText":"green"}]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "green blue green blue green"
+        );
+        assert!(
+            result
+                .content
+                .contains("applied 3 replacements across 1 edit"),
+            "{}",
+            result.content
+        );
+        assert_eq!(result.metadata["edits"], 1);
+        assert_eq!(result.metadata["replacements"], 3);
+        let diff = result.display.edit_diff.as_ref().expect("edit diff");
+        assert!(diff.contains("-red blue red blue red"), "{diff}");
+        assert!(diff.contains("+green blue green blue green"), "{diff}");
+    }
+
+    #[test]
+    fn edit_allow_multiple_matches_rejects_overlaps_before_write() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "aaaa").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","allow_multiple_matches":true,"edits":[
+                {"oldText":"aa","newText":"bb"},
+                {"oldText":"aaa","newText":"ccc"}
+            ]}),
+        );
+
+        assert!(!result.success);
+        assert!(result.content.contains("overlap"), "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "aaaa"
+        );
+    }
+
+    #[test]
+    fn edit_single_match_works_with_allow_multiple_matches_true() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("a.txt"), "alpha beta").unwrap();
+
+        let result = runtime.dispatch(
+            "edit",
+            json!({"path":"a.txt","allow_multiple_matches":true,"edits":[{"oldText":"beta","newText":"gamma"}]}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("a.txt")).unwrap(),
+            "alpha gamma"
+        );
+        assert_eq!(result.content, "applied 1 edits");
+        assert_eq!(result.metadata["edits"], 1);
+        assert_eq!(result.metadata["replacements"], 1);
     }
 
     #[test]

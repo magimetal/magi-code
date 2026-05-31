@@ -88,6 +88,13 @@ pub(crate) enum OutputEvent {
     ContextUsage {
         current_tokens: usize,
         max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+    },
+    ThinkingSummaryDelta {
+        text: String,
+    },
+    ThinkingSummaryComplete {
+        text: String,
     },
     AssistantDelta {
         text: String,
@@ -356,6 +363,8 @@ pub(crate) struct PlainOutputRenderer<'a, W: Write> {
     writer: &'a mut W,
     wrote_stream: bool,
     at_line_start: bool,
+    active_thinking_text: String,
+    active_thinking_open: bool,
     assistant_unflushed_bytes: usize,
 }
 
@@ -365,6 +374,8 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             writer,
             wrote_stream: false,
             at_line_start: true,
+            active_thinking_text: String::new(),
+            active_thinking_open: false,
             assistant_unflushed_bytes: 0,
         }
     }
@@ -385,7 +396,66 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         Ok(())
     }
 
+    fn render_thinking_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_assistant()?;
+        if !self.active_thinking_open {
+            if !self.at_line_start {
+                writeln!(self.writer)?;
+            }
+            writeln!(self.writer, "--- THINKING SUMMARY ---")?;
+            self.active_thinking_open = true;
+            self.at_line_start = true;
+        }
+        let text = redact_sensitive_text(text);
+        self.writer.write_all(text.as_bytes())?;
+        self.writer.flush()?;
+        self.active_thinking_text.push_str(&text);
+        self.wrote_stream = true;
+        self.at_line_start = text.ends_with('\n');
+        Ok(())
+    }
+
+    fn render_thinking_complete(&mut self, text: &str) -> anyhow::Result<()> {
+        let text = redact_sensitive_text(text);
+        if !self.active_thinking_open {
+            return self.render_tool_block(&format!(
+                "--- THINKING SUMMARY ---\n{text}\n--- END THINKING SUMMARY ---\n"
+            ));
+        }
+        let suffix = text
+            .strip_prefix(&self.active_thinking_text)
+            .unwrap_or_default();
+        if !suffix.is_empty() {
+            self.writer.write_all(suffix.as_bytes())?;
+        }
+        if !self.at_line_start || !suffix.ends_with('\n') {
+            writeln!(self.writer)?;
+        }
+        writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
+        self.writer.flush()?;
+        self.active_thinking_text.clear();
+        self.active_thinking_open = false;
+        self.wrote_stream = true;
+        self.at_line_start = true;
+        Ok(())
+    }
+
+    fn flush_thinking(&mut self) -> anyhow::Result<()> {
+        if self.active_thinking_open {
+            if !self.at_line_start {
+                writeln!(self.writer)?;
+            }
+            writeln!(self.writer, "--- END THINKING SUMMARY ---")?;
+            self.writer.flush()?;
+            self.active_thinking_text.clear();
+            self.active_thinking_open = false;
+            self.at_line_start = true;
+        }
+        Ok(())
+    }
+
     pub(crate) fn render_tool_block(&mut self, block: &str) -> anyhow::Result<()> {
+        self.flush_thinking()?;
         self.flush_assistant()?;
         if !self.at_line_start {
             writeln!(self.writer)?;
@@ -408,6 +478,8 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),
+            OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
+            OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
             OutputEvent::ToolStarted { call, .. } => {
                 if let Some(summary) = pending_tool_display_summary(call) {
                     let block = format_pending_tool_block(&summary);
@@ -416,6 +488,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
                 Ok(())
             }
             OutputEvent::AssistantDelta { text } => {
+                self.flush_thinking()?;
                 self.writer.write_all(text.as_bytes())?;
                 self.flush_assistant_if_needed(text)?;
                 self.wrote_stream = true;
@@ -440,6 +513,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
     }
 
     fn finish(&mut self) -> anyhow::Result<()> {
+        self.flush_thinking()?;
         if self.wrote_stream && !self.at_line_start {
             writeln!(self.writer)?;
             self.at_line_start = true;
@@ -453,6 +527,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
 enum RichSection {
     User,
     Assistant,
+    Thinking,
     Tool,
 }
 
@@ -463,6 +538,9 @@ pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     current_section: Option<RichSection>,
     at_line_start: bool,
     assistant_indent_pending: bool,
+    thinking_indent_pending: bool,
+    active_thinking_text: String,
+    active_thinking_open: bool,
     assistant_unflushed_bytes: usize,
 }
 
@@ -475,6 +553,9 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             current_section: None,
             at_line_start: true,
             assistant_indent_pending: false,
+            thinking_indent_pending: false,
+            active_thinking_text: String::new(),
+            active_thinking_open: false,
             assistant_unflushed_bytes: 0,
         }
     }
@@ -517,6 +598,9 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
     }
 
     fn begin_section(&mut self, section: RichSection, title: &str) -> anyhow::Result<()> {
+        if section != RichSection::Thinking {
+            self.flush_thinking()?;
+        }
         self.flush_assistant()?;
         if !self.at_line_start {
             writeln!(self.writer)?;
@@ -528,6 +612,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         self.current_section = Some(section);
         self.at_line_start = true;
         self.assistant_indent_pending = matches!(section, RichSection::Assistant);
+        self.thinking_indent_pending = matches!(section, RichSection::Thinking);
         Ok(())
     }
 
@@ -568,6 +653,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
     }
 
     fn render_assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_thinking()?;
         if self.current_section != Some(RichSection::Assistant) {
             self.begin_section(RichSection::Assistant, "Assistant")?;
         }
@@ -589,7 +675,67 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         Ok(())
     }
 
+    fn render_thinking_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        if !self.active_thinking_open {
+            self.begin_section(RichSection::Thinking, "Thinking summary")?;
+            self.active_thinking_open = true;
+        }
+        let text = redact_sensitive_text(text);
+        for ch in text.chars() {
+            if self.thinking_indent_pending {
+                write!(self.writer, "  ")?;
+                self.thinking_indent_pending = false;
+                self.at_line_start = false;
+            }
+            write!(self.writer, "{ch}")?;
+            if ch == '\n' {
+                self.at_line_start = true;
+                self.thinking_indent_pending = true;
+            } else {
+                self.at_line_start = false;
+            }
+        }
+        self.writer.flush()?;
+        self.active_thinking_text.push_str(&text);
+        Ok(())
+    }
+
+    fn render_thinking_complete(&mut self, text: &str) -> anyhow::Result<()> {
+        let text = redact_sensitive_text(text);
+        if !self.active_thinking_open {
+            self.begin_section(RichSection::Thinking, "Thinking summary")?;
+            self.render_indented_block(&text)?;
+            self.writer.flush()?;
+            return Ok(());
+        }
+        let suffix = text
+            .strip_prefix(&self.active_thinking_text)
+            .unwrap_or_default();
+        if !suffix.is_empty() {
+            self.render_thinking_delta(suffix)?;
+        }
+        self.active_thinking_text.clear();
+        self.active_thinking_open = false;
+        self.thinking_indent_pending = false;
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    fn flush_thinking(&mut self) -> anyhow::Result<()> {
+        if self.active_thinking_open {
+            if !self.at_line_start {
+                writeln!(self.writer)?;
+                self.at_line_start = true;
+            }
+            self.active_thinking_text.clear();
+            self.active_thinking_open = false;
+            self.thinking_indent_pending = false;
+        }
+        Ok(())
+    }
+
     fn render_tool(&mut self, summary: &ToolDisplaySummary) -> anyhow::Result<()> {
+        self.flush_thinking()?;
         self.flush_assistant()?;
         let title = format!("Tool · {}", redact_sensitive_text(&summary.tool_name));
         self.begin_section(RichSection::Tool, &title)?;
@@ -627,6 +773,8 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
                 self.render_indented_block(text)
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
+            OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
+            OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
             OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
             OutputEvent::Diagnostic { level, message } => {
                 self.flush_assistant()?;
@@ -653,6 +801,7 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
     }
 
     fn finish(&mut self) -> anyhow::Result<()> {
+        self.flush_thinking()?;
         if !self.at_line_start {
             writeln!(self.writer)?;
             self.at_line_start = true;
@@ -679,6 +828,7 @@ impl<'a, W: Write> CliRenderer<'a, W> {
         match self {
             Self::Plain(renderer) => renderer.render_tool_block(block),
             Self::Rich(renderer) => {
+                renderer.flush_thinking()?;
                 renderer.flush_assistant()?;
                 if !renderer.at_line_start {
                     writeln!(renderer.writer)?;
@@ -1759,6 +1909,91 @@ mod tests {
         );
         assert!(summary.label.contains("<redacted>"));
         assert!(!summary.label.contains(secret));
+    }
+
+    #[test]
+    fn plain_renderer_outputs_thinking_summary_between_assistant_and_tool() {
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "answer".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: "provider summary".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(
+            text.contains("answer\n--- THINKING SUMMARY ---\nprovider summary"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn plain_renderer_streams_thinking_deltas_as_one_block() {
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "think".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "ing".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: "thinking".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(
+            text.matches("--- THINKING SUMMARY ---").count(),
+            1,
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("--- END THINKING SUMMARY ---").count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            text.contains("--- THINKING SUMMARY ---\nthinking\n--- END THINKING SUMMARY ---"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn rich_renderer_outputs_distinct_thinking_summary_section() {
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: "provider summary".to_string(),
+            })
+            .unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(
+            text.contains("Thinking summary\n  provider summary"),
+            "{text}"
+        );
     }
 
     #[test]

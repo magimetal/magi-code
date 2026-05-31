@@ -29,6 +29,8 @@ impl AgentOutputSink for CapturingOutputSink {
             OutputEvent::AssistantDelta { text } => self.text.push_str(text),
             OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::ToolStarted { .. } => {}
@@ -1925,6 +1927,105 @@ fn thinking_level_is_attached_to_initial_and_continuation_requests() {
 }
 
 #[test]
+fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::ReasoningSummaryDelta("provider ".to_string()),
+        ProviderEvent::ReasoningSummaryComplete("provider summary".to_string()),
+        ProviderEvent::ResponseItem(json!({
+            "id":"rs_1",
+            "type":"reasoning",
+            "summary":[{"type":"summary_text","text":"provider summary"}],
+            "encrypted_content":"opaque"
+        })),
+        ProviderEvent::TextDelta("answer".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "answer");
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ThinkingSummaryComplete { text } if text == "provider summary"
+    )));
+    let events = session.read_events().unwrap();
+    let reasoning_events = events
+        .iter()
+        .filter(|event| event.event_type == "reasoning_summary")
+        .collect::<Vec<_>>();
+    assert_eq!(reasoning_events.len(), 1);
+    assert_eq!(reasoning_events[0].payload["text"], "provider summary");
+    assert!(events.iter().any(|event| {
+        event.event_type == "provider_response_item"
+            && event.payload["item"]["encrypted_content"] == "opaque"
+    }));
+    let assistant_output = events
+        .iter()
+        .find(|event| event.event_type == "assistant_output")
+        .unwrap();
+    assert_eq!(assistant_output.payload["text"], "answer");
+}
+
+#[test]
+fn provider_reasoning_tokens_reach_output_usage_event() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::Usage(Usage {
+            input: 42,
+            output: 1,
+            cache_read: 0,
+            cache_write: 0,
+            total: 43,
+            reasoning_tokens: Some(9),
+        }),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
+        ContextBudget {
+            enabled: true,
+            max_tokens: 999,
+            reserve_tokens: 0,
+            keep_recent_tokens: 0,
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.usage.unwrap().reasoning_tokens, Some(9));
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ContextUsage {
+            current_tokens: 42,
+            max_tokens: 999,
+            reasoning_tokens: Some(9),
+        }
+    )));
+}
+
+#[test]
 fn text_only_run_does_not_continue() {
     let provider = ScriptedProvider::new(vec![vec![
         ProviderEvent::TextDelta("hello".to_string()),
@@ -2076,6 +2177,7 @@ fn streaming_preserves_usage_accounting() {
             cache_read: 3,
             cache_write: 4,
             total: 10,
+            reasoning_tokens: None,
         }),
         ProviderEvent::Done,
     ]]);
@@ -2452,6 +2554,7 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
         OutputEvent::ContextUsage {
             current_tokens,
             max_tokens: 1_200,
+            ..
         } if current_tokens > 0
     ));
     assert!(matches!(
@@ -2555,6 +2658,7 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
         OutputEvent::ContextUsage {
             current_tokens: 42,
             max_tokens: 999,
+            ..
         }
     )));
 }

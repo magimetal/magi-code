@@ -1020,6 +1020,7 @@ mod tests {
             cache_read: 0,
             cache_write: 0,
             total: 5,
+            reasoning_tokens: None,
         })));
         assert_eq!(
             events
@@ -1157,6 +1158,7 @@ mod tests {
             cache_read: 0,
             cache_write: 0,
             total: 5,
+            reasoning_tokens: None,
         })));
         assert_eq!(
             events

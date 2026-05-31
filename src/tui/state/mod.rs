@@ -116,6 +116,7 @@ pub(crate) struct MissionControlState {
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
+    pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) assistant_reveal_transcript_baseline: Option<usize>,
     pub(crate) assistant_reveal_final_answer_seen: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
@@ -256,9 +257,11 @@ impl MissionControlState {
             .context_usage
             .map(|usage| usage.current_tokens)
             .unwrap_or(0);
+        let reasoning_tokens = self.context_usage.and_then(|usage| usage.reasoning_tokens);
         self.context_usage = Some(ContextUsageState {
             current_tokens,
             max_tokens,
+            reasoning_tokens,
         });
     }
 
@@ -930,6 +933,7 @@ impl MissionControlState {
         self.active_tool_transcripts.clear();
         self.running_prompt = None;
         self.assistant_streaming = false;
+        self.active_thinking_transcript_index = None;
         self.assistant_reveal_transcript_baseline = None;
         self.assistant_reveal_final_answer_seen = false;
         self.context_usage = None;
@@ -1119,8 +1123,21 @@ impl MissionControlState {
             OutputEvent::ContextUsage {
                 current_tokens,
                 max_tokens,
+                reasoning_tokens,
             } => {
-                self.update_context_usage_from_event(*current_tokens, *max_tokens);
+                self.update_context_usage_from_event(
+                    *current_tokens,
+                    *max_tokens,
+                    *reasoning_tokens,
+                );
+            }
+            OutputEvent::ThinkingSummaryDelta { text } => {
+                self.assistant_streaming = false;
+                self.append_thinking_delta(text);
+            }
+            OutputEvent::ThinkingSummaryComplete { text } => {
+                self.assistant_streaming = false;
+                self.reconcile_thinking_summary(text);
             }
             OutputEvent::AssistantDelta { text } => {
                 self.assistant_streaming = true;
@@ -1225,7 +1242,12 @@ impl MissionControlState {
         self.push_transcript(line);
     }
 
-    fn update_context_usage_from_event(&mut self, current_tokens: usize, max_tokens: usize) {
+    fn update_context_usage_from_event(
+        &mut self,
+        current_tokens: usize,
+        max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+    ) {
         let current_tokens = if current_tokens == 0 && self.pending_tool_result_context_usage {
             self.context_usage
                 .filter(|usage| usage.current_tokens > 0)
@@ -1235,19 +1257,24 @@ impl MissionControlState {
             current_tokens
         };
         self.pending_tool_result_context_usage = false;
+        let reasoning_tokens = reasoning_tokens
+            .or_else(|| self.context_usage.and_then(|usage| usage.reasoning_tokens));
         self.context_usage = Some(ContextUsageState {
             current_tokens,
             max_tokens,
+            reasoning_tokens,
         });
     }
 
     fn push_transcript(&mut self, line: String) {
+        self.active_thinking_transcript_index = None;
         transcript::push_transcript(&mut self.transcript, line);
         self.retain_valid_active_tool_transcripts();
         self.invalidate_transcript_cache();
     }
 
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
+        self.active_thinking_transcript_index = None;
         let id = ActivityId::new(call.id.clone());
         let label = transcript::sanitize_preview(label);
         let activity = pending_tool_display_summary(call)
@@ -1289,6 +1316,7 @@ impl MissionControlState {
         }
     }
     fn finish_tool_transcript(&mut self, id: ActivityId, final_row: String) {
+        self.active_thinking_transcript_index = None;
         self.retain_valid_active_tool_transcripts();
         if let Some(active) = self.active_tool_transcripts.remove(&id)
             && let Some(line) = self.transcript.get_mut(active.index)
@@ -1307,13 +1335,64 @@ impl MissionControlState {
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
+        self.active_thinking_transcript_index = None;
         transcript::append_assistant_delta(&mut self.transcript, text);
         self.invalidate_transcript_cache();
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
+        self.active_thinking_transcript_index = None;
         transcript::reconcile_assistant_text(&mut self.transcript, text);
         self.invalidate_transcript_cache();
+    }
+
+    fn append_thinking_delta(&mut self, text: &str) {
+        let text = transcript::sanitize_preview(text);
+        if text.is_empty() {
+            return;
+        }
+        if let Some(index) = self.active_thinking_transcript_index
+            && let Some(line) = self.transcript.get_mut(index)
+            && line.starts_with("thinking: ")
+        {
+            line.push_str(&text);
+            self.invalidate_transcript_cache();
+            return;
+        }
+        let index = self.transcript.len();
+        transcript::push_transcript(&mut self.transcript, format!("thinking: {text}"));
+        self.active_thinking_transcript_index =
+            Some(index.min(self.transcript.len().saturating_sub(1)));
+        self.retain_valid_active_tool_transcripts();
+        self.invalidate_transcript_cache();
+    }
+
+    fn reconcile_thinking_summary(&mut self, text: &str) {
+        let text = transcript::sanitize_preview(text);
+        if text.is_empty() {
+            self.active_thinking_transcript_index = None;
+            return;
+        }
+        let final_line = format!("thinking: {text}");
+        if let Some(index) = self.active_thinking_transcript_index
+            && let Some(line) = self.transcript.get_mut(index)
+            && line.starts_with("thinking: ")
+        {
+            *line = final_line;
+            self.active_thinking_transcript_index = None;
+            self.invalidate_transcript_cache();
+            return;
+        }
+        if self
+            .transcript
+            .last()
+            .is_some_and(|last| last == &final_line)
+        {
+            self.active_thinking_transcript_index = None;
+            return;
+        }
+        self.push_transcript(final_line);
+        self.active_thinking_transcript_index = None;
     }
 
     fn upsert_activity_final_preview(
@@ -3194,6 +3273,7 @@ mod tests {
             context_usage: Some(ContextUsageState {
                 current_tokens: 12,
                 max_tokens: 34,
+                reasoning_tokens: None,
             }),
             activity_scroll: 4,
             detail_scroll: 5,
@@ -3256,11 +3336,61 @@ mod tests {
     }
 
     #[test]
+    fn thinking_summary_event_appends_distinct_transcript_entry() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+            text: "provider summary".to_string(),
+        });
+
+        assert_eq!(
+            state.transcript,
+            vec!["thinking: provider summary".to_string()]
+        );
+        assert!(state.transcript_visual_text().contains("✧ Thinking"));
+    }
+
+    #[test]
+    fn thinking_summary_deltas_update_one_active_transcript_entry() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+            text: "think".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+            text: "ing".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+            text: "thinking".to_string(),
+        });
+
+        assert_eq!(state.transcript, vec!["thinking: thinking".to_string()]);
+    }
+
+    #[test]
+    fn context_usage_event_stores_reasoning_tokens_when_present() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 12,
+            max_tokens: 128,
+            reasoning_tokens: Some(34),
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 12,
+                max_tokens: 128,
+                reasoning_tokens: Some(34),
+            })
+        );
+    }
+
+    #[test]
     fn context_usage_event_updates_state_without_transcript_line() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 12345,
             max_tokens: 128000,
+            reasoning_tokens: None,
         });
 
         assert_eq!(
@@ -3268,6 +3398,7 @@ mod tests {
             Some(ContextUsageState {
                 current_tokens: 12345,
                 max_tokens: 128000,
+                reasoning_tokens: None,
             })
         );
         assert!(state.transcript.is_empty());
@@ -3279,6 +3410,7 @@ mod tests {
             context_usage: Some(ContextUsageState {
                 current_tokens: 12345,
                 max_tokens: 128000,
+                reasoning_tokens: None,
             }),
             ..Default::default()
         };
@@ -3290,6 +3422,7 @@ mod tests {
             Some(ContextUsageState {
                 current_tokens: 12345,
                 max_tokens: 196000,
+                reasoning_tokens: None,
             })
         );
     }
@@ -3313,6 +3446,7 @@ mod tests {
             context_usage: Some(ContextUsageState {
                 current_tokens: 12345,
                 max_tokens: 128000,
+                reasoning_tokens: None,
             }),
             ..Default::default()
         };
@@ -3337,6 +3471,7 @@ mod tests {
         state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 0,
             max_tokens: 128000,
+            reasoning_tokens: None,
         });
 
         assert_eq!(
@@ -3344,12 +3479,14 @@ mod tests {
             Some(ContextUsageState {
                 current_tokens: 12345,
                 max_tokens: 128000,
+                reasoning_tokens: None,
             })
         );
 
         state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 13000,
             max_tokens: 128000,
+            reasoning_tokens: None,
         });
 
         assert_eq!(
@@ -3357,6 +3494,7 @@ mod tests {
             Some(ContextUsageState {
                 current_tokens: 13000,
                 max_tokens: 128000,
+                reasoning_tokens: None,
             })
         );
     }
@@ -3375,6 +3513,7 @@ mod tests {
         state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 0,
             max_tokens: 128000,
+            reasoning_tokens: None,
         });
 
         assert_eq!(
@@ -3382,6 +3521,7 @@ mod tests {
             Some(ContextUsageState {
                 current_tokens: 0,
                 max_tokens: 128000,
+                reasoning_tokens: None,
             })
         );
     }

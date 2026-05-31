@@ -9,12 +9,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Smoothed Mission Control visual intake so streamed assistant text reveals in bounded character-safe steps and queued activity rows appear one at a time with row flash feedback.
+
 ### Fixed
 
 - Fixed issue #51 skill prompt injection so `{{SKILLS_LIST}}` includes each skill's frontmatter description when present.
+
 ### Added
 
 - Added issue #48 / PRD-0056 credential-free CPU hotspot profiling workflow with ignored Rust harness scenarios, synthetic SSE/rendering/startup fixtures, a stdlib `scripts/profile_cpu.py` driver, baseline/hotspot documentation, and before/after comparison guidance.
+- Added Issue #59 / PRD-0056 `edit.allow_multiple_matches` opt-in so repeated exact replacements can update every non-overlapping occurrence while omitted or `false` keeps the ambiguity error.
+- Added issue #57 Codex reasoning summaries by default for reasoning-capable Codex models, with live CLI/Mission Control display, session replay, encrypted-content non-rendering, and optional reasoning-token usage surfacing.
 - Added `tools.bash.shell_expansion` settings support, defaulting to `true`, so bash/shell commands can use normal shell expansion while strict preflight can still be restored by setting it to `false`.
 
 ## [0.23.0] - 2026-05-31

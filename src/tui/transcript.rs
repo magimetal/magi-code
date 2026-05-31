@@ -130,6 +130,8 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
         Some(("◇ You", "you", body))
     } else if let Some(body) = entry.strip_prefix("assistant: ") {
         Some(("✦ Assistant", "assistant", body))
+    } else if let Some(body) = entry.strip_prefix("thinking: ") {
+        Some(("✧ Thinking", "thinking", body))
     } else if let Some(body) = entry.strip_prefix("tool: ") {
         Some(("⚙ Tool", "tool", body))
     } else if let Some(body) = entry.strip_prefix("error: ") {

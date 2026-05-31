@@ -149,6 +149,12 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             } else {
                 push_meta_value(lines, label::EDIT_COUNT, &result.metadata, meta::EDITS);
             }
+            push_meta_value(
+                lines,
+                label::REPLACEMENTS,
+                &result.metadata,
+                meta::REPLACEMENTS,
+            );
         }
         Some(ToolCapability::Write) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
@@ -543,9 +549,15 @@ mod tests {
                 "edit",
                 json!({"path":"a.txt","edits":[{"oldText":"secret","newText":"other"}]}),
             ),
-            &result("edit", true, "applied 1 edits", json!({})),
+            &result(
+                "edit",
+                true,
+                "applied 3 replacements across 1 edit",
+                json!({"replacements":3}),
+            ),
         );
         assert!(edit.contains("EDIT_COUNT: 1"));
+        assert!(edit.contains("REPLACEMENTS: 3"));
         assert!(!edit.contains("oldText"));
         assert!(!edit.contains("secret"));
     }
