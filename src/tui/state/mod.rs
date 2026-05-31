@@ -1840,6 +1840,38 @@ mod tests {
     }
 
     #[test]
+    fn activity_detail_renders_subagent_prompt_detail() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("call_subagents/g1");
+        let secret = "sk-testSecret123456";
+        let prompt = format!(
+            "Subagent g1 task intent:\ninspect detail\n\nAgent label/persona: issue-43-plan\n\nTask context:\nvisible context line\napi_key={secret}\nfinal context line\n"
+        );
+        state.apply_activity_event(ActivityEvent::Started {
+            id,
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata {
+                label: "g1 · inspect detail".to_string(),
+                detail: Some(prompt),
+                fields: Vec::new(),
+            },
+        });
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("type: subagent task"), "{detail}");
+        assert!(
+            detail.contains("summary: Subagent g1 task intent:"),
+            "{detail}"
+        );
+        assert!(detail.contains("visible context line"), "{detail}");
+        assert!(detail.contains("final context line"), "{detail}");
+        assert!(!detail.contains(secret), "{detail}");
+        assert!(detail.contains("api_key=<redacted>"), "{detail}");
+    }
+
+    #[test]
     fn activity_detail_cache_invalidates_after_preview_append() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("tool-1");
