@@ -551,6 +551,7 @@ fn transcript_effects_visible(state: &MissionControlState) -> bool {
 
 fn activity_tree_effects_visible(state: &MissionControlState) -> bool {
     !state.show_help
+        && state.right_column_tab() == super::state::RightColumnTab::Activity
         && state.modals.model_picker.is_none()
         && state.modals.login_picker.is_none()
         && state.modals.active_login.is_none()

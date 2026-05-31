@@ -155,7 +155,7 @@ fn rendered_detail_lines(detail_text: &str) -> Vec<Line<'static>> {
         .collect()
 }
 
-fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
+pub(in crate::tui::render) fn display_line_to_tui_line(line: DisplayLine) -> Line<'static> {
     Line::from(
         line.spans
             .into_iter()

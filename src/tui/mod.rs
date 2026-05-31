@@ -1,6 +1,7 @@
 mod activity;
 pub(crate) mod effects;
 mod events;
+mod git;
 mod input;
 mod layout;
 mod prompt;
@@ -775,6 +776,7 @@ impl MissionControlApp {
             self.state.current_session.as_ref(),
             &self.state.cwd,
         );
+        self.refresh_git_pane(&mut state, git::GitRefreshReason::StatusOnly);
         let _update_check_handle = spawn_startup_update_check(
             self.events.clone(),
             crate::update_check::check_github_for_update,
@@ -794,6 +796,10 @@ impl MissionControlApp {
                     && state.status == "run complete"
                     && has_current_run_completed_assistant_entry(&state);
                 self.active_run = false;
+                if state.right_column_tab() == state::RightColumnTab::Git {
+                    self.refresh_git_pane(&mut state, git::GitRefreshReason::StatusAndSelectedDiff);
+                    needs_redraw = true;
+                }
             }
             if self
                 .worker
@@ -929,7 +935,13 @@ impl MissionControlApp {
                                 &session_id,
                                 &receiver,
                             ) {
-                                Ok(status) => state.status = status,
+                                Ok(status) => {
+                                    state.status = status;
+                                    self.refresh_git_pane(
+                                        &mut state,
+                                        git::GitRefreshReason::StatusOnly,
+                                    );
+                                }
                                 Err(error) => state.status = error.to_string(),
                             }
                         }
@@ -1024,6 +1036,9 @@ impl MissionControlApp {
                         input::InputAction::CancelRunningPrompt => {
                             self.cancel_running_prompt(&mut state);
                         }
+                        input::InputAction::RefreshGitPane(reason) => {
+                            self.refresh_git_pane(&mut state, reason);
+                        }
                         input::InputAction::Exit => {
                             if let Some(status) = self.cancel_active_worker(&mut state) {
                                 state.status = status;
@@ -1075,6 +1090,10 @@ impl MissionControlApp {
                     {
                         needs_redraw = true;
                     }
+                    if let Some(reason) = result.git_refresh {
+                        self.refresh_git_pane(&mut state, reason);
+                        needs_redraw = true;
+                    }
                     if state.focus_pane != focus_before {
                         effects.trigger_focus_border(last_area, &state);
                     }
@@ -1085,6 +1104,33 @@ impl MissionControlApp {
         }
         self.cancel_active_worker(&mut state);
         Ok(())
+    }
+
+    fn refresh_git_pane(
+        &self,
+        ui_state: &mut state::MissionControlState,
+        reason: git::GitRefreshReason,
+    ) {
+        match reason {
+            git::GitRefreshReason::StatusOnly => {
+                let update = git::collect_status(&self.state.cwd);
+                ui_state.replace_git_status(update.status, update.rows);
+            }
+            git::GitRefreshReason::StatusAndSelectedDiff => {
+                let update = git::collect_status(&self.state.cwd);
+                ui_state.replace_git_status(update.status, update.rows);
+                if let Some(row) = ui_state.selected_git_file().cloned() {
+                    let diff = git::collect_diff(&self.state.cwd, &row);
+                    ui_state.replace_git_diff_text(diff);
+                }
+            }
+            git::GitRefreshReason::SelectedDiffOnly => {
+                if let Some(row) = ui_state.selected_git_file().cloned() {
+                    let diff = git::collect_diff(&self.state.cwd, &row);
+                    ui_state.replace_git_diff_text(diff);
+                }
+            }
+        }
     }
 
     fn open_skills_modal(
@@ -1406,7 +1452,10 @@ impl MissionControlApp {
                 let _ = drain_stale_tui_events(receiver);
                 pacer.clear();
                 match execute_new_session_command(&mut self.state, ui_state) {
-                    Ok(status) => ui_state.status = status,
+                    Ok(status) => {
+                        ui_state.status = status;
+                        self.refresh_git_pane(ui_state, git::GitRefreshReason::StatusOnly);
+                    }
                     Err(error) => {
                         let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
                     }

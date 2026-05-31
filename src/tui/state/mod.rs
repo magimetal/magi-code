@@ -39,6 +39,7 @@ pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
 pub(crate) use activity_state::{ActivityCompletionTrigger, ActivityMovementTrigger};
 mod activity_state;
+mod git_state;
 mod modal;
 mod primary_agent_state;
 mod prompt_state;
@@ -46,6 +47,7 @@ mod transcript_state;
 
 use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
+pub(crate) use git_state::{GitChangedFile, GitPaneState, GitPaneStatus, RightColumnTab};
 use modal::ModalState;
 pub(crate) use modal::{
     AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, PreviewMessage,
@@ -114,6 +116,8 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript: Vec<String>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
+    pub(crate) right_column_tab: RightColumnTab,
+    pub(crate) git_pane: GitPaneState,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_thinking_transcript_index: Option<usize>,
@@ -202,6 +206,97 @@ impl MissionControlState {
 
     pub(crate) fn is_activity_detail_focused(&self) -> bool {
         self.focus_pane == TuiFocusPane::ActivityDetail
+    }
+
+    pub(crate) fn right_column_tab(&self) -> RightColumnTab {
+        self.right_column_tab
+    }
+
+    pub(crate) fn set_right_column_tab(&mut self, tab: RightColumnTab) -> bool {
+        let changed = self.right_column_tab != tab;
+        self.right_column_tab = tab;
+        changed
+    }
+
+    pub(crate) fn cycle_right_column_tab(&mut self) -> RightColumnTab {
+        self.right_column_tab = self.right_column_tab.next();
+        self.right_column_tab
+    }
+
+    pub(crate) fn git_changed_count(&self) -> usize {
+        self.git_pane.changed_count()
+    }
+
+    pub(crate) fn clear_git_pane(&mut self) {
+        self.git_pane.clear();
+    }
+
+    pub(crate) fn replace_git_status(&mut self, status: GitPaneStatus, rows: Vec<GitChangedFile>) {
+        self.git_pane.replace_status(status, rows);
+    }
+
+    pub(crate) fn replace_git_diff_text(&mut self, text: String) {
+        self.git_pane.replace_diff_text(text);
+    }
+
+    pub(crate) fn selected_git_file(&self) -> Option<&GitChangedFile> {
+        self.git_pane.selected_file()
+    }
+
+    pub(crate) fn select_previous_git_file(&mut self) -> bool {
+        self.git_pane.select_previous()
+    }
+
+    pub(crate) fn select_next_git_file(&mut self) -> bool {
+        self.git_pane.select_next()
+    }
+
+    pub(crate) fn click_git_file_row(&mut self, row: u16, visible_rows: u16) -> bool {
+        self.git_pane.click_visible_row(row, visible_rows)
+    }
+
+    pub(crate) fn scroll_git_files_mouse_up(&mut self, visible_rows: u16) -> bool {
+        self.git_pane
+            .scroll_files_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
+    }
+
+    pub(crate) fn scroll_git_files_mouse_down(&mut self, visible_rows: u16) -> bool {
+        self.git_pane
+            .scroll_files_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
+    }
+
+    pub(crate) fn scroll_git_diff_mouse_up(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
+        self.git_pane
+            .scroll_diff_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+    }
+
+    pub(crate) fn scroll_git_diff_mouse_down(
+        &mut self,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        self.git_pane
+            .scroll_diff_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+    }
+
+    pub(crate) fn scroll_git_diff_up_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        self.git_pane
+            .scroll_diff_up_by(rows, visible_rows, wrap_width)
+    }
+
+    pub(crate) fn scroll_git_diff_down_by(
+        &mut self,
+        rows: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> bool {
+        self.git_pane
+            .scroll_diff_down_by(rows, visible_rows, wrap_width)
     }
 
     pub(crate) fn focus_prompt(&mut self) {
@@ -943,6 +1038,7 @@ impl MissionControlState {
         self.activity_scroll = 0;
         self.activity_follow_tail = false;
         self.detail_scroll = 0;
+        self.clear_git_pane();
         self.help_scroll = 0;
         self.modals.system_prompt_modal = None;
         self.modals.skills_modal = None;

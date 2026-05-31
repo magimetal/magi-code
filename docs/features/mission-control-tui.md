@@ -10,7 +10,7 @@ Use the opt-in ratatui Mission Control interface, activity tree, transcript, mod
 
 `magi-code --tui` launches the opt-in Mission Control interface. It cannot be combined with `--print` or trailing prompt arguments, and it requires both stdin and stdout to be TTYs. For non-interactive use, pipes, or automation, use `--print`.
 
-Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The prompt border displays the active provider/model and current effective `Thinking` level; the footer omits provider/model/thinking duplication. The header is a plain top line showing `MAGI-CODE vX.Y.Z`. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, the header shows concise update copy such as `MAGI-CODE vX.Y.Z · Update available: vA.B.C`.
+Mission Control streams assistant text into a transcript, tracks tool calls in an activity tree, and shows safe summarized context for the selected activity. The right column is tabbed: Activity remains the default pane, and Git shows local changed files plus the selected-file diff from bounded, redacted Git commands collected outside render code. The Git pane is display-only; it does not alter the index, create commits, reset, checkout, stash, mutate prompts, or persist Git pane state. The prompt border displays the active provider/model and current effective `Thinking` level; the footer omits provider/model/thinking duplication. The header is a plain top line showing `MAGI-CODE vX.Y.Z`. On startup, Mission Control also launches one best-effort unauthenticated public GitHub stable-release check in the background. If a newer immutable release tag exists, the header shows concise update copy such as `MAGI-CODE vX.Y.Z · Update available: vA.B.C`.
 
 ```sh
 magi-code --update
@@ -29,21 +29,23 @@ The update check is Mission Control-only, ignores prereleases and `main`, does n
 | `Ctrl-C` | Clear input, or exit when input is empty. |
 | `Ctrl-D` | Exit. |
 | `Alt-1` | Focus Transcript. Plain `Up` / `Down` scroll transcript. |
-| `Alt-2` | Focus Activity Tree. Plain `Up` / `Down` move activity selection. |
-| `Alt-3` | Focus Selected Activity Detail. Plain `Up` / `Down` scroll selected detail. |
+| `Alt-2` | Focus the right-column list: Activity Tree on Activity tab, Git changed-file list on Git tab. Plain `Up` / `Down` move the active list selection. |
+| `Alt-3` | Focus the right-column detail: Selected Activity Detail on Activity tab, selected Git diff on Git tab. Plain `Up` / `Down` scroll active detail. |
 | `Alt Alt` | Focus Prompt when the terminal delivers standalone Alt key events twice within the timing window. Terminal-dependent; `Esc` remains a compatibility prompt-focus alias. |
-| `Tab` | Accept autocomplete suggestions only when autocomplete is visible. In the `/sessions` modal, move focus between session list and preview. No normal pane focus cycling. |
+| `Tab` | Cycle the right column between Activity and Git when no autocomplete or modal is active. Accept autocomplete suggestions only when autocomplete is visible. In the `/sessions` modal, move focus between session list and preview. |
 | `Shift-Tab` | Cycle primary-agent selection normally. In the `/sessions` modal, move focus back to the session list when the terminal delivers `BackTab`; terminal-dependent. |
 | `Alt-T` | Cycle the active model's thinking level and persist it. Unsupported providers/models show a diagnostic and keep provider defaults. |
 | `Ctrl-T` | Compatibility alias: focus Activity Tree. |
 | `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Switch to activity-focused columns, or restore transcript-focused columns. `Alt-Right` / `Alt-Left` remain secondary aliases where terminals deliver them. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `F1` | Toggle help. |
-| `Up` / `Down` | Route by focused pane or active modal/autocomplete: prompt cursor, transcript scroll, activity selection, selected detail scroll, suggestions, or picker rows. |
+| `Up` / `Down` | Route by focused pane or active modal/autocomplete: prompt cursor, transcript scroll, Activity selection, Git file selection, selected detail/diff scroll, suggestions, or picker rows. |
 | `Alt-E` / `Alt-C` | Expand or collapse all activities. While a prompt is running, `Alt-C` instead requests cancellation of that active prompt and does not submit editor text. |
 | `Alt-F` / `Alt-R` | Select the first failed or running activity. |
 
 During a running prompt, the transcript bottom status border shows `[Alt-C] to cancel` next to the activity/status label while cancellation is still actionable. Cancellation stops at the next safe runtime boundary; an already-started blocking provider request or tool may finish its current blocking call before Mission Control reports the run as settled and accepts the next prompt.
+
+The right-column tab strip renders `[Tab] Activity N [Tab] Git M`. Click either label to switch panes. Git count is changed-file count from `git status --porcelain`; clean repositories show `No changed files`. Selecting a Git row shows index and worktree diff sections for that file. Untracked files show a no-diff message until tracked by Git.
 
 During OpenAI Codex login, Mission Control shows wrapped OAuth instructions in a modal. `Ctrl-Y` copies the URL, `Ctrl-O` opens it in the OS browser, and pasted fallback input is treated as transient/redacted.
 
