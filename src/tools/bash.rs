@@ -25,7 +25,11 @@ impl ToolRuntime {
             .effective_command()
             .expect("validated command")
             .to_string();
-        runtime::preflight_bash_cwd_scope(&command, self.bash_absolute_paths)?;
+        runtime::preflight_bash_cwd_scope(
+            &command,
+            self.bash_absolute_paths,
+            self.bash_shell_expansion,
+        )?;
         let timeout = Duration::from_secs(args.timeout.unwrap_or(30));
         let mut child = runtime::spawn_platform_shell(&command, &self.cwd, ShellStdin::Null)?;
         let stdout_pipe = child
@@ -117,6 +121,41 @@ mod tests {
     use crate::tools::{BashToolSettings, ToolRuntime, ToolSettings};
 
     #[test]
+    fn bash_allows_shell_expansion_by_default() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new_with_settings(temp.path(), ToolSettings::default()).unwrap();
+
+        let result = runtime.dispatch("bash", serde_json::json!({"command":"echo $PWD"}));
+
+        assert!(result.success, "{}", result.content);
+    }
+
+    #[test]
+    fn bash_rejects_shell_expansion_when_disabled() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new_with_settings(
+            temp.path(),
+            ToolSettings {
+                bash: BashToolSettings {
+                    shell_expansion: false,
+                    ..BashToolSettings::default()
+                },
+                ..ToolSettings::default()
+            },
+        )
+        .unwrap();
+
+        let result = runtime.dispatch("bash", serde_json::json!({"command":"echo $PWD"}));
+
+        assert!(!result.success);
+        assert!(
+            result.content.contains("tools.bash.shell_expansion"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[test]
     fn bash_shared_preflight_uses_absolute_path_setting() {
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new_with_settings(
@@ -124,6 +163,7 @@ mod tests {
             ToolSettings {
                 bash: BashToolSettings {
                     absolute_paths: false,
+                    ..BashToolSettings::default()
                 },
                 ..ToolSettings::default()
             },

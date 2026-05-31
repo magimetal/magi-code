@@ -71,7 +71,7 @@ impl ToolCapability {
                 "Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Bash => {
-                "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with conservative cwd-scope preflight, timeout, and bounded stdout/stderr capture."
+                "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."
             }
             Self::Edit => {
                 "Apply up to 64 exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under cwd; absolute paths are likely allowed."

@@ -98,15 +98,17 @@ fn try_shell_invocations<T>(
 pub(crate) fn preflight_bash_cwd_scope(
     command: &str,
     allow_absolute_paths: bool,
+    allow_shell_expansion: bool,
 ) -> anyhow::Result<()> {
     // Conservative MVP preflight only; this is not an OS sandbox. Deny shell
-    // expansion and path escape forms before execution as accidental guardrails.
-    if let Some(denied) = command
-        .chars()
-        .find(|ch| matches!(ch, '$' | '~' | '`' | '{' | '}'))
+    // expansion and path escape forms before execution as configured accidental guardrails.
+    if !allow_shell_expansion
+        && let Some(denied) = command
+            .chars()
+            .find(|ch| matches!(ch, '$' | '~' | '`' | '{' | '}'))
     {
         anyhow::bail!(
-            "bash command rejected by cwd-scope preflight: denied shell expansion character '{denied}'"
+            "bash command rejected by cwd-scope preflight: denied shell expansion character '{denied}' (tools.bash.shell_expansion is false)"
         );
     }
 
@@ -280,7 +282,7 @@ mod tests {
 
     #[test]
     fn bash_cwd_scope_preflight_preserves_rejection_messages() {
-        let parent = preflight_bash_cwd_scope("cat ../secret", true)
+        let parent = preflight_bash_cwd_scope("cat ../secret", true, true)
             .unwrap_err()
             .to_string();
         assert!(
@@ -288,17 +290,22 @@ mod tests {
             "{parent}"
         );
 
-        let absolute = preflight_bash_cwd_scope("cat /tmp/secret", false)
+        let absolute = preflight_bash_cwd_scope("cat /tmp/secret", false, true)
             .unwrap_err()
             .to_string();
         assert!(absolute.contains("tools.bash.absolute_paths"), "{absolute}");
 
-        let expansion = preflight_bash_cwd_scope("echo $HOME", true)
+        preflight_bash_cwd_scope("echo $HOME", true, true)
+            .expect("shell expansion is allowed by default settings");
+        let expansion = preflight_bash_cwd_scope("echo $HOME", true, false)
             .unwrap_err()
             .to_string();
-        assert!(expansion.contains("denied shell expansion"), "{expansion}");
+        assert!(
+            expansion.contains("tools.bash.shell_expansion"),
+            "{expansion}"
+        );
 
-        let cd = preflight_bash_cwd_scope("cd subdir", true)
+        let cd = preflight_bash_cwd_scope("cd subdir", true, true)
             .unwrap_err()
             .to_string();
         assert!(cd.contains("unsafe cd target"), "{cd}");
