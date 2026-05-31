@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Mission Control subagent parent activity details to show the full prompt and context sent to child subagents, while keeping credential-looking content redacted in selected activity detail.
+- Fixed issue #46 skill discovery so direct skill roots also find one-level grouped `<folder>/<skill-name>/SKILL.md` layouts across user, configured, legacy, and repository roots.
 
 ## [0.22.0] - 2026-05-30
 

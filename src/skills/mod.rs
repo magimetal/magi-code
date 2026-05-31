@@ -79,7 +79,7 @@ fn discover_root(root: &Path, discovery: &mut SkillDiscovery) {
         return;
     }
     let mut skill_files = Vec::new();
-    for entry in WalkDir::new(root).min_depth(2).max_depth(2).into_iter() {
+    for entry in WalkDir::new(root).min_depth(2).max_depth(3).into_iter() {
         match entry {
             Ok(entry) => {
                 let path = entry.into_path();
@@ -229,6 +229,79 @@ mod tests {
             "Review code"
         );
         assert_eq!(discovery.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn nested_skill_layouts_are_discovered_across_all_roots() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        let extra_skills = temp.path().join("extra-skills");
+        let legacy_skills = temp.path().join("legacy/skills");
+
+        fs::create_dir_all(mc_skills.join("direct")).unwrap();
+        fs::create_dir_all(mc_skills.join("category/review")).unwrap();
+        fs::create_dir_all(mc_skills.join("a/b/too_deep")).unwrap();
+        fs::create_dir_all(repo_skills.join("group/repo_nested")).unwrap();
+        fs::create_dir_all(extra_skills.join("group/configured_nested")).unwrap();
+        fs::create_dir_all(legacy_skills.join("group/legacy_nested")).unwrap();
+        fs::write(mc_skills.join("direct/SKILL.md"), "direct").unwrap();
+        fs::write(mc_skills.join("category/review/SKILL.md"), "review").unwrap();
+        fs::write(mc_skills.join("a/b/too_deep/SKILL.md"), "too deep").unwrap();
+        fs::write(repo_skills.join("group/repo_nested/SKILL.md"), "repo").unwrap();
+        fs::write(
+            extra_skills.join("group/configured_nested/SKILL.md"),
+            "configured",
+        )
+        .unwrap();
+        fs::write(legacy_skills.join("group/legacy_nested/SKILL.md"), "legacy").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills,
+            legacy_agents_skills: legacy_skills,
+            additional_paths: vec![extra_skills],
+        });
+
+        assert!(discovery.skills.contains_key("direct"));
+        assert_eq!(discovery.skills["review"].body, "review");
+        assert_eq!(discovery.skills["review"].name, "review");
+        assert!(discovery.skills.contains_key("repo_nested"));
+        assert!(discovery.skills.contains_key("configured_nested"));
+        assert!(discovery.skills.contains_key("legacy_nested"));
+        assert!(!discovery.skills.contains_key("category"));
+        assert!(!discovery.skills.contains_key("too_deep"));
+    }
+
+    #[test]
+    fn nested_skill_collision_preserves_root_priority() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        let repo_skills = temp.path().join("repo/.agents/skills");
+        let extra_skills = temp.path().join("extra-skills");
+        let legacy_skills = temp.path().join("legacy/skills");
+
+        fs::create_dir_all(legacy_skills.join("group/same")).unwrap();
+        fs::create_dir_all(mc_skills.join("same")).unwrap();
+        fs::create_dir_all(extra_skills.join("group/same")).unwrap();
+        fs::create_dir_all(repo_skills.join("group/same")).unwrap();
+        fs::write(legacy_skills.join("group/same/SKILL.md"), "legacy").unwrap();
+        fs::write(mc_skills.join("same/SKILL.md"), "mc").unwrap();
+        fs::write(extra_skills.join("group/same/SKILL.md"), "extra").unwrap();
+        fs::write(repo_skills.join("group/same/SKILL.md"), "repo").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: repo_skills.clone(),
+            legacy_agents_skills: legacy_skills,
+            additional_paths: vec![extra_skills],
+        });
+
+        assert_eq!(discovery.skills["same"].body, "repo");
+        assert_eq!(
+            discovery.skills["same"].path,
+            repo_skills.join("group/same/SKILL.md")
+        );
     }
 
     #[test]
