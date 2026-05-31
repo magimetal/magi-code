@@ -19,7 +19,20 @@ Instruction precedence:
 product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < current user prompt
 ```
 
-Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`. Supported variables are `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, and `{{LIST_SUBAGENTS}}` in `subagents.md`.
+Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
+
+Supported template variables are exact and case-sensitive. Whitespace inside braces is invalid: use `{{has_ripgrep}}`, not `{{ has_ripgrep }}`. Unknown or malformed variables fail fast and name the fragment plus offending token.
+
+| Variable | Valid fragments | Rendered meaning |
+| --- | --- | --- |
+| `{{has_ripgrep}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `ripgrep is available` or `ripgrep is not available`, detected by a direct bounded local `rg --version` check. |
+| `{{operating_system}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Friendly runtime OS name such as `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>` for other Rust target OS values. |
+| `{{terminal_environment}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Bounded terminal summary from allowlisted non-secret indicators only: `TERM_PROGRAM`, `TERM`, and `COLORTERM`; falls back to `terminal environment is unspecified`. |
+| `{{TOOLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated built-in tool list. |
+| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated enabled skill list, or `- none`. |
+| `{{LIST_SUBAGENTS}}` | `subagents.md` only | Generated subagent identity metadata without profile prompt bodies. |
+
+Runtime facts are local and bounded. They do not call providers or the network, read credential files, or expose arbitrary environment variables.
 
 `/compact` uses a dedicated bundled prompt at `prompts/compact.md` for summary instructions. Override it with `~/.mc/prompts/compact.md` or `$MC_HOME/prompts/compact.md`; keep session history out of the file because runtime code supplies replay items to the compaction request.
 
@@ -35,12 +48,17 @@ You are TARS. Prioritize concise execution, risk control, and evidence-backed ve
 
 Mission Control restores a valid `selected_primary_agent` id from `~/.mc/settings.json` after profile discovery; otherwise it starts with `Agent: None` in the prompt border and records a sanitized diagnostic for invalid or unavailable saved ids. `Shift-Tab` cycles through `None` plus valid discovered profiles and persists each change immediately, storing only the selected id or `null` for no selection. The selected body is appended only to the main assistant system prompt. Subagent prompts are not affected by primary-agent selection.
 
-Skills are discovered from these roots:
+Skills are discovered from these roots and layouts:
 
 - `~/.mc/skills/<skill-name>/SKILL.md`
-- absolute `skills.additional_paths` entries from `~/.mc/settings.json`, each containing `<skill-name>/SKILL.md`
+- `~/.mc/skills/<folder>/<skill-name>/SKILL.md`
+- absolute `skills.additional_paths` entries from `~/.mc/settings.json`, each containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` groups
 - active-working-directory `.agents/skills/<skill-name>/SKILL.md`
+- active-working-directory `.agents/skills/<folder>/<skill-name>/SKILL.md`
 - `~/.agents/skills/<skill-name>/SKILL.md`
+- `~/.agents/skills/<folder>/<skill-name>/SKILL.md`
+
+Skill name is always the directory immediately containing `SKILL.md`; the optional grouping folder is only organizational. Discovery does not recurse beyond one grouping folder.
 
 Active-working-directory skills override configured additional paths, `~/.mc` skills, and legacy `~/.agents` skills with the same name. Configured additional paths override `~/.mc` and legacy roots; later configured paths override earlier configured paths. Relative `skills.additional_paths` entries are skipped with diagnostics. Mission Control can autocomplete enabled skill names as literal `$skill-name` prompt tags anywhere in the editor; `/skills` changes are reflected in future suggestions. The built-in `skill` tool loads detailed skill content on demand by discovered skill name and optional skill-local reference path.
 

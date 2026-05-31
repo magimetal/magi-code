@@ -8,11 +8,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added PRD-0055 issue #41 prompt-template runtime fact variables: `{{has_ripgrep}}`, `{{operating_system}}`, and `{{terminal_environment}}`, with strict exact syntax and bounded local terminal/OS/ripgrep detection.
 - Added PRD-0054 issue #40 hash context injection tags: top-level `#tree` and `#git-status` prompts now append bounded guarded bash context after submission, with Mission Control `#` autocomplete.
 
 ### Changed
 
 - Changed Mission Control visible hotkey labels to bracketed muted-green text and split the Activity Tree header into `Activity Tree [Alt-2]` plus a right-aligned activity count.
+### Fixed
+
+- Fixed Mission Control subagent parent activity details to show the full prompt and context sent to child subagents, while keeping credential-looking content redacted in selected activity detail.
+- Fixed issue #46 skill discovery so direct skill roots also find one-level grouped `<folder>/<skill-name>/SKILL.md` layouts across user, configured, legacy, and repository roots.
 
 ## [0.22.0] - 2026-05-30
 
