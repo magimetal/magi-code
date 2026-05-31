@@ -7,6 +7,7 @@ pub(crate) enum AutocompleteKind {
     SlashCommand,
     FileTag,
     SkillTag,
+    ContextInjection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,11 +42,23 @@ impl AutocompleteCandidate {
         }
     }
 
+    pub(crate) fn context_injection(
+        name: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            kind: AutocompleteKind::ContextInjection,
+        }
+    }
+
     pub(crate) fn insertion(&self) -> String {
         match self.kind {
             AutocompleteKind::SlashCommand => format!("/{}", self.name),
             AutocompleteKind::FileTag => format!("@{}", self.name),
             AutocompleteKind::SkillTag => format!("${}", self.name),
+            AutocompleteKind::ContextInjection => format!("#{}", self.name),
         }
     }
 
@@ -106,6 +119,7 @@ pub(crate) fn recompute(
         AutocompleteKind::SlashCommand => slash_matches(query, candidates),
         AutocompleteKind::FileTag => fuzzy_matches(query, candidates, AutocompleteKind::FileTag),
         AutocompleteKind::SkillTag => fuzzy_matches(query, candidates, AutocompleteKind::SkillTag),
+        AutocompleteKind::ContextInjection => context_injection_matches(query, candidates),
     };
     if matches.is_empty() {
         *autocomplete = None;
@@ -133,6 +147,21 @@ fn slash_matches(query: &str, candidates: &[AutocompleteCandidate]) -> Vec<Autoc
         .iter()
         .filter(|candidate| {
             candidate.kind == AutocompleteKind::SlashCommand && candidate.name.starts_with(query)
+        })
+        .take(MAX_AUTOCOMPLETE_MATCHES)
+        .cloned()
+        .collect()
+}
+
+fn context_injection_matches(
+    query: &str,
+    candidates: &[AutocompleteCandidate],
+) -> Vec<AutocompleteCandidate> {
+    candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.kind == AutocompleteKind::ContextInjection
+                && candidate.name.starts_with(query)
         })
         .take(MAX_AUTOCOMPLETE_MATCHES)
         .cloned()
@@ -293,10 +322,17 @@ fn active_token_range(input: &str, cursor: usize) -> Option<ActiveToken> {
             kind: AutocompleteKind::FileTag,
         });
     }
-    active_skill_token_range(input, cursor).map(|(start, end)| ActiveToken {
+    if let Some((start, end)) = active_skill_token_range(input, cursor) {
+        return Some(ActiveToken {
+            start,
+            end,
+            kind: AutocompleteKind::SkillTag,
+        });
+    }
+    active_hash_token_range(input, cursor).map(|(start, end)| ActiveToken {
         start,
         end,
-        kind: AutocompleteKind::SkillTag,
+        kind: AutocompleteKind::ContextInjection,
     })
 }
 
@@ -322,6 +358,10 @@ fn active_file_token_range(input: &str, cursor: usize) -> Option<(usize, usize)>
 
 fn active_skill_token_range(input: &str, cursor: usize) -> Option<(usize, usize)> {
     active_anywhere_token_range(input, cursor, '$')
+}
+
+fn active_hash_token_range(input: &str, cursor: usize) -> Option<(usize, usize)> {
+    active_anywhere_token_range(input, cursor, '#')
 }
 
 fn active_anywhere_token_range(input: &str, cursor: usize, marker: char) -> Option<(usize, usize)> {
@@ -367,6 +407,8 @@ mod tests {
             AutocompleteCandidate::skill_tag("ratatui-rust-development"),
             AutocompleteCandidate::skill_tag("rust-dev"),
             AutocompleteCandidate::skill_tag("simplify-isomorphically-typescript"),
+            AutocompleteCandidate::context_injection("tree", "current directory tree"),
+            AutocompleteCandidate::context_injection("git-status", "current Git status"),
             AutocompleteCandidate::file_tag("src/rust-dev.md"),
             AutocompleteCandidate::slash_command("skills", "manage skills"),
         ]
@@ -377,10 +419,13 @@ mod tests {
         let slash = AutocompleteCandidate::slash_command("new", "session");
         let file = AutocompleteCandidate::file_tag("src/lib.rs");
         let skill = AutocompleteCandidate::skill_tag("rust-dev");
+        let context = AutocompleteCandidate::context_injection("tree", "current directory tree");
 
         assert_eq!(slash.insertion(), "/new");
         assert_eq!(file.insertion(), "@src/lib.rs");
         assert_eq!(skill.insertion(), "$rust-dev");
+        assert_eq!(context.insertion(), "#tree");
+        assert_eq!(context.display(), "#tree");
         assert_eq!(skill.display(), "$rust-dev");
         assert_eq!(skill.description, "skill");
     }
@@ -418,6 +463,56 @@ mod tests {
         assert!(accept(&mut edit, &mut autocomplete, &mut dismissed, 1, 80));
         assert_eq!(input, "please use $rust-dev ");
         assert_eq!(cursor, input.len());
+    }
+
+    #[test]
+    fn context_injection_tags_trigger_anywhere_and_replace_without_submitting() {
+        let candidates = skill_candidates();
+        let mut autocomplete = None;
+        recompute(
+            "please include #git",
+            "please include #git".len(),
+            &mut autocomplete,
+            &None,
+            &candidates,
+        );
+        let state = autocomplete.as_ref().unwrap();
+        assert_eq!(state.token, "#git");
+        assert_eq!(state.candidates.len(), 1);
+        assert_eq!(state.candidates[0].kind, AutocompleteKind::ContextInjection);
+        assert_eq!(state.candidates[0].name, "git-status");
+
+        let mut input = "please include #git now".to_string();
+        let mut cursor = "please include #git".len();
+        let mut target_column = None;
+        let mut scroll = 0;
+        let mut cursor_visible = true;
+        let mut dismissed = None;
+        recompute(&input, cursor, &mut autocomplete, &None, &candidates);
+        let mut edit = prompt::PromptEdit {
+            input: &mut input,
+            cursor: &mut cursor,
+            target_column: &mut target_column,
+            scroll: &mut scroll,
+            cursor_visible: &mut cursor_visible,
+        };
+        assert!(accept(&mut edit, &mut autocomplete, &mut dismissed, 1, 80));
+        assert_eq!(input, "please include #git-status now");
+        assert_eq!(cursor, "please include #git-status".len());
+    }
+
+    #[test]
+    fn context_injection_hash_without_matches_hides_suggestions() {
+        let candidates = skill_candidates();
+        let mut autocomplete = None;
+        recompute(
+            "ask #unknown",
+            "ask #unknown".len(),
+            &mut autocomplete,
+            &None,
+            &candidates,
+        );
+        assert!(autocomplete.is_none());
     }
 
     #[test]
@@ -484,6 +579,18 @@ mod tests {
         assert_eq!(
             autocomplete.as_ref().unwrap().candidates[0].kind,
             AutocompleteKind::SkillTag
+        );
+
+        recompute(
+            "include #git",
+            "include #git".len(),
+            &mut autocomplete,
+            &None,
+            &candidates,
+        );
+        assert_eq!(
+            autocomplete.as_ref().unwrap().candidates[0].kind,
+            AutocompleteKind::ContextInjection
         );
     }
 

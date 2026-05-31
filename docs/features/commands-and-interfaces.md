@@ -27,6 +27,8 @@ magi-code --tui                   # opt-in Mission Control TUI; requires TTY std
 
 Use `magi-code --print "Prompt"` or `magi-code "Prompt"` for scripts, logs, pipes, or command substitution. Print mode writes plain streamed assistant output and keeps visible tool blocks plain for parsing or archival.
 
+Top-level prompt context tags expand after submission in `--print`, classic shell, and Mission Control before provider request construction and context-budget checks. Supported tags are exact standalone `#tree` for bounded `tree` output and `#git-status` for bounded `git status` output. Commands run from the active working directory through the existing guarded bash execution path; failures such as missing `tree` or a non-Git directory are included as bounded context blocks. Unknown tags, issue references such as `#40`, Markdown headings, and embedded forms such as `abc#tree` remain ordinary prompt text.
+
 Classic interactive shell output uses terminal styling only when stdout is a TTY. Set `NO_COLOR=1` or `"no_color": true` in `settings.json` to disable color and unicode styling. Non-TTY classic output and `--print` output use plain rendering.
 
 Interactive slash commands:

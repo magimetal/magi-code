@@ -284,6 +284,7 @@ pub(super) fn draw_autocomplete(
     {
         Some(crate::tui::state::AutocompleteKind::FileTag) => "File tags",
         Some(crate::tui::state::AutocompleteKind::SkillTag) => "Skill tags",
+        Some(crate::tui::state::AutocompleteKind::ContextInjection) => "Context tags",
         _ => "Slash commands",
     };
     let block = overlay_block(title);
