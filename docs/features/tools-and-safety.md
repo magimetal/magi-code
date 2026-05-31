@@ -14,7 +14,7 @@ The model can request these built-in tools:
 | --- | --- |
 | `read` | Read 1 to 8 scoped UTF-8 text files with `paths`, each up to 1 MiB, with optional 1-based line offset and maximum line limit of 2,000. Output is aggregate-capped at 1 MiB including file headers and errors. |
 | `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
-| `edit` | Apply up to 64 exact unique non-overlapping text replacements to a UTF-8 file up to 1 MiB. |
+| `edit` | Apply up to 64 exact text replacements to a UTF-8 file up to 1 MiB. Multiple matches for the same `oldText` fail by default; `allow_multiple_matches: true` explicitly replaces every non-overlapping occurrence. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
 | `ffgrep` | Search with ripgrep when available, otherwise a Rust regex walker. |
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
@@ -52,13 +52,33 @@ Rules:
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.
 - `read` does not search, expand globs, or discover files. Use `ffgrep` for finding paths/content first, then `read` known paths.
 
+`edit` replaces exact UTF-8 text and stays ambiguity-safe by default:
+
+```json
+{ "path": "README.md", "edits": [{ "oldText": "old", "newText": "new" }] }
+```
+
+Rules:
+
+- Omitted or `false` `allow_multiple_matches` rejects an `oldText` that appears more than once and writes nothing.
+- `allow_multiple_matches: true` replaces every non-overlapping literal occurrence found in the original file content.
+- Replacements are not regexes, globs, case-insensitive matches, or recursive replacements against generated text.
+
+```json
+{
+  "path": "README.md",
+  "allow_multiple_matches": true,
+  "edits": [{ "oldText": "old", "newText": "new" }]
+}
+```
+
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
 - Relative paths are resolved from the active working directory and cannot escape it. `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
 - `bash` / `shell` allows shell expansion by default. Set `tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - `read` and `ffgrep` are read-only.
-- `edit` and `write` reject final symlink mutation targets and enforce size/count limits.
+- `edit` and `write` reject final symlink mutation targets and enforce size/count limits. `edit` also rejects overlapping replacement ranges before writing.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.

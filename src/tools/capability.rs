@@ -74,7 +74,7 @@ impl ToolCapability {
                 "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."
             }
             Self::Edit => {
-                "Apply up to 64 exact unique non-overlapping text replacements to one bounded-size UTF-8 file. Relative paths are resolved under cwd; absolute paths are likely allowed."
+                "Apply up to 64 exact text replacements to one bounded-size UTF-8 file. Ambiguous multiple matches fail by default; set allow_multiple_matches=true to replace every non-overlapping occurrence. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Write => {
                 "Create directories and write bounded UTF-8 content to a file. Relative paths are resolved under cwd; absolute paths are likely allowed."
@@ -133,6 +133,7 @@ impl ToolCapability {
                 "type": "object",
                 "properties": {
                     (arg_key::PATH): {"type": "string"},
+                    (arg_key::ALLOW_MULTIPLE_MATCHES): {"type": "boolean"},
                     (arg_key::EDITS): {
                         "type": "array",
                         "minItems": 1,

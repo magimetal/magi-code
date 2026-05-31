@@ -1088,6 +1088,42 @@ mod tests {
     }
 
     #[test]
+    fn edit_tool_schema_exposes_optional_allow_multiple_matches() {
+        let definitions = mvp_tool_definitions_json();
+        let edit = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "edit")
+            .expect("edit tool definition");
+        let parameters = &edit["parameters"];
+
+        assert_eq!(
+            parameters["properties"]["allow_multiple_matches"]["type"],
+            "boolean"
+        );
+        assert_eq!(parameters["required"], json!(["path", "edits"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(
+            parameters["properties"]["edits"]["items"]["required"],
+            json!(["oldText", "newText"])
+        );
+        assert_eq!(
+            parameters["properties"]["edits"]["items"]["additionalProperties"],
+            false
+        );
+
+        let chat_tools = chat_completion_tools_json();
+        let chat_edit = chat_tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == "edit")
+            .expect("chat edit tool definition");
+        assert_eq!(chat_edit["function"]["parameters"], *parameters);
+    }
+
+    #[test]
     fn provider_headers_use_package_user_agent_for_runtime_requests() {
         let expected = format!("magi-code/{}", env!("CARGO_PKG_VERSION"));
 
