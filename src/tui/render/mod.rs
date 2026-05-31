@@ -1405,6 +1405,7 @@ mod tests {
         state.apply_output_event(&OutputEvent::ContextUsage {
             current_tokens: 12345,
             max_tokens: 128000,
+            reasoning_tokens: None,
         });
         let backend = TestBackend::new(100, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();

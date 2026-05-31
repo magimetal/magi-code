@@ -60,6 +60,9 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
                             current_tokens: usage_input_tokens(&usage),
                             max_tokens: collector.context_budget_max_tokens,
+                            reasoning_tokens: usage
+                                .reasoning_tokens
+                                .and_then(|tokens| usize::try_from(tokens).ok()),
                         })
                     {
                         if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
@@ -70,6 +73,39 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         return Err(error);
                     }
                     collector.output.usage = Some(usage);
+                }
+                ProviderEvent::ReasoningSummaryDelta(text) => {
+                    if let Err(error) = collector.assistant_chunk_batch.flush() {
+                        collector
+                            .session_persistence
+                            .warn_once(collector.output_sink, &error)?;
+                    }
+                    if let Some(sink) = collector.output_sink.as_deref_mut()
+                        && let Err(error) = sink
+                            .output_event(OutputEvent::ThinkingSummaryDelta { text: text.clone() })
+                    {
+                        return Err(error);
+                    }
+                }
+                ProviderEvent::ReasoningSummaryComplete(text) => {
+                    if let Err(error) = collector.assistant_chunk_batch.flush() {
+                        collector
+                            .session_persistence
+                            .warn_once(collector.output_sink, &error)?;
+                    }
+                    if let Some(sink) = collector.output_sink.as_deref_mut()
+                        && let Err(error) =
+                            sink.output_event(OutputEvent::ThinkingSummaryComplete {
+                                text: text.clone(),
+                            })
+                    {
+                        return Err(error);
+                    }
+                    collector.session_persistence.try_record(
+                        SessionEventKind::ReasoningSummary,
+                        json!({"text": text}),
+                        collector.output_sink,
+                    )?;
                 }
                 ProviderEvent::ToolCall(call) => {
                     // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.

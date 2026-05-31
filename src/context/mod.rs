@@ -427,7 +427,7 @@ impl ConversationReplayBuilder {
                 self.flush_assistant_chunks();
                 self.push_tool_result(event);
             }
-            Some(SessionEventKind::Compaction) => {}
+            Some(SessionEventKind::Compaction | SessionEventKind::ReasoningSummary) => {}
             _ if is_local_only_session_event(event) => {
                 if let Some(category) = diagnostic_provider_failure_category(event)
                     && let Some(turn) = self.active_turn.as_mut()
@@ -941,7 +941,7 @@ pub fn recent_events_context(
 }
 
 fn is_provider_visible_session_event(event: &SessionEvent) -> bool {
-    !is_local_only_session_event(event)
+    !is_local_only_session_event(event) && event.kind() != Some(SessionEventKind::ReasoningSummary)
 }
 
 fn is_local_only_session_event(event: &SessionEvent) -> bool {
@@ -1225,6 +1225,47 @@ mod tests {
         let material = conversation_cache_material("p", "m", "sys", &replay.items);
         assert!(material.contains("visible"));
         assert!(!material.contains("LOCAL_ONLY_MARKER"));
+    }
+
+    #[test]
+    fn conversation_replay_ignores_reasoning_summary_but_keeps_reasoning_item() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let reasoning_item = json!({
+            "id":"rs_1",
+            "type":"reasoning",
+            "summary":[{"type":"summary_text","text":"provider summary"}],
+            "encrypted_content":"opaque"
+        });
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"hello"})),
+            ("reasoning_summary", json!({"text":"provider summary"})),
+            (
+                "provider_response_item",
+                json!({"item": reasoning_item.clone()}),
+            ),
+            ("assistant_output", json!({"text":"answer"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = conversation_cache_material("p", "m", "sys", &replay.items);
+
+        assert!(!material.contains("reasoning_summary"));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("encrypted_content").and_then(Value::as_str) == Some("opaque")
+        )));
     }
 
     #[test]
