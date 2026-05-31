@@ -139,6 +139,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Install/update flow | [Installation and updates](docs/features/installation-and-updates.md) |
 | Settings, paths, env vars | [Configuration](docs/features/configuration.md) |
 | Provider login/logout | [Provider authentication](docs/features/provider-authentication.md) |
+| Prompt-cache audit scripts | [Prompt-cache audit scripts](docs/features/prompt-cache-audit-scripts.md) |
 | CLI flags and slash commands | [Commands and interfaces](docs/features/commands-and-interfaces.md) |
 | Mission Control interface | [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Sessions, context, cache | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
@@ -233,6 +234,7 @@ See [Security notes](docs/features/security.md) and [Tools and safety model](doc
 │   ├── rfc/                   # Design notes
 │   └── release.md             # Maintainer release checklist/update policy
 ├── prompts/                   # Bundled runtime prompt fragments
+├── scripts/                   # Maintainer prompt-cache audit and live-check scripts
 ├── src/                       # CLI, provider, tool, session, skill, subagent, and TUI implementation
 └── tests/                     # Integration regressions
 ```
