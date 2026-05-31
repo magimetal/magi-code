@@ -19,7 +19,20 @@ Instruction precedence:
 product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < current user prompt
 ```
 
-Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`. Supported variables are `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, and `{{LIST_SUBAGENTS}}` in `subagents.md`.
+Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
+
+Supported template variables are exact and case-sensitive. Whitespace inside braces is invalid: use `{{has_ripgrep}}`, not `{{ has_ripgrep }}`. Unknown or malformed variables fail fast and name the fragment plus offending token.
+
+| Variable | Valid fragments | Rendered meaning |
+| --- | --- | --- |
+| `{{has_ripgrep}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `ripgrep is available` or `ripgrep is not available`, detected by a direct bounded local `rg --version` check. |
+| `{{operating_system}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Friendly runtime OS name such as `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>` for other Rust target OS values. |
+| `{{terminal_environment}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | Bounded terminal summary from allowlisted non-secret indicators only: `TERM_PROGRAM`, `TERM`, and `COLORTERM`; falls back to `terminal environment is unspecified`. |
+| `{{TOOLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated built-in tool list. |
+| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Generated enabled skill list, or `- none`. |
+| `{{LIST_SUBAGENTS}}` | `subagents.md` only | Generated subagent identity metadata without profile prompt bodies. |
+
+Runtime facts are local and bounded. They do not call providers or the network, read credential files, or expose arbitrary environment variables.
 
 `/compact` uses a dedicated bundled prompt at `prompts/compact.md` for summary instructions. Override it with `~/.mc/prompts/compact.md` or `$MC_HOME/prompts/compact.md`; keep session history out of the file because runtime code supplies replay items to the compaction request.
 

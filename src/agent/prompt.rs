@@ -1,10 +1,19 @@
 use crate::{
     instructions::{InstructionFile, InstructionSourceKind},
     skills::SkillDiscovery,
-    tools::MVP_TOOL_CAPABILITIES,
+    tools::{MVP_TOOL_CAPABILITIES, process::terminate_child_tree_and_wait},
 };
 use anyhow::Context;
-use std::{fs, path::Path};
+use std::{
+    env, fs,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 const SYSTEM_FRAGMENT: &str = "system.md";
 const TOOLS_FRAGMENT: &str = "tools.md";
@@ -51,6 +60,7 @@ pub(crate) fn load_compact_prompt(prompt_dir: Option<&Path>) -> anyhow::Result<S
     let values = TemplateValues {
         tools_list: String::new(),
         skills_list: String::new(),
+        runtime_facts: RuntimePromptFacts::detect(),
     };
     render_fragment(
         &load_fragment(prompt_dir, COMPACT_FRAGMENT, DEFAULT_COMPACT_TEMPLATE)?,
@@ -66,17 +76,33 @@ fn build_system_prompt_from_templates(
     subagents_section: Option<&str>,
 ) -> anyhow::Result<String> {
     let values = TemplateValues::from_skills(skills);
+    build_system_prompt_from_templates_with_values(
+        prompt_dir,
+        defaults,
+        instructions,
+        subagents_section,
+        &values,
+    )
+}
+
+fn build_system_prompt_from_templates_with_values(
+    prompt_dir: Option<&Path>,
+    defaults: &PromptTemplateDefaults<'_>,
+    instructions: &[InstructionFile],
+    subagents_section: Option<&str>,
+    values: &TemplateValues,
+) -> anyhow::Result<String> {
     let system = render_fragment(
         &load_fragment(prompt_dir, SYSTEM_FRAGMENT, defaults.system)?,
-        &values,
+        values,
     )?;
     let tools = render_fragment(
         &load_fragment(prompt_dir, TOOLS_FRAGMENT, defaults.tools)?,
-        &values,
+        values,
     )?;
     let skills = render_fragment(
         &load_fragment(prompt_dir, SKILLS_FRAGMENT, defaults.skills)?,
-        &values,
+        values,
     )?;
 
     Ok(join_prompt_sections([
@@ -149,15 +175,27 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
         let replacement = match token.trim() {
             "TOOLS_LIST" if token == "TOOLS_LIST" => values.tools_list.as_str(),
             "SKILLS_LIST" if token == "SKILLS_LIST" => values.skills_list.as_str(),
-            supported @ ("TOOLS_LIST" | "SKILLS_LIST") => {
+            "has_ripgrep" if token == "has_ripgrep" => values.runtime_facts.has_ripgrep.as_str(),
+            "operating_system" if token == "operating_system" => {
+                values.runtime_facts.operating_system.as_str()
+            }
+            "terminal_environment" if token == "terminal_environment" => {
+                values.runtime_facts.terminal_environment.as_str()
+            }
+            supported @ ("TOOLS_LIST"
+            | "SKILLS_LIST"
+            | "has_ripgrep"
+            | "operating_system"
+            | "terminal_environment") => {
                 anyhow::bail!(
                     "malformed prompt template variable in '{}': use '{{{{{supported}}}}}' without extra whitespace",
                     fragment.name
                 );
             }
             other => anyhow::bail!(
-                "unsupported prompt template variable in '{}': '{{{{{other}}}}}'; supported variables are '{{{{TOOLS_LIST}}}}' and '{{{{SKILLS_LIST}}}}'",
-                fragment.name
+                "unsupported prompt template variable in '{}': '{{{{{other}}}}}'; supported variables are {}",
+                fragment.name,
+                supported_system_variables()
             ),
         };
         rendered.push_str(replacement);
@@ -222,6 +260,118 @@ fn render_skills_list(skills: &SkillDiscovery) -> String {
         .join("\n")
 }
 
+fn supported_system_variables() -> &'static str {
+    "'{{TOOLS_LIST}}', '{{SKILLS_LIST}}', '{{has_ripgrep}}', '{{operating_system}}', and '{{terminal_environment}}'"
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RuntimePromptFacts {
+    has_ripgrep: String,
+    operating_system: String,
+    terminal_environment: String,
+}
+
+impl RuntimePromptFacts {
+    fn detect() -> Self {
+        Self {
+            has_ripgrep: has_ripgrep_value(detect_ripgrep_available()),
+            operating_system: operating_system_value(env::consts::OS),
+            terminal_environment: terminal_environment_from_process(),
+        }
+    }
+}
+
+fn has_ripgrep_value(available: bool) -> String {
+    if available {
+        "ripgrep is available".to_string()
+    } else {
+        "ripgrep is not available".to_string()
+    }
+}
+
+fn detect_ripgrep_available() -> bool {
+    command_available_with_timeout("rg", Duration::from_millis(500))
+}
+
+fn command_available_with_timeout(bin: &str, timeout: Duration) -> bool {
+    let mut command = Command::new(bin);
+    command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {}
+            Err(_) => {
+                let _ = terminate_child_tree_and_wait(&mut child);
+                return false;
+            }
+        }
+        if start.elapsed() >= timeout {
+            let _ = terminate_child_tree_and_wait(&mut child);
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn operating_system_value(target_os: &str) -> String {
+    match target_os {
+        "macos" => "macOS".to_string(),
+        "linux" => "Linux".to_string(),
+        "windows" => "Windows".to_string(),
+        other => format!("the operating system is {other}"),
+    }
+}
+
+fn terminal_environment_from_process() -> String {
+    let indicators = [
+        ("TERM_PROGRAM", env::var("TERM_PROGRAM").ok()),
+        ("TERM", env::var("TERM").ok()),
+        ("COLORTERM", env::var("COLORTERM").ok()),
+    ];
+    terminal_environment_value(indicators.iter().filter_map(|(name, value)| {
+        value
+            .as_deref()
+            .and_then(|value| sanitize_terminal_indicator_value(value).map(|value| (*name, value)))
+    }))
+}
+
+fn terminal_environment_value(
+    indicators: impl IntoIterator<Item = (&'static str, String)>,
+) -> String {
+    let parts = indicators
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        "terminal environment is unspecified".to_string()
+    } else {
+        format!("terminal environment: {}", parts.join(", "))
+    }
+}
+
+fn sanitize_terminal_indicator_value(value: &str) -> Option<String> {
+    let sanitized = value
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(64)
+        .collect::<String>();
+    (!sanitized.is_empty()).then_some(sanitized)
+}
+
 struct PromptFragment {
     name: &'static str,
     content: String,
@@ -246,6 +396,7 @@ impl PromptTemplateDefaults<'static> {
 struct TemplateValues {
     tools_list: String,
     skills_list: String,
+    runtime_facts: RuntimePromptFacts,
 }
 
 impl TemplateValues {
@@ -253,6 +404,16 @@ impl TemplateValues {
         Self {
             tools_list: render_tools_list(),
             skills_list: render_skills_list(skills),
+            runtime_facts: RuntimePromptFacts::detect(),
+        }
+    }
+
+    #[cfg(test)]
+    fn for_tests(runtime_facts: RuntimePromptFacts) -> Self {
+        Self {
+            tools_list: "TOOLS".to_string(),
+            skills_list: "SKILLS".to_string(),
+            runtime_facts,
         }
     }
 }
@@ -282,6 +443,18 @@ mod tests {
             system: "SYSTEM",
             tools: "TOOLS\n{{TOOLS_LIST}}",
             skills: "SKILLS\n{{SKILLS_LIST}}",
+        }
+    }
+
+    fn runtime_facts(
+        has_ripgrep: &str,
+        operating_system: &str,
+        terminal_environment: &str,
+    ) -> RuntimePromptFacts {
+        RuntimePromptFacts {
+            has_ripgrep: has_ripgrep.to_string(),
+            operating_system: operating_system.to_string(),
+            terminal_environment: terminal_environment.to_string(),
         }
     }
 
@@ -479,6 +652,116 @@ mod tests {
     }
 
     #[test]
+    fn runtime_fact_variables_render_in_system_prompt_fragments() {
+        let values = TemplateValues::for_tests(runtime_facts(
+            "ripgrep fact",
+            "operating system fact",
+            "terminal environment fact",
+        ));
+        for name in [SYSTEM_FRAGMENT, TOOLS_FRAGMENT, SKILLS_FRAGMENT] {
+            let fragment = PromptFragment {
+                name,
+                content: "{{has_ripgrep}}\n{{operating_system}}\n{{terminal_environment}}"
+                    .to_string(),
+            };
+
+            let rendered = render_fragment(&fragment, &values).unwrap();
+
+            assert_eq!(
+                rendered,
+                "ripgrep fact\noperating system fact\nterminal environment fact"
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_fact_values_report_ripgrep_availability() {
+        assert_eq!(has_ripgrep_value(true), "ripgrep is available");
+        assert_eq!(has_ripgrep_value(false), "ripgrep is not available");
+    }
+
+    #[test]
+    fn operating_system_value_uses_friendly_names_and_fallback() {
+        assert_eq!(operating_system_value("macos"), "macOS");
+        assert_eq!(operating_system_value("linux"), "Linux");
+        assert_eq!(operating_system_value("windows"), "Windows");
+        assert_eq!(
+            operating_system_value("freebsd"),
+            "the operating system is freebsd"
+        );
+    }
+
+    #[test]
+    fn terminal_environment_uses_allowlist_and_unspecified_fallback() {
+        assert_eq!(
+            terminal_environment_value([
+                ("TERM_PROGRAM", "Apple_Terminal".to_string()),
+                ("TERM", "xterm-256color".to_string()),
+                ("COLORTERM", "truecolor".to_string()),
+            ]),
+            "terminal environment: TERM_PROGRAM=Apple_Terminal, TERM=xterm-256color, COLORTERM=truecolor"
+        );
+        assert_eq!(
+            terminal_environment_value([]),
+            "terminal environment is unspecified"
+        );
+        assert_eq!(
+            sanitize_terminal_indicator_value("\n xterm\u{7f}-256color \t").unwrap(),
+            "xterm-256color"
+        );
+    }
+
+    #[test]
+    fn rendered_system_prompt_changes_when_runtime_facts_change() {
+        let defaults = PromptTemplateDefaults {
+            system: "SYSTEM {{has_ripgrep}}",
+            tools: "TOOLS {{operating_system}}",
+            skills: "SKILLS {{terminal_environment}}",
+        };
+        let first = TemplateValues::for_tests(runtime_facts("rg yes", "Linux", "term one"));
+        let second = TemplateValues::for_tests(runtime_facts("rg no", "Windows", "term two"));
+
+        let first_prompt =
+            build_system_prompt_from_templates_with_values(None, &defaults, &[], None, &first)
+                .unwrap();
+        let second_prompt =
+            build_system_prompt_from_templates_with_values(None, &defaults, &[], None, &second)
+                .unwrap();
+
+        assert_ne!(first_prompt, second_prompt);
+        assert!(first_prompt.contains("SYSTEM rg yes"), "{first_prompt}");
+        assert!(first_prompt.contains("TOOLS Linux"), "{first_prompt}");
+        assert!(first_prompt.contains("SKILLS term one"), "{first_prompt}");
+        assert!(second_prompt.contains("SYSTEM rg no"), "{second_prompt}");
+        assert!(second_prompt.contains("TOOLS Windows"), "{second_prompt}");
+        assert!(second_prompt.contains("SKILLS term two"), "{second_prompt}");
+    }
+
+    #[test]
+    fn prompt_template_variable_spacing_is_rejected() {
+        let values = TemplateValues::for_tests(runtime_facts("rg", "os", "term"));
+        for content in [
+            "{{HAS_RIPGREP}}",
+            "{{has_ripgrep }}",
+            "{{ terminal_environment }}",
+        ] {
+            let fragment = PromptFragment {
+                name: "system.md",
+                content: content.to_string(),
+            };
+            let error = render_fragment(&fragment, &values).unwrap_err().to_string();
+
+            assert!(error.contains("system.md"), "{error}");
+            if content == "{{HAS_RIPGREP}}" {
+                assert!(error.contains("unsupported"), "{error}");
+                assert!(error.contains("HAS_RIPGREP"), "{error}");
+            } else {
+                assert!(error.contains("without extra whitespace"), "{error}");
+            }
+        }
+    }
+
+    #[test]
     fn unknown_variable_is_actionable_error() {
         let fragment = PromptFragment {
             name: "system.md",
@@ -494,6 +777,10 @@ mod tests {
         assert!(error.contains("system.md"), "{error}");
         assert!(error.contains("UNKNOWN"), "{error}");
         assert!(error.contains("TOOLS_LIST"), "{error}");
+        assert!(error.contains("SKILLS_LIST"), "{error}");
+        assert!(error.contains("has_ripgrep"), "{error}");
+        assert!(error.contains("operating_system"), "{error}");
+        assert!(error.contains("terminal_environment"), "{error}");
     }
 
     #[test]
@@ -511,6 +798,20 @@ mod tests {
 
         assert!(error.contains("tools.md"), "{error}");
         assert!(error.contains("missing closing"), "{error}");
+
+        let fragment = PromptFragment {
+            name: "skills.md",
+            content: "hello }}".to_string(),
+        };
+        let error = render_fragment(
+            &fragment,
+            &TemplateValues::from_skills(&SkillDiscovery::default()),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("skills.md"), "{error}");
+        assert!(error.contains("unexpected"), "{error}");
     }
 
     #[test]

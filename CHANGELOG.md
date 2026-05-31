@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added PRD-0055 issue #41 prompt-template runtime fact variables: `{{has_ripgrep}}`, `{{operating_system}}`, and `{{terminal_environment}}`, with strict exact syntax and bounded local terminal/OS/ripgrep detection.
 - Added PRD-0054 issue #40 hash context injection tags: top-level `#tree` and `#git-status` prompts now append bounded guarded bash context after submission, with Mission Control `#` autocomplete.
 
 ### Fixed
