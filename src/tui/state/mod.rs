@@ -103,6 +103,14 @@ impl ActivityRenderCache {
         self.visible_nodes = None;
         self.selected_detail = None;
     }
+
+    fn invalidate_visible_nodes(&mut self) {
+        self.visible_nodes = None;
+    }
+
+    fn invalidate_selected_detail(&mut self) {
+        self.selected_detail = None;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -369,6 +377,18 @@ impl MissionControlState {
 
     pub(crate) fn invalidate_activity_render_cache(&self) {
         self.activity_render_cache.borrow_mut().clear();
+    }
+
+    pub(crate) fn invalidate_activity_visible_nodes_cache(&self) {
+        self.activity_render_cache
+            .borrow_mut()
+            .invalidate_visible_nodes();
+    }
+
+    pub(crate) fn invalidate_selected_activity_detail_cache(&self) {
+        self.activity_render_cache
+            .borrow_mut()
+            .invalidate_selected_detail();
     }
 
     #[cfg(test)]
@@ -1637,7 +1657,6 @@ impl MissionControlState {
             node.preview_truncated = false;
             activity::append_preview(node, preview);
         }
-        self.invalidate_activity_render_cache();
     }
 
     fn upsert_tool_result_preview(

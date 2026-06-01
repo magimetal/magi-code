@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced issue #47 CPU churn across Mission Control and related hot paths by using adaptive idle polling, gating invisible cursor/effect redraws, coalescing activity preview deltas, narrowing activity-cache invalidation, reusing effect layouts, throttling process cleanup probes, and cutting startup/SSE parser work.
+
 ### Fixed
 
 - Fixed Mission Control transcript wrapping for emoji variation-selector sequences so warning icons stay intact while card rows respect display width.

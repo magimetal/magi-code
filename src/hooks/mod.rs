@@ -794,12 +794,6 @@ impl HookRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        if timed_out
-            || stdout_truncated.load(Ordering::Relaxed)
-            || stderr_truncated.load(Ordering::Relaxed)
-        {
-            let _ = crate::tools::process::terminate_child_tree_and_wait(&mut child);
-        }
         let stdin_join_timed_out = if !stdin_done && stdin_error.is_none() {
             match recv_thread_completion_with_timeout(&stdin_rx, PIPE_READER_JOIN_TIMEOUT) {
                 Some(Ok(())) => {

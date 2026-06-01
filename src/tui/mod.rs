@@ -117,6 +117,8 @@ pub(crate) enum TuiEvent {
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
+const IDLE_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const EFFECT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
 const CANCEL_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
@@ -157,6 +159,54 @@ struct DrainResult {
     activity_movements: Vec<state::ActivityMovementTrigger>,
     assistant_reveal: bool,
     transcript_card_arrival: bool,
+    model_catalog_finished: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct PollTimeoutContext {
+    active_run: bool,
+    worker_active: bool,
+    model_catalog_loading: bool,
+    pending_visual_pacer: bool,
+    effects_active: bool,
+    toast_active: bool,
+    prompt_cursor_blink_due: bool,
+    running_status_animation_active: bool,
+}
+
+impl PollTimeoutContext {
+    fn requires_low_latency(self) -> bool {
+        self.active_run
+            || self.worker_active
+            || self.model_catalog_loading
+            || self.pending_visual_pacer
+            || self.effects_active
+            || self.toast_active
+            || self.prompt_cursor_blink_due
+            || self.running_status_animation_active
+    }
+}
+
+fn event_poll_interval(context: PollTimeoutContext) -> Duration {
+    if context.requires_low_latency() {
+        LOW_LATENCY_EVENT_POLL_INTERVAL
+    } else {
+        IDLE_EVENT_POLL_INTERVAL
+    }
+}
+
+fn prompt_cursor_blink_due(state: &state::MissionControlState, last_blink: Instant) -> bool {
+    state.is_prompt_focused()
+        && state.input.is_empty()
+        && last_blink.elapsed() >= PROMPT_CURSOR_BLINK_INTERVAL
+}
+
+fn should_draw_frame(
+    needs_redraw: bool,
+    effects_need_redraw: bool,
+    last_effect_draw: Instant,
+) -> bool {
+    needs_redraw || (effects_need_redraw && last_effect_draw.elapsed() >= EFFECT_FRAME_INTERVAL)
 }
 
 #[derive(Debug, Default)]
@@ -174,10 +224,23 @@ impl VisualPacer {
     }
 
     fn enqueue_activity(&mut self, event: ActivityEvent) {
+        if let ActivityEvent::Delta { id, preview } = event {
+            if let Some(ActivityEvent::Delta {
+                id: pending_id,
+                preview: pending_preview,
+            }) = self.pending_activity.back_mut()
+                && *pending_id == id
+            {
+                pending_preview.push_str(&preview);
+                return;
+            }
+            self.pending_activity
+                .push_back(ActivityEvent::Delta { id, preview });
+            return;
+        }
         self.pending_activity.push_back(event);
     }
 
-    #[cfg(test)]
     fn has_pending(&self) -> bool {
         !self.pending_assistant.is_empty() || !self.pending_activity.is_empty()
     }
@@ -244,6 +307,7 @@ impl DrainResult {
         self.activity_movements.extend(other.activity_movements);
         self.assistant_reveal |= other.assistant_reveal;
         self.transcript_card_arrival |= other.transcript_card_arrival;
+        self.model_catalog_finished |= other.model_catalog_finished;
     }
 }
 
@@ -278,7 +342,12 @@ fn drain_tui_events_with_pacer(
                 apply_output_event_to_state(state, event, &mut result);
             }
             TuiEvent::Activity(event) => {
-                pacer.enqueue_activity(event);
+                if activity_event_flushes_pending(&event) {
+                    result.merge(pacer.flush_pending(state));
+                    apply_activity_event_to_state(state, event, &mut result);
+                } else {
+                    pacer.enqueue_activity(event);
+                }
             }
             event => {
                 if tui_event_flushes_pending(&event) {
@@ -290,6 +359,15 @@ fn drain_tui_events_with_pacer(
     }
     result.merge(pacer.apply_next_step(state));
     result
+}
+
+fn activity_event_flushes_pending(event: &ActivityEvent) -> bool {
+    matches!(
+        event,
+        ActivityEvent::Started { .. }
+            | ActivityEvent::FinalPreview { .. }
+            | ActivityEvent::Finished { .. }
+    )
 }
 
 fn output_event_flushes_pending(event: &OutputEvent) -> bool {
@@ -370,20 +448,23 @@ fn apply_control_event_to_state(
         TuiEvent::ModelCatalog {
             result: catalog_result,
             visible_rows,
-        } => match catalog_result {
-            Ok(catalog) => {
-                state.open_model_picker(catalog.entries, catalog.notice, visible_rows);
-                state.status = if catalog.stale {
-                    "model catalog loaded from stale cache".to_string()
-                } else {
-                    "model catalog loaded".to_string()
-                };
+        } => {
+            result.model_catalog_finished = true;
+            match catalog_result {
+                Ok(catalog) => {
+                    state.open_model_picker(catalog.entries, catalog.notice, visible_rows);
+                    state.status = if catalog.stale {
+                        "model catalog loaded from stale cache".to_string()
+                    } else {
+                        "model catalog loaded".to_string()
+                    };
+                }
+                Err(error) => {
+                    state.record_error_transcript(&error);
+                    state.status = error;
+                }
             }
-            Err(error) => {
-                state.record_error_transcript(&error);
-                state.status = error;
-            }
-        },
+        }
         TuiEvent::LoginInstructions(instructions) => {
             state.set_login_instructions(instructions.url, instructions.message);
             state.status =
@@ -699,6 +780,7 @@ struct MissionControlApp {
     events: Sender<TuiEvent>,
     active_run: bool,
     worker: Option<WorkerState>,
+    model_catalog_loading: bool,
 }
 
 impl MissionControlApp {
@@ -726,6 +808,7 @@ impl MissionControlApp {
             events,
             active_run: false,
             worker: None,
+            model_catalog_loading: false,
         }
     }
 
@@ -798,6 +881,7 @@ impl MissionControlApp {
         let mut needs_redraw = true;
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
+        let mut last_effect_draw = Instant::now() - EFFECT_FRAME_INTERVAL;
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let mut effects = effects::TuiEffects::new(configured_tui_effect_mode(&self.config));
         let mut pacer = VisualPacer::default();
@@ -829,13 +913,19 @@ impl MissionControlApp {
             if drain_result.changed {
                 needs_redraw = true;
             }
-            for trigger in &drain_result.activity_completions {
-                effects.trigger_activity_completion(last_area, &state, trigger);
-                effects.trigger_transcript_activity_card(last_area, &state, trigger);
+            if drain_result.model_catalog_finished {
+                self.model_catalog_loading = false;
             }
-            for trigger in &drain_result.activity_movements {
-                effects.trigger_activity_movement(last_area, &state, trigger);
-            }
+            effects.trigger_activity_completion_batch(
+                last_area,
+                &state,
+                &drain_result.activity_completions,
+            );
+            effects.trigger_activity_movement_batch(
+                last_area,
+                &state,
+                &drain_result.activity_movements,
+            );
             if drain_result.transcript_card_arrival {
                 effects.trigger_latest_transcript_card(last_area, &state);
             }
@@ -845,23 +935,36 @@ impl MissionControlApp {
             if state.expire_toast(Instant::now()) {
                 needs_redraw = true;
             }
-            if last_prompt_cursor_blink.elapsed() >= PROMPT_CURSOR_BLINK_INTERVAL {
+            if prompt_cursor_blink_due(&state, last_prompt_cursor_blink) {
                 state.toggle_prompt_cursor();
                 last_prompt_cursor_blink = Instant::now();
                 needs_redraw = true;
             }
             effects.sync_running_prompt(state.running_prompt.is_some(), last_area, &state);
-            let effect_elapsed = effects.begin_frame();
-            if needs_redraw || effects.needs_redraw() {
+            effects.update_timers();
+            let effects_need_redraw = effects.needs_redraw();
+            if should_draw_frame(needs_redraw, effects_need_redraw, last_effect_draw) {
+                let effect_elapsed = effects.begin_frame();
                 let effect_frame = effects.frame();
                 terminal.draw(|frame| {
                     last_area = frame.area();
                     render::draw_with_effects(frame, &state, effect_frame);
                     effects.process_after_draw(effect_elapsed, frame, &state);
                 })?;
-                needs_redraw = effects.needs_redraw();
+                last_effect_draw = Instant::now();
+                needs_redraw = false;
             }
-            if !crossterm::event::poll(LOW_LATENCY_EVENT_POLL_INTERVAL)? {
+            let poll_interval = event_poll_interval(PollTimeoutContext {
+                active_run: self.active_run,
+                worker_active: self.worker.is_some(),
+                model_catalog_loading: self.model_catalog_loading,
+                pending_visual_pacer: pacer.has_pending(),
+                effects_active: effects.needs_redraw(),
+                toast_active: state.toast.is_some(),
+                prompt_cursor_blink_due: prompt_cursor_blink_due(&state, last_prompt_cursor_blink),
+                running_status_animation_active: effects.running_prompt_animating(),
+            });
+            if !crossterm::event::poll(poll_interval)? {
                 continue;
             }
             match crossterm::event::read()? {
@@ -2260,6 +2363,7 @@ impl MissionControlApp {
         terminal_area: ratatui::layout::Rect,
     ) {
         ui_state.status = "loading model catalogs…".to_string();
+        self.model_catalog_loading = true;
         let paths = self.config.paths.clone();
         let sender = self.events.clone();
         thread::spawn(move || {
@@ -2686,7 +2790,109 @@ mod tests {
     }
 
     #[test]
-    fn visual_pacer_reveals_activity_starts_one_at_a_time() {
+    fn adaptive_input_poll_interval_uses_idle_timeout_only_for_static_ui() {
+        assert_eq!(
+            event_poll_interval(PollTimeoutContext::default()),
+            IDLE_EVENT_POLL_INTERVAL
+        );
+        assert_eq!(
+            event_poll_interval(PollTimeoutContext {
+                active_run: true,
+                ..Default::default()
+            }),
+            LOW_LATENCY_EVENT_POLL_INTERVAL
+        );
+        assert_eq!(
+            event_poll_interval(PollTimeoutContext {
+                effects_active: true,
+                ..Default::default()
+            }),
+            LOW_LATENCY_EVENT_POLL_INTERVAL
+        );
+        assert_eq!(
+            event_poll_interval(PollTimeoutContext {
+                pending_visual_pacer: true,
+                ..Default::default()
+            }),
+            LOW_LATENCY_EVENT_POLL_INTERVAL
+        );
+    }
+
+    #[test]
+    fn prompt_cursor_blink_due_only_when_prompt_cursor_can_change() {
+        let mut state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        let old_blink = Instant::now() - PROMPT_CURSOR_BLINK_INTERVAL;
+        assert!(prompt_cursor_blink_due(&state, old_blink));
+
+        state.focus_transcript();
+        assert!(!prompt_cursor_blink_due(&state, old_blink));
+
+        state.focus_prompt();
+        state.input = "typed".to_string();
+        assert!(!prompt_cursor_blink_due(&state, old_blink));
+    }
+
+    #[test]
+    fn effect_redraw_cap_allows_state_redraw_and_paces_effect_only_frames() {
+        let recent = Instant::now();
+        assert!(should_draw_frame(true, true, recent));
+        assert!(!should_draw_frame(false, true, recent));
+        assert!(should_draw_frame(
+            false,
+            true,
+            Instant::now() - EFFECT_FRAME_INTERVAL
+        ));
+    }
+
+    #[test]
+    fn visual_pacer_coalesces_adjacent_same_id_activity_deltas_before_finished() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let id = crate::output::ActivityId::new("tool-1");
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Started {
+                id: id.clone(),
+                parent_id: None,
+                kind: crate::output::ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: crate::output::ActivityMetadata::new("running"),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Delta {
+                id: id.clone(),
+                preview: "a".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Delta {
+                id: id.clone(),
+                preview: "b".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::Activity(ActivityEvent::Finished {
+                id: id.clone(),
+                status: ActivityStatus::Success,
+                metadata: None,
+            }))
+            .unwrap();
+
+        let mut state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+
+        let node = state.nodes.get(&id).unwrap();
+        assert_eq!(node.preview, "ab");
+        assert_eq!(node.status, ActivityStatus::Success);
+        assert_eq!(result.activity_completions.len(), 1);
+        assert!(!pacer.has_pending());
+    }
+
+    #[test]
+    fn visual_pacer_applies_structural_activity_events_without_pacing() {
         let (sender, receiver) = bounded::<TuiEvent>(3);
         for index in 0..3 {
             sender
@@ -2703,20 +2909,11 @@ mod tests {
         let mut state = state::MissionControlState::default();
         let mut pacer = VisualPacer::default();
 
-        let first = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
-        assert!(first.changed);
-        assert_eq!(state.visible_nodes().len(), 1);
-        assert_eq!(first.activity_movements.len(), 1);
-
-        let second = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
-        assert!(second.changed);
-        assert_eq!(state.visible_nodes().len(), 2);
-        assert_eq!(second.activity_movements.len(), 1);
-
-        let third = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
-        assert!(third.changed);
+        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        assert!(result.changed);
         assert_eq!(state.visible_nodes().len(), 3);
-        assert_eq!(third.activity_movements.len(), 1);
+        assert_eq!(result.activity_movements.len(), 3);
+        assert!(!pacer.has_pending());
     }
 
     #[test]
@@ -2743,23 +2940,17 @@ mod tests {
         let mut state = state::MissionControlState::default();
         let mut pacer = VisualPacer::default();
 
-        let started = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
-        assert_eq!(
-            state.nodes.get(&id).unwrap().status,
-            ActivityStatus::Running
-        );
-        assert_eq!(
-            started.activity_movements,
-            vec![state::ActivityMovementTrigger::new(id.clone())]
-        );
-        assert!(started.activity_completions.is_empty());
-
-        let finished = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
         assert_eq!(
             state.nodes.get(&id).unwrap().status,
             ActivityStatus::Success
         );
-        assert_eq!(finished.activity_completions.len(), 1);
+        assert_eq!(
+            result.activity_movements,
+            vec![state::ActivityMovementTrigger::new(id.clone())]
+        );
+        assert_eq!(result.activity_completions.len(), 1);
+        assert!(!pacer.has_pending());
     }
 
     #[test]
