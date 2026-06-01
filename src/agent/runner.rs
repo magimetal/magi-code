@@ -310,9 +310,25 @@ pub(crate) fn run_provider_once_streaming(
     } else {
         Some(hooks.clone())
     };
+    let subagent_provider_override = crate::subagents::SubagentProviderOverride::new(
+        config.paths.clone(),
+        Arc::new({
+            let paths = config.paths.clone();
+            move |selection: &ProviderSelection| {
+                let provider_config = crate::config::load_effective_provider_selection(
+                    paths.clone(),
+                    &selection.provider,
+                    &selection.model,
+                )?;
+                let provider_selection = ProviderSelection::from_config(&provider_config)?;
+                provider_from_selection(&provider_config, &provider_selection)
+            }
+        }),
+    );
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: agent.clone(),
         provider: Arc::clone(&provider),
+        provider_override: Some(subagent_provider_override),
         parent_tools: base_tools.clone(),
         parent_cwd: options.cwd.to_path_buf(),
         cancellation: cancellation.clone(),

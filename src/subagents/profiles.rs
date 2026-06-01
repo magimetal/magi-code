@@ -3,6 +3,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 pub const MAX_SUBAGENT_PROFILE_BYTES: u64 = 64 * 1024;
@@ -11,10 +12,20 @@ const SUBAGENTS_FRAGMENT: &str = "subagents.md";
 const DEFAULT_SUBAGENTS_TEMPLATE: &str = include_str!("../../prompts/subagents.md");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentModelOverride {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubagentProfile {
     pub id: String,
     pub name: String,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<SubagentModelOverride>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<crate::thinking::ThinkingLevel>,
     pub path: PathBuf,
     pub prompt: String,
 }
@@ -136,6 +147,8 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
     let (frontmatter, body) = parse_profile_markdown(&text)?;
     let _ = required_string(&frontmatter, "name")?;
     let description = required_string(&frontmatter, "description")?;
+    let model = optional_model_override(&frontmatter)?;
+    let reasoning = optional_reasoning(&frontmatter)?;
     let prompt = body.trim().to_string();
     if prompt.is_empty() {
         anyhow::bail!("profile body must not be empty");
@@ -144,6 +157,8 @@ pub fn load_subagent_profile(path: &Path) -> anyhow::Result<SubagentProfile> {
         name: id.clone(),
         id,
         description,
+        model,
+        reasoning,
         path: path.to_path_buf(),
         prompt,
     })
@@ -292,11 +307,43 @@ fn parse_profile_markdown(text: &str) -> anyhow::Result<(BTreeMap<String, String
             anyhow::bail!("malformed frontmatter line: {line}");
         };
         let key = key.trim();
-        if matches!(key, "name" | "description") {
+        if matches!(key, "name" | "description" | "model" | "reasoning") {
             frontmatter.insert(key.to_string(), value.trim().trim_matches('"').to_string());
         }
     }
     Ok((frontmatter, body))
+}
+
+fn optional_model_override(
+    frontmatter: &BTreeMap<String, String>,
+) -> anyhow::Result<Option<SubagentModelOverride>> {
+    let Some(value) = optional_string(frontmatter, "model") else {
+        return Ok(None);
+    };
+    let model_id = crate::model_catalog::ModelId::parse(&value)?;
+    Ok(Some(SubagentModelOverride {
+        provider: model_id.provider().to_string(),
+        model: model_id.model().to_string(),
+    }))
+}
+
+fn optional_reasoning(
+    frontmatter: &BTreeMap<String, String>,
+) -> anyhow::Result<Option<crate::thinking::ThinkingLevel>> {
+    let Some(value) = optional_string(frontmatter, "reasoning") else {
+        return Ok(None);
+    };
+    crate::thinking::ThinkingLevel::from_str(&value)
+        .map(Some)
+        .map_err(|error| anyhow::anyhow!(error.replace("thinking_level", "reasoning")))
+}
+
+fn optional_string(frontmatter: &BTreeMap<String, String>, key: &str) -> Option<String> {
+    frontmatter
+        .get(key)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
 }
 
 fn required_string(frontmatter: &BTreeMap<String, String>, key: &str) -> anyhow::Result<String> {
@@ -350,7 +397,7 @@ mod tests {
         write_profile(
             temp.path(),
             "frontend-dev.md",
-            "---\nname: Frontend Developer\ndescription: UI work\ntools:\n  - read\n  - write\nskills:\n  - rust-dev\nmodel: gpt-5\ncolor: blue\n---\nPrompt body\n",
+            "---\nname: Frontend Developer\ndescription: UI work\ntools:\n  - read\n  - write\nskills:\n  - rust-dev\ncolor: blue\n---\nPrompt body\n",
         );
 
         let discovery = discover_subagent_profiles(temp.path());
@@ -366,11 +413,59 @@ mod tests {
     }
 
     #[test]
-    fn missing_directory_is_empty_discovery() {
+    fn optional_model_and_reasoning_frontmatter_are_loaded() {
         let temp = TempDir::new().unwrap();
-        let discovery = discover_subagent_profiles(&temp.path().join("missing"));
+        write_profile(
+            temp.path(),
+            "frontend-dev.md",
+            "---\nname: Frontend Developer\ndescription: UI work\nmodel: openai-codex/gpt-5.5\nreasoning: high\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
+        assert!(
+            discovery.diagnostics.is_empty(),
+            "{:?}",
+            discovery.diagnostics
+        );
+        let profile = &discovery.profiles["frontend-dev"];
+        let model = profile.model.as_ref().expect("model override");
+        assert_eq!(model.provider, "openai-codex");
+        assert_eq!(model.model, "gpt-5.5");
+        assert_eq!(
+            profile.reasoning,
+            Some(crate::thinking::ThinkingLevel::High)
+        );
+    }
+
+    #[test]
+    fn invalid_model_and_reasoning_frontmatter_are_diagnostics() {
+        let temp = TempDir::new().unwrap();
+        write_profile(
+            temp.path(),
+            "bad-model.md",
+            "---\nname: Bad Model\ndescription: Bad\nmodel: missing-provider-model\n---\nPrompt body\n",
+        );
+        write_profile(
+            temp.path(),
+            "bad-reasoning.md",
+            "---\nname: Bad Reasoning\ndescription: Bad\nreasoning: maximum\n---\nPrompt body\n",
+        );
+
+        let discovery = discover_subagent_profiles(temp.path());
+
         assert!(discovery.profiles.is_empty());
-        assert!(discovery.diagnostics.is_empty());
+        let messages = discovery
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            messages.contains("model id must use provider/model-name format"),
+            "{messages}"
+        );
+        assert!(messages.contains("invalid reasoning"), "{messages}");
     }
 
     #[test]

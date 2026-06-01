@@ -42,7 +42,7 @@
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. | [Configuration](docs/features/configuration.md) |
 | Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
 | Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, manual `/compact` replay checkpoints, opt-in `/prune-sessions` cleanup, local-only hook lifecycle history, and local cache entries. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
-| Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, prompt-only subagent identity profiles, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
+| Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles with optional provider/model/reasoning overrides, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
 The crate builds one command-line binary: `magi-code`. If you prefer a shorter command, define your own shell alias such as `alias mc='magi-code'`; this repository does not ship an `mc` binary target.
 
@@ -147,7 +147,7 @@ User customization files:
 | `~/.mc/skills/<folder>/<skill-name>/SKILL.md` | User-level skills grouped one folder deep; skill name remains `<skill-name>`. |
 | `~/.mc/settings.json` `skills.additional_paths` | Optional absolute external roots containing direct `<skill-name>/SKILL.md` skill directories or one-level `<folder>/<skill-name>/SKILL.md` groups. |
 | `~/.mc/primary-agents/<agent-id>.md` | Mission Control primary-agent profiles for main-assistant selection. |
-| `~/.mc/subagents/<identity-id>.md` | Prompt-only subagent identity profiles. |
+| `~/.mc/subagents/<identity-id>.md` | Subagent identity profiles with optional provider/model/reasoning overrides. |
 
 See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and recommended aliases.
 
@@ -190,7 +190,7 @@ Important local paths:
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including strict `{{...}}` variables documented in [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), plus `compact.md` for `/compact` summaries. |
 | `~/.mc/skills/<skill-name>/SKILL.md` | User-level skills. |
 | `~/.mc/skills/<folder>/<skill-name>/SKILL.md` | User-level skills grouped one folder deep; skill name remains `<skill-name>`. |
-| `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles. |
+| `~/.mc/subagents/<identity-id>.md` | Optional discoverable subagent identity profiles with optional provider/model/reasoning overrides. |
 | `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
 | `~/.mc/sessions` | JSONL session artifacts. `/prune-sessions [days]` deletes eligible old top-level session files from this directory only; deleted sessions cannot be resumed through `magi-code`. |

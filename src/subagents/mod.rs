@@ -8,7 +8,7 @@ use crate::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         OutputEvent, ToolStatus,
     },
-    providers::Provider,
+    providers::{Provider, ProviderSelection},
     sessions::SessionManager,
     tool_display::format_tool_activity_detail_block,
     tools::{
@@ -132,10 +132,32 @@ pub struct ParallelSubagentsOutput {
     pub results: Vec<SubagentTaskResult>,
 }
 
+pub(crate) type SubagentProviderResolver =
+    Arc<dyn Fn(&ProviderSelection) -> anyhow::Result<Arc<dyn Provider>> + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct SubagentProviderOverride {
+    paths: crate::config::McPaths,
+    resolve_provider: SubagentProviderResolver,
+}
+
+impl SubagentProviderOverride {
+    pub(crate) fn new(
+        paths: crate::config::McPaths,
+        resolve_provider: SubagentProviderResolver,
+    ) -> Self {
+        Self {
+            paths,
+            resolve_provider,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SubagentRunConfig {
     pub parent_agent: AgentSession,
     pub provider: Arc<dyn Provider>,
+    pub provider_override: Option<SubagentProviderOverride>,
     pub parent_tools: ToolRuntime,
     pub parent_cwd: PathBuf,
     pub cancellation: AgentCancellation,
@@ -736,8 +758,8 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             metadata: subagent_task_activity_metadata(&id, &task),
         },
     );
-    let child_agent = match child_agent_for_task(&task, config) {
-        Ok(agent) => agent,
+    let child_run = match child_agent_for_task(&task, config) {
+        Ok(run) => run,
         Err(error) => {
             return finish_failed_subagent(FailedSubagentInput {
                 config,
@@ -793,8 +815,9 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         }
     };
     let child_config = SubagentRunConfig {
-        parent_agent: config.parent_agent.clone(),
-        provider: Arc::clone(&config.provider),
+        parent_agent: child_run.agent.clone(),
+        provider: Arc::clone(&child_run.provider),
+        provider_override: config.provider_override.clone(),
         parent_tools: tools.clone(),
         parent_cwd: cwd.clone(),
         cancellation: cancellation.clone(),
@@ -839,22 +862,26 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
         cancellation: cancellation.clone(),
     };
-    let run_result = child_agent.run_print_with_tools_streaming_output_cancellable(
-        config.provider.as_ref(),
-        AgentRunRequest {
-            prompt: &prompt,
-            tools: Some(&tools),
-            hooks: child_hooks.as_ref(),
-            session: session.as_ref(),
-            cwd: &cwd,
-            output_sink: Some(&mut child_sink),
-            cancellation,
-            session_title_job: None,
-            semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
-            invocation_mode: crate::output::InvocationMode::Subagent,
-            agent_id: task.identity.clone().or_else(|| task.agent.clone()),
-        },
-    );
+    let run_result = child_run
+        .agent
+        .run_print_with_tools_streaming_output_cancellable(
+            child_run.provider.as_ref(),
+            AgentRunRequest {
+                prompt: &prompt,
+                tools: Some(&tools),
+                hooks: child_hooks.as_ref(),
+                session: session.as_ref(),
+                cwd: &cwd,
+                output_sink: Some(&mut child_sink),
+                cancellation,
+                session_title_job: None,
+                semantic_progress_timeout: Some(
+                    SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+                ),
+                invocation_mode: crate::output::InvocationMode::Subagent,
+                agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+            },
+        );
     match run_result {
         Ok(output) => {
             child_sink.finish_assistant(ActivityStatus::Success);
@@ -907,12 +934,20 @@ fn subagent_task_activity_metadata(id: &str, task: &SubagentTask) -> ActivityMet
     metadata
 }
 
+struct ChildAgentRun {
+    agent: AgentSession,
+    provider: Arc<dyn Provider>,
+}
+
 fn child_agent_for_task(
     task: &SubagentTask,
     config: &SubagentRunConfig,
-) -> anyhow::Result<AgentSession> {
+) -> anyhow::Result<ChildAgentRun> {
     let Some(identity) = task.identity.as_deref() else {
-        return Ok(config.parent_agent.clone());
+        return Ok(ChildAgentRun {
+            agent: config.parent_agent.clone(),
+            provider: Arc::clone(&config.provider),
+        });
     };
     let identity = profiles::validate_subagent_identity_id(identity)?;
     let profile = config.profiles.get(&identity).ok_or_else(|| {
@@ -920,9 +955,53 @@ fn child_agent_for_task(
             "subagent identity '{identity}' is unavailable: no matching profile found under $MC_HOME/subagents"
         )
     })?;
-    Ok(config
+    let agent = config
         .parent_agent
-        .with_appended_system_prompt(&profile.prompt))
+        .with_appended_system_prompt(&profile.prompt);
+    child_agent_with_profile_overrides(agent, profile, config)
+}
+
+fn child_agent_with_profile_overrides(
+    mut agent: AgentSession,
+    profile: &profiles::SubagentProfile,
+    config: &SubagentRunConfig,
+) -> anyhow::Result<ChildAgentRun> {
+    let mut provider = Arc::clone(&config.provider);
+    if let Some(model) = &profile.model {
+        let override_context = config.provider_override.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "subagent provider/model overrides are unavailable in this execution context"
+            )
+        })?;
+        let selection = ProviderSelection {
+            provider: model.provider.clone(),
+            model: model.model.clone(),
+        };
+        provider = (override_context.resolve_provider)(&selection)?;
+        let reasoning_supported = subagent_model_supports_reasoning(
+            &override_context.paths,
+            &selection.provider,
+            &selection.model,
+        );
+        agent = agent.with_provider_model_reasoning(
+            selection.provider,
+            selection.model,
+            reasoning_supported,
+            profile.reasoning,
+        );
+    } else if let Some(reasoning) = profile.reasoning {
+        agent = agent.with_reasoning_override(reasoning);
+    }
+    Ok(ChildAgentRun { agent, provider })
+}
+
+fn subagent_model_supports_reasoning(
+    paths: &crate::config::McPaths,
+    provider: &str,
+    model: &str,
+) -> bool {
+    crate::model_catalog::cached_model_supports_reasoning_effort(paths, provider, model)
+        .unwrap_or_else(|| crate::thinking::supports_explicit_reasoning(provider, model))
 }
 
 fn emit_activity(config: &SubagentRunConfig, event: ActivityEvent) {
@@ -1428,6 +1507,7 @@ mod tests {
                 &crate::skills::SkillDiscovery::default(),
             ),
             provider,
+            provider_override: None,
             parent_tools: ToolRuntime::new(cwd).unwrap(),
             parent_cwd: cwd.to_path_buf(),
             cancellation: AgentCancellation::default(),
@@ -1513,6 +1593,8 @@ mod tests {
             id: id.to_string(),
             name: id.to_string(),
             description: format!("{id} description"),
+            model: None,
+            reasoning: None,
             path: PathBuf::from(format!("{id}.md")),
             prompt: prompt.to_string(),
         }
@@ -2040,6 +2122,7 @@ mod tests {
         let cfg = SubagentRunConfig {
             parent_agent: agent,
             provider: provider.clone(),
+            provider_override: None,
             parent_tools: ToolRuntime::new(temp.path()).unwrap(),
             parent_cwd: temp.path().to_path_buf(),
             cancellation: AgentCancellation::default(),
@@ -2122,6 +2205,81 @@ mod tests {
             requests[0].messages()[1]
                 .content
                 .contains("Agent label/persona: legacy label")
+        );
+    }
+
+    #[test]
+    fn selected_identity_model_and_reasoning_override_route_child_provider_request() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        let mut settings = crate::config::Settings::default();
+        settings.custom_providers.insert(
+            "local-ai".to_string(),
+            crate::config::CustomProviderConfig {
+                label: "Local AI".to_string(),
+                base_url: "http://localhost:8080/v1".to_string(),
+                api_key_env_var: None,
+                models_dev_provider: None,
+                use_responses_endpoint: false,
+            },
+        );
+        crate::config::write_settings(&paths, &settings).unwrap();
+        let mut entry = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-test");
+        entry.supports_reasoning_effort = Some(true);
+        crate::model_catalog::write_catalog_cache_for_configured_provider(
+            &paths,
+            "local-ai",
+            &[entry],
+        )
+        .unwrap();
+        let parent_provider = Arc::new(CountingProvider::new("never"));
+        let override_provider = Arc::new(CountingProvider::new("never"));
+        let resolver_provider = override_provider.clone();
+        let mut cfg = config(parent_provider.clone(), temp.path());
+        cfg.provider_override = Some(SubagentProviderOverride::new(
+            paths,
+            Arc::new(move |selection| {
+                assert_eq!(selection.provider, "local-ai");
+                assert_eq!(selection.model, "gpt-test");
+                let provider: Arc<dyn Provider> = resolver_provider.clone();
+                Ok(provider)
+            }),
+        ));
+        let mut frontend = profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND");
+        frontend.model = Some(profiles::SubagentModelOverride {
+            provider: "local-ai".to_string(),
+            model: "gpt-test".to_string(),
+        });
+        frontend.reasoning = Some(crate::thinking::ThinkingLevel::High);
+        cfg.profiles.insert("frontend-dev".to_string(), frontend);
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "inspect ui".into(),
+                    agent: None,
+                    identity: Some("frontend-dev".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        assert_eq!(output.results[0].status, SubagentStatus::Completed);
+        assert!(parent_provider.requests.lock().unwrap().is_empty());
+        let requests = override_provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.model, "gpt-test");
+        assert_eq!(request.thinking_level, crate::thinking::ThinkingLevel::High);
+        assert!(request.explicit_reasoning_supported());
+        assert!(
+            request.messages()[0]
+                .content
+                .contains("PROFILE BODY ONLY FOR FRONTEND")
         );
     }
 
