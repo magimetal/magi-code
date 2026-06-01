@@ -312,11 +312,6 @@ impl MissionControlState {
         self.prompt_cursor_visible = true;
     }
 
-    pub(crate) fn focus_transcript(&mut self) {
-        self.focus_pane = TuiFocusPane::Transcript;
-        self.prompt_cursor_visible = false;
-    }
-
     pub(crate) fn focus_activity_tree(&mut self) {
         self.focus_pane = TuiFocusPane::ActivityTree;
         self.prompt_cursor_visible = false;
@@ -1856,7 +1851,8 @@ mod tests {
         };
 
         assert!(state.is_prompt_focused());
-        state.focus_transcript();
+        state.focus_pane = TuiFocusPane::Transcript;
+        state.prompt_cursor_visible = false;
         assert!(state.is_transcript_focused());
         state.focus_activity_tree();
         assert!(state.is_activity_tree_focused());

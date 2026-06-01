@@ -44,6 +44,27 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.28.0`
+
+`v0.28.0` is a minor release because it includes user-visible subagent profile model/reasoning overrides plus Mission Control focus-label, Git-detail, and slash-autocomplete improvements.
+
+Before tagging `v0.28.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.28.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.28.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.28.0` changelog calls out:
+   - Optional `model` and `reasoning` frontmatter for subagent identity profiles.
+   - Mission Control focus-label refresh using `Alt-1` and `Alt-2` for the right-column panes.
+   - Mission Control Git tab untracked-file detail rendering.
+   - Mission Control slash-command autocomplete registry alignment for `/prune-sessions`.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.28.0`.
+8. Publish a GitHub Release for `v0.28.0` using the changelog notes.
+
+Do not tag `v0.28.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.27.0`, or from a dirty working tree.
+
 ## Release `v0.27.0`
 
 `v0.27.0` is a minor release because it includes user-visible Mission Control animation, label polish, performance, update, rendering, Git refresh, subagent reasoning, and transcript wrapping improvements.

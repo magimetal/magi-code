@@ -2003,7 +2003,8 @@ mod tests {
     #[test]
     fn transcript_focus_plain_up_down_scrolls_transcript_only() {
         let mut state = state_with_activity();
-        state.focus_transcript();
+        state.focus_pane = crate::tui::state::TuiFocusPane::Transcript;
+        state.prompt_cursor_visible = false;
         state.input = "alpha\nbeta\ngamma".to_string();
         state.prompt_cursor = "alpha\nbeta".len();
         state.detail_scroll = 2;

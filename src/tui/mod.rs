@@ -3083,7 +3083,7 @@ mod tests {
         let old_blink = Instant::now() - PROMPT_CURSOR_BLINK_INTERVAL;
         assert!(prompt_cursor_blink_due(&state, old_blink));
 
-        state.focus_transcript();
+        state.focus_pane = state::TuiFocusPane::Transcript;
         assert!(!prompt_cursor_blink_due(&state, old_blink));
 
         state.focus_prompt();
