@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control Git tab refresh timing so successful `write`/`edit` results and completed `bash`/`shell` results proactively refresh Git status, including selected diff refresh when the Git tab is active.
 - Fixed Mission Control transcript wrapping for emoji variation-selector sequences so warning icons stay intact while card rows respect display width.
 
 ## [0.26.0] - 2026-06-01
