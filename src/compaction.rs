@@ -46,7 +46,12 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
     let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
     let selection = ProviderSelection::from_config(&provider_config)?;
     let provider = crate::agent::runner::provider_from_selection(&provider_config, &selection)?;
-    let budget = job.settings.context.clone().unwrap_or_default();
+    let budget = compaction_context_budget(
+        &job.settings,
+        &provider_config.paths,
+        &selection.provider,
+        &selection.model,
+    );
     compact_session_with_provider(CompactionProviderRun {
         paths: &provider_config.paths,
         session: &job.session,
@@ -100,6 +105,21 @@ fn compaction_effective_config(
         &compaction_config.provider,
         &compaction_config.model,
     )
+}
+
+fn compaction_context_budget(
+    settings: &Settings,
+    paths: &McPaths,
+    provider: &str,
+    model: &str,
+) -> ContextBudget {
+    let mut budget = settings.context.clone().unwrap_or_default();
+    if let Some(context_window) =
+        crate::model_catalog::cached_model_context_window(paths, provider, model)
+    {
+        budget.max_tokens = context_window;
+    }
+    budget
 }
 
 pub(crate) struct CompactionProviderRun<'a> {
@@ -216,7 +236,7 @@ mod tests {
     use serde_json::json;
     use std::{
         io::{Read, Write},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
         sync::{Arc, Mutex, atomic::AtomicBool},
         time::{Duration, Instant},
     };
@@ -256,6 +276,41 @@ mod tests {
             .unwrap();
     }
 
+    fn read_http_request(stream: &mut TcpStream) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut buffer = Vec::new();
+        let mut chunk = [0_u8; 8192];
+        let mut header_body_start = None;
+        let mut content_length = 0;
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+                Err(_) => break,
+            }
+            if header_body_start.is_none()
+                && let Some(header_end) = buffer.windows(4).position(|window| window == b"\r\n\r\n")
+            {
+                header_body_start = Some(header_end + 4);
+                if let Ok(headers) = std::str::from_utf8(&buffer[..header_end]) {
+                    content_length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse().ok())?
+                        })
+                        .unwrap_or(0);
+                }
+            }
+            if let Some(start) = header_body_start
+                && buffer.len() >= start + content_length
+            {
+                break;
+            }
+        }
+    }
+
     fn start_sse_server(summary: &'static str) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -265,9 +320,7 @@ mod tests {
             loop {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                        let mut buffer = [0_u8; 4096];
-                        let _ = stream.read(&mut buffer);
+                        read_http_request(&mut stream);
                         let payload =
                             format!("data: {{\"delta\":\"{summary}\"}}\n\ndata: [DONE]\n\n");
                         let response = format!(
@@ -289,6 +342,124 @@ mod tests {
             }
         });
         format!("http://{addr}/v1")
+    }
+
+    #[test]
+    fn compaction_context_budget_uses_cached_window_and_preserves_reserve() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-test");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[entry],
+        )
+        .unwrap();
+        let settings = Settings {
+            context: Some(ContextBudget {
+                enabled: true,
+                max_tokens: 128_000,
+                reserve_tokens: 40_000,
+                keep_recent_tokens: 20_000,
+            }),
+            ..Settings::default()
+        };
+
+        let budget = compaction_context_budget(
+            &settings,
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-test",
+        );
+
+        assert_eq!(budget.max_tokens, 196_000);
+        assert_eq!(budget.reserve_tokens, 40_000);
+        assert!(budget.enabled);
+        assert_eq!(budget.keep_recent_tokens, 20_000);
+    }
+
+    #[test]
+    fn compact_session_uses_cached_compaction_model_window_end_to_end() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let base_url = start_sse_server("cached summary");
+        let settings = Settings {
+            compaction: crate::config::CompactionSettings {
+                provider: Some("local-provider".to_string()),
+                model: Some("summary-model".to_string()),
+            },
+            custom_providers: std::collections::BTreeMap::from([(
+                "local-provider".to_string(),
+                crate::config::make_custom_provider_config("Local", &base_url, "").unwrap(),
+            )]),
+            ..Settings::default()
+        };
+        crate::config::write_settings(&paths, &settings).unwrap();
+        let mut entry =
+            crate::model_catalog::ModelCatalogEntry::new("local-provider", "summary-model");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache_for_configured_provider(
+            &paths,
+            "local-provider",
+            &[entry],
+        )
+        .unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"x".repeat(520_000)}),
+        );
+        append_event(
+            &session,
+            temp.path(),
+            "assistant_output",
+            json!({"text":"ack"}),
+        );
+        let request = build_compaction_request(&paths, &session, "summary-model", None).unwrap();
+        let default_error = ensure_compaction_request_fits(&request, &ContextBudget::default())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            default_error.contains("compaction request is estimated"),
+            "{default_error}"
+        );
+        let budget =
+            compaction_context_budget(&settings, &paths, "local-provider", "summary-model");
+        ensure_compaction_request_fits(&request, &budget).unwrap();
+        let active = EffectiveConfig {
+            provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+            model: Some("active-model".to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: None,
+            paths: paths.clone(),
+        };
+
+        let result = compact_session(CompactSessionJob {
+            active_config: active,
+            settings,
+            session: session.clone(),
+            cwd: temp.path().to_path_buf(),
+            cancellation: AgentCancellation::default(),
+            custom_instructions: None,
+        })
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(result.summary, "cached summary");
+        assert_eq!(result.provider, "local-provider");
+        assert_eq!(result.model, "summary-model");
+        let events = session.read_events().unwrap();
+        assert_eq!(events.last().unwrap().event_type, "compaction");
+        assert_eq!(events.last().unwrap().payload["provider"], "local-provider");
+        assert_eq!(events.last().unwrap().payload["model"], "summary-model");
     }
 
     #[test]

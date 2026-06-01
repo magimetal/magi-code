@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed `/compact` budget enforcement to use cached context-window metadata for the effective compaction provider/model while preserving explicit context reserve settings.
 - Fixed Mission Control transcript card borders, `[view-activity]` placement, truncation noise, and border-color alignment so tool output cards render cleanly across normal and narrow layouts.
 
 ### Documentation
