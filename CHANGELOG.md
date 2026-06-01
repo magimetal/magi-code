@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.28.2] - 2026-06-01
+
 ### Added
 
 - Added PRD-0059 tokenizer-backed live Mission Control context usage projection: OpenAI Codex-supported models use `tiktoken-rs`, unsupported providers/models keep fallback estimates, streaming assistant output updates context pressure live, and exact provider usage remains authoritative.

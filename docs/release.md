@@ -44,6 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.28.2`
+
+`v0.28.2` is a minor release because it adds user-visible live tokenizer-backed Mission Control context usage projection for OpenAI/Codex models, with fallback estimates and provider-exact reconciliation.
+
+Before tagging `v0.28.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.28.2"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.28.2] - YYYY-MM-DD` section.
+3. Confirm the `v0.28.2` changelog calls out:
+   - PRD-0059 tokenizer-backed live Mission Control context usage projection.
+   - `tiktoken-rs` use for OpenAI Codex-supported models.
+   - Fallback estimates for unsupported providers/models.
+   - Provider exact usage winning when available.
+   - Missing input/prompt usage fields no longer zeroing known nonzero context usage.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.28.2`.
+8. Publish a GitHub Release for `v0.28.2` using the changelog notes.
+
+Do not tag `v0.28.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.28.1`, or from a dirty working tree.
+
 ## Release `v0.28.1`
 
 `v0.28.1` is a patch release because it contains a focused session replay recovery fix for semantic-progress provider timeouts.
