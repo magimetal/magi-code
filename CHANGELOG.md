@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control active transcript-card border animation for visible running assistant/tool cards while preserving reduced/off effect modes and selection/modal/small-target skips.
+
 ### Fixed
 
 - Fixed Mission Control transcript wrapping for emoji variation-selector sequences so warning icons stay intact while card rows respect display width.
