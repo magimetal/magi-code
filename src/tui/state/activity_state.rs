@@ -1,6 +1,6 @@
 use super::transcript_state::transcript_metadata_fields;
 use crate::output::{ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus};
-use crate::tui::transcript;
+use crate::tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators, transcript};
 use std::collections::VecDeque;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,10 @@ pub(super) struct ActiveSubagentTask {
 
 impl ActiveToolTranscript {
     pub(super) fn render_line(&self) -> String {
-        let mut line = format!("tool: ⟳ {} · {}", self.label, self.activity);
+        let mut line = format!(
+            "tool: ⟳ {}{PADDED_INLINE_SEPARATOR}{}",
+            self.label, self.activity
+        );
         if let Some(subagents) = &self.subagents {
             for task in &subagents.tasks {
                 let branch = if subagents
@@ -39,7 +42,7 @@ impl ActiveToolTranscript {
                     "├─"
                 };
                 line.push_str(&format!(
-                    "\n  {branch} {} · {}",
+                    "\n  {branch} {}{PADDED_INLINE_SEPARATOR}{}",
                     task.label,
                     activity_status_text(task.status)
                 ));
@@ -158,11 +161,11 @@ fn task_label(task_key: &str, task: &serde_json::Value) -> String {
     {
         parts.push(format!("agent {agent}"));
     }
-    bounded_transcript_label(&parts.join(" · "), 80)
+    bounded_transcript_label(&parts.join(PADDED_INLINE_SEPARATOR), 80)
 }
 
 pub(super) fn bounded_transcript_label(value: &str, max_chars: usize) -> String {
-    let sanitized = transcript::sanitize_preview(value);
+    let sanitized = normalize_inline_separators(&transcript::sanitize_preview(value));
     let mut chars = sanitized.chars();
     let truncated: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {
@@ -197,7 +200,7 @@ pub(super) fn activity_status_text(status: ActivityStatus) -> &'static str {
 fn root_activity_text(status: ActivityStatus, metadata: &ActivityMetadata) -> String {
     let mut parts = vec![activity_status_text(status).to_string()];
     parts.extend(transcript_metadata_fields(&metadata.fields));
-    parts.join(" · ")
+    parts.join(PADDED_INLINE_SEPARATOR)
 }
 
 use super::MissionControlState;
@@ -631,8 +634,13 @@ impl MissionControlState {
             .then(|| node.metadata.label.clone())
         });
         match running {
-            Some(label) => format!("{completed}/{total} complete · current: {label}"),
-            None if failed > 0 => format!("{completed}/{total} complete · {failed} failed"),
+            Some(label) => format!(
+                "{completed}/{total} complete{PADDED_INLINE_SEPARATOR}current: {}",
+                normalize_inline_separators(&label)
+            ),
+            None if failed > 0 => {
+                format!("{completed}/{total} complete{PADDED_INLINE_SEPARATOR}{failed} failed")
+            }
             None => format!("{completed}/{total} complete"),
         }
     }

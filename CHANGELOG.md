@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Polished Mission Control TUI labels by converging inline separators to `•`, adding emoji transcript card role labels, and compacting the context status label.
+
 ### Fixed
 
 - Fixed Mission Control transcript wrapping for emoji variation-selector sequences so warning icons stay intact while card rows respect display width.

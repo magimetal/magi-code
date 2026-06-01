@@ -917,7 +917,7 @@ mod tests {
         let activity_id = ActivityId::new("tool-0");
         state
             .transcript
-            .push("tool: ✓ read · completed".to_string());
+            .push("tool: ✓ read • completed".to_string());
         state.transcript_activity_links.insert(
             0,
             crate::tui::transcript_cards::TranscriptActivityLink {

@@ -3,6 +3,7 @@ use crate::{
     output::{ActivityId, ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
     tui::{
+        PADDED_INLINE_SEPARATOR, normalize_inline_separators,
         state::{MissionControlState, activity_status_mark, compact_activity_metadata},
         theme::MATRIX_GREEN,
     },
@@ -104,10 +105,16 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
                     MATRIX_GREEN.kind(&node.kind, selected, activity_focused),
                 ),
                 Span::styled(" ", base_style),
-                Span::styled(redact_sensitive_text(&node.metadata.label), base_style),
+                Span::styled(
+                    normalize_inline_separators(&redact_sensitive_text(&node.metadata.label)),
+                    base_style,
+                ),
             ];
             if !metadata.is_empty() {
-                spans.push(Span::styled(" · ", MATRIX_GREEN.dim(activity_focused)));
+                spans.push(Span::styled(
+                    PADDED_INLINE_SEPARATOR,
+                    MATRIX_GREEN.dim(activity_focused),
+                ));
                 spans.push(Span::styled(metadata, MATRIX_GREEN.muted(activity_focused)));
             }
             lines.push(Line::from(spans));

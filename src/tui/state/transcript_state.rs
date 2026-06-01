@@ -1,3 +1,5 @@
+use crate::tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextUsageState {
     pub(crate) current_tokens: usize,
@@ -15,7 +17,7 @@ pub(super) fn transcript_tool_row(
         transcript_tool_label(call, summary)
     )];
     parts.extend(transcript_tool_metadata(summary).into_iter().take(4));
-    parts.join(" · ")
+    parts.join(PADDED_INLINE_SEPARATOR)
 }
 
 fn transcript_tool_label(
@@ -30,7 +32,7 @@ fn transcript_tool_label(
 
     match tool_name {
         "bash" | "shell" => tool_name.to_string(),
-        _ => summary.label.clone(),
+        _ => normalize_inline_separators(&summary.label),
     }
 }
 
@@ -51,12 +53,14 @@ pub(super) fn transcript_metadata_fields(fields: &[(String, String)]) -> Vec<Str
 }
 
 fn transcript_label_has_task_count(label: &str) -> bool {
-    label.split('·').any(|part| {
-        let part = part.trim();
-        part.strip_suffix(" tasks")
-            .or_else(|| part.strip_suffix(" task"))
-            .is_some_and(|count| count.trim().parse::<usize>().is_ok())
-    })
+    label
+        .split(|ch| ch == crate::tui::INLINE_SEPARATOR_CHAR || ch == '·')
+        .any(|part| {
+            let part = part.trim();
+            part.strip_suffix(" tasks")
+                .or_else(|| part.strip_suffix(" task"))
+                .is_some_and(|count| count.trim().parse::<usize>().is_ok())
+        })
 }
 
 fn transcript_count_label(value: &str, singular: &str, plural: &str) -> String {

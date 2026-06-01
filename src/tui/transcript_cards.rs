@@ -2,6 +2,7 @@ use crate::{
     output::{ActivityId, ActivityStatus, redact_sensitive_text},
     rendering::{DisplayLine, RenderInputKind, plain_projection, render},
     tui::{
+        INLINE_SEPARATOR_CHAR, normalize_inline_separators, rsplit_once_inline_separator,
         state::{MissionControlState, activity_status_mark, compact_activity_metadata},
         theme::MATRIX_GREEN,
         transcript::{self, TRANSCRIPT_TURN_SEPARATOR},
@@ -301,8 +302,13 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
 
     if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
         return match kind {
-            "you" => basic_card(id, TranscriptCardRole::UserPrompt, "You", body),
-            "thinking" => basic_card(id, TranscriptCardRole::Reasoning, "Reasoning summary", body),
+            "you" => basic_card(id, TranscriptCardRole::UserPrompt, "👤You", body),
+            "thinking" => basic_card(
+                id,
+                TranscriptCardRole::Reasoning,
+                "🧠Reasoning Summary",
+                body,
+            ),
             "assistant" => assistant_card(id, body, active_assistant),
             "tool" => tool_card(state, id, link, body),
             "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
@@ -338,13 +344,22 @@ fn basic_card(
     title: impl Into<String>,
     body: &str,
 ) -> TranscriptCard {
+    let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
+    let body = if matches!(
+        role,
+        TranscriptCardRole::Session | TranscriptCardRole::Error
+    ) {
+        normalize_inline_separators(&body)
+    } else {
+        body
+    };
     TranscriptCard {
         id,
         role,
         status: TranscriptCardStatus::None,
         title: title.into(),
         metadata: Vec::new(),
-        body: transcript::sanitize_preview(body.trim_end_matches('\n')),
+        body,
         assistant_lines: Vec::new(),
         children: Vec::new(),
     }
@@ -363,9 +378,9 @@ fn assistant_card(id: TranscriptCardId, body: &str, streaming: bool) -> Transcri
             TranscriptCardStatus::Success
         },
         title: if streaming {
-            "Assistant …".to_string()
+            "🤖Assistant …".to_string()
         } else {
-            "Assistant".to_string()
+            "🤖Assistant".to_string()
         },
         metadata: Vec::new(),
         body,
@@ -411,7 +426,8 @@ fn tool_card(
         }
         preview = bounded_lines(&node.preview, TOOL_PREVIEW_LINES);
     }
-    let body = transcript::sanitize_preview(body.trim_end_matches('\n'));
+    let body =
+        normalize_inline_separators(&transcript::sanitize_preview(body.trim_end_matches('\n')));
     if preview.is_empty() {
         preview = body.clone();
     }
@@ -470,7 +486,10 @@ fn tool_name_from_status_body(body: &str) -> Option<&str> {
 }
 
 fn tool_name_from_activity_label(label: &str) -> Option<&str> {
-    let first_segment = label.split('·').next()?.trim();
+    let first_segment = label
+        .split(|ch| ch == INLINE_SEPARATOR_CHAR || ch == '·')
+        .next()?
+        .trim();
     first_segment
         .split_whitespace()
         .next()
@@ -490,7 +509,7 @@ fn subagent_children(
                 .filter_map(|child_id| {
                     let node = state.nodes.get(child_id)?;
                     Some(TranscriptCardChild {
-                        label: node.metadata.label.clone(),
+                        label: normalize_inline_separators(&node.metadata.label),
                         status: transcript_status_from_activity(node.status),
                         metadata: vec![compact_activity_metadata(&node.metadata.fields, 3)]
                             .into_iter()
@@ -512,8 +531,7 @@ fn subagent_children(
             let rest = trimmed
                 .strip_prefix("├─ ")
                 .or_else(|| trimmed.strip_prefix("└─ "))?;
-            let (label, status) = rest
-                .rsplit_once(" · ")
+            let (label, status) = rsplit_once_inline_separator(rest)
                 .map(|(label, status)| (label, status_from_text(status)))
                 .unwrap_or((rest, TranscriptCardStatus::None));
             Some(TranscriptCardChild {
@@ -1251,6 +1269,9 @@ mod tests {
         );
         assert_eq!(cards[0].id.entry_index, 0);
         assert_eq!(cards[2].id.entry_index, 2);
+        assert_eq!(cards[0].title, "👤You");
+        assert_eq!(cards[1].title, "🧠Reasoning Summary");
+        assert_eq!(cards[2].title, "🤖Assistant");
     }
 
     #[test]
@@ -1278,7 +1299,7 @@ mod tests {
             message: "bad".into(),
         });
         state.record_canceled_transcript("prompt text");
-        state.transcript.push("session · restored".to_string());
+        state.transcript.push("session • restored".to_string());
         state.transcript.push("weird legacy prefix".to_string());
         state.invalidate_transcript_cache();
 
@@ -1316,7 +1337,7 @@ mod tests {
         let parent = ActivityId::new("call_parallel");
         state
             .transcript
-            .push("tool: ⟳ parallel_subagents · running".to_string());
+            .push("tool: ⟳ parallel_subagents • running".to_string());
         state.transcript_activity_links.insert(
             0,
             TranscriptActivityLink {
@@ -1329,7 +1350,7 @@ mod tests {
             parent_id: None,
             kind: ActivityKind::SubagentBatch,
             status: ActivityStatus::Running,
-            metadata: ActivityMetadata::new("parallel_subagents · 2 tasks"),
+            metadata: ActivityMetadata::new("parallel_subagents • 2 tasks"),
         });
         state.apply_activity_event(ActivityEvent::Started {
             id: ActivityId::new("call_parallel/g1"),
@@ -1470,7 +1491,7 @@ mod tests {
         let state = linked_tool_state(
             "call_parallel",
             "parallel_subagents",
-            "parallel_subagents · 2 tasks",
+            "parallel_subagents • 2 tasks",
             ActivityStatus::Running,
             vec![("tasks".to_string(), "2".to_string())],
             "STATUS: running\nTASK_COUNT: 2\nTASK_IDS: g1, g2\nsummary: total=2 completed=0 failed=0",
@@ -1509,10 +1530,10 @@ mod tests {
         let mut state = MissionControlState::default();
         let tool_id = ActivityId::new("call_read");
         let batch_id = ActivityId::new("call_parallel");
-        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript.push("tool: ✓ read • done".to_string());
         state
             .transcript
-            .push("tool: ⟳ parallel_subagents · running".to_string());
+            .push("tool: ⟳ parallel_subagents • running".to_string());
         state.transcript_activity_links.insert(
             0,
             TranscriptActivityLink {
@@ -1569,7 +1590,7 @@ mod tests {
     fn wide_activity_button_renders_on_bottom_right_border_line() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("call_read");
-        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript.push("tool: ✓ read • done".to_string());
         state.transcript_activity_links.insert(
             0,
             TranscriptActivityLink {
@@ -1724,7 +1745,7 @@ mod tests {
     fn activity_button_hit_testing_only_matches_button_columns() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("call_read");
-        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript.push("tool: ✓ read • done".to_string());
         state.transcript_activity_links.insert(
             0,
             TranscriptActivityLink {
@@ -1773,7 +1794,7 @@ mod tests {
     #[test]
     fn tool_card_without_activity_link_has_no_activity_button() {
         let state = MissionControlState {
-            transcript: vec!["tool: ✓ read · done".to_string()],
+            transcript: vec!["tool: ✓ read • done".to_string()],
             ..Default::default()
         };
 
@@ -1803,8 +1824,8 @@ mod tests {
         });
 
         let text = visual_text(&state);
-        assert!(text.contains("You\n  hello"));
-        assert!(text.contains("Assistant\n  world"));
+        assert!(text.contains("👤You\n  hello"));
+        assert!(text.contains("🤖Assistant\n  world"));
         assert!(!text.contains('╭'));
         assert!(!text.contains('│'));
     }
@@ -1852,7 +1873,7 @@ mod tests {
         assert!(rendered.last().is_some_and(|line| line.ends_with('╯')));
         for line in &rendered {
             assert_eq!(
-                line.chars().count(),
+                UnicodeWidthStr::width(line.as_str()),
                 usize::from(CARD_LAYOUT_MIN_WIDTH),
                 "{line}"
             );
@@ -1879,7 +1900,7 @@ mod tests {
 
         let copy_text = visual_text(&state);
 
-        assert!(copy_text.contains("You"));
+        assert!(copy_text.contains("👤You"));
         assert!(copy_text.contains("copy text without decoration"));
         for border in ['╭', '╮', '╰', '╯', '│', '─'] {
             assert!(
@@ -1937,13 +1958,13 @@ mod tests {
         state.apply_output_event(&OutputEvent::UserPrompt {
             text: "hello".into(),
         });
-        state.transcript.push("tool: ⟳ bash · running".to_string());
+        state.transcript.push("tool: ⟳ bash • running".to_string());
         let compact = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
         let threshold = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
         let wide = visual_lines(&state, 80);
 
-        assert!(compact.iter().any(|line| line.copy_text == "You"));
-        assert!(threshold.iter().any(|line| line.copy_text == "You"));
+        assert!(compact.iter().any(|line| line.copy_text == "👤You"));
+        assert!(threshold.iter().any(|line| line.copy_text == "👤You"));
         assert!(
             threshold
                 .iter()
@@ -2014,7 +2035,7 @@ mod tests {
         let id = ActivityId::new("call_read");
         state
             .transcript
-            .push("tool: ⟳ read src/lib.rs · running".to_string());
+            .push("tool: ⟳ read src/lib.rs • running".to_string());
         state.transcript_activity_links.insert(
             0,
             TranscriptActivityLink {

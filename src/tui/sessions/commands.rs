@@ -5,7 +5,7 @@ use crate::{
         Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
     },
     shell::{ShellState, handle_builtin},
-    tui::{TuiEvent, state},
+    tui::{PADDED_INLINE_SEPARATOR, TuiEvent, state},
 };
 use crossbeam_channel::Receiver;
 use std::{
@@ -249,7 +249,7 @@ fn compact_preview_error(error: &str) -> String {
         .filter(|line| !line.is_empty())
         .take(1)
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(PADDED_INLINE_SEPARATOR)
 }
 
 pub(crate) fn execute_switch_session_command(
@@ -795,7 +795,7 @@ mod tests {
             vec![
                 "you: target prompt".to_string(),
                 "assistant: target answer".to_string(),
-                "tool: ✓ read file.txt · 1 line".to_string(),
+                "tool: ✓ read file.txt • 1 line".to_string(),
             ]
         );
         assert_eq!(ui_state.visible_nodes().len(), 1);

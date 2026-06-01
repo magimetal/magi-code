@@ -1,7 +1,10 @@
 use super::transcript::sanitize_preview;
-use crate::output::{
-    ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, is_credential_like_key,
-    redact_sensitive_text,
+use crate::{
+    output::{
+        ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, is_credential_like_key,
+        redact_sensitive_text,
+    },
+    tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators},
 };
 
 pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;
@@ -28,12 +31,12 @@ pub(crate) fn activity_detail_text(node: &ActivityNode) -> String {
         "type:",
         activity_kind_label(&node.kind),
         "label:",
-        redact_sensitive_text(&node.metadata.label)
+        normalize_inline_separators(&redact_sensitive_text(&node.metadata.label))
     );
 
     if let Some(detail) = &node.metadata.detail {
         text.push_str("\nsummary: ");
-        text.push_str(&redact_sensitive_text(detail));
+        text.push_str(&normalize_inline_separators(&redact_sensitive_text(detail)));
     }
 
     if !node.metadata.fields.is_empty() {
@@ -91,11 +94,11 @@ pub(crate) fn compact_activity_metadata(fields: &[(String, String)], max_fields:
         .take(max_fields)
         .map(|(key, value)| compact_activity_metadata_part(key, value))
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(PADDED_INLINE_SEPARATOR)
 }
 
 fn compact_activity_metadata_part(key: &str, value: &str) -> String {
-    let value = redact_activity_metadata_value(key, value);
+    let value = normalize_inline_separators(&redact_activity_metadata_value(key, value));
     match key {
         "identity" => format!("identity: {value}"),
         _ => format!("{} {value}", display_metadata_key(key)),

@@ -951,7 +951,7 @@ mod tests {
             right_column_tab: RightColumnTab::Git,
             ..Default::default()
         };
-        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript.push("tool: ✓ read • done".to_string());
         state.transcript_activity_links.insert(
             0,
             state::TranscriptActivityLink {
@@ -1025,7 +1025,7 @@ mod tests {
         let area = ratatui::layout::Rect::new(0, 0, 100, 30);
         let mut state = state::MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-            transcript: vec!["tool: ✓ read · done".to_string()],
+            transcript: vec!["tool: ✓ read • done".to_string()],
             ..Default::default()
         };
         let transcript = render::layout_for(area, &state)
