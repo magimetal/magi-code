@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added Mission Control active transcript-card border animation for visible running assistant/tool cards while preserving reduced/off effect modes and selection/modal/small-target skips.
 
+### Changed
+
+- Reduced issue #47 CPU churn across Mission Control and related hot paths by using adaptive idle polling, gating invisible cursor/effect redraws, coalescing activity preview deltas, narrowing activity-cache invalidation, reusing effect layouts, throttling process cleanup probes, and cutting startup/SSE parser work.
+
 ### Fixed
 
 - Fixed Mission Control assistant Markdown/code-block copy text so app-owned transcript selection excludes visual code gutter rails while rendering still shows them.

@@ -4,7 +4,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use walkdir::WalkDir;
 
 pub const DISCOVERY_SKILL_MAX_BYTES: u64 = 1024 * 1024;
 
@@ -75,34 +74,15 @@ fn discover_additional_root(root: &Path, discovery: &mut SkillDiscovery) {
 }
 
 fn discover_root(root: &Path, discovery: &mut SkillDiscovery) {
-    if !root.exists() {
+    let Ok(root_metadata) = fs::metadata(root) else {
+        return;
+    };
+    if !root_metadata.is_dir() {
         return;
     }
+
     let mut skill_files = Vec::new();
-    for entry in WalkDir::new(root).min_depth(2).max_depth(3).into_iter() {
-        match entry {
-            Ok(entry) => {
-                let path = entry.into_path();
-                if path.file_name().is_some_and(|name| name == "SKILL.md") {
-                    if path.parent().and_then(Path::file_name).is_none() {
-                        discovery.diagnostics.push(SkillDiagnostic {
-                            path,
-                            message: "invalid skill path shape".to_string(),
-                        });
-                    } else {
-                        skill_files.push(path);
-                    }
-                }
-            }
-            Err(error) => discovery.diagnostics.push(SkillDiagnostic {
-                path: error
-                    .path()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| root.to_path_buf()),
-                message: error.to_string(),
-            }),
-        }
-    }
+    collect_shallow_skill_files(root, discovery, &mut skill_files);
     skill_files.sort();
 
     for path in skill_files {
@@ -116,6 +96,75 @@ fn discover_root(root: &Path, discovery: &mut SkillDiscovery) {
             }),
         }
     }
+}
+
+fn collect_shallow_skill_files(
+    root: &Path,
+    discovery: &mut SkillDiscovery,
+    skill_files: &mut Vec<PathBuf>,
+) {
+    let entries = match sorted_read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            discovery.diagnostics.push(SkillDiagnostic {
+                path: root.to_path_buf(),
+                message: error.to_string(),
+            });
+            return;
+        }
+    };
+
+    for entry in entries {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            discovery.diagnostics.push(SkillDiagnostic {
+                path,
+                message: "could not read skill path file type".to_string(),
+            });
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+
+        let direct_skill = path.join("SKILL.md");
+        if direct_skill.exists() {
+            skill_files.push(direct_skill);
+        }
+
+        let nested_entries = match sorted_read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) => {
+                discovery.diagnostics.push(SkillDiagnostic {
+                    path,
+                    message: error.to_string(),
+                });
+                continue;
+            }
+        };
+        for nested in nested_entries {
+            let nested_path = nested.path();
+            let Ok(nested_type) = nested.file_type() else {
+                discovery.diagnostics.push(SkillDiagnostic {
+                    path: nested_path,
+                    message: "could not read skill path file type".to_string(),
+                });
+                continue;
+            };
+            if nested_type.is_dir() {
+                let nested_skill = nested_path.join("SKILL.md");
+                if nested_skill.exists() {
+                    skill_files.push(nested_skill);
+                }
+            }
+        }
+    }
+}
+
+fn sorted_read_dir(path: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    let mut entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.path());
+    Ok(entries)
 }
 
 pub fn filter_enabled_skills(

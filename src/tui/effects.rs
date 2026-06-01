@@ -1,5 +1,5 @@
 use super::{
-    layout::layout_for,
+    layout::{TuiLayout, layout_for},
     render,
     state::{ActivityCompletionTrigger, ActivityMovementTrigger, MissionControlState},
     theme::MATRIX_GREEN,
@@ -115,8 +115,11 @@ impl TuiEffects {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_tick);
         self.last_tick = now;
-        self.update_running_status_frame(now);
         elapsed.into()
+    }
+
+    pub(crate) fn update_timers(&mut self) {
+        self.update_running_status_frame(Instant::now());
     }
 
     pub(crate) fn frame(&self) -> TuiEffectFrame {
@@ -144,10 +147,11 @@ impl TuiEffects {
             return;
         }
         let area = frame.area();
-        self.sync_activity_targets(area, state);
-        self.sync_transcript_card_targets(area, state);
-        self.sync_active_transcript_card_targets(area, state);
-        self.sync_assistant_reveal_target(area, state);
+        let layout = layout_for(area, state);
+        self.sync_activity_targets_with_layout(layout, state);
+        self.sync_transcript_card_targets_with_layout(layout, state);
+        self.sync_active_transcript_card_targets_with_layout(layout, state);
+        self.sync_assistant_reveal_target_with_layout(layout, state);
         if area.width > 0 && area.height > 0 {
             self.manager
                 .process_effects(elapsed, frame.buffer_mut(), area);
@@ -272,73 +276,6 @@ impl TuiEffects {
         );
     }
 
-    pub(crate) fn trigger_transcript_activity_card(
-        &mut self,
-        terminal_area: Rect,
-        state: &MissionControlState,
-        trigger: &ActivityCompletionTrigger,
-    ) {
-        if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full)
-            || !transcript_effects_visible(state)
-        {
-            return;
-        }
-        let layout = layout_for(terminal_area, state);
-        let Some(target) = render::transcript::transcript_card_target_area_for_activity(
-            layout.transcript,
-            state,
-            &trigger.id,
-        ) else {
-            return;
-        };
-        self.insert_transcript_card_target(
-            target.id,
-            target.area,
-            transcript_card_finalization_effect(trigger.status),
-        );
-    }
-
-    pub(crate) fn trigger_activity_completion(
-        &mut self,
-        terminal_area: Rect,
-        state: &MissionControlState,
-        trigger: &ActivityCompletionTrigger,
-    ) {
-        if self.mode == TuiEffectMode::Off {
-            return;
-        }
-        let Some(effect) = activity_completion_effect(trigger.status) else {
-            return;
-        };
-        let layout = layout_for(terminal_area, state);
-        let Some(area) = visible_activity_effect_area(layout.activity_tree, state, &trigger.id)
-        else {
-            return;
-        };
-        self.insert_activity_completion_target(trigger.id.clone(), area, effect);
-    }
-
-    pub(crate) fn trigger_activity_movement(
-        &mut self,
-        terminal_area: Rect,
-        state: &MissionControlState,
-        trigger: &ActivityMovementTrigger,
-    ) {
-        if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full) {
-            return;
-        }
-        let now = Instant::now();
-        let layout = layout_for(terminal_area, state);
-        let Some(area) = visible_activity_effect_area(layout.activity_tree, state, &trigger.id)
-        else {
-            return;
-        };
-        if !self.allow_activity_movement_trigger(&trigger.id, now) {
-            return;
-        }
-        self.insert_activity_movement_target(trigger.id.clone(), area, activity_movement_effect());
-    }
-
     pub(crate) fn trigger_assistant_reveal(
         &mut self,
         terminal_area: Rect,
@@ -368,6 +305,103 @@ impl TuiEffects {
             area_ref,
         });
         self.last_assistant_reveal_identity = Some(target.identity);
+    }
+
+    pub(crate) fn trigger_activity_completion_batch(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+        triggers: &[ActivityCompletionTrigger],
+    ) {
+        if triggers.is_empty() {
+            return;
+        }
+        let layout = layout_for(terminal_area, state);
+        for trigger in triggers {
+            if self.mode != TuiEffectMode::Off
+                && let Some(effect) = activity_completion_effect(trigger.status)
+                && let Some(area) =
+                    visible_activity_effect_area(layout.activity_tree, state, &trigger.id)
+            {
+                self.insert_activity_completion_target(trigger.id.clone(), area, effect);
+            }
+            if matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full)
+                && transcript_effects_visible(state)
+                && let Some(target) = render::transcript::transcript_card_target_area_for_activity(
+                    layout.transcript,
+                    state,
+                    &trigger.id,
+                )
+            {
+                self.insert_transcript_card_target(
+                    target.id,
+                    target.area,
+                    transcript_card_finalization_effect(trigger.status),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn trigger_activity_movement_batch(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+        triggers: &[ActivityMovementTrigger],
+    ) {
+        if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full)
+            || triggers.is_empty()
+        {
+            return;
+        }
+        let now = Instant::now();
+        let layout = layout_for(terminal_area, state);
+        for trigger in triggers {
+            let Some(area) = visible_activity_effect_area(layout.activity_tree, state, &trigger.id)
+            else {
+                continue;
+            };
+            if self.allow_activity_movement_trigger(&trigger.id, now) {
+                self.insert_activity_movement_target(
+                    trigger.id.clone(),
+                    area,
+                    activity_movement_effect(),
+                );
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_transcript_activity_card(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+        trigger: &ActivityCompletionTrigger,
+    ) {
+        self.trigger_activity_completion_batch(terminal_area, state, std::slice::from_ref(trigger));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_activity_completion(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+        trigger: &ActivityCompletionTrigger,
+    ) {
+        self.trigger_activity_completion_batch(terminal_area, state, std::slice::from_ref(trigger));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trigger_activity_movement(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+        trigger: &ActivityMovementTrigger,
+    ) {
+        self.trigger_activity_movement_batch(terminal_area, state, std::slice::from_ref(trigger));
+    }
+
+    pub(crate) fn running_prompt_animating(&self) -> bool {
+        self.running_status_animates() && self.running_prompt_active
     }
 
     fn update_running_status_frame(&mut self, now: Instant) {
@@ -490,8 +524,17 @@ impl TuiEffects {
         true
     }
 
+    #[cfg(test)]
     fn sync_activity_targets(&mut self, terminal_area: Rect, state: &MissionControlState) {
         let layout = layout_for(terminal_area, state);
+        self.sync_activity_targets_with_layout(layout, state);
+    }
+
+    fn sync_activity_targets_with_layout(
+        &mut self,
+        layout: TuiLayout,
+        state: &MissionControlState,
+    ) {
         sync_activity_target_set(
             &mut self.manager,
             &mut self.activity_completion_targets,
@@ -510,8 +553,17 @@ impl TuiEffects {
         );
     }
 
+    #[cfg(test)]
     fn sync_transcript_card_targets(&mut self, terminal_area: Rect, state: &MissionControlState) {
         let layout = layout_for(terminal_area, state);
+        self.sync_transcript_card_targets_with_layout(layout, state);
+    }
+
+    fn sync_transcript_card_targets_with_layout(
+        &mut self,
+        layout: TuiLayout,
+        state: &MissionControlState,
+    ) {
         let ids = self
             .transcript_card_targets
             .keys()
@@ -540,16 +592,25 @@ impl TuiEffects {
         }
     }
 
+    #[cfg(test)]
     fn sync_active_transcript_card_targets(
         &mut self,
         terminal_area: Rect,
+        state: &MissionControlState,
+    ) {
+        let layout = layout_for(terminal_area, state);
+        self.sync_active_transcript_card_targets_with_layout(layout, state);
+    }
+
+    fn sync_active_transcript_card_targets_with_layout(
+        &mut self,
+        layout: TuiLayout,
         state: &MissionControlState,
     ) {
         if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full) {
             self.cancel_active_transcript_card_targets();
             return;
         }
-        let layout = layout_for(terminal_area, state);
         let targets =
             render::transcript::running_transcript_card_target_areas(layout.transcript, state);
         let target_ids = targets
@@ -581,7 +642,17 @@ impl TuiEffects {
         }
     }
 
+    #[cfg(test)]
     fn sync_assistant_reveal_target(&mut self, terminal_area: Rect, state: &MissionControlState) {
+        let layout = layout_for(terminal_area, state);
+        self.sync_assistant_reveal_target_with_layout(layout, state);
+    }
+
+    fn sync_assistant_reveal_target_with_layout(
+        &mut self,
+        layout: TuiLayout,
+        state: &MissionControlState,
+    ) {
         let Some(active_identity) = self
             .assistant_reveal_target
             .as_ref()
@@ -593,7 +664,6 @@ impl TuiEffects {
             self.cancel_assistant_reveal();
             return;
         }
-        let layout = layout_for(terminal_area, state);
         match render::transcript::assistant_reveal_target_area(layout.transcript, state) {
             Some(target) if target.identity == active_identity => {
                 if let Some(active_target) = self.assistant_reveal_target.as_ref() {

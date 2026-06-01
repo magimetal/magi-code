@@ -166,13 +166,7 @@ fn collect_file_autocomplete_path(
     is_file: bool,
     paths: &mut Vec<String>,
 ) {
-    if !is_file {
-        return;
-    }
-    let Ok(path) = path.canonicalize() else {
-        return;
-    };
-    if !path.starts_with(root) {
+    if !is_file || path.is_absolute() != root.is_absolute() {
         return;
     }
     let Ok(relative) = path.strip_prefix(root) else {
