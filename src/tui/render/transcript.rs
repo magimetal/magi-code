@@ -151,6 +151,49 @@ pub(crate) fn transcript_card_target_area_for_id(
     transcript_card_target_area(transcript_area, state, |id| id == target_id)
 }
 
+pub(crate) fn running_transcript_card_target_areas(
+    transcript_area: Rect,
+    state: &MissionControlState,
+) -> Vec<TranscriptCardEffectTarget> {
+    if state.selection.is_some() || !crate::tui::effects::transcript_effects_visible(state) {
+        return Vec::new();
+    }
+    let text_area = super::transcript_text_area_for_pane(transcript_area);
+    if text_area.width < crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH
+        || text_area.height == 0
+    {
+        return Vec::new();
+    }
+    let running_ids = crate::tui::transcript_cards::project_cards(state)
+        .into_iter()
+        .filter(|card| card.status == crate::tui::transcript_cards::TranscriptCardStatus::Running)
+        .map(|card| card.id)
+        .collect::<Vec<_>>();
+    if running_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let lines = crate::tui::transcript_cards::visual_lines(state, text_area.width);
+    let render_scroll =
+        usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
+    let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
+    running_ids
+        .into_iter()
+        .filter_map(|target_id| {
+            let (card_id, start, end) =
+                transcript_card_line_range_by(&lines, |id| id == &target_id)?;
+            visible_rect_for_logical_range(
+                &lines,
+                (start, end),
+                render_scroll,
+                visible_end,
+                text_area,
+            )
+            .map(|area| TranscriptCardEffectTarget { id: card_id, area })
+        })
+        .collect()
+}
+
 fn transcript_card_target_area(
     transcript_area: Rect,
     state: &MissionControlState,
@@ -382,17 +425,29 @@ fn visual_line_with_selection(
     copy_end: usize,
 ) -> Line<'static> {
     let rendered_text = crate::tui::transcript_cards::rendered_line_text(&visual_line.line);
-    let prefix_byte = byte_index_for_display_column(
-        &rendered_text,
-        usize::from(visual_line.visual_copy_column_offset),
-    );
-    let rendered_start = prefix_byte
-        .saturating_add(copy_start.min(visual_line.copy_text.len()))
-        .min(rendered_text.len());
-    let rendered_end = prefix_byte
-        .saturating_add(copy_end.min(visual_line.copy_text.len()))
-        .min(rendered_text.len());
+    let copy_start = copy_start.min(visual_line.copy_text.len());
+    let copy_end = copy_end.min(visual_line.copy_text.len());
+    let rendered_start_column = usize::from(visual_line.visual_copy_column_offset)
+        .saturating_add(display_width_for_prefix(&visual_line.copy_text, copy_start));
+    let rendered_end_column = usize::from(visual_line.visual_copy_column_offset)
+        .saturating_add(display_width_for_prefix(&visual_line.copy_text, copy_end));
+    let rendered_start = byte_index_for_display_column(&rendered_text, rendered_start_column);
+    let rendered_end = byte_index_for_display_column(&rendered_text, rendered_end_column);
     line_with_rendered_selection(&visual_line.line, rendered_start, rendered_end)
+}
+
+fn display_width_for_prefix(text: &str, byte_end: usize) -> usize {
+    let byte_end = byte_end.min(text.len());
+    let safe_end = if text.is_char_boundary(byte_end) {
+        byte_end
+    } else {
+        text.char_indices()
+            .map(|(index, _)| index)
+            .take_while(|index| *index < byte_end)
+            .last()
+            .unwrap_or(0)
+    };
+    unicode_width::UnicodeWidthStr::width(&text[..safe_end])
 }
 
 fn line_with_rendered_selection(
@@ -756,6 +811,128 @@ mod tests {
             buffer[(row_start.0 + 7, row_start.1)].bg,
             MATRIX_GREEN.selection
         );
+    }
+
+    #[test]
+    fn compact_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "```text\nalpha\n```".to_string(),
+        });
+        let area = Rect::new(
+            0,
+            0,
+            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 1,
+            8,
+        );
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let alpha_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
+            .iter()
+            .position(|line| {
+                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("  │ alpha")
+            })
+            .expect("alpha row");
+        let start = state
+            .transcript_text_position_for_cell(
+                alpha_row as u16,
+                4,
+                text_area.height,
+                text_area.width,
+            )
+            .expect("selection start");
+        let end = state
+            .transcript_text_position_for_cell(
+                alpha_row as u16,
+                9,
+                text_area.height,
+                text_area.width,
+            )
+            .expect("selection end");
+        state.start_selection(TuiPane::Transcript, start);
+        state.update_selection(TuiPane::Transcript, end);
+
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let row_start = find_text(buffer, "  │ alpha").expect("compact code row");
+        assert_ne!(
+            buffer[(row_start.0 + 2, row_start.1)].bg,
+            MATRIX_GREEN.selection
+        );
+        assert_ne!(
+            buffer[(row_start.0 + 3, row_start.1)].bg,
+            MATRIX_GREEN.selection
+        );
+        for offset in 4..9 {
+            assert_eq!(
+                buffer[(row_start.0 + offset, row_start.1)].bg,
+                MATRIX_GREEN.selection
+            );
+        }
+    }
+
+    #[test]
+    fn wide_assistant_code_gutter_selection_renders_alpha_without_utf8_panic() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "```text\nalpha\n```".to_string(),
+        });
+        let area = Rect::new(
+            0,
+            0,
+            crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH + 2,
+            8,
+        );
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let alpha_row = crate::tui::transcript_cards::visual_lines(&state, text_area.width)
+            .iter()
+            .position(|line| {
+                crate::tui::transcript_cards::rendered_line_text(&line.line).contains("│   │ alpha")
+            })
+            .expect("alpha row");
+        let start = state
+            .transcript_text_position_for_cell(
+                alpha_row as u16,
+                6,
+                text_area.height,
+                text_area.width,
+            )
+            .expect("selection start");
+        let end = state
+            .transcript_text_position_for_cell(
+                alpha_row as u16,
+                11,
+                text_area.height,
+                text_area.width,
+            )
+            .expect("selection end");
+        state.start_selection(TuiPane::Transcript, start);
+        state.update_selection(TuiPane::Transcript, end);
+
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let row_start = find_text(buffer, "│   │ alpha").expect("wide code row");
+        for offset in [0, 4, 5] {
+            assert_ne!(
+                buffer[(row_start.0 + offset, row_start.1)].bg,
+                MATRIX_GREEN.selection
+            );
+        }
+        for offset in 6..11 {
+            assert_eq!(
+                buffer[(row_start.0 + offset, row_start.1)].bg,
+                MATRIX_GREEN.selection
+            );
+        }
     }
 
     fn long_transcript_state() -> MissionControlState {

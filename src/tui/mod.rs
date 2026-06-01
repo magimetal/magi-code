@@ -56,6 +56,7 @@ use crate::{
     sessions::{Session, SessionEventKind, SessionManager, record_session_event},
     shell::ShellState,
     skills::{SkillDiscovery, filter_enabled_skills},
+    tools::ToolCapability,
     update_check::UpdateCheckResult,
 };
 use anyhow::Result;
@@ -160,6 +161,7 @@ struct DrainResult {
     assistant_reveal: bool,
     transcript_card_arrival: bool,
     model_catalog_finished: bool,
+    git_refresh: Option<git::GitRefreshReason>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -308,6 +310,24 @@ impl DrainResult {
         self.assistant_reveal |= other.assistant_reveal;
         self.transcript_card_arrival |= other.transcript_card_arrival;
         self.model_catalog_finished |= other.model_catalog_finished;
+        self.git_refresh = strongest_git_refresh(self.git_refresh, other.git_refresh);
+    }
+}
+
+fn strongest_git_refresh(
+    current: Option<git::GitRefreshReason>,
+    next: Option<git::GitRefreshReason>,
+) -> Option<git::GitRefreshReason> {
+    use git::GitRefreshReason::{SelectedDiffOnly, StatusAndSelectedDiff, StatusOnly};
+    match (current, next) {
+        (None, reason) | (reason, None) => reason,
+        (Some(StatusAndSelectedDiff), _) | (_, Some(StatusAndSelectedDiff)) => {
+            Some(StatusAndSelectedDiff)
+        }
+        (Some(StatusOnly), Some(SelectedDiffOnly)) | (Some(SelectedDiffOnly), Some(StatusOnly)) => {
+            Some(StatusAndSelectedDiff)
+        }
+        (Some(reason), Some(_)) => Some(reason),
     }
 }
 
@@ -417,6 +437,33 @@ fn apply_output_event_to_state(
     state.apply_output_event(&event);
     result.changed = true;
     result.transcript_card_arrival |= triggers_transcript_card;
+    result.git_refresh = strongest_git_refresh(
+        result.git_refresh,
+        git_refresh_for_output_event(state, &event),
+    );
+}
+
+fn git_refresh_for_output_event(
+    state: &state::MissionControlState,
+    event: &OutputEvent,
+) -> Option<git::GitRefreshReason> {
+    let OutputEvent::ToolResult { call, result, .. } = event else {
+        return None;
+    };
+    let capability = ToolCapability::from_dispatch_name(&call.name)?;
+    let refresh = match capability {
+        ToolCapability::Write | ToolCapability::Edit if result.success => true,
+        ToolCapability::Bash => true,
+        _ => false,
+    };
+    if !refresh {
+        return None;
+    }
+    Some(if state.right_column_tab() == state::RightColumnTab::Git {
+        git::GitRefreshReason::StatusAndSelectedDiff
+    } else {
+        git::GitRefreshReason::StatusOnly
+    })
 }
 
 fn apply_activity_event_to_state(
@@ -887,6 +934,9 @@ impl MissionControlApp {
         let mut pacer = VisualPacer::default();
         loop {
             let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+            if self.handle_drain_git_refresh(&mut state, &drain_result) {
+                needs_redraw = true;
+            }
             let mut assistant_reveal_from_worker_fallback = false;
             if drain_result.run_finished {
                 let worker_finished = self.join_completed_worker(&mut state);
@@ -1227,6 +1277,18 @@ impl MissionControlApp {
         Ok(())
     }
 
+    fn handle_drain_git_refresh(
+        &self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        let Some(reason) = drain_result.git_refresh else {
+            return false;
+        };
+        self.refresh_git_pane(ui_state, reason);
+        true
+    }
+
     fn refresh_git_pane(
         &self,
         ui_state: &mut state::MissionControlState,
@@ -1473,6 +1535,7 @@ impl MissionControlApp {
             .is_some_and(|worker| worker.handle.is_finished())
         {
             let drain_result = drain_tui_events_with_pacer(receiver, ui_state, pacer);
+            self.handle_drain_git_refresh(ui_state, &drain_result);
             if drain_result.run_finished {
                 self.join_completed_worker(ui_state);
             }
@@ -2399,6 +2462,177 @@ mod tests {
 
     fn test_area() -> ratatui::layout::Rect {
         ratatui::layout::Rect::new(0, 0, 100, 30)
+    }
+
+    fn tool_call(name: &str) -> crate::providers::ToolCall {
+        crate::providers::ToolCall {
+            id: format!("call-{name}"),
+            name: name.to_string(),
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    fn tool_result(name: &str, success: bool) -> crate::tools::ToolResult {
+        crate::tools::ToolResult {
+            tool_name: name.to_string(),
+            success,
+            content: String::new(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        }
+    }
+
+    fn tool_summary(name: &str, success: bool) -> crate::output::ToolDisplaySummary {
+        crate::output::ToolDisplaySummary {
+            tool_name: name.to_string(),
+            status: if success {
+                crate::output::ToolStatus::Success
+            } else {
+                crate::output::ToolStatus::Failure
+            },
+            unicode_mark: if success { "✓" } else { "✗" },
+            ascii_mark: if success { "ok" } else { "err" },
+            label: name.to_string(),
+            metadata: Vec::new(),
+        }
+    }
+
+    fn send_tool_result(sender: &Sender<TuiEvent>, name: &str, success: bool) {
+        sender
+            .send(TuiEvent::Output(OutputEvent::ToolResult {
+                call: Box::new(tool_call(name)),
+                result: Box::new(tool_result(name, success)),
+                summary: Box::new(tool_summary(name, success)),
+            }))
+            .unwrap();
+    }
+
+    #[test]
+    fn successful_write_tool_result_requests_git_refresh() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        send_tool_result(&sender, "write", true);
+        let mut state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(result.git_refresh, Some(git::GitRefreshReason::StatusOnly));
+    }
+
+    #[test]
+    fn failed_bash_tool_result_requests_git_refresh() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        send_tool_result(&sender, "bash", false);
+        let mut state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(result.git_refresh, Some(git::GitRefreshReason::StatusOnly));
+    }
+
+    #[test]
+    fn active_git_tab_tool_result_requests_status_and_selected_diff() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        send_tool_result(&sender, "edit", true);
+        let mut state = state::MissionControlState::default();
+        state.set_right_column_tab(state::RightColumnTab::Git);
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(
+            result.git_refresh,
+            Some(git::GitRefreshReason::StatusAndSelectedDiff)
+        );
+    }
+
+    #[test]
+    fn git_refresh_ignores_read_only_and_failed_file_tool_results() {
+        for (name, success) in [("read", true), ("write", false), ("edit", false)] {
+            let (sender, receiver) = bounded::<TuiEvent>(1);
+            send_tool_result(&sender, name, success);
+            let mut state = state::MissionControlState::default();
+
+            let result = drain_tui_events(&receiver, &mut state);
+
+            assert_eq!(result.git_refresh, None, "{name} success={success}");
+        }
+    }
+
+    #[test]
+    fn shell_tool_result_requests_git_refresh_even_when_failed() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        send_tool_result(&sender, "shell", false);
+        let mut state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(result.git_refresh, Some(git::GitRefreshReason::StatusOnly));
+    }
+
+    #[test]
+    fn git_refresh_strongest_request_wins() {
+        let mut result = DrainResult {
+            git_refresh: Some(git::GitRefreshReason::StatusOnly),
+            ..Default::default()
+        };
+        result.merge(DrainResult {
+            git_refresh: Some(git::GitRefreshReason::StatusAndSelectedDiff),
+            ..Default::default()
+        });
+
+        assert_eq!(
+            result.git_refresh,
+            Some(git::GitRefreshReason::StatusAndSelectedDiff)
+        );
+    }
+
+    #[test]
+    fn git_refresh_signal_is_consumed_by_secondary_submit_drain() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let init = std::process::Command::new("git")
+            .arg("init")
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert!(
+            init.status.success(),
+            "{}",
+            String::from_utf8_lossy(&init.stderr)
+        );
+        std::fs::write(temp.path().join("changed.txt"), "changed").unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        send_tool_result(&sender, "write", true);
+        let mut app = test_app(&temp, sender);
+        let handle = std::thread::spawn(|| {});
+        while !handle.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.worker = Some(WorkerState {
+            handle,
+            cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+        });
+        let mut ui_state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+
+        app.submit_with_pacer(
+            "/help".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+            &mut pacer,
+        );
+
+        assert!(
+            ui_state
+                .git_pane
+                .rows
+                .iter()
+                .any(|row| row.path == "changed.txt"),
+            "rows: {:?}",
+            ui_state.git_pane.rows
+        );
     }
 
     #[test]

@@ -2466,6 +2466,42 @@ mod tests {
     }
 
     #[test]
+    fn activity_tree_shows_subagent_reasoning_lines_as_children() {
+        let mut state = MissionControlState::default();
+        let task = ActivityId::new("subagents/g1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 · inspect"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("subagents/g1/reasoning/1"),
+            parent_id: Some(task.clone()),
+            kind: ActivityKind::Assistant,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata {
+                label: "reasoning: checked inputs".to_string(),
+                detail: Some("checked inputs".to_string()),
+                fields: Vec::new(),
+            },
+        });
+
+        let visible = state.visible_nodes();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0], (0, task));
+        assert_eq!(visible[1].0, 1);
+        state.selected = 1;
+        let detail = state.selected_activity_text();
+        assert!(
+            detail.contains("label: reasoning: checked inputs"),
+            "{detail}"
+        );
+        assert!(detail.contains("summary: checked inputs"), "{detail}");
+    }
+
+    #[test]
     fn cached_transcript_lines_match_uncached_projection() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::UserPrompt {

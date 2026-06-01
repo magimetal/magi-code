@@ -26,6 +26,7 @@ const RUNNING_STATUS_STATIC: &str = "run";
 const MAX_ACTIVITY_COMPLETION_EFFECTS: usize = 16;
 const MAX_ACTIVITY_MOVEMENT_EFFECTS: usize = 16;
 const MAX_TRANSCRIPT_CARD_EFFECTS: usize = 16;
+const MAX_ACTIVE_TRANSCRIPT_CARD_EFFECTS: usize = 16;
 const ACTIVITY_MOVEMENT_PER_ID_INTERVAL: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,6 +36,7 @@ enum TuiFxKey {
     ActivityCompletion(ActivityId),
     ActivityMovement(ActivityId),
     TranscriptCard(TranscriptCardId),
+    ActiveTranscriptCard(TranscriptCardId),
     AssistantReveal,
     #[default]
     PromptSubmit,
@@ -78,6 +80,8 @@ pub(crate) struct TuiEffects {
     activity_movement_last_by_id: BTreeMap<ActivityId, Instant>,
     transcript_card_targets: BTreeMap<TranscriptCardId, TranscriptCardEffectTarget>,
     transcript_card_order: VecDeque<TranscriptCardId>,
+    active_transcript_card_targets: BTreeMap<TranscriptCardId, TranscriptCardEffectTarget>,
+    active_transcript_card_order: VecDeque<TranscriptCardId>,
     assistant_reveal_target: Option<AssistantRevealEffectTarget>,
     last_assistant_reveal_identity: Option<AssistantRevealIdentity>,
 }
@@ -100,6 +104,8 @@ impl TuiEffects {
             activity_movement_last_by_id: BTreeMap::new(),
             transcript_card_targets: BTreeMap::new(),
             transcript_card_order: VecDeque::new(),
+            active_transcript_card_targets: BTreeMap::new(),
+            active_transcript_card_order: VecDeque::new(),
             assistant_reveal_target: None,
             last_assistant_reveal_identity: None,
         }
@@ -136,6 +142,7 @@ impl TuiEffects {
             self.running_status_changed = false;
             self.clear_activity_targets();
             self.clear_transcript_card_targets();
+            self.cancel_active_transcript_card_targets();
             self.clear_assistant_reveal_target();
             return;
         }
@@ -143,6 +150,7 @@ impl TuiEffects {
         let layout = layout_for(area, state);
         self.sync_activity_targets_with_layout(layout, state);
         self.sync_transcript_card_targets_with_layout(layout, state);
+        self.sync_active_transcript_card_targets_with_layout(layout, state);
         self.sync_assistant_reveal_target_with_layout(layout, state);
         if area.width > 0 && area.height > 0 {
             self.manager
@@ -152,6 +160,8 @@ impl TuiEffects {
             self.clear_activity_targets();
             self.clear_transcript_card_targets();
             self.clear_assistant_reveal_target();
+            self.active_transcript_card_targets.clear();
+            self.active_transcript_card_order.clear();
         }
         self.running_status_changed = false;
     }
@@ -478,6 +488,30 @@ impl TuiEffects {
         self.transcript_card_order.push_back(id);
     }
 
+    fn insert_active_transcript_card_target(&mut self, id: TranscriptCardId, area: Rect) {
+        if self.active_transcript_card_targets.contains_key(&id) {
+            self.active_transcript_card_order
+                .retain(|existing| existing != &id);
+        }
+        while self.active_transcript_card_targets.len() >= MAX_ACTIVE_TRANSCRIPT_CARD_EFFECTS {
+            let Some(evicted) = self.active_transcript_card_order.pop_front() else {
+                break;
+            };
+            self.active_transcript_card_targets.remove(&evicted);
+            self.manager
+                .cancel_unique_effect(TuiFxKey::ActiveTranscriptCard(evicted));
+        }
+
+        let area_ref = RefRect::new(area);
+        self.manager.add_unique_effect(
+            TuiFxKey::ActiveTranscriptCard(id.clone()),
+            fx::dynamic_area(area_ref.clone(), active_transcript_card_border_effect()),
+        );
+        self.active_transcript_card_targets
+            .insert(id.clone(), TranscriptCardEffectTarget { area_ref });
+        self.active_transcript_card_order.push_back(id);
+    }
+
     fn allow_activity_movement_trigger(&mut self, id: &ActivityId, now: Instant) -> bool {
         if self
             .activity_movement_last_by_id
@@ -559,6 +593,56 @@ impl TuiEffects {
     }
 
     #[cfg(test)]
+    fn sync_active_transcript_card_targets(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+    ) {
+        let layout = layout_for(terminal_area, state);
+        self.sync_active_transcript_card_targets_with_layout(layout, state);
+    }
+
+    fn sync_active_transcript_card_targets_with_layout(
+        &mut self,
+        layout: TuiLayout,
+        state: &MissionControlState,
+    ) {
+        if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full) {
+            self.cancel_active_transcript_card_targets();
+            return;
+        }
+        let targets =
+            render::transcript::running_transcript_card_target_areas(layout.transcript, state);
+        let target_ids = targets
+            .iter()
+            .map(|target| target.id.clone())
+            .collect::<Vec<_>>();
+        let active_ids = self
+            .active_transcript_card_targets
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        for id in active_ids {
+            if target_ids.contains(&id) {
+                continue;
+            }
+            if self.active_transcript_card_targets.remove(&id).is_some() {
+                self.active_transcript_card_order
+                    .retain(|existing| existing != &id);
+                self.manager
+                    .cancel_unique_effect(TuiFxKey::ActiveTranscriptCard(id));
+            }
+        }
+        for target in targets {
+            if let Some(active_target) = self.active_transcript_card_targets.get(&target.id) {
+                active_target.area_ref.set(target.area);
+            } else {
+                self.insert_active_transcript_card_target(target.id, target.area);
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn sync_assistant_reveal_target(&mut self, terminal_area: Rect, state: &MissionControlState) {
         let layout = layout_for(terminal_area, state);
         self.sync_assistant_reveal_target_with_layout(layout, state);
@@ -601,6 +685,20 @@ impl TuiEffects {
     fn clear_transcript_card_targets(&mut self) {
         self.transcript_card_targets.clear();
         self.transcript_card_order.clear();
+    }
+
+    fn cancel_active_transcript_card_targets(&mut self) {
+        let ids = self
+            .active_transcript_card_targets
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.manager
+                .cancel_unique_effect(TuiFxKey::ActiveTranscriptCard(id));
+        }
+        self.active_transcript_card_targets.clear();
+        self.active_transcript_card_order.clear();
     }
 
     fn cancel_assistant_reveal(&mut self) {
@@ -818,6 +916,14 @@ fn transcript_card_finalization_effect(status: ActivityStatus) -> Effect {
     fx::fade_from_fg(color, (220, Interpolation::SineOut)).with_filter(CellFilter::Text)
 }
 
+fn active_transcript_card_border_effect() -> Effect {
+    fx::repeating(fx::ping_pong(fx::fade_to_fg(
+        MATRIX_GREEN.green_neon,
+        (260, Interpolation::SineOut),
+    )))
+    .with_filter(CellFilter::Outer(Margin::new(1, 1)))
+}
+
 fn running_status_effect(area: Rect) -> Effect {
     fx::fade_from_fg(MATRIX_GREEN.green_neon, (220, Interpolation::SineOut))
         .with_area(area)
@@ -920,6 +1026,27 @@ mod tests {
         (state, completion_trigger("tool-0"))
     }
 
+    fn state_with_running_tool_transcript() -> MissionControlState {
+        let mut state = MissionControlState::default();
+        let activity_id = ActivityId::new("tool-0");
+        state.transcript.push("tool: ⟳ read · running".to_string());
+        state.transcript_activity_links.insert(
+            0,
+            crate::tui::transcript_cards::TranscriptActivityLink {
+                activity_id: activity_id.clone(),
+                tool_name: "read".to_string(),
+            },
+        );
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: activity_id,
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("read src/lib.rs"),
+        });
+        state
+    }
+
     fn state_with_final_assistant(text: &str) -> MissionControlState {
         let mut state = MissionControlState::default();
         state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
@@ -1001,6 +1128,52 @@ mod tests {
                 .keys()
                 .any(|id| id.entry_index == 0)
         );
+    }
+
+    #[test]
+    fn active_transcript_card_borders_respect_modes_and_wide_targets() {
+        let state = state_with_running_tool_transcript();
+        let mut off = TuiEffects::new(TuiEffectMode::Off);
+        let mut reduced = TuiEffects::new(TuiEffectMode::Reduced);
+        let mut standard = TuiEffects::new(TuiEffectMode::Standard);
+
+        off.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+        reduced.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+        standard.sync_active_transcript_card_targets(Rect::new(0, 0, 40, 20), &state);
+
+        assert!(off.active_transcript_card_targets.is_empty());
+        assert!(reduced.active_transcript_card_targets.is_empty());
+        assert!(standard.active_transcript_card_targets.is_empty());
+
+        standard.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+
+        assert_eq!(standard.active_transcript_card_targets.len(), 1);
+        assert!(standard.needs_redraw());
+    }
+
+    #[test]
+    fn active_transcript_card_borders_cancel_when_card_completes_or_hides() {
+        let mut state = state_with_running_tool_transcript();
+        let mut effects = TuiEffects::new(TuiEffectMode::Standard);
+
+        effects.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+        assert_eq!(effects.active_transcript_card_targets.len(), 1);
+
+        state.apply_activity_event(crate::output::ActivityEvent::Finished {
+            id: ActivityId::new("tool-0"),
+            status: ActivityStatus::Success,
+            metadata: None,
+        });
+        effects.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+        assert!(effects.active_transcript_card_targets.is_empty());
+
+        state = state_with_running_tool_transcript();
+        effects.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+        assert_eq!(effects.active_transcript_card_targets.len(), 1);
+
+        state.show_help = true;
+        effects.sync_active_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+        assert!(effects.active_transcript_card_targets.is_empty());
     }
 
     #[test]
