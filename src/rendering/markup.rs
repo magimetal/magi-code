@@ -1,5 +1,5 @@
 use super::{DisplayLine, DisplayRole, DisplaySpan, RenderInputKind, render};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 #[cfg(test)]
 thread_local! {
@@ -26,7 +26,9 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
     #[cfg(test)]
     PULLDOWN_RENDER_COUNT.with(|count| count.set(count.get().saturating_add(1)));
 
-    let parser = Parser::new_ext(input, Options::empty());
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    let parser = Parser::new_ext(input, options);
     let mut lines = Vec::new();
     let mut current = Vec::<DisplaySpan>::new();
     let mut list_stack = Vec::<Option<u64>>::new();
@@ -34,6 +36,8 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
     let mut heading_depth = 0u8;
     let mut in_code_block: Option<Option<String>> = None;
     let mut code = String::new();
+    let mut table_alignments = Vec::<Alignment>::new();
+    let mut table_row = Vec::<Vec<DisplaySpan>>::new();
 
     for event in parser {
         match event {
@@ -97,6 +101,37 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
                 flush_current(&mut lines, &mut current);
                 blockquote_depth = blockquote_depth.saturating_sub(1);
                 push_blank_if_needed(&mut lines);
+            }
+            Event::Start(Tag::Table(alignments)) => {
+                flush_current(&mut lines, &mut current);
+                table_alignments = alignments;
+                table_row.clear();
+            }
+            Event::End(TagEnd::Table) => {
+                flush_current(&mut lines, &mut current);
+                table_alignments.clear();
+                table_row.clear();
+                push_blank_if_needed(&mut lines);
+            }
+            Event::Start(Tag::TableHead | Tag::TableRow) => {
+                flush_current(&mut lines, &mut current);
+                table_row.clear();
+            }
+            Event::End(TagEnd::TableHead) => {
+                flush_current(&mut lines, &mut current);
+                let column_count = table_row.len().max(table_alignments.len());
+                push_table_row(&mut lines, std::mem::take(&mut table_row));
+                push_table_separator(&mut lines, &table_alignments, column_count);
+            }
+            Event::End(TagEnd::TableRow) => {
+                flush_current(&mut lines, &mut current);
+                push_table_row(&mut lines, std::mem::take(&mut table_row));
+            }
+            Event::Start(Tag::TableCell) => {
+                current.clear();
+            }
+            Event::End(TagEnd::TableCell) => {
+                table_row.push(std::mem::take(&mut current));
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 flush_current(&mut lines, &mut current);
@@ -235,6 +270,36 @@ fn input_has_unclosed_fence(input: &str) -> bool {
         .count()
         % 2
         == 1
+}
+
+fn push_table_row(lines: &mut Vec<DisplayLine>, cells: Vec<Vec<DisplaySpan>>) {
+    let mut spans = Vec::new();
+    spans.push(DisplaySpan::new("|", DisplayRole::Plain));
+    for cell in cells {
+        spans.push(DisplaySpan::new(" ", DisplayRole::Plain));
+        spans.extend(cell);
+        spans.push(DisplaySpan::new(" |", DisplayRole::Plain));
+    }
+    lines.push(DisplayLine { spans });
+}
+
+fn push_table_separator(
+    lines: &mut Vec<DisplayLine>,
+    alignments: &[Alignment],
+    column_count: usize,
+) {
+    let cells = (0..column_count)
+        .map(|index| {
+            let marker = match alignments.get(index).copied().unwrap_or(Alignment::None) {
+                Alignment::None => "---",
+                Alignment::Left => ":---",
+                Alignment::Center => ":---:",
+                Alignment::Right => "---:",
+            };
+            vec![DisplaySpan::new(marker, DisplayRole::Plain)]
+        })
+        .collect();
+    push_table_row(lines, cells);
 }
 
 fn flush_current(lines: &mut Vec<DisplayLine>, current: &mut Vec<DisplaySpan>) {
@@ -400,6 +465,16 @@ mod tests {
                 .iter()
                 .flat_map(|line| &line.spans)
                 .any(|span| span.role == DisplayRole::FallbackCode)
+        );
+    }
+
+    #[test]
+    fn markdown_tables_render_as_separate_rows() {
+        let lines = render_markdown("| Thing | Status |\n|---|---|\n| Markdown | Works |");
+
+        assert_eq!(
+            plain_projection(&lines),
+            "| Thing | Status |\n| --- | --- |\n| Markdown | Works |"
         );
     }
 

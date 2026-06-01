@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Markdown table rendering so table headers, separator rows, and body rows render as separate Markdown display lines instead of collapsing into one paragraph line.
 - Fixed Mission Control assistant Markdown/code-block copy text so app-owned transcript selection excludes visual code gutter rails while rendering still shows them.
 - Fixed Mission Control Git tab refresh timing so successful `write`/`edit` results and completed `bash`/`shell` results proactively refresh Git status, including selected diff refresh when the Git tab is active.
 - Fixed Mission Control subagent activity tracking so provider-authored child reasoning summary lines appear as selectable rows under the subagent task in the Activity Tree.
