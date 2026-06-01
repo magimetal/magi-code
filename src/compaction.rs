@@ -1,8 +1,8 @@
 use crate::{
     agent::cancellation::AgentCancellation,
-    agent::{estimate_provider_request_input_tokens, load_compact_prompt},
+    agent::load_compact_prompt,
     config::{AuthState, EffectiveConfig, McPaths, Settings, load_effective_provider_selection},
-    context::{ContextBudget, build_conversation_replay},
+    context::{ContextBudget, build_conversation_replay, project_provider_request_input_tokens},
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderEvent, ProviderRequest,
         ProviderSelection,
@@ -141,7 +141,7 @@ pub(crate) fn compact_session_with_provider(
     let cutoff_event_count = run.session.read_events_tolerant()?.events.len();
     let request =
         build_compaction_request(run.paths, run.session, run.model, run.custom_instructions)?;
-    ensure_compaction_request_fits(&request, run.context_budget)?;
+    ensure_compaction_request_fits(&request, run.provider_id, run.context_budget)?;
     run.cancellation.check()?;
 
     let mut raw_summary = String::new();
@@ -208,12 +208,13 @@ pub(crate) fn build_compaction_request(
 
 fn ensure_compaction_request_fits(
     request: &ProviderRequest,
+    provider_id: &str,
     context_budget: &ContextBudget,
 ) -> anyhow::Result<()> {
     if !context_budget.enabled {
         return Ok(());
     }
-    let estimated_tokens = estimate_provider_request_input_tokens(request);
+    let estimated_tokens = project_provider_request_input_tokens(provider_id, request).tokens;
     let threshold = context_budget.threshold_tokens();
     if estimated_tokens <= threshold {
         return Ok(());
@@ -420,16 +421,17 @@ mod tests {
             json!({"text":"ack"}),
         );
         let request = build_compaction_request(&paths, &session, "summary-model", None).unwrap();
-        let default_error = ensure_compaction_request_fits(&request, &ContextBudget::default())
-            .unwrap_err()
-            .to_string();
+        let default_error =
+            ensure_compaction_request_fits(&request, "local-provider", &ContextBudget::default())
+                .unwrap_err()
+                .to_string();
         assert!(
             default_error.contains("compaction request is estimated"),
             "{default_error}"
         );
         let budget =
             compaction_context_budget(&settings, &paths, "local-provider", "summary-model");
-        ensure_compaction_request_fits(&request, &budget).unwrap();
+        ensure_compaction_request_fits(&request, "local-provider", &budget).unwrap();
         let active = EffectiveConfig {
             provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
             model: Some("active-model".to_string()),

@@ -2024,6 +2024,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
             current_tokens: 42,
             max_tokens: 999,
             reasoning_tokens: Some(9),
+            ..
         }
     )));
 }
@@ -2567,6 +2568,95 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
 }
 
 #[test]
+fn streaming_context_usage_projection_updates_during_assistant_delta() {
+    let long_delta = "tokenized streaming output ".repeat(80);
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta(long_delta.clone()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 1_200,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let delta_position = sink
+        .outputs
+        .iter()
+        .position(
+            |event| matches!(event, OutputEvent::AssistantDelta { text } if text == &long_delta),
+        )
+        .unwrap();
+    let projection_position = sink
+        .outputs
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                OutputEvent::ContextUsage {
+                    source: crate::output::ContextUsageSource::TokenizerProjection,
+                    request_sequence: 0,
+                    ..
+                }
+            )
+        })
+        .expect("streaming projection event");
+    assert!(delta_position < projection_position);
+}
+
+#[test]
+fn streaming_context_usage_projection_is_coalesced_for_small_deltas() {
+    let provider = ScriptedProvider::new(vec![
+        (0..10)
+            .map(|_| ProviderEvent::TextDelta("a".to_string()))
+            .chain(std::iter::once(ProviderEvent::Done))
+            .collect(),
+    ]);
+    let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let projections = sink
+        .outputs
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                OutputEvent::ContextUsage {
+                    source: crate::output::ContextUsageSource::TokenizerProjection,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(projections, 1);
+}
+
+#[test]
 fn context_usage_emits_again_before_tool_continuation_request() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
@@ -2603,7 +2693,14 @@ fn context_usage_emits_again_before_tool_continuation_request() {
         .iter()
         .enumerate()
         .filter_map(|(index, event)| match event {
-            OutputEvent::ContextUsage { max_tokens, .. } => {
+            OutputEvent::ContextUsage {
+                max_tokens, source, ..
+            } if matches!(
+                source,
+                crate::output::ContextUsageSource::FallbackEstimate
+                    | crate::output::ContextUsageSource::TokenizerEstimate
+            ) =>
+            {
                 assert_eq!(*max_tokens, 1_200);
                 Some(index)
             }
@@ -2704,11 +2801,13 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
             OutputEvent::UserPrompt { .. },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: first },
+            OutputEvent::ContextUsage { .. },
             OutputEvent::ToolStarted { .. },
             OutputEvent::ToolResult { .. },
             OutputEvent::AssistantComplete { text: first_complete },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: second },
+            OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantComplete { text: complete },
         ] if first == "I'll read."
             && first_complete == "I'll read."
@@ -2770,11 +2869,13 @@ fn assistant_complete_emitted_after_tool_result_for_pre_tool_segment_recovery() 
             OutputEvent::UserPrompt { .. },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: first_delta },
+            OutputEvent::ContextUsage { .. },
             OutputEvent::ToolStarted { .. },
             OutputEvent::ToolResult { .. },
             OutputEvent::AssistantComplete { text: first_complete },
             OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantDelta { text: second_delta },
+            OutputEvent::ContextUsage { .. },
             OutputEvent::AssistantComplete { text: second_complete },
         ] if first_delta == "I'll read."
             && first_complete == "I'll read."

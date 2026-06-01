@@ -11,7 +11,7 @@ use super::{
 #[cfg(test)]
 use crate::output::ActivityEvent;
 use crate::output::{
-    ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
+    ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
     pending_tool_display_summary,
 };
 use crate::rendering::{DisplayLine, RenderInputKind, render};
@@ -132,7 +132,6 @@ pub(crate) struct MissionControlState {
     pub(crate) assistant_reveal_transcript_baseline: Option<usize>,
     pub(crate) assistant_reveal_final_answer_seen: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
-    pub(crate) pending_tool_result_context_usage: bool,
     pub(crate) selected: usize,
     pub(crate) input: String,
     pub(crate) focus_pane: TuiFocusPane,
@@ -363,10 +362,20 @@ impl MissionControlState {
             .map(|usage| usage.current_tokens)
             .unwrap_or(0);
         let reasoning_tokens = self.context_usage.and_then(|usage| usage.reasoning_tokens);
+        let source = self
+            .context_usage
+            .map(|usage| usage.source)
+            .unwrap_or(ContextUsageSource::FallbackEstimate);
+        let request_sequence = self
+            .context_usage
+            .map(|usage| usage.request_sequence)
+            .unwrap_or(0);
         self.context_usage = Some(ContextUsageState {
             current_tokens,
             max_tokens,
             reasoning_tokens,
+            source,
+            request_sequence,
         });
     }
 
@@ -1101,7 +1110,6 @@ impl MissionControlState {
         self.assistant_reveal_transcript_baseline = None;
         self.assistant_reveal_final_answer_seen = false;
         self.context_usage = None;
-        self.pending_tool_result_context_usage = false;
         self.selected = 0;
         self.transcript_scroll = 0;
         self.activity_scroll = 0;
@@ -1286,17 +1294,22 @@ impl MissionControlState {
                 self.assistant_streaming = false;
                 self.assistant_reveal_transcript_baseline = Some(self.transcript.len());
                 self.assistant_reveal_final_answer_seen = false;
+                self.context_usage = None;
                 self.push_transcript(format!("you: {text}"));
             }
             OutputEvent::ContextUsage {
                 current_tokens,
                 max_tokens,
                 reasoning_tokens,
+                source,
+                request_sequence,
             } => {
                 self.update_context_usage_from_event(
                     *current_tokens,
                     *max_tokens,
                     *reasoning_tokens,
+                    *source,
+                    *request_sequence,
                 );
             }
             OutputEvent::ThinkingSummaryDelta { text } => {
@@ -1340,7 +1353,6 @@ impl MissionControlState {
                 result,
                 summary,
             } => {
-                self.pending_tool_result_context_usage = true;
                 self.finish_tool_transcript(
                     ActivityId::new(call.id.clone()),
                     call.name.clone(),
@@ -1417,23 +1429,52 @@ impl MissionControlState {
         current_tokens: usize,
         max_tokens: usize,
         reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
     ) {
-        let current_tokens = if current_tokens == 0 && self.pending_tool_result_context_usage {
-            self.context_usage
-                .filter(|usage| usage.current_tokens > 0)
-                .map(|usage| usage.current_tokens)
-                .unwrap_or(current_tokens)
-        } else {
-            current_tokens
-        };
-        self.pending_tool_result_context_usage = false;
-        let reasoning_tokens = reasoning_tokens
-            .or_else(|| self.context_usage.and_then(|usage| usage.reasoning_tokens));
-        self.context_usage = Some(ContextUsageState {
+        let incoming = ContextUsageState {
             current_tokens,
             max_tokens,
             reasoning_tokens,
-        });
+            source,
+            request_sequence,
+        };
+        let Some(previous) = self.context_usage else {
+            self.context_usage = Some(incoming);
+            return;
+        };
+
+        let mut merged = previous;
+        if request_sequence > previous.request_sequence {
+            let accepts_new_sequence = current_tokens > 0
+                || matches!(
+                    source,
+                    ContextUsageSource::ProviderExact | ContextUsageSource::ProviderPartial
+                );
+            if accepts_new_sequence {
+                merged = incoming;
+            }
+        } else if request_sequence == previous.request_sequence {
+            if source == ContextUsageSource::ProviderPartial {
+                merged.max_tokens = max_tokens;
+                merged.reasoning_tokens = reasoning_tokens;
+            } else if context_usage_source_strength(source)
+                >= context_usage_source_strength(previous.source)
+                && !(current_tokens == 0
+                    && source != ContextUsageSource::ProviderExact
+                    && previous.current_tokens > 0)
+            {
+                merged = incoming;
+            }
+        }
+
+        if !matches!(
+            source,
+            ContextUsageSource::ProviderExact | ContextUsageSource::ProviderPartial
+        ) {
+            merged.reasoning_tokens = previous.reasoning_tokens;
+        }
+        self.context_usage = Some(merged);
     }
 
     fn push_transcript(&mut self, line: String) {
@@ -1720,6 +1761,15 @@ impl MissionControlState {
                 self.collect_visible(child, depth + 1, out);
             }
         }
+    }
+}
+
+fn context_usage_source_strength(source: ContextUsageSource) -> u8 {
+    match source {
+        ContextUsageSource::ProviderExact => 4,
+        ContextUsageSource::TokenizerEstimate | ContextUsageSource::TokenizerProjection => 3,
+        ContextUsageSource::FallbackEstimate | ContextUsageSource::FallbackProjection => 2,
+        ContextUsageSource::ProviderPartial => 1,
     }
 }
 
@@ -3613,6 +3663,8 @@ mod tests {
                 current_tokens: 12,
                 max_tokens: 34,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             }),
             activity_scroll: 4,
             detail_scroll: 5,
@@ -3715,6 +3767,8 @@ mod tests {
             current_tokens: 12,
             max_tokens: 128,
             reasoning_tokens: Some(34),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 0,
         });
 
         assert_eq!(
@@ -3723,6 +3777,8 @@ mod tests {
                 current_tokens: 12,
                 max_tokens: 128,
                 reasoning_tokens: Some(34),
+                source: ContextUsageSource::ProviderExact,
+                request_sequence: 0,
             })
         );
     }
@@ -3734,6 +3790,8 @@ mod tests {
             current_tokens: 12345,
             max_tokens: 128000,
             reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
         });
 
         assert_eq!(
@@ -3742,6 +3800,8 @@ mod tests {
                 current_tokens: 12345,
                 max_tokens: 128000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             })
         );
         assert!(state.transcript.is_empty());
@@ -3754,6 +3814,8 @@ mod tests {
                 current_tokens: 12345,
                 max_tokens: 128000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             }),
             ..Default::default()
         };
@@ -3766,6 +3828,8 @@ mod tests {
                 current_tokens: 12345,
                 max_tokens: 196000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             })
         );
     }
@@ -3790,6 +3854,8 @@ mod tests {
                 current_tokens: 12345,
                 max_tokens: 128000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             }),
             ..Default::default()
         };
@@ -3815,6 +3881,8 @@ mod tests {
             current_tokens: 0,
             max_tokens: 128000,
             reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
         });
 
         assert_eq!(
@@ -3823,6 +3891,8 @@ mod tests {
                 current_tokens: 12345,
                 max_tokens: 128000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             })
         );
 
@@ -3830,6 +3900,8 @@ mod tests {
             current_tokens: 13000,
             max_tokens: 128000,
             reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
         });
 
         assert_eq!(
@@ -3838,6 +3910,8 @@ mod tests {
                 current_tokens: 13000,
                 max_tokens: 128000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             })
         );
     }
@@ -3857,6 +3931,8 @@ mod tests {
             current_tokens: 0,
             max_tokens: 128000,
             reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
         });
 
         assert_eq!(
@@ -3865,8 +3941,179 @@ mod tests {
                 current_tokens: 0,
                 max_tokens: 128000,
                 reasoning_tokens: None,
+                source: ContextUsageSource::FallbackEstimate,
+                request_sequence: 0,
             })
         );
+    }
+
+    #[test]
+    fn context_usage_exact_provider_replaces_tokenizer_projection() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 120,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::TokenizerProjection,
+            request_sequence: 7,
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 100,
+            max_tokens: 1000,
+            reasoning_tokens: Some(5),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 7,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 100,
+                max_tokens: 1000,
+                reasoning_tokens: Some(5),
+                source: ContextUsageSource::ProviderExact,
+                request_sequence: 7,
+            })
+        );
+    }
+
+    #[test]
+    fn context_usage_partial_zero_preserves_known_nonzero_count() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 120,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::TokenizerProjection,
+            request_sequence: 1,
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 0,
+            max_tokens: 1000,
+            reasoning_tokens: Some(9),
+            source: ContextUsageSource::ProviderPartial,
+            request_sequence: 1,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 120,
+                max_tokens: 1000,
+                reasoning_tokens: Some(9),
+                source: ContextUsageSource::TokenizerProjection,
+                request_sequence: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn context_usage_fallback_same_sequence_does_not_replace_exact() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 100,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 130,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 1,
+        });
+
+        assert_eq!(state.context_usage.unwrap().current_tokens, 100);
+        assert_eq!(
+            state.context_usage.unwrap().source,
+            ContextUsageSource::ProviderExact
+        );
+    }
+
+    #[test]
+    fn context_usage_resets_freshness_for_new_prompt_run() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 500,
+            max_tokens: 1000,
+            reasoning_tokens: Some(9),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "next prompt".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 700,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::TokenizerEstimate,
+            request_sequence: 0,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 700,
+                max_tokens: 1000,
+                reasoning_tokens: None,
+                source: ContextUsageSource::TokenizerEstimate,
+                request_sequence: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn context_usage_new_sequence_estimate_can_replace_previous_exact() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 100,
+            max_tokens: 1000,
+            reasoning_tokens: Some(3),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 150,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::TokenizerEstimate,
+            request_sequence: 2,
+        });
+
+        assert_eq!(
+            state.context_usage,
+            Some(ContextUsageState {
+                current_tokens: 150,
+                max_tokens: 1000,
+                reasoning_tokens: Some(3),
+                source: ContextUsageSource::TokenizerEstimate,
+                request_sequence: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn context_usage_reasoning_tokens_remain_optional() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 100,
+            max_tokens: 1000,
+            reasoning_tokens: Some(3),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        state.apply_output_event(&OutputEvent::ContextUsage {
+            current_tokens: 101,
+            max_tokens: 1000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 2,
+        });
+
+        assert_eq!(state.context_usage.unwrap().reasoning_tokens, None);
     }
 
     #[test]

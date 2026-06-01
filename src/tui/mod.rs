@@ -4384,6 +4384,7 @@ mod tests {
                 current_tokens: 12_345,
                 max_tokens: 128_000,
                 reasoning_tokens: None,
+                ..state::ContextUsageState::default()
             }),
             ..Default::default()
         };
@@ -4399,6 +4400,7 @@ mod tests {
                 current_tokens: 12_345,
                 max_tokens: 196_000,
                 reasoning_tokens: None,
+                ..state::ContextUsageState::default()
             })
         );
         let saved = crate::config::read_settings(&app.config.paths).unwrap();
@@ -4519,6 +4521,7 @@ mod tests {
                 current_tokens: 12_345,
                 max_tokens: 128_000,
                 reasoning_tokens: None,
+                ..state::ContextUsageState::default()
             }),
             ..Default::default()
         };
@@ -4531,6 +4534,7 @@ mod tests {
                 current_tokens: 12_345,
                 max_tokens: 64_000,
                 reasoning_tokens: None,
+                ..state::ContextUsageState::default()
             })
         );
     }

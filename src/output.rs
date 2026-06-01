@@ -75,6 +75,16 @@ fn assignment_regex() -> &'static Regex {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContextUsageSource {
+    FallbackEstimate,
+    TokenizerEstimate,
+    FallbackProjection,
+    TokenizerProjection,
+    ProviderExact,
+    ProviderPartial,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum OutputEvent {
     SessionHeader {
@@ -89,6 +99,8 @@ pub(crate) enum OutputEvent {
         current_tokens: usize,
         max_tokens: usize,
         reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
     },
     ThinkingSummaryDelta {
         text: String,

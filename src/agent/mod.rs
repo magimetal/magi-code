@@ -25,7 +25,7 @@ use crate::{
     agent::cancellation::AgentCancellation,
     context::{
         ContextBudget, ContextCache, ContextCacheEntry, build_conversation_replay,
-        conversation_cache_material,
+        conversation_cache_material, project_provider_request_input_tokens,
     },
     hooks::HookRuntime,
     instructions::InstructionFile,
@@ -48,7 +48,6 @@ use std::{
 };
 
 pub(crate) use self::prompt::load_compact_prompt;
-pub(crate) use self::util::estimate_provider_request_input_tokens;
 pub(crate) use crate::agent::cancellation::is_run_canceled;
 
 // Retained for crate-internal compatibility tests around text-delta callbacks;
@@ -508,6 +507,7 @@ impl AgentSession {
         // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
         let mut assistant_chunk_batch = AssistantChunkBatch::new(run.session, run.cwd);
         let mut turn_state = AgentTurnState::default();
+        let mut request_sequence = 0_u64;
         loop {
             cancellation.check()?;
             let mut request_conversation = base_conversation.clone();
@@ -518,11 +518,17 @@ impl AgentSession {
                 prompt_cache_key.as_deref(),
             );
             self.ensure_request_context_fits(&request)?;
+            let context_projection =
+                project_provider_request_input_tokens(&self.provider_id, &request);
+            let current_request_sequence = request_sequence;
+            request_sequence = request_sequence.saturating_add(1);
             if let Some(sink) = run.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ContextUsage {
-                    current_tokens: estimate_provider_request_input_tokens(&request),
+                    current_tokens: context_projection.tokens,
                     max_tokens: self.context_budget.max_tokens,
                     reasoning_tokens: None,
+                    source: context_projection.source,
+                    request_sequence: current_request_sequence,
                 })?;
             }
             let tool_calls = collect_provider_events(
@@ -536,6 +542,10 @@ impl AgentSession {
                     assistant_chunk_batch: &mut assistant_chunk_batch,
                     session_persistence: &mut session_persistence,
                     context_budget_max_tokens: self.context_budget.max_tokens,
+                    provider_id: &self.provider_id,
+                    model: &self.model,
+                    request_sequence: current_request_sequence,
+                    request_input_tokens: context_projection.tokens,
                 },
             )?;
 
@@ -638,7 +648,8 @@ impl AgentSession {
         if !self.context_budget.enabled {
             return Ok(());
         }
-        let estimated_tokens = estimate_provider_request_input_tokens(request);
+        let estimated_tokens =
+            project_provider_request_input_tokens(&self.provider_id, request).tokens;
         let threshold = self.context_budget.threshold_tokens();
         if estimated_tokens <= threshold {
             return Ok(());
@@ -668,7 +679,8 @@ impl AgentSession {
             request.conversation_items(),
         );
         let key = ContextCache::key_for_material(&input_material, &[]);
-        let token_estimate = estimate_provider_request_input_tokens(request);
+        let token_estimate =
+            project_provider_request_input_tokens(&self.provider_id, request).tokens;
         let (status, error) = match cache.read(&key) {
             Ok(Some(_)) => ("hit", None),
             Ok(None) => match cache.write(&ContextCacheEntry {

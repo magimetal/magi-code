@@ -1,9 +1,5 @@
 use super::{AgentOutputSink, AssistantTextSink};
-use crate::{
-    context::{estimate_messages_tokens, estimate_text_tokens},
-    providers::{ProviderConversationItem, ProviderRequest},
-    sessions::{Session, SessionEventKind, try_record_session_event},
-};
+use crate::sessions::{Session, SessionEventKind, try_record_session_event};
 use serde_json::json;
 use std::path::Path;
 
@@ -36,33 +32,6 @@ pub(super) fn safe_error_message(error: &anyhow::Error) -> String {
         .next()
         .map(ToString::to_string)
         .unwrap_or_else(|| "unknown error".to_string())
-}
-
-pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
-    request
-        .conversation_items()
-        .iter()
-        .map(estimate_conversation_item_tokens)
-        .sum()
-}
-
-fn estimate_conversation_item_tokens(item: &ProviderConversationItem) -> usize {
-    match item {
-        ProviderConversationItem::Message(message) => {
-            estimate_messages_tokens(std::slice::from_ref(message))
-        }
-        ProviderConversationItem::ResponseItem(item) => estimate_text_tokens(&item.to_string()) + 4,
-        ProviderConversationItem::ToolResult(result) => {
-            estimate_text_tokens(&result.call_id)
-                + estimate_text_tokens(&result.tool_name)
-                + estimate_text_tokens(&result.output)
-                + 4
-        }
-        ProviderConversationItem::LegacyReplayNote {
-            event_type,
-            content,
-        } => estimate_text_tokens(event_type) + estimate_text_tokens(content) + 4,
-    }
 }
 
 const ASSISTANT_CHUNK_BATCH_BYTES: usize = 4 * 1024;

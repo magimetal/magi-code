@@ -1,10 +1,27 @@
-use crate::tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators};
+use crate::{
+    output::ContextUsageSource,
+    tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextUsageState {
     pub(crate) current_tokens: usize,
     pub(crate) max_tokens: usize,
     pub(crate) reasoning_tokens: Option<usize>,
+    pub(crate) source: ContextUsageSource,
+    pub(crate) request_sequence: u64,
+}
+
+impl Default for ContextUsageState {
+    fn default() -> Self {
+        Self {
+            current_tokens: 0,
+            max_tokens: 0,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
+        }
+    }
 }
 
 pub(super) fn transcript_tool_row(

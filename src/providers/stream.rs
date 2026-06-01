@@ -28,6 +28,7 @@ pub enum ProviderEvent {
     ToolCall(ToolCall),
     ResponseItem(Value),
     Usage(Usage),
+    UsagePartial(Usage),
     Done,
 }
 
@@ -188,8 +189,12 @@ impl StreamParser {
             )));
         }
         events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
-        if let Some(usage) = parse_usage(&value) {
-            events.push(ProviderEvent::Usage(usage));
+        if let Some(parsed_usage) = parse_usage(&value) {
+            if parsed_usage.input_tokens.is_some() {
+                events.push(ProviderEvent::Usage(parsed_usage.usage));
+            } else {
+                events.push(ProviderEvent::UsagePartial(parsed_usage.usage));
+            }
         }
         if is_terminal_completion {
             self.saw_terminal_completion = true;
@@ -749,15 +754,22 @@ fn diagnostic_snippet(text: &str) -> String {
     snippet.replace('\n', "\\n")
 }
 
-fn parse_usage(value: &Value) -> Option<Usage> {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ParsedUsage {
+    pub(crate) usage: Usage,
+    pub(crate) input_tokens: Option<u64>,
+    pub(crate) reasoning_tokens: Option<u64>,
+}
+
+fn parse_usage(value: &Value) -> Option<ParsedUsage> {
     let usage = value
         .pointer("/usage")
         .or_else(|| value.pointer("/response/usage"))?;
-    let input = usage
+    let input_tokens = usage
         .get("input_tokens")
         .or_else(|| usage.get("prompt_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
+        .and_then(Value::as_u64);
+    let input = input_tokens.unwrap_or_default();
     let output = usage
         .get("output_tokens")
         .or_else(|| usage.get("completion_tokens"))
@@ -785,12 +797,16 @@ fn parse_usage(value: &Value) -> Option<Usage> {
         .get("output_tokens_details")
         .and_then(|details| details.get("reasoning_tokens"))
         .and_then(Value::as_u64);
-    Some(Usage {
-        input,
-        output,
-        cache_read,
-        cache_write,
-        total,
+    Some(ParsedUsage {
+        usage: Usage {
+            input,
+            output,
+            cache_read,
+            cache_write,
+            total,
+            reasoning_tokens,
+        },
+        input_tokens,
         reasoning_tokens,
     })
 }
@@ -960,7 +976,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            response_usage,
+            response_usage.usage,
             Usage {
                 input: 10,
                 output: 4,
@@ -970,6 +986,8 @@ mod tests {
                 reasoning_tokens: Some(23),
             }
         );
+        assert_eq!(response_usage.input_tokens, Some(10));
+        assert_eq!(response_usage.reasoning_tokens, Some(23));
 
         let chat_usage = parse_usage(&json!({
             "usage": {
@@ -981,7 +999,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            chat_usage,
+            chat_usage.usage,
             Usage {
                 input: 11,
                 output: 5,
@@ -991,6 +1009,7 @@ mod tests {
                 reasoning_tokens: None,
             }
         );
+        assert_eq!(chat_usage.input_tokens, Some(11));
 
         let both = parse_usage(&json!({
             "usage": {
@@ -1001,7 +1020,7 @@ mod tests {
             }
         }))
         .unwrap();
-        assert_eq!(both.cache_read, 3);
+        assert_eq!(both.usage.cache_read, 3);
         let nested_response_usage = parse_usage(&json!({
             "response": {
                 "usage": {
@@ -1013,7 +1032,65 @@ mod tests {
             }
         }))
         .unwrap();
-        assert_eq!(nested_response_usage.reasoning_tokens, Some(5));
+        assert_eq!(nested_response_usage.usage.reasoning_tokens, Some(5));
+    }
+
+    #[test]
+    fn parse_usage_missing_input_tokens_is_partial_not_exact() {
+        let parsed = parse_usage(&json!({
+            "usage": {
+                "output_tokens": 4,
+                "total_tokens": 4,
+                "output_tokens_details": {"reasoning_tokens": 2}
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(parsed.input_tokens, None);
+        assert_eq!(parsed.usage.input, 0);
+        assert_eq!(parsed.reasoning_tokens, Some(2));
+
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                "data: {\"usage\":{\"output_tokens\":4,",
+                "\"output_tokens_details\":{\"reasoning_tokens\":2}}}\n\n"
+            ))
+            .unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [ProviderEvent::UsagePartial(Usage {
+                input: 0,
+                reasoning_tokens: Some(2),
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn parse_usage_explicit_zero_input_tokens_is_known() {
+        let parsed = parse_usage(&json!({
+            "usage": {
+                "input_tokens": 0,
+                "output_tokens": 4,
+                "total_tokens": 4
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(parsed.input_tokens, Some(0));
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk("data: {\"usage\":{\"input_tokens\":0,\"output_tokens\":4}}\n\n")
+            .unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [ProviderEvent::Usage(Usage {
+                input: 0,
+                output: 4,
+                ..
+            })]
+        ));
     }
 
     #[test]

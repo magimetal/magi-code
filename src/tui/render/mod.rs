@@ -1545,6 +1545,8 @@ mod tests {
             current_tokens: 16274,
             max_tokens: 272000,
             reasoning_tokens: Some(0),
+            source: crate::output::ContextUsageSource::ProviderExact,
+            request_sequence: 0,
         });
         let backend = TestBackend::new(160, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();

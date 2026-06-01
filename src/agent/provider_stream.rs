@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     agent::cancellation::{AgentCancellation, AgentRunCanceled},
-    context::usage_input_tokens,
-    output::OutputEvent,
+    context::{project_text_tokens, usage_input_tokens},
+    output::{ContextUsageSource, OutputEvent},
     providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
     sessions::SessionEventKind,
 };
@@ -19,6 +19,10 @@ pub(super) struct ProviderEventCollector<'a, 'sink, 'run> {
     pub(super) assistant_chunk_batch: &'a mut AssistantChunkBatch<'run>,
     pub(super) session_persistence: &'a mut SessionPersistence<'run>,
     pub(super) context_budget_max_tokens: usize,
+    pub(super) provider_id: &'a str,
+    pub(super) model: &'a str,
+    pub(super) request_sequence: u64,
+    pub(super) request_input_tokens: usize,
 }
 
 pub(super) fn collect_provider_events<P: Provider + ?Sized>(
@@ -27,6 +31,13 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     collector: ProviderEventCollector<'_, '_, '_>,
 ) -> anyhow::Result<Vec<ToolCall>> {
     let mut tool_calls = Vec::new();
+    let mut projection_tracker = ContextProjectionTracker::new(
+        collector.provider_id,
+        collector.model,
+        collector.request_sequence,
+        collector.request_input_tokens,
+        collector.context_budget_max_tokens,
+    );
     let stream_result =
         provider.stream_cancellable(request, collector.cancellation, &mut |event| {
             if collector.cancellation.is_canceled() {
@@ -49,6 +60,17 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         return Err(error);
                     }
+                    if let Some(event) = projection_tracker.update_after_delta(&delta)
+                        && let Some(sink) = collector.output_sink.as_deref_mut()
+                        && let Err(error) = sink.output_event(event)
+                    {
+                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                            collector
+                                .session_persistence
+                                .warn_once(collector.output_sink, &persistence_error)?;
+                        }
+                        return Err(error);
+                    }
                     if let Err(error) = collector.assistant_chunk_batch.flush_if_full() {
                         collector
                             .session_persistence
@@ -63,6 +85,29 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                             reasoning_tokens: usage
                                 .reasoning_tokens
                                 .and_then(|tokens| usize::try_from(tokens).ok()),
+                            source: ContextUsageSource::ProviderExact,
+                            request_sequence: collector.request_sequence,
+                        })
+                    {
+                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                            collector
+                                .session_persistence
+                                .warn_once(collector.output_sink, &persistence_error)?;
+                        }
+                        return Err(error);
+                    }
+                    collector.output.usage = Some(usage);
+                }
+                ProviderEvent::UsagePartial(usage) => {
+                    if let Some(sink) = collector.output_sink.as_deref_mut()
+                        && let Err(error) = sink.output_event(OutputEvent::ContextUsage {
+                            current_tokens: usage_input_tokens(&usage),
+                            max_tokens: collector.context_budget_max_tokens,
+                            reasoning_tokens: usage
+                                .reasoning_tokens
+                                .and_then(|tokens| usize::try_from(tokens).ok()),
+                            source: ContextUsageSource::ProviderPartial,
+                            request_sequence: collector.request_sequence,
                         })
                     {
                         if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
@@ -114,6 +159,12 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                             .session_persistence
                             .warn_once(collector.output_sink, &error)?;
                     }
+                    if let Some(event) = projection_tracker.force_event_if_changed()
+                        && let Some(sink) = collector.output_sink.as_deref_mut()
+                        && let Err(error) = sink.output_event(event)
+                    {
+                        return Err(error);
+                    }
                     tool_calls.push(call);
                 }
                 ProviderEvent::ResponseItem(item) => {
@@ -129,7 +180,14 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         collector.output_sink,
                     )?;
                 }
-                ProviderEvent::Done => {}
+                ProviderEvent::Done => {
+                    if let Some(event) = projection_tracker.force_event_if_changed()
+                        && let Some(sink) = collector.output_sink.as_deref_mut()
+                        && let Err(error) = sink.output_event(event)
+                    {
+                        return Err(error);
+                    }
+                }
             }
             collector.cancellation.check()
         });
@@ -143,4 +201,85 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
         return Err(error);
     }
     Ok(tool_calls)
+}
+
+struct ContextProjectionTracker<'a> {
+    provider_id: &'a str,
+    model: &'a str,
+    request_sequence: u64,
+    request_input_tokens: usize,
+    max_tokens: usize,
+    assistant_text: String,
+    bytes_since_recount: usize,
+    last_emitted_tokens: usize,
+}
+
+impl<'a> ContextProjectionTracker<'a> {
+    const RECOUNT_BYTES: usize = 512;
+    const EMIT_TOKEN_DELTA: usize = 16;
+
+    fn new(
+        provider_id: &'a str,
+        model: &'a str,
+        request_sequence: u64,
+        request_input_tokens: usize,
+        max_tokens: usize,
+    ) -> Self {
+        Self {
+            provider_id,
+            model,
+            request_sequence,
+            request_input_tokens,
+            max_tokens,
+            assistant_text: String::new(),
+            bytes_since_recount: 0,
+            last_emitted_tokens: request_input_tokens,
+        }
+    }
+
+    fn update_after_delta(&mut self, delta: &str) -> Option<OutputEvent> {
+        self.assistant_text.push_str(delta);
+        self.bytes_since_recount = self.bytes_since_recount.saturating_add(delta.len());
+        if self.bytes_since_recount < Self::RECOUNT_BYTES {
+            return None;
+        }
+        self.bytes_since_recount = 0;
+        let event = self.project_event();
+        let current_tokens = event_current_tokens(&event);
+        (current_tokens.abs_diff(self.last_emitted_tokens) >= Self::EMIT_TOKEN_DELTA).then(|| {
+            self.last_emitted_tokens = current_tokens;
+            event
+        })
+    }
+
+    fn force_event_if_changed(&mut self) -> Option<OutputEvent> {
+        if self.assistant_text.is_empty() {
+            return None;
+        }
+        self.bytes_since_recount = 0;
+        let event = self.project_event();
+        let current_tokens = event_current_tokens(&event);
+        (current_tokens != self.last_emitted_tokens).then(|| {
+            self.last_emitted_tokens = current_tokens;
+            event
+        })
+    }
+
+    fn project_event(&self) -> OutputEvent {
+        let projection = project_text_tokens(self.provider_id, self.model, &self.assistant_text);
+        OutputEvent::ContextUsage {
+            current_tokens: self.request_input_tokens.saturating_add(projection.tokens),
+            max_tokens: self.max_tokens,
+            reasoning_tokens: None,
+            source: projection.source,
+            request_sequence: self.request_sequence,
+        }
+    }
+}
+
+fn event_current_tokens(event: &OutputEvent) -> usize {
+    match event {
+        OutputEvent::ContextUsage { current_tokens, .. } => *current_tokens,
+        _ => unreachable!("context projection tracker only emits context usage"),
+    }
 }

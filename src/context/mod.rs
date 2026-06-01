@@ -1,8 +1,8 @@
 use crate::{
     ChatMessage, Usage,
-    output::redact_sensitive_text,
+    output::{ContextUsageSource, redact_sensitive_text},
     persistence::atomic_write,
-    providers::{ProviderConversationItem, ProviderToolResult},
+    providers::{ProviderConversationItem, ProviderRequest, ProviderToolResult},
     sessions::{
         Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
         latest_valid_compaction_checkpoint,
@@ -71,6 +71,132 @@ pub fn estimate_messages_tokens(messages: &[ChatMessage]) -> usize {
 
 pub fn usage_input_tokens(usage: &Usage) -> usize {
     usize::try_from(usage.input).unwrap_or(usize::MAX)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContextTokenCount {
+    pub(crate) tokens: usize,
+    pub(crate) source: ContextUsageSource,
+}
+
+pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
+    request
+        .conversation_items()
+        .iter()
+        .map(fallback_estimate_conversation_item_tokens)
+        .sum()
+}
+
+pub(crate) fn project_provider_request_input_tokens(
+    provider_id: &str,
+    request: &ProviderRequest,
+) -> ContextTokenCount {
+    let Some(bpe) = tokenizer_for_provider_model(provider_id, &request.model) else {
+        return ContextTokenCount {
+            tokens: estimate_provider_request_input_tokens(request),
+            source: ContextUsageSource::FallbackEstimate,
+        };
+    };
+    ContextTokenCount {
+        tokens: request
+            .conversation_items()
+            .iter()
+            .map(|item| tokenizer_count_conversation_item_tokens(bpe, item))
+            .sum(),
+        source: ContextUsageSource::TokenizerEstimate,
+    }
+}
+
+pub(crate) fn project_text_tokens(provider_id: &str, model: &str, text: &str) -> ContextTokenCount {
+    if let Some(bpe) = tokenizer_for_provider_model(provider_id, model) {
+        return ContextTokenCount {
+            tokens: bpe.encode_with_special_tokens(text).len().max(1),
+            source: ContextUsageSource::TokenizerProjection,
+        };
+    }
+    ContextTokenCount {
+        tokens: estimate_text_tokens(text),
+        source: ContextUsageSource::FallbackProjection,
+    }
+}
+
+fn tokenizer_for_provider_model(
+    provider_id: &str,
+    model: &str,
+) -> Option<&'static tiktoken_rs::CoreBPE> {
+    (provider_id == crate::providers::OPENAI_CODEX_PROVIDER)
+        .then_some(())
+        .and_then(|()| {
+            tiktoken_rs::bpe_for_model(model)
+                .ok()
+                .or_else(|| openai_codex_fallback_tokenizer(model))
+        })
+}
+
+fn openai_codex_fallback_tokenizer(model: &str) -> Option<&'static tiktoken_rs::CoreBPE> {
+    let model = model.to_ascii_lowercase();
+    let o200k = model.starts_with("gpt-5")
+        || model.starts_with("gpt-4.1")
+        || model.starts_with("gpt-4o")
+        || model.starts_with("gpt-4.5")
+        || model.starts_with("o1")
+        || model.starts_with("o3")
+        || model.starts_with("o4")
+        || model.starts_with("codex-");
+    o200k.then(tiktoken_rs::o200k_base_singleton)
+}
+
+fn tokenizer_count_text_tokens(bpe: &tiktoken_rs::CoreBPE, text: &str) -> usize {
+    bpe.encode_with_special_tokens(text).len().max(1)
+}
+
+fn tokenizer_count_conversation_item_tokens(
+    bpe: &tiktoken_rs::CoreBPE,
+    item: &ProviderConversationItem,
+) -> usize {
+    match item {
+        ProviderConversationItem::Message(message) => {
+            tokenizer_count_text_tokens(bpe, message.role.as_api_str())
+                + tokenizer_count_text_tokens(bpe, &message.content)
+                + 4
+        }
+        ProviderConversationItem::ResponseItem(item) => {
+            tokenizer_count_text_tokens(bpe, &item.to_string()) + 4
+        }
+        ProviderConversationItem::ToolResult(result) => {
+            tokenizer_count_text_tokens(bpe, &result.call_id)
+                + tokenizer_count_text_tokens(bpe, &result.tool_name)
+                + tokenizer_count_text_tokens(bpe, &result.output)
+                + 4
+        }
+        ProviderConversationItem::LegacyReplayNote {
+            event_type,
+            content,
+        } => {
+            tokenizer_count_text_tokens(bpe, event_type)
+                + tokenizer_count_text_tokens(bpe, content)
+                + 4
+        }
+    }
+}
+
+fn fallback_estimate_conversation_item_tokens(item: &ProviderConversationItem) -> usize {
+    match item {
+        ProviderConversationItem::Message(message) => {
+            estimate_messages_tokens(std::slice::from_ref(message))
+        }
+        ProviderConversationItem::ResponseItem(item) => estimate_text_tokens(&item.to_string()) + 4,
+        ProviderConversationItem::ToolResult(result) => {
+            estimate_text_tokens(&result.call_id)
+                + estimate_text_tokens(&result.tool_name)
+                + estimate_text_tokens(&result.output)
+                + 4
+        }
+        ProviderConversationItem::LegacyReplayNote {
+            event_type,
+            content,
+        } => estimate_text_tokens(event_type) + estimate_text_tokens(content) + 4,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -991,6 +1117,90 @@ mod tests {
             }),
             42
         );
+    }
+
+    #[test]
+    fn context_tokenizer_openai_codex_model_uses_tiktoken() {
+        let request = ProviderRequest::from_conversation(
+            "gpt-5.5",
+            vec![ProviderConversationItem::Message(ChatMessage::user(
+                "hello world from tokenizer",
+            ))],
+        );
+
+        let projected = project_provider_request_input_tokens(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &request,
+        );
+
+        assert_eq!(projected.source, ContextUsageSource::TokenizerEstimate);
+        assert!(projected.tokens > 0);
+        assert_ne!(
+            projected.tokens,
+            estimate_provider_request_input_tokens(&request)
+        );
+    }
+
+    #[test]
+    fn context_tokenizer_unknown_provider_uses_fallback_estimate() {
+        let request = ProviderRequest::from_conversation(
+            "unknown-model",
+            vec![ProviderConversationItem::Message(ChatMessage::user(
+                "hello",
+            ))],
+        );
+
+        let projected = project_provider_request_input_tokens("local-ai", &request);
+
+        assert_eq!(projected.source, ContextUsageSource::FallbackEstimate);
+        assert_eq!(
+            projected.tokens,
+            estimate_provider_request_input_tokens(&request)
+        );
+    }
+
+    #[test]
+    fn context_tokenizer_counts_request_item_variants_without_panic() {
+        let request = ProviderRequest::from_conversation(
+            "gpt-5.5",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::system("system")),
+                ProviderConversationItem::ResponseItem(json!({
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read",
+                    "arguments": "{}"
+                })),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_1".to_string(),
+                    tool_name: "read".to_string(),
+                    success: true,
+                    output: "file text".to_string(),
+                }),
+                ProviderConversationItem::LegacyReplayNote {
+                    event_type: "legacy".to_string(),
+                    content: "payload".to_string(),
+                },
+            ],
+        );
+
+        let projected = project_provider_request_input_tokens(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &request,
+        );
+        let text_projection = project_text_tokens(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5.5",
+            "assistant output",
+        );
+
+        assert_eq!(projected.source, ContextUsageSource::TokenizerEstimate);
+        assert!(projected.tokens > 0);
+        assert_eq!(
+            text_projection.source,
+            ContextUsageSource::TokenizerProjection
+        );
+        assert!(text_projection.tokens > 0);
     }
 
     #[test]
