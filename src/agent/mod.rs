@@ -305,6 +305,11 @@ impl AgentSession {
         self
     }
 
+    pub(crate) fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = normalize_agent_identifier(model.into(), "model");
+        self
+    }
+
     pub(crate) fn with_thinking_level(
         mut self,
         thinking_level: crate::thinking::ThinkingLevel,
@@ -316,6 +321,34 @@ impl AgentSession {
     pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
         self.explicit_reasoning_supported = supported;
         self
+    }
+
+    pub(crate) fn with_reasoning_override(
+        mut self,
+        thinking_level: crate::thinking::ThinkingLevel,
+    ) -> Self {
+        self.thinking_level = crate::thinking::resolve_thinking_level_for_support(
+            self.explicit_reasoning_supported,
+            thinking_level,
+        );
+        self
+    }
+
+    pub(crate) fn with_provider_model_reasoning(
+        self,
+        provider_id: impl Into<String>,
+        model: impl Into<String>,
+        explicit_reasoning_supported: bool,
+        thinking_level: Option<crate::thinking::ThinkingLevel>,
+    ) -> Self {
+        let selected_thinking = thinking_level.unwrap_or(self.thinking_level);
+        self.with_provider_id(provider_id)
+            .with_model(model)
+            .with_explicit_reasoning_support(explicit_reasoning_supported)
+            .with_thinking_level(crate::thinking::resolve_thinking_level_for_support(
+                explicit_reasoning_supported,
+                selected_thinking,
+            ))
     }
 
     // Retained for crate-internal compatibility tests around simple print-mode runs;

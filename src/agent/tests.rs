@@ -803,6 +803,7 @@ fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
+        provider_override: None,
         parent_tools: base_tools.clone(),
         parent_cwd: temp.path().to_path_buf(),
         cancellation: AgentCancellation::default(),
@@ -872,6 +873,7 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
+        provider_override: None,
         parent_tools: base_tools.clone(),
         parent_cwd: temp.path().to_path_buf(),
         cancellation: AgentCancellation::default(),
@@ -1169,6 +1171,7 @@ fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     let subagent_config = crate::subagents::SubagentRunConfig {
         parent_agent: parent_agent.clone(),
         provider: provider.clone(),
+        provider_override: None,
         parent_tools: base_tools.clone(),
         parent_cwd: temp.path().to_path_buf(),
         cancellation: AgentCancellation::default(),

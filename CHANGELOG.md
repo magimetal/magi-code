@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added optional `model` and `reasoning` frontmatter for subagent identity profiles so selected subagents can use provider-qualified Codex or custom-provider models with per-profile thinking levels.
+
 ### Fixed
 
 - Fixed Mission Control slash-command autocomplete so `/prune-sessions` appears and command suggestions stay aligned with the command registry.
