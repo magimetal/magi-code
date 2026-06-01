@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control Git tab detail view so untracked files show redacted file contents instead of a placeholder message.
 - Fixed Mission Control slash-command autocomplete so `/prune-sessions` appears and command suggestions stay aligned with the command registry.
 
 ## [0.27.0] - 2026-06-01
