@@ -160,4 +160,26 @@ mod tests {
         assert!(rendered.contains("src/lib.rs"), "{rendered}");
         assert!(rendered.contains("+new"), "{rendered}");
     }
+
+    #[test]
+    fn git_tab_renders_untracked_file_contents() {
+        let mut state = MissionControlState::default();
+        state.set_right_column_tab(RightColumnTab::Git);
+        state.replace_git_status(
+            GitPaneStatus::Ready,
+            vec![GitChangedFile {
+                status: "??".to_string(),
+                path: "new.txt".to_string(),
+                staged: false,
+                unstaged: false,
+                untracked: true,
+            }],
+        );
+        state.replace_git_diff_text("first line\nsecond line".to_string());
+        let rendered = rendered(&state);
+        assert!(rendered.contains("??"), "{rendered}");
+        assert!(rendered.contains("new.txt"), "{rendered}");
+        assert!(rendered.contains("first line"), "{rendered}");
+        assert!(rendered.contains("second line"), "{rendered}");
+    }
 }
