@@ -1130,11 +1130,11 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(rendered.contains("MAGI-CODE"));
+        assert!(rendered.contains(&format!("🤘 MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION"))));
         assert!(!rendered.contains("bash preview"));
         assert!(!rendered.contains("Header"));
         assert!(!rendered.contains("Mission Control"));
-        assert!(rendered.contains("Transcript"));
+        assert!(rendered.contains("Session:"));
         assert!(rendered.contains("Activity Tree"));
         assert!(rendered.contains("Selected Activity Detail"));
         assert!(rendered.contains("Prompt"));
@@ -1492,13 +1492,12 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Transcript [Alt-1]").unwrap();
         let session = find_text(buffer, "Session: session-a").unwrap();
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
         assert_eq!(layout.transcript.y, 0);
-        assert_eq!(title.1, layout.transcript.y);
         assert_eq!(session.1, layout.transcript.y);
+        assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
         assert!(find_text(buffer, "MAGI-CODE").is_some());
         assert_ne!(
             buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
@@ -1553,7 +1552,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
         let rendered_transcript = rendered_text_in_area(buffer, layout.transcript);
-        let transcript = find_text(buffer, "Transcript").unwrap();
+        let transcript = find_text(buffer, "Session:").unwrap();
         let usage =
             find_text(buffer, "Context 5%/272k • 🧠 Thinking: 0 • latest").unwrap_or_else(|| {
                 panic!("usage label missing from transcript: {rendered_transcript}")
@@ -1577,7 +1576,7 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
-        let title = find_text(buffer, "Transcript").unwrap();
+        let title = find_text(buffer, "Session:").unwrap();
         let latest = find_text(buffer, "latest").unwrap();
 
         assert_eq!(title.1, layout.transcript.y);
@@ -1733,7 +1732,7 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
 
-        let transcript = find_text(buffer, "Transcript").unwrap();
+        let transcript = find_text(buffer, "Session:").unwrap();
         let tree = find_text(buffer, "Activity Tree").unwrap();
         let detail = find_text(buffer, "Selected Activity Detail").unwrap();
 
@@ -2386,7 +2385,7 @@ mod tests {
     }
 
     #[test]
-    fn render_applies_matrix_styles_to_primary_surfaces() {
+    fn render_uses_matrix_green_palette() {
         let mut state = MissionControlState {
             status: "ready".to_string(),
             input: "scan".to_string(),
@@ -2402,8 +2401,12 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
 
-        let footer_version = find_text(buffer, "MAGI-CODE").unwrap();
-        assert_eq!(buffer[footer_version].fg, MATRIX_GREEN.green_muted);
+        let footer_version = find_text(
+            buffer,
+            &format!("🤘 MAGI-CODE v{}🤘", env!("CARGO_PKG_VERSION")),
+        )
+        .unwrap();
+        assert_eq!(buffer[footer_version].fg, MATRIX_GREEN.green_bright);
         assert_eq!(buffer[footer_version].bg, MATRIX_GREEN.background);
 
         let transcript_text = find_text(buffer, "hello").unwrap();
@@ -2571,16 +2574,16 @@ mod tests {
         }
 
         let transcript = rendered_text_in_area(buffer, layout.transcript);
-        assert!(transcript.contains(" Transcript [Alt-1]"));
         assert!(transcript.contains("Session:"));
+        assert!(!transcript.contains("Transcript [Alt-1]"));
         assert!(!transcript.contains(" Recent action/status "));
         assert!(
-            rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree [Alt-2] ")
+            rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree [Alt-1] ")
         );
         assert!(rendered_text_in_area(buffer, layout.activity_tree).contains(" 0 Activities "));
         assert!(
             rendered_text_in_area(buffer, layout.detail)
-                .contains(" Selected Activity Detail [Alt-3] ")
+                .contains(" Selected Activity Detail [Alt-2] ")
         );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
         assert!(prompt.contains(" Prompt [Alt Alt] • [Shift-Tab] Agent: None "));

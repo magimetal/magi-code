@@ -7,7 +7,6 @@ pub(crate) enum TuiAction {
     Exit,
     ClearInputOrExit,
     FocusPrompt,
-    FocusTranscript,
     FocusActivityTree,
     FocusActivityDetail,
     CyclePrimaryAgent,
@@ -90,24 +89,17 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "clear prompt, or exit when empty",
     },
     KeyBinding {
-        action: TuiAction::FocusTranscript,
+        action: TuiAction::FocusActivityTree,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
         label: "Alt-1",
-        description: "focus transcript pane",
-    },
-    KeyBinding {
-        action: TuiAction::FocusActivityTree,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
-        label: "Alt-2",
         description: "focus activity tree pane",
     },
     KeyBinding {
         action: TuiAction::FocusActivityDetail,
         context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('3'), KeyModifiers::ALT),
-        label: "Alt-3",
+        key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
+        label: "Alt-2",
         description: "focus selected activity detail pane",
     },
     KeyBinding {
@@ -383,9 +375,9 @@ pub(super) fn help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Alt-1] Transcript, [Alt-2] Activity Tree, [Alt-3] Selected Activity Detail, [Alt Alt] Prompt (terminal-dependent).".to_string(),
+        "Focus: [Alt-1] Activity Tree, [Alt-2] Selected Activity Detail, [Alt Alt] Prompt (terminal-dependent).".to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor.".to_string(),
-        "Transcript: with Transcript focused, [Up]/[Down] scroll transcript; [Alt-Up]/[Alt-Down] still scroll transcript while Prompt is focused.".to_string(),
+        "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
         "Selected Activity Detail: with Selected Activity Detail focused, [Up]/[Down]/[PageUp]/[PageDown] scroll detail.".to_string(),
         "Long prompt: mouse wheel over Prompt scrolls the editor.".to_string(),
@@ -436,12 +428,14 @@ pub(super) fn action_for_key(key: KeyEvent, active_context: KeyContext) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
     fn help_text_brackets_visible_key_labels() {
         let help = help_text();
         for label in [
             "[Alt-1]",
+            "[Alt-2]",
             "[Shift-Enter]",
             "[Alt-C]",
             "[Ctrl-Shift-Right]",
@@ -451,7 +445,34 @@ mod tests {
             assert!(help.contains(label), "missing {label}");
         }
         assert!(help.contains("[Alt Alt] Prompt"));
+        assert!(!help.contains("[Alt-3]"));
+        assert!(!help.contains("focus transcript pane"));
         assert!(help.contains("  [Enter]"));
+    }
+
+    #[test]
+    fn alt_number_keybindings_match_reachable_focus_panes() {
+        assert_eq!(
+            action_for_key(
+                KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::FocusActivityTree)
+        );
+        assert_eq!(
+            action_for_key(
+                KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            Some(TuiAction::FocusActivityDetail)
+        );
+        assert_eq!(
+            action_for_key(
+                KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT),
+                KeyContext::Prompt
+            ),
+            None
+        );
     }
 
     #[test]

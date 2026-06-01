@@ -53,7 +53,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
         .border_style(MATRIX_GREEN.border(activity_focused))
         .style(MATRIX_GREEN.app())
         .title(hotkey_line(
-            " Activity Tree [Alt-2] ",
+            " Activity Tree [Alt-1] ",
             MATRIX_GREEN.title(activity_focused),
         ))
         .title(
@@ -132,7 +132,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
 pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let active = state.is_activity_detail_focused();
     let block = themed_block("", active).title(hotkey_line(
-        " Selected Activity Detail [Alt-3] ",
+        " Selected Activity Detail [Alt-2] ",
         MATRIX_GREEN.title(active),
     ));
     let inner = block.inner(area);
@@ -230,9 +230,9 @@ mod tests {
     fn activity_tree_header_uses_split_count_and_dim_hotkey() {
         let state = state_with_activity(2);
         let buffer = rendered_tree_buffer(&state);
-        let title = find_text(&buffer, "Activity Tree [Alt-2]").expect("left title");
+        let title = find_text(&buffer, "Activity Tree [Alt-1]").expect("left title");
         let count = find_text(&buffer, "2 Activities").expect("right title");
-        let hotkey = find_text(&buffer, "[Alt-2]").expect("hotkey");
+        let hotkey = find_text(&buffer, "[Alt-1]").expect("hotkey");
 
         assert_eq!(title.1, 0);
         assert_eq!(count.1, 0);
@@ -251,8 +251,8 @@ mod tests {
             .draw(|frame| draw_detail(frame, Rect::new(0, 0, 80, 8), &state))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Selected Activity Detail [Alt-3]").expect("detail title");
-        let hotkey = find_text(buffer, "[Alt-3]").expect("detail hotkey");
+        let title = find_text(buffer, "Selected Activity Detail [Alt-2]").expect("detail title");
+        let hotkey = find_text(buffer, "[Alt-2]").expect("detail hotkey");
 
         assert_eq!(title.1, 0);
         assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
