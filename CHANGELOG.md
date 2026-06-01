@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-06-01
+
 ### Added
 
 - Added Mission Control active transcript-card border animation for visible running assistant/tool cards while preserving reduced/off effect modes and selection/modal/small-target skips.
@@ -13,7 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Reduced issue #47 CPU churn across Mission Control and related hot paths by using adaptive idle polling, gating invisible cursor/effect redraws, coalescing activity preview deltas, narrowing activity-cache invalidation, reusing effect layouts, throttling process cleanup probes, and cutting startup/SSE parser work.
-- - Polished Mission Control TUI labels by converging inline separators to `•`, adding emoji transcript card role labels, and compacting the context status label.
+- Polished Mission Control TUI labels by converging inline separators to `•`, adding emoji transcript card role labels, and compacting the context status label.
 
 ### Fixed
 
