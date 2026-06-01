@@ -623,6 +623,11 @@ pub fn handle_builtin(
             Ok(format!("model switched to {model_id}{suffix}"))
         }
         BuiltInCommand::PruneSessions => handle_prune_sessions_builtin(arg, state),
+        BuiltInCommand::Help => {
+            anyhow::bail!(
+                "/help is only available in Mission Control TUI; use README.md for shell commands"
+            )
+        }
         BuiltInCommand::SystemPrompt => {
             anyhow::bail!("/system-prompt is only available in Mission Control TUI")
         }

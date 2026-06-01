@@ -3,7 +3,6 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TuiPane {
-    Header,
     Transcript,
     ActivityTree,
     Detail,
@@ -15,7 +14,6 @@ pub(crate) enum TuiPane {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TuiLayout {
-    pub(super) header: Rect,
     pub(super) transcript: Rect,
     pub(super) right_tabs: Rect,
     pub(super) activity_tree: Rect,
@@ -31,7 +29,6 @@ impl TuiLayout {
             return Some(TuiPane::Help);
         }
         [
-            (TuiPane::Header, self.header),
             (TuiPane::Transcript, self.transcript),
             (TuiPane::RightTabs, self.right_tabs),
             (TuiPane::ActivityTree, self.activity_tree),
@@ -45,7 +42,6 @@ impl TuiLayout {
 
     pub(crate) fn pane_area(&self, pane: TuiPane) -> Option<Rect> {
         match pane {
-            TuiPane::Header => Some(self.header),
             TuiPane::Transcript => Some(self.transcript),
             TuiPane::RightTabs => Some(self.right_tabs),
             TuiPane::ActivityTree => Some(self.activity_tree),
@@ -64,7 +60,6 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(1),
             Constraint::Min(8),
             Constraint::Length(prompt_height),
             Constraint::Length(1),
@@ -79,7 +74,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let body = Layout::default()
         .direction(Direction::Horizontal)
         .constraints(body_constraints)
-        .split(root[1]);
+        .split(root[0]);
     let right_column = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(1)])
@@ -89,13 +84,12 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
         .split(right_column[1]);
     TuiLayout {
-        header: root[0],
         transcript: body[0],
         right_tabs: right_column[0],
         activity_tree: activity[0],
         detail: activity[1],
-        prompt: root[2],
-        status: root[3],
+        prompt: root[1],
+        status: root[2],
         help: state.show_help.then_some(centered_rect(70, 60, area)),
     }
 }
@@ -131,15 +125,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_reserves_single_header_text_row() {
+    fn layout_body_starts_at_top_without_header_row() {
         let state = MissionControlState::default();
         let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
 
-        assert_eq!(layout.header.y, 0);
-        assert_eq!(layout.header.height, 1);
-        assert_eq!(layout.transcript.y, 1);
-        assert_eq!(layout.right_tabs.y, 1);
-        assert_eq!(layout.activity_tree.y, 2);
+        assert_eq!(layout.transcript.y, 0);
+        assert_eq!(layout.right_tabs.y, 0);
+        assert_eq!(layout.activity_tree.y, 1);
+        assert_eq!(layout.pane_at(0, 0), Some(TuiPane::Transcript));
     }
 
     #[test]

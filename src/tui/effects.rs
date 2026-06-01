@@ -628,16 +628,14 @@ fn border_effect_area(area: Rect) -> Option<Rect> {
 }
 
 fn running_status_area(terminal_area: Rect, state: &MissionControlState) -> Option<Rect> {
-    let transcript = layout_for(terminal_area, state).transcript;
-    if transcript.width < 8 || transcript.height < 3 {
+    let prompt = layout_for(terminal_area, state).prompt;
+    if prompt.width < 8 || prompt.height < 3 {
         return None;
     }
     Some(Rect::new(
-        transcript.x,
-        transcript
-            .y
-            .saturating_add(transcript.height.saturating_sub(1)),
-        transcript.width.min(16),
+        prompt.x,
+        prompt.y.saturating_add(prompt.height.saturating_sub(1)),
+        prompt.width.min(16),
         1,
     ))
 }
@@ -807,6 +805,20 @@ mod tests {
     }
 
     #[test]
+    fn running_status_target_uses_prompt_bottom_row_not_transcript() {
+        let state = MissionControlState::default();
+        let terminal = Rect::new(0, 0, 100, 30);
+        let layout = layout_for(terminal, &state);
+
+        let target = running_status_area(terminal, &state).expect("running status target");
+
+        assert_eq!(target.y, layout.prompt.y + layout.prompt.height - 1);
+        assert!(target.x >= layout.prompt.x);
+        assert!(target.x + target.width <= layout.prompt.x + layout.prompt.width);
+        assert!(!rects_overlap(target, layout.transcript));
+    }
+
+    #[test]
     fn small_terminal_skips_targeted_effects() {
         let mut effects = TuiEffects::new(TuiEffectMode::Standard);
         let state = MissionControlState::default();
@@ -815,6 +827,10 @@ mod tests {
         effects.trigger_focus_border(Rect::new(0, 0, 3, 2), &state);
 
         assert!(!effects.needs_redraw());
+    }
+
+    fn rects_overlap(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
     }
 
     fn state_with_activities(count: usize) -> MissionControlState {

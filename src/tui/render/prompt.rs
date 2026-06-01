@@ -1,6 +1,5 @@
 use super::{
-    bordered_block, hotkey_line, hotkey_span, overlay_block, pane_text_area,
-    render_overlay_fill_horizontal,
+    bordered_block, hotkey_span, overlay_block, pane_text_area, render_overlay_fill_horizontal,
 };
 use crate::tui::{
     layout::TuiPane,
@@ -15,16 +14,15 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
-pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+pub(super) fn draw_prompt(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &MissionControlState,
+    running_status: Option<&'static str>,
+) {
     let block = prompt_block(state.is_prompt_focused())
         .title(prompt_agent_title(state))
-        .title(
-            hotkey_line(
-                " [Enter] Submit - [Shift-Enter] Newline ",
-                MATRIX_GREEN.muted(state.is_prompt_focused()),
-            )
-            .alignment(Alignment::Right),
-        )
+        .title_bottom(prompt_status_title(state, running_status))
         .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -162,6 +160,35 @@ fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
         ),
         Span::styled(" ", MATRIX_GREEN.muted(state.is_prompt_focused())),
     ])
+}
+
+fn prompt_status_title(
+    state: &MissionControlState,
+    running_status: Option<&'static str>,
+) -> Line<'static> {
+    if state.status.is_empty() && !state.running_prompt_cancelable() && running_status.is_none() {
+        return Line::default();
+    }
+
+    let title_style = MATRIX_GREEN.title(state.is_prompt_focused());
+    let mut spans = Vec::new();
+    spans.push(Span::styled(" ", title_style));
+    if let Some(running_status) = running_status {
+        spans.push(Span::styled(
+            format!("{running_status} "),
+            MATRIX_GREEN.accent(state.is_prompt_focused()),
+        ));
+    }
+    if !state.status.is_empty() {
+        spans.push(Span::styled(state.status.clone(), title_style));
+    }
+    if state.running_prompt_cancelable() {
+        spans.push(Span::styled(" ", title_style));
+        spans.push(hotkey_span("[Alt-C]"));
+        spans.push(Span::styled(" to cancel", title_style));
+    }
+    spans.push(Span::styled(" ", title_style));
+    Line::from(spans)
 }
 
 fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {

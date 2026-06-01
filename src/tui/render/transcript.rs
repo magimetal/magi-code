@@ -1,4 +1,4 @@
-use super::{hotkey_line, hotkey_span, padded_title_text, pane_text_area, themed_block};
+use super::{hotkey_line, padded_title_text};
 use crate::tui::{
     effects::TuiEffectFrame,
     layout::TuiPane,
@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
     layout::{Alignment, Rect},
     text::{Line, Span},
-    widgets::{Paragraph, Wrap},
+    widgets::{Block, Paragraph, Wrap},
 };
 
 const MIN_ASSISTANT_REVEAL_WIDTH: u16 = 8;
@@ -38,41 +38,42 @@ pub(super) fn draw_transcript(
     frame: &mut Frame<'_>,
     area: Rect,
     state: &MissionControlState,
-    effects: TuiEffectFrame,
+    _effects: TuiEffectFrame,
 ) {
-    let mut block = themed_block("", state.is_transcript_focused()).title(transcript_title(state));
-    let inner = block.inner(area);
-    let text_area = pane_text_area(inner);
+    frame.render_widget(Block::default().style(MATRIX_GREEN.pane()), area);
+    let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
-    if let Some(context_usage) = state.context_usage {
-        block = block.title(
-            padded_title_text(
-                context_usage_title(
-                    context_usage.current_tokens,
-                    context_usage.max_tokens,
-                    context_usage.reasoning_tokens,
-                ),
-                MATRIX_GREEN.title(state.is_transcript_focused()),
-            )
-            .alignment(Alignment::Right),
+    if area.height > 0 && area.width > 0 {
+        frame.render_widget(
+            Paragraph::new(transcript_title(state)).style(MATRIX_GREEN.pane()),
+            Rect::new(area.x, area.y, area.width, 1),
         );
+        let mut right_labels = Vec::new();
+        if let Some(context_usage) = state.context_usage {
+            right_labels.push(context_usage_title(
+                context_usage.current_tokens,
+                context_usage.max_tokens,
+                context_usage.reasoning_tokens,
+            ));
+        }
+        if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
+            right_labels.push(scroll_label);
+        }
+        if !right_labels.is_empty() {
+            frame.render_widget(
+                Paragraph::new(padded_title_text(
+                    right_labels.join(" · "),
+                    MATRIX_GREEN.title(state.is_transcript_focused()),
+                ))
+                .style(MATRIX_GREEN.pane())
+                .alignment(Alignment::Right),
+                Rect::new(area.x, area.y, area.width, 1),
+            );
+        }
     }
-    if let Some(status_title) = transcript_status_title(state, effects.running_status) {
-        block = block.title_bottom(status_title);
-    }
-    if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
-        block = block.title_bottom(
-            padded_title_text(
-                scroll_label,
-                MATRIX_GREEN.title(state.is_transcript_focused()),
-            )
-            .alignment(Alignment::Right),
-        );
-    }
-    frame.render_widget(block, area);
     frame.render_widget(
-        Paragraph::new(transcript_lines(state, wrap_width))
+        Paragraph::new(state.cached_transcript_lines(wrap_width))
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
@@ -82,39 +83,9 @@ pub(super) fn draw_transcript(
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
     hotkey_line(
-        " Transcript [Alt-1] ",
+        format!(" Transcript [Alt-1] - 📝Session: {} ", state.footer_session),
         MATRIX_GREEN.title(state.is_transcript_focused()),
     )
-}
-
-fn transcript_status_title(
-    state: &MissionControlState,
-    running_status: Option<&'static str>,
-) -> Option<Line<'static>> {
-    if state.status.is_empty() && !state.running_prompt_cancelable() && running_status.is_none() {
-        return None;
-    }
-
-    let title_style = MATRIX_GREEN.title(state.is_transcript_focused());
-    let hint_text_style = title_style;
-    let mut spans = Vec::new();
-    spans.push(Span::styled(" ".to_string(), title_style));
-    if let Some(running_status) = running_status {
-        spans.push(Span::styled(
-            format!("{running_status} "),
-            MATRIX_GREEN.accent(state.is_transcript_focused()),
-        ));
-    }
-    if !state.status.is_empty() {
-        spans.push(Span::styled(state.status.clone(), title_style));
-    }
-    if state.running_prompt_cancelable() {
-        spans.push(Span::styled(" ".to_string(), hint_text_style));
-        spans.push(hotkey_span("[Alt-C]"));
-        spans.push(Span::styled(" to cancel".to_string(), hint_text_style));
-    }
-    spans.push(Span::styled(" ".to_string(), title_style));
-    Some(Line::from(spans))
 }
 
 fn transcript_scroll_label(
@@ -154,10 +125,6 @@ fn context_usage_title(
     title
 }
 
-fn transcript_lines(state: &MissionControlState, wrap_width: u16) -> Vec<Line<'static>> {
-    state.cached_transcript_lines(wrap_width)
-}
-
 pub(crate) fn transcript_card_target_area_for_entry(
     transcript_area: Rect,
     state: &MissionControlState,
@@ -192,7 +159,7 @@ fn transcript_card_target_area(
     if state.selection.is_some() || !crate::tui::effects::transcript_effects_visible(state) {
         return None;
     }
-    let text_area = super::content_text_area_for_pane(TuiPane::Transcript, transcript_area);
+    let text_area = super::transcript_text_area_for_pane(transcript_area);
     if text_area.width < MIN_TRANSCRIPT_CARD_EFFECT_WIDTH || text_area.height == 0 {
         return None;
     }
@@ -212,7 +179,7 @@ pub(crate) fn assistant_reveal_target_area(
     if state.assistant_streaming || state.selection.is_some() {
         return None;
     }
-    let text_area = super::content_text_area_for_pane(TuiPane::Transcript, transcript_area);
+    let text_area = super::transcript_text_area_for_pane(transcript_area);
     if text_area.width < MIN_ASSISTANT_REVEAL_WIDTH || text_area.height == 0 {
         return None;
     }
@@ -489,7 +456,7 @@ fn byte_index_for_display_column(text: &str, column: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::{backend::TestBackend, style::Modifier};
+    use ratatui::backend::TestBackend;
 
     #[test]
     fn assistant_reveal_target_maps_bottom_pinned_final_body_rows() {
@@ -505,7 +472,7 @@ mod tests {
         let target = assistant_reveal_target_area(area, &state).expect("target");
 
         assert_eq!(target.identity.entry_index, 1);
-        assert_eq!(target.area, Rect::new(2, 6, 76, 1));
+        assert_eq!(target.area, Rect::new(1, 6, 78, 1));
     }
 
     #[test]
@@ -521,8 +488,8 @@ mod tests {
         assert_eq!(target.identity.entry_index, 0);
         assert!(target.area.height >= 2, "{:?}", target.area);
         assert!(target.area.y > 1, "{:?}", target.area);
-        assert_eq!(target.area.x, 2);
-        assert_eq!(target.area.width, 14);
+        assert_eq!(target.area.x, 1);
+        assert_eq!(target.area.width, 16);
     }
 
     #[test]
@@ -637,65 +604,13 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert_eq!(text, " Transcript [Alt-1] ");
+        assert_eq!(text, " Transcript [Alt-1] - 📝Session:  ");
         assert!(!text.contains("inspect repo"));
         assert!(!text.contains("[Alt-C] to cancel"));
     }
 
     #[test]
-    fn transcript_bottom_status_shows_cancel_hint_when_cancelable() {
-        let mut state = MissionControlState {
-            status: "running prompt…".to_string(),
-            ..Default::default()
-        };
-        state.start_running_prompt("inspect".to_string());
-
-        let status = transcript_status_title(&state, None).expect("bottom status");
-        let text = status
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-
-        assert!(text.contains("running prompt…"));
-        assert!(text.contains("[Alt-C] to cancel"));
-        let hint = status
-            .spans
-            .iter()
-            .find(|span| span.content.as_ref() == "[Alt-C]")
-            .expect("hint span");
-        assert_eq!(hint.style.fg, Some(MATRIX_GREEN.green_dim));
-        assert!(!hint.style.add_modifier.contains(Modifier::BOLD));
-    }
-
-    #[test]
-    fn transcript_bottom_status_hides_hint_when_canceling_or_idle() {
-        let state = MissionControlState::default();
-        let idle = transcript_title(&state)
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-        assert_eq!(idle, " Transcript [Alt-1] ");
-
-        let mut state = MissionControlState {
-            status: "running prompt…".to_string(),
-            ..Default::default()
-        };
-        state.start_running_prompt("inspect".to_string());
-        state.request_running_prompt_cancel();
-        let canceling = transcript_status_title(&state, None)
-            .expect("bottom status")
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-        assert!(canceling.contains("running prompt…"));
-        assert!(!canceling.contains("[Alt-C] to cancel"));
-    }
-
-    #[test]
-    fn draw_transcript_places_cancel_hint_on_bottom_status_border() {
+    fn draw_transcript_omits_running_status_and_cancel_hint() {
         let mut state = MissionControlState {
             status: "running prompt…".to_string(),
             ..Default::default()
@@ -711,23 +626,16 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let title = find_text(buffer, "Transcript [Alt-1]").expect("top title");
-        assert!(find_text(buffer, "Transcript [Alt-1] · inspect").is_none());
-        let status = find_text(buffer, "running prompt…").expect("bottom status");
-        let hint = find_text(buffer, "[Alt-C]").expect("bottom hint");
-
         assert_eq!(title.1, area.y);
-        assert_eq!(status.1, area.y + area.height - 1);
-        assert_eq!(hint.1, area.y + area.height - 1);
-        assert!(hint.0 > status.0);
-        assert_eq!(buffer[hint].fg, MATRIX_GREEN.green_dim);
-        assert!(!buffer[hint].modifier.contains(Modifier::BOLD));
+        assert!(find_text(buffer, "running prompt…").is_none());
+        assert!(find_text(buffer, "[Alt-C]").is_none());
     }
 
     #[test]
     fn wide_transcript_visual_rows_match_rendered_wrapping_and_tail_at_48_and_80() {
         for width in [48, 80] {
             let state = long_transcript_state();
-            let area = Rect::new(0, 0, width + 4, 8);
+            let area = Rect::new(0, 0, width + 2, 8);
             let text_area =
                 crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
             let rendered_rows = crate::tui::transcript_cards::visual_lines(&state, width)

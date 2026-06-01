@@ -42,6 +42,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.26.0`
+
+`v0.26.0` is a minor release because it includes user-visible Mission Control transcript, chrome, footer, and `/help` command improvements.
+
+Before tagging `v0.26.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.26.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.26.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.26.0` changelog calls out:
+   - Mission Control transcript card timeline and wrapper-free tool output.
+   - Borderless transcript title strip with session name.
+   - Running/cancel status moved into the prompt lower-left border.
+   - Footer cwd/branch plus version/update text.
+   - `/help` slash command opening the Mission Control help overlay.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.26.0`.
+8. Publish a GitHub Release for `v0.26.0` using the changelog notes.
+
+Do not tag `v0.26.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.25.0`, or from a dirty working tree.
+
 ## Release `v0.25.0`
 
 `v0.25.0` is a minor release because it includes user-visible Mission Control Git-tab navigation and changed-file diff inspection.
@@ -153,7 +175,7 @@ $EDITOR Cargo.toml CHANGELOG.md README.md docs/release.md
 # 3. verify locally
 cargo fmt --check
 cargo check
-cargo test
+cargo test --quiet
 cargo clippy -- -D warnings
 
 # 4. commit release metadata from a clean, reviewed tree

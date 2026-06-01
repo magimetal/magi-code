@@ -1391,6 +1391,12 @@ impl MissionControlApp {
         }
 
         match command {
+            TuiSubmitCommand::Help => {
+                ui_state.show_help = true;
+                ui_state.help_scroll = 0;
+                ui_state.status = "showing help".to_string();
+                return false;
+            }
             TuiSubmitCommand::Login(Some(provider_id)) => {
                 self.start_login(provider_id, ui_state);
                 return false;
@@ -3298,6 +3304,34 @@ mod tests {
             assert!(app.worker.is_none());
             assert!(app.active_run, "{prompt}");
         }
+    }
+
+    #[test]
+    fn submit_help_opens_help_without_worker_or_provider_run() {
+        assert_eq!(
+            tui_submit_command(" /help ignored "),
+            TuiSubmitCommand::Help
+        );
+        assert!(!tui_submit_command("/help").requires_idle());
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let mut ui_state = state::MissionControlState {
+            help_scroll: 9,
+            ..Default::default()
+        };
+
+        let submitted = app.submit("/help".to_string(), &mut ui_state, &receiver, test_area());
+
+        assert!(!submitted);
+        assert!(ui_state.show_help);
+        assert_eq!(ui_state.help_scroll, 0);
+        assert_eq!(ui_state.status, "showing help");
+        assert!(app.active_run);
+        assert!(app.worker.is_none());
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

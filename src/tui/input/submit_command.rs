@@ -10,6 +10,7 @@ pub(in crate::tui) enum SubmitDecision {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Compact(Option<&'a str>),
+    Help,
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
@@ -48,7 +49,9 @@ impl TuiSubmitCommand<'_> {
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
-            Self::SystemPrompt | Self::Quit | Self::Unsupported(_) | Self::None => None,
+            Self::SystemPrompt | Self::Help | Self::Quit | Self::Unsupported(_) | Self::None => {
+                None
+            }
         }
     }
 }
@@ -59,6 +62,7 @@ pub(in crate::tui) fn tui_submit_command(prompt: &str) -> TuiSubmitCommand<'_> {
     };
     let arg = slash_command_arg(prompt);
     match built_in_command_for_token(token) {
+        Some(BuiltInCommand::Help) => TuiSubmitCommand::Help,
         Some(BuiltInCommand::Login) => TuiSubmitCommand::Login(arg),
         Some(BuiltInCommand::Logout) => TuiSubmitCommand::Logout(arg),
         Some(BuiltInCommand::Compact) => TuiSubmitCommand::Compact(arg),
@@ -127,6 +131,7 @@ pub(in crate::tui) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
     match tui_submit_command(prompt) {
         TuiSubmitCommand::Unsupported(command) => Some(command),
         TuiSubmitCommand::Compact(_)
+        | TuiSubmitCommand::Help
         | TuiSubmitCommand::Login(_)
         | TuiSubmitCommand::Logout(_)
         | TuiSubmitCommand::Model(_)

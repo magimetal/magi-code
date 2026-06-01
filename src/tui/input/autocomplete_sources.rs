@@ -16,6 +16,7 @@ pub(crate) fn tui_autocomplete_candidates(
                 command.kind,
                 CommandKind::BuiltIn(
                     BuiltInCommand::Compact
+                        | BuiltInCommand::Help
                         | BuiltInCommand::Login
                         | BuiltInCommand::Logout
                         | BuiltInCommand::New
@@ -248,6 +249,7 @@ mod tests {
             names,
             vec![
                 "compact",
+                "help",
                 "login",
                 "logout",
                 "model",

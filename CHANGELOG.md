@@ -6,12 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-06-01
+
 ### Added
 
+- Added `/help` as a Mission Control slash command that opens the same help overlay as `F1`, with command registry, autocomplete, TUI submit handling, and classic shell TUI-only diagnostics.
 - Added PRD-0058 / ADR-0032 Mission Control transcript card timeline with display-only prompt, reasoning, tool, `parallel_subagents`, assistant, session, diagnostic, cancellation, and error cards; compact narrow-pane fallback; copy-safe transcript text; and finite card-targeted effects.
 
 ### Changed
 
+- Removed the Mission Control header row, converted the transcript pane to a borderless title strip showing `Transcript [Alt-1] - 📝Session: <session>`, moved running/cancel status into the prompt lower-left border, and simplified footer text to cwd/branch plus version or update notice.
 - Simplified visible tool output blocks by removing wrapper banners, showing `read` path values, omitting successful `skill` body output, using safe aggregate `parallel_subagents` summaries, and aligning Mission Control tool/activity headers with the `🔧Tool: <name>` card style.
 
 ### Fixed
@@ -21,7 +25,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
-- Documented the transcript-card timeline and wrapper-free tool display behavior in Mission Control and tool-safety docs, with PRD/ADR index entries for completed PRD-0058 and ADR-0032.
+- Documented the Mission Control chrome changes, `/help` slash command, transcript-card timeline, and wrapper-free tool display behavior in README and feature docs, with PRD/ADR index entries for completed PRD-0058 and ADR-0032.
 
 ## [0.25.0] - 2026-05-31
 

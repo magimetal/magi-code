@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltInCommand {
+    Help,
     Login,
     Logout,
     Compact,
@@ -15,7 +16,8 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
+        Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
@@ -30,6 +32,7 @@ impl BuiltInCommand {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Help => "help",
             Self::Login => "login",
             Self::Logout => "logout",
             Self::Compact => "compact",
@@ -45,6 +48,7 @@ impl BuiltInCommand {
 
     pub fn description(self) -> &'static str {
         match self {
+            Self::Help => "open Mission Control help",
             Self::Login => "connect OpenAI Codex or configure a custom provider",
             Self::Logout => "remove provider auth or custom provider metadata",
             Self::Compact => "summarize earlier session turns into a replay boundary",
@@ -139,6 +143,7 @@ mod tests {
             names,
             vec![
                 "compact",
+                "help",
                 "login",
                 "logout",
                 "model",
@@ -149,6 +154,10 @@ mod tests {
                 "skills",
                 "system-prompt"
             ]
+        );
+        assert_eq!(
+            registry.get("/help").map(|command| &command.kind),
+            Some(&CommandKind::BuiltIn(BuiltInCommand::Help))
         );
         assert_eq!(
             registry.get("/login").map(|command| &command.kind),

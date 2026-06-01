@@ -31,7 +31,6 @@ pub(crate) fn draw_with_effects(
     let layout = layout_for(frame.area(), state);
     frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
 
-    header::draw_header(frame, layout.header, state);
     transcript::draw_transcript(frame, layout.transcript, state, effects);
     draw_right_tabs(frame, layout.right_tabs, state);
     match state.right_column_tab() {
@@ -45,7 +44,7 @@ pub(crate) fn draw_with_effects(
         }
     }
 
-    prompt::draw_prompt(frame, layout.prompt, state);
+    prompt::draw_prompt(frame, layout.prompt, state, effects.running_status);
     prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
     header::draw_status(frame, layout.status, state);
 
@@ -1048,17 +1047,24 @@ pub(super) fn render_overlay_fill_horizontal(frame: &mut Frame<'_>, block_inner:
     pane_text_area(block_inner)
 }
 
+pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
+    let y = area.y.saturating_add(u16::from(area.height > 0));
+    let height = area.height.saturating_sub(u16::from(area.height > 0));
+    pane_text_area(Rect::new(area.x, y, area.width, height))
+}
+
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
-    if matches!(pane, TuiPane::Status | TuiPane::Header | TuiPane::RightTabs) {
+    if matches!(pane, TuiPane::Status | TuiPane::RightTabs) {
         return area;
+    }
+    if matches!(pane, TuiPane::Transcript) {
+        return transcript_text_area_for_pane(area);
     }
     let block_inner = inset_when_space_allows(area, 1, 1);
     match pane {
-        TuiPane::Transcript | TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Prompt => {
-            pane_text_area(block_inner)
-        }
+        TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Prompt => pane_text_area(block_inner),
         TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Header | TuiPane::Status | TuiPane::RightTabs => area,
+        TuiPane::Transcript | TuiPane::Status | TuiPane::RightTabs => area,
     }
 }
 
@@ -1475,8 +1481,9 @@ mod tests {
     }
 
     #[test]
-    fn render_header_uses_plain_top_line_without_border() {
+    fn render_body_starts_with_transcript_title_strip() {
         let state = MissionControlState {
+            footer_session: "session-a".to_string(),
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
@@ -1484,18 +1491,22 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
-        let header = find_text(buffer, "MAGI-CODE").unwrap();
+        let title = find_text(buffer, "Transcript [Alt-1]").unwrap();
+        let session = find_text(buffer, "Session: session-a").unwrap();
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
-        assert_eq!(layout.header.y, 0);
-        assert_eq!(layout.header.height, 1);
-        assert_eq!(header.0, layout.header.x + 2);
-        assert_eq!(header.1, layout.header.y);
-        assert_eq!(layout.transcript.y, layout.header.y + layout.header.height);
-        assert_eq!(layout.transcript.y, 1);
-        assert_ne!(buffer[(layout.header.x, layout.header.y)].symbol(), "╭");
-        assert_ne!(buffer[(layout.header.x, layout.header.y)].symbol(), "╰");
-        assert!(find_text(buffer, "Transcript").is_some());
+        assert_eq!(layout.transcript.y, 0);
+        assert_eq!(title.1, layout.transcript.y);
+        assert_eq!(session.1, layout.transcript.y);
+        assert!(find_text(buffer, "MAGI-CODE").is_some());
+        assert_ne!(
+            buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
+            "╭"
+        );
+        assert_ne!(
+            buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
+            "╰"
+        );
     }
 
     #[test]
@@ -1555,7 +1566,7 @@ mod tests {
     }
 
     #[test]
-    fn render_transcript_shows_scroll_position_on_bottom_right_border() {
+    fn render_transcript_shows_scroll_position_on_top_right_title_strip() {
         let mut state = MissionControlState::default();
         for line in 0..12 {
             state.apply_output_event(&OutputEvent::UserPrompt {
@@ -1572,7 +1583,7 @@ mod tests {
 
         assert_eq!(title.1, layout.transcript.y);
         assert!(title.0 < layout.transcript.x + layout.transcript.width / 2);
-        assert_eq!(latest.1, layout.transcript.y + layout.transcript.height - 1);
+        assert_eq!(latest.1, layout.transcript.y);
         assert!(latest.0 > layout.transcript.x + layout.transcript.width / 2);
 
         state.transcript_scroll = 3;
@@ -1580,10 +1591,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let scrolled = find_text(buffer, "3 lines above latest").unwrap();
 
-        assert_eq!(
-            scrolled.1,
-            layout.transcript.y + layout.transcript.height - 1
-        );
+        assert_eq!(scrolled.1, layout.transcript.y);
         assert!(scrolled.0 > layout.transcript.x + layout.transcript.width / 2);
     }
 
@@ -1626,6 +1634,45 @@ mod tests {
         assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
         assert!(metadata.0 > layout.prompt.x + layout.prompt.width / 2);
         assert!(find_text(buffer, "openai-codex · gpt-5.5").is_none());
+    }
+
+    #[test]
+    fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
+        let mut state = MissionControlState {
+            status: "running prompt…".to_string(),
+            provider_ready: true,
+            ..Default::default()
+        };
+        state.start_running_prompt("inspect".to_string());
+        let backend = TestBackend::new(100, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| {
+                draw_with_effects(
+                    frame,
+                    &state,
+                    TuiEffectFrame {
+                        running_status: Some("run ◐"),
+                    },
+                )
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+        let run = find_text_in_area(buffer, layout.prompt, "run ◐").expect("running status");
+        let status = find_text_in_area(buffer, layout.prompt, "running prompt…").expect("status");
+        let cancel = find_text_in_area(buffer, layout.prompt, "[Alt-C]").expect("cancel hint");
+
+        assert_eq!(run.1, layout.prompt.y + layout.prompt.height - 1);
+        assert_eq!(status.1, layout.prompt.y + layout.prompt.height - 1);
+        assert_eq!(cancel.1, layout.prompt.y + layout.prompt.height - 1);
+        assert!(run.0 < layout.prompt.x + layout.prompt.width / 2);
+        let transcript = rendered_text_in_area(buffer, layout.transcript);
+        assert!(!transcript.contains("run ◐"), "{transcript}");
+        assert!(!transcript.contains("running prompt…"), "{transcript}");
+        assert!(!transcript.contains("[Alt-C]"), "{transcript}");
     }
 
     #[test]
@@ -2071,10 +2118,11 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let prompt_area = layout_for(Rect::new(0, 0, 40, 20), &state).prompt;
+        let text_area = content_text_area_for_pane(TuiPane::Prompt, prompt_area);
 
-        let ab = find_text_in_area(buffer, prompt_area, "ab").unwrap();
-        let cursor = find_text_in_area(buffer, prompt_area, "█").unwrap();
-        let cd = find_text_in_area(buffer, prompt_area, "cd").unwrap();
+        let ab = find_text_in_area(buffer, text_area, "ab").unwrap();
+        let cursor = find_text_in_area(buffer, text_area, "█").unwrap();
+        let cd = find_text_in_area(buffer, text_area, "cd").unwrap();
         assert_eq!(ab.1, cursor.1);
         assert_eq!(cursor.1, cd.1);
         assert!(ab.0 < cursor.0 && cursor.0 < cd.0);
@@ -2353,9 +2401,9 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
 
-        let header = find_text(buffer, "MAGI-CODE").unwrap();
-        assert_eq!(buffer[header].fg, MATRIX_GREEN.green_bright);
-        assert_eq!(buffer[header].bg, MATRIX_GREEN.background);
+        let footer_version = find_text(buffer, "MAGI-CODE").unwrap();
+        assert_eq!(buffer[footer_version].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[footer_version].bg, MATRIX_GREEN.background);
 
         let transcript_text = find_text(buffer, "hello").unwrap();
         assert_eq!(buffer[transcript_text].fg, MATRIX_GREEN.text);
@@ -2366,7 +2414,7 @@ mod tests {
         assert_eq!(buffer[cursor].bg, MATRIX_GREEN.background);
 
         let status = find_text(buffer, "ready").unwrap();
-        assert_eq!(buffer[status].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[status].fg, MATRIX_GREEN.green_bright);
         assert_eq!(buffer[status].bg, MATRIX_GREEN.background);
     }
 
@@ -2404,12 +2452,8 @@ mod tests {
         assert_eq!(buffer[detail_text].bg, MATRIX_GREEN.background);
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
         assert_eq!(
-            buffer[(layout.header.x, layout.header.y)].fg,
-            MATRIX_GREEN.green_bright
-        );
-        assert_eq!(
             buffer[(layout.transcript.x, layout.transcript.y)].fg,
-            MATRIX_GREEN.border_dark
+            MATRIX_GREEN.green_muted
         );
         assert_eq!(
             buffer[(layout.prompt.x, layout.prompt.y)].fg,
@@ -2438,7 +2482,7 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
         assert_eq!(
             buffer[(layout.transcript.x, layout.transcript.y)].fg,
-            MATRIX_GREEN.border_dark
+            MATRIX_GREEN.green_muted
         );
         assert_eq!(
             buffer[(layout.prompt.x, layout.prompt.y)].fg,
@@ -2485,7 +2529,13 @@ mod tests {
                 (TuiPane::Detail, layout.detail),
                 (TuiPane::Prompt, layout.prompt),
             ] {
-                let expected_fg = if pane == expected {
+                let expected_fg = if pane == TuiPane::Transcript {
+                    if pane == expected {
+                        MATRIX_GREEN.green_bright
+                    } else {
+                        MATRIX_GREEN.green_muted
+                    }
+                } else if pane == expected {
                     MATRIX_GREEN.green_bright
                 } else {
                     MATRIX_GREEN.border_dark
@@ -2515,18 +2565,14 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
 
-        for area in [
-            layout.transcript,
-            layout.activity_tree,
-            layout.detail,
-            layout.prompt,
-        ] {
+        for area in [layout.activity_tree, layout.detail, layout.prompt] {
             assert_rounded_corners(buffer, area);
         }
 
         let transcript = rendered_text_in_area(buffer, layout.transcript);
-        assert!(transcript.contains(" Transcript [Alt-1] "));
-        assert!(transcript.contains(" Recent action/status "));
+        assert!(transcript.contains(" Transcript [Alt-1]"));
+        assert!(transcript.contains("Session:"));
+        assert!(!transcript.contains(" Recent action/status "));
         assert!(
             rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree [Alt-2] ")
         );
@@ -2537,19 +2583,12 @@ mod tests {
         );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
         assert!(prompt.contains(" Prompt [Alt Alt] - [Shift-Tab] Agent: None "));
-        assert!(prompt.contains(" [Enter] Submit - [Shift-Enter] Newline "));
-        let prompt_help = find_text_in_area(
-            buffer,
-            layout.prompt,
-            "[Enter] Submit - [Shift-Enter] Newline",
-        )
-        .expect("prompt help title rendered");
+        assert!(!prompt.contains(" [Enter] Submit - [Shift-Enter] Newline "));
         let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
             .expect("prompt agent title rendered");
-        assert_eq!(buffer[prompt_help].fg, MATRIX_GREEN.green_dim);
         assert_eq!(buffer[agent_help].fg, MATRIX_GREEN.green_dim);
-        assert!(!buffer[prompt_help].modifier.contains(Modifier::BOLD));
         assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
+        assert!(prompt.contains(" Recent action/status "));
         assert!(prompt.contains(" provider · model "));
     }
 
@@ -2567,13 +2606,9 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
 
-        let header_border = (layout.header.x, layout.header.y);
-        let header_inner = find_text(buffer, "MAGI-CODE").unwrap();
         let prompt_border = (layout.prompt.x, layout.prompt.y);
         let prompt_inner = find_text(buffer, "ready").unwrap();
 
-        assert_eq!(buffer[header_border].bg, MATRIX_GREEN.background);
-        assert_eq!(buffer[header_inner].bg, MATRIX_GREEN.background);
         assert_eq!(buffer[prompt_border].bg, MATRIX_GREEN.background);
         assert_eq!(buffer[prompt_inner].bg, MATRIX_GREEN.background);
     }
@@ -2591,12 +2626,8 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
-        let transcript_inner = Rect::new(
-            layout.transcript.x + 1,
-            layout.transcript.y + 1,
-            layout.transcript.width - 2,
-            layout.transcript.height - 2,
-        );
+        let transcript_inner =
+            crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, layout.transcript);
 
         assert_eq!(
             buffer[(transcript_inner.x, transcript_inner.y)].bg,
@@ -2637,10 +2668,11 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
+        let text_area = content_text_area_for_pane(TuiPane::Transcript, layout.transcript);
         let transcript_text = find_text(buffer, "padded transcript").unwrap();
 
-        assert_eq!(transcript_text.0, layout.transcript.x + 6);
-        assert_eq!(transcript_text.1, layout.transcript.y + 2);
+        assert_eq!(transcript_text.0, text_area.x + 4);
+        assert_eq!(transcript_text.1, text_area.y + 1);
         assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
     }
 
