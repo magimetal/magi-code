@@ -6,6 +6,7 @@ pub(in crate::tui) mod transcript;
 
 pub(crate) use super::layout::{TuiPane, layout_for};
 use super::{
+    PADDED_INLINE_SEPARATOR,
     effects::TuiEffectFrame,
     state::{CustomProviderSetupStep, MissionControlState, RightColumnTab},
     theme::MATRIX_GREEN,
@@ -279,7 +280,7 @@ pub(crate) struct SessionModalAreas {
 }
 
 pub(crate) fn sessions_modal_areas(area: Rect) -> Option<SessionModalAreas> {
-    let text_area = modal_text_area(area, "Sessions — Preview", SESSIONS_MODAL)?;
+    let text_area = modal_text_area(area, "Sessions • Preview", SESSIONS_MODAL)?;
     if text_area.height < 2 {
         return None;
     }
@@ -367,7 +368,7 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
     let Some(picker) = &state.modals.session_picker else {
         return;
     };
-    let Some(text_area) = draw_modal_panel(frame, area, "Sessions — Preview", SESSIONS_MODAL)
+    let Some(text_area) = draw_modal_panel(frame, area, "Sessions • Preview", SESSIONS_MODAL)
     else {
         return;
     };
@@ -656,7 +657,7 @@ fn draw_login_picker(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         .take(list_height as usize)
         .map(|entry| {
             ListItem::new(Line::from(vec![Span::raw(format!(
-                "{} ({}) [{}] — {}",
+                "{} ({}) [{}]{PADDED_INLINE_SEPARATOR}{}",
                 entry.label, entry.id, entry.status, entry.description
             ))]))
         })
@@ -1518,47 +1519,45 @@ mod tests {
         let backend = TestBackend::new(80, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
-        let rendered = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
-
-        assert!(rendered.contains("Assistant …"));
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "🤖").is_some());
+        assert!(find_text(buffer, "Assistant …").is_some());
 
         state.apply_output_event(&OutputEvent::AssistantComplete {
             text: "working".to_string(),
         });
         terminal.draw(|frame| draw(frame, &state)).unwrap();
-        let completed = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>();
+        let completed = terminal.backend().buffer();
 
-        assert!(completed.contains("Assistant"));
-        assert!(!completed.contains("Assistant …"));
+        assert!(find_text(completed, "🤖").is_some());
+        assert!(find_text(completed, "Assistant").is_some());
+        assert!(find_text(completed, "Assistant …").is_none());
     }
 
     #[test]
     fn render_transcript_shows_context_usage_on_right_border() {
         let mut state = MissionControlState::default();
+        for line in 0..40 {
+            state.apply_output_event(&OutputEvent::UserPrompt {
+                text: format!("line-{line}"),
+            });
+        }
         state.apply_output_event(&OutputEvent::ContextUsage {
-            current_tokens: 12345,
-            max_tokens: 128000,
-            reasoning_tokens: None,
+            current_tokens: 16274,
+            max_tokens: 272000,
+            reasoning_tokens: Some(0),
         });
-        let backend = TestBackend::new(100, 20);
+        let backend = TestBackend::new(160, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
+        let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
+        let rendered_transcript = rendered_text_in_area(buffer, layout.transcript);
         let transcript = find_text(buffer, "Transcript").unwrap();
-        let usage = find_text(buffer, "ctx 12345 / 128000 · 9%").unwrap();
-        let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+        let usage =
+            find_text(buffer, "Context 5%/272k • 🧠 Thinking: 0 • latest").unwrap_or_else(|| {
+                panic!("usage label missing from transcript: {rendered_transcript}")
+            });
 
         assert_eq!(transcript.1, layout.transcript.y);
         assert_eq!(usage.1, layout.transcript.y);
@@ -1610,7 +1609,7 @@ mod tests {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let metadata =
-            find_text(buffer, "openai-codex · gpt-5.5 · Thinking: High [Alt-T]").unwrap();
+            find_text(buffer, "openai-codex • gpt-5.5 • Thinking: High [Alt-T]").unwrap();
         let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
         assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
@@ -1633,7 +1632,7 @@ mod tests {
 
         assert_eq!(metadata.1, layout.prompt.y + layout.prompt.height - 1);
         assert!(metadata.0 > layout.prompt.x + layout.prompt.width / 2);
-        assert!(find_text(buffer, "openai-codex · gpt-5.5").is_none());
+        assert!(find_text(buffer, "openai-codex • gpt-5.5").is_none());
     }
 
     #[test]
@@ -1700,7 +1699,7 @@ mod tests {
         assert!(rendered.contains("Remove local auth for OpenAI Codex (openai-codex)?"));
         assert!(rendered.contains("[Enter] remove local auth"));
         assert!(rendered.contains("[Esc] cancel"));
-        assert!(rendered.contains("openai-codex · gpt-5.5 · Thinking:"));
+        assert!(rendered.contains("openai-codex • gpt-5.5 • Thinking:"));
         assert!(rendered.contains("[Alt-T]"));
     }
 
@@ -1874,8 +1873,10 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(rendered.contains("You"));
-        assert!(rendered.contains("Assistant"));
+        assert!(find_text(buffer, "👤").is_some());
+        assert!(find_text(buffer, "You").is_some());
+        assert!(find_text(buffer, "🤖").is_some());
+        assert!(find_text(buffer, "Assistant").is_some());
         assert!(rendered.contains("bash echo ok"));
         assert!(rendered.contains("# Plan"));
         assert!(rendered.contains("• use "));
@@ -2582,14 +2583,14 @@ mod tests {
                 .contains(" Selected Activity Detail [Alt-3] ")
         );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
-        assert!(prompt.contains(" Prompt [Alt Alt] - [Shift-Tab] Agent: None "));
-        assert!(!prompt.contains(" [Enter] Submit - [Shift-Enter] Newline "));
+        assert!(prompt.contains(" Prompt [Alt Alt] • [Shift-Tab] Agent: None "));
+        assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));
         let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
             .expect("prompt agent title rendered");
         assert_eq!(buffer[agent_help].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[agent_help].modifier.contains(Modifier::BOLD));
         assert!(prompt.contains(" Recent action/status "));
-        assert!(prompt.contains(" provider · model "));
+        assert!(prompt.contains(" provider • model "));
     }
 
     #[test]
@@ -2701,7 +2702,7 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 120, 20), &state);
         let rendered = rendered_text_in_area(buffer, layout.activity_tree);
 
-        assert!(rendered.contains("bash cargo test · exit 101 · lines 12"));
+        assert!(rendered.contains("bash cargo test • exit 101 • lines 12"));
         assert!(!rendered.contains("timed out false"));
         assert!(!rendered.contains("final output only"));
     }
@@ -2709,7 +2710,7 @@ mod tests {
     #[test]
     fn render_subagent_activity_tree_includes_identity_metadata() {
         let mut state = MissionControlState::default();
-        let mut metadata = ActivityMetadata::new("g1 · inspect UI");
+        let mut metadata = ActivityMetadata::new("g1 • inspect UI");
         metadata.fields = vec![("identity".to_string(), "frontend-dev".to_string())];
         state.apply_activity_event(ActivityEvent::Started {
             id: ActivityId::new("subagents/g1"),
@@ -2726,7 +2727,7 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
         let rendered = rendered_text_in_area(buffer, layout.activity_tree);
 
-        assert!(rendered.contains("g1 · inspect UI · identity: frontend-dev"));
+        assert!(rendered.contains("g1 • inspect UI • identity: frontend-dev"));
     }
 
     #[test]
@@ -2928,7 +2929,7 @@ mod primary_agent_render_tests {
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        assert!(rendered(&state).contains("Prompt [Alt Alt] - [Shift-Tab] Agent: None"));
+        assert!(rendered(&state).contains("Prompt [Alt Alt] • [Shift-Tab] Agent: None"));
     }
 
     #[test]
@@ -2944,7 +2945,7 @@ mod primary_agent_render_tests {
             prompt: String::new(),
         }]);
         state.cycle_primary_agent();
-        assert!(rendered(&state).contains("Prompt [Alt Alt] - [Shift-Tab] Agent: TARS"));
+        assert!(rendered(&state).contains("Prompt [Alt Alt] • [Shift-Tab] Agent: TARS"));
     }
 
     #[test]

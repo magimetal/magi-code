@@ -1,5 +1,6 @@
 use super::{hotkey_line, padded_title_text};
 use crate::tui::{
+    PADDED_INLINE_SEPARATOR,
     effects::TuiEffectFrame,
     layout::TuiPane,
     state::{MissionControlState, transcript_entry_parts},
@@ -63,7 +64,7 @@ pub(super) fn draw_transcript(
         if !right_labels.is_empty() {
             frame.render_widget(
                 Paragraph::new(padded_title_text(
-                    right_labels.join(" · "),
+                    right_labels.join(PADDED_INLINE_SEPARATOR),
                     MATRIX_GREEN.title(state.is_transcript_focused()),
                 ))
                 .style(MATRIX_GREEN.pane())
@@ -83,7 +84,10 @@ pub(super) fn draw_transcript(
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
     hotkey_line(
-        format!(" Transcript [Alt-1] - 📝Session: {} ", state.footer_session),
+        format!(
+            " Transcript [Alt-1]{PADDED_INLINE_SEPARATOR}📝Session: {} ",
+            state.footer_session
+        ),
         MATRIX_GREEN.title(state.is_transcript_focused()),
     )
 }
@@ -115,14 +119,24 @@ fn context_usage_title(
     max_tokens: usize,
     reasoning_tokens: Option<usize>,
 ) -> String {
-    let mut title = match current_tokens.saturating_mul(100).checked_div(max_tokens) {
-        Some(percent) => format!("ctx {current_tokens} / {max_tokens} · {percent}%"),
-        None => format!("ctx {current_tokens}"),
-    };
+    let percent = current_tokens
+        .saturating_mul(100)
+        .checked_div(max_tokens)
+        .map_or("--".to_string(), |percent| percent.to_string());
+    let mut title = format!("🗄️Context {percent}%/{}", compact_context_limit(max_tokens));
     if let Some(reasoning_tokens) = reasoning_tokens {
-        title.push_str(&format!(" · thinking {reasoning_tokens}"));
+        title.push_str(&format!(
+            "{PADDED_INLINE_SEPARATOR}🧠Thinking: {reasoning_tokens}"
+        ));
     }
     title
+}
+
+fn compact_context_limit(tokens: usize) -> String {
+    if tokens < 1_000 {
+        return tokens.to_string();
+    }
+    format!("{}k", tokens.saturating_add(500) / 1_000)
 }
 
 pub(crate) fn transcript_card_target_area_for_entry(
@@ -599,7 +613,7 @@ mod tests {
     fn draw_transcript_renders_tool_activity_button() {
         let mut state = MissionControlState::default();
         let id = crate::output::ActivityId::new("call_read");
-        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript.push("tool: ✓ read • done".to_string());
         state.transcript_activity_links.insert(
             0,
             crate::tui::state::TranscriptActivityLink {
@@ -659,9 +673,33 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert_eq!(text, " Transcript [Alt-1] - 📝Session:  ");
+        assert_eq!(text, " Transcript [Alt-1] • 📝Session:  ");
         assert!(!text.contains("inspect repo"));
         assert!(!text.contains("[Alt-C] to cancel"));
+    }
+
+    #[test]
+    fn context_usage_title_uses_icon_labels_and_compact_limit() {
+        let title = context_usage_title(16274, 272000, Some(0));
+
+        assert_eq!(title, "🗄️Context 5%/272k • 🧠Thinking: 0");
+        assert!(!title.contains("16274"));
+    }
+
+    #[test]
+    fn context_usage_title_joins_with_scroll_label_using_approved_separator() {
+        let title = [
+            context_usage_title(16274, 272000, Some(0)),
+            "latest".to_string(),
+        ]
+        .join(PADDED_INLINE_SEPARATOR);
+
+        assert_eq!(title, "🗄️Context 5%/272k • 🧠Thinking: 0 • latest");
+    }
+
+    #[test]
+    fn context_usage_title_rounds_non_even_thousand_limits() {
+        assert_eq!(context_usage_title(5000, 272600, None), "🗄️Context 1%/273k");
     }
 
     #[test]
@@ -747,7 +785,8 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "╭─ You").is_some());
+        assert!(find_text(buffer, "╭─ 👤").is_some());
+        assert!(find_text(buffer, "You").is_some());
         let row_start = find_text(buffer, "│   hello").expect("decorated body row");
         assert_eq!(buffer[row_start].symbol(), "│");
         let right_border = (text_area.x + text_area.width - 1, row_start.1);
@@ -941,7 +980,7 @@ mod tests {
             text: "please inspect the transcript timeline with enough prompt words to wrap inside a decorated wide card".to_string(),
         });
         state.transcript.push(
-            "tool: ⟳ bash · running with enough tool preview words to wrap inside the bordered card display"
+            "tool: ⟳ bash • running with enough tool preview words to wrap inside the bordered card display"
                 .to_string(),
         );
         state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {

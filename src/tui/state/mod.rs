@@ -16,7 +16,7 @@ use crate::output::{
 };
 use crate::rendering::{DisplayLine, RenderInputKind, render};
 use crate::tool_display::format_tool_activity_detail_block;
-use crate::tui::layout::TuiPane;
+use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
 use crate::update_check::UpdateCheckResult;
 use ratatui::text::Line;
 use std::cell::{Ref, RefCell};
@@ -1282,7 +1282,10 @@ impl MissionControlState {
         match event {
             OutputEvent::SessionHeader { model, cwd, .. } => {
                 self.assistant_streaming = false;
-                self.push_transcript(format!("session: {model} · {}", cwd.display()))
+                self.push_transcript(format!(
+                    "session: {model}{PADDED_INLINE_SEPARATOR}{}",
+                    cwd.display()
+                ))
             }
             OutputEvent::UserPrompt { text } => {
                 self.assistant_streaming = false;
@@ -1449,7 +1452,7 @@ impl MissionControlState {
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
         self.active_thinking_transcript_index = None;
         let id = ActivityId::new(call.id.clone());
-        let label = transcript::sanitize_preview(label);
+        let label = normalize_inline_separators(&transcript::sanitize_preview(label));
         let activity = pending_tool_display_summary(call)
             .map(|summary| {
                 let parts = transcript_tool_metadata(&summary);
@@ -1457,7 +1460,10 @@ impl MissionControlState {
                 if parts.is_empty() {
                     status.to_string()
                 } else {
-                    format!("{status} · {}", parts.join(" · "))
+                    format!(
+                        "{status}{PADDED_INLINE_SEPARATOR}{}",
+                        parts.join(PADDED_INLINE_SEPARATOR)
+                    )
                 }
             })
             .unwrap_or_else(|| "starting".to_string());
@@ -1494,7 +1500,7 @@ impl MissionControlState {
         let Some(active) = self.active_tool_transcripts.get_mut(id) else {
             return;
         };
-        active.activity = transcript::sanitize_preview(activity);
+        active.activity = normalize_inline_separators(&transcript::sanitize_preview(activity));
         let index = active.index;
         let line = active.render_line();
         if let Some(transcript_line) = self.transcript.get_mut(index) {
@@ -1508,12 +1514,14 @@ impl MissionControlState {
         if let Some(active) = self.active_tool_transcripts.remove(&id)
             && let Some(line) = self.transcript.get_mut(active.index)
         {
-            *line = transcript::sanitize_preview(&format!("tool: {final_row}"));
+            *line = normalize_inline_separators(&transcript::sanitize_preview(&format!(
+                "tool: {final_row}"
+            )));
             self.invalidate_transcript_cache();
             return;
         }
         let index = self.transcript.len();
-        self.push_transcript(format!("tool: {final_row}"));
+        self.push_transcript(normalize_inline_separators(&format!("tool: {final_row}")));
         if !id.as_str().trim().is_empty() {
             let normalized_index = index.min(self.transcript.len().saturating_sub(1));
             self.transcript_activity_links.insert(
@@ -2040,13 +2048,13 @@ mod tests {
             text: "**hello**".to_string(),
         });
         let visual = state.transcript_visual_text();
-        assert!(visual.contains("Assistant …"));
+        assert!(visual.contains("🤖Assistant …"));
         assert!(state.transcript_cache.borrow().visual_text.is_some());
 
         state.finish_assistant_streaming();
         assert!(state.transcript_cache.borrow().visual_text.is_none());
-        assert!(state.transcript_visual_text().contains("Assistant\n"));
-        assert!(!state.transcript_visual_text().contains("Assistant …"));
+        assert!(state.transcript_visual_text().contains("🤖Assistant\n"));
+        assert!(!state.transcript_visual_text().contains("🤖Assistant …"));
     }
 
     #[test]
@@ -2164,7 +2172,7 @@ mod tests {
             kind: ActivityKind::SubagentTask,
             status: ActivityStatus::Running,
             metadata: ActivityMetadata {
-                label: "g1 · inspect detail".to_string(),
+                label: "g1 • inspect detail".to_string(),
                 detail: Some(prompt),
                 fields: Vec::new(),
             },
@@ -2806,7 +2814,7 @@ mod tests {
 
         apply_tool_started(&mut state, call.clone(), "write file.txt");
         assert_eq!(state.transcript.len(), 1);
-        assert!(state.transcript[0].contains("tool: ⟳ write file.txt · writing · 14 bytes"));
+        assert!(state.transcript[0].contains("tool: ⟳ write file.txt • writing • 14 bytes"));
         assert!(!state.transcript[0].contains("secret payload"));
 
         apply_tool_result(
@@ -2820,7 +2828,7 @@ mod tests {
             ),
         );
         assert_eq!(state.transcript.len(), 1);
-        assert!(state.transcript[0].contains("tool: ✓ write file.txt · 14 bytes"));
+        assert!(state.transcript[0].contains("tool: ✓ write file.txt • 14 bytes"));
         assert!(state.active_tool_transcripts.is_empty());
     }
 
@@ -2835,7 +2843,7 @@ mod tests {
 
         apply_tool_started(&mut state, call.clone(), "edit file.txt");
         assert_eq!(state.transcript.len(), 1);
-        assert!(state.transcript[0].contains("tool: ⟳ edit file.txt · running · 1 edit"));
+        assert!(state.transcript[0].contains("tool: ⟳ edit file.txt • running • 1 edit"));
         assert!(!state.transcript[0].contains("oldText"));
         assert!(!state.transcript[0].contains("newText"));
         assert!(!state.transcript[0].contains("secret"));
@@ -2846,7 +2854,7 @@ mod tests {
             test_tool_result("edit", false, "missing text", serde_json::json!({})),
         );
         assert_eq!(state.transcript.len(), 1);
-        assert!(state.transcript[0].contains("tool: ✗ edit file.txt · 1 edit"));
+        assert!(state.transcript[0].contains("tool: ✗ edit file.txt • 1 edit"));
         assert!(state.active_tool_transcripts.is_empty());
     }
 
@@ -2864,7 +2872,7 @@ mod tests {
         assert_eq!(state.transcript.len(), 1);
         assert_eq!(
             state.transcript[0],
-            "tool: ⟳ skill rust-dev · running · reference references/checklist.md"
+            "tool: ⟳ skill rust-dev • running • reference references/checklist.md"
         );
     }
 
@@ -2890,7 +2898,7 @@ mod tests {
 
         assert_eq!(
             state.transcript,
-            vec!["tool: ✓ skill rust-dev · reference references/checklist.md".to_string()]
+            vec!["tool: ✓ skill rust-dev • reference references/checklist.md".to_string()]
         );
     }
 
@@ -2922,7 +2930,7 @@ mod tests {
 
         assert_eq!(
             state.transcript[0],
-            "tool: ⟳ skill rust-dev · running · reference references/checklist.md"
+            "tool: ⟳ skill rust-dev • running • reference references/checklist.md"
         );
         assert_eq!(
             state.nodes[&id].metadata.fields,
@@ -3087,14 +3095,14 @@ mod tests {
         apply_tool_started(
             &mut state,
             parallel_subagents_call(),
-            "parallel_subagents · 2 tasks",
+            "parallel_subagents • 2 tasks",
         );
 
         assert_eq!(state.transcript.len(), 1);
         let entry = &state.transcript[0];
-        assert!(entry.contains("tool: ⟳ parallel_subagents · 2 tasks · starting"));
-        assert!(entry.contains("├─ g1 · identity frontend-dev · queued"));
-        assert!(entry.contains("└─ g2 · agent reviewer · queued"));
+        assert!(entry.contains("tool: ⟳ parallel_subagents • 2 tasks • starting"));
+        assert!(entry.contains("├─ g1 • identity frontend-dev • queued"));
+        assert!(entry.contains("└─ g2 • agent reviewer • queued"));
     }
 
     #[test]
@@ -3111,7 +3119,7 @@ mod tests {
             "read src/lib.rs",
         );
 
-        assert_eq!(state.transcript, vec!["tool: ⟳ read src/lib.rs · starting"]);
+        assert_eq!(state.transcript, vec!["tool: ⟳ read src/lib.rs • starting"]);
     }
 
     #[test]
@@ -3120,7 +3128,7 @@ mod tests {
         apply_tool_started(
             &mut state,
             parallel_subagents_call(),
-            "parallel_subagents · 2 tasks",
+            "parallel_subagents • 2 tasks",
         );
         let parent = ActivityId::new("call_subagents");
         let task = ActivityId::new("call_subagents/g1");
@@ -3150,7 +3158,7 @@ mod tests {
         }
 
         let entry = &state.transcript[0];
-        assert!(entry.contains("g1 · identity frontend-dev · running"));
+        assert!(entry.contains("g1 • identity frontend-dev • running"));
         assert!(!entry.contains("started g1 inspect"));
         assert!(!entry.contains("tool: read a"));
         assert!(entry.contains("tool: bash b"));
@@ -3165,7 +3173,7 @@ mod tests {
         apply_tool_started(
             &mut state,
             parallel_subagents_call(),
-            "parallel_subagents · 2 tasks",
+            "parallel_subagents • 2 tasks",
         );
         let parent = ActivityId::new("call_subagents");
         let task = ActivityId::new("call_subagents/g1");
@@ -3186,9 +3194,9 @@ mod tests {
         });
 
         let entry = &state.transcript[0];
-        assert!(entry.contains("g1 · identity frontend-dev · running"));
+        assert!(entry.contains("g1 • identity frontend-dev • running"));
         assert!(entry.contains("tool: write src/lib.rs"));
-        assert!(!entry.contains("g2 · agent reviewer · running"));
+        assert!(!entry.contains("g2 • agent reviewer • running"));
     }
 
     #[test]
@@ -3197,7 +3205,7 @@ mod tests {
         apply_tool_started(
             &mut state,
             parallel_subagents_call(),
-            "parallel_subagents · 2 tasks",
+            "parallel_subagents • 2 tasks",
         );
         let task = ActivityId::new("call_subagents/g1");
         state.apply_activity_event(ActivityEvent::Started {
@@ -3226,7 +3234,7 @@ mod tests {
         });
 
         let entry = &state.transcript[0];
-        assert!(entry.contains("g1 · identity frontend-dev · failed"));
+        assert!(entry.contains("g1 • identity frontend-dev • failed"));
         assert!(entry.contains("finished: failed"));
         assert!(!entry.contains("secret child output"));
         assert!(entry.matches("  │  • ").count() <= 3);
@@ -3238,7 +3246,7 @@ mod tests {
         apply_tool_started(
             &mut state,
             parallel_subagents_call(),
-            "parallel_subagents · 2 tasks",
+            "parallel_subagents • 2 tasks",
         );
         state.apply_activity_event(ActivityEvent::Started {
             id: ActivityId::new("call_subagents/g1"),
@@ -3681,7 +3689,11 @@ mod tests {
             state.transcript,
             vec!["thinking: provider summary".to_string()]
         );
-        assert!(state.transcript_visual_text().contains("Reasoning summary"));
+        assert!(
+            state
+                .transcript_visual_text()
+                .contains("🧠Reasoning Summary")
+        );
     }
 
     #[test]
@@ -3953,7 +3965,7 @@ mod tests {
     #[test]
     fn selected_subagent_activity_detail_includes_identity_and_agent_metadata() {
         let mut state = MissionControlState::default();
-        let mut metadata = ActivityMetadata::new("g1 · inspect UI");
+        let mut metadata = ActivityMetadata::new("g1 • inspect UI");
         metadata.fields = vec![
             ("identity".to_string(), "frontend-dev".to_string()),
             ("agent".to_string(), "reviewer".to_string()),
@@ -3968,7 +3980,7 @@ mod tests {
 
         let detail = state.selected_activity_text();
         assert!(detail.contains("type: subagent task"));
-        assert!(detail.contains("label: g1 · inspect UI"));
+        assert!(detail.contains("label: g1 • inspect UI"));
         assert!(detail.contains("  identity: frontend-dev"));
         assert!(detail.contains("  agent: reviewer"));
     }
@@ -3981,7 +3993,7 @@ mod tests {
             ("timed_out".to_string(), "false".to_string()),
         ];
 
-        assert_eq!(compact_activity_metadata(&metadata, 2), "exit 1 · lines 8");
+        assert_eq!(compact_activity_metadata(&metadata, 2), "exit 1 • lines 8");
 
         let subagent_metadata = vec![
             ("identity".to_string(), "frontend-dev".to_string()),
@@ -3989,7 +4001,7 @@ mod tests {
         ];
         assert_eq!(
             compact_activity_metadata(&subagent_metadata, 2),
-            "identity: frontend-dev · agent reviewer"
+            "identity: frontend-dev • agent reviewer"
         );
     }
 
@@ -4047,7 +4059,7 @@ mod tests {
         assert_eq!(state.transcript.len(), 1);
         assert_eq!(
             state.transcript[0],
-            "error: provider failed · token=<redacted> · api_key=<redacted>"
+            "error: provider failed • token=<redacted> • api_key=<redacted>"
         );
         assert!(!state.transcript[0].contains('\u{1b}'));
         assert!(!state.transcript[0].contains("tokensecret"));
@@ -4105,7 +4117,7 @@ mod tests {
 
         assert_eq!(
             state.transcript_visual_text(),
-            "You\n  inspect\n  then summarize\n\nAssistant …\n  I'll read."
+            "👤You\n  inspect\n  then summarize\n\n🤖Assistant …\n  I'll read."
         );
     }
 
@@ -4117,7 +4129,7 @@ mod tests {
         });
 
         assert!(state.assistant_streaming);
-        assert_eq!(state.transcript_visual_text(), "Assistant …\n  Streaming");
+        assert_eq!(state.transcript_visual_text(), "🤖Assistant …\n  Streaming");
 
         state.apply_output_event(&OutputEvent::AssistantComplete {
             text: "Streaming done".to_string(),
@@ -4126,7 +4138,7 @@ mod tests {
         assert!(!state.assistant_streaming);
         assert_eq!(
             state.transcript_visual_text(),
-            "Assistant\n  Streaming done"
+            "🤖Assistant\n  Streaming done"
         );
     }
 
@@ -4140,7 +4152,10 @@ mod tests {
         state.finish_assistant_streaming();
 
         assert!(!state.assistant_streaming);
-        assert_eq!(state.transcript_visual_text(), "Assistant\n  Still running");
+        assert_eq!(
+            state.transcript_visual_text(),
+            "🤖Assistant\n  Still running"
+        );
     }
 
     #[test]
@@ -4158,7 +4173,7 @@ mod tests {
 
         assert_eq!(
             state.transcript_visual_text(),
-            "You\n  first\n\nAssistant\n  answer\n\n── user turn ──\nYou\n  second"
+            "👤You\n  first\n\n🤖Assistant\n  answer\n\n── user turn ──\n👤You\n  second"
         );
     }
 
@@ -4738,7 +4753,7 @@ mod tests {
 
         assert_eq!(
             state.transcript,
-            vec!["tool: ✓ bash · exit 0 · 1 line".to_string()]
+            vec!["tool: ✓ bash • exit 0 • 1 line".to_string()]
         );
         assert!(!state.transcript[0].contains(command));
 
@@ -4778,7 +4793,7 @@ mod tests {
 
         assert_eq!(
             state.transcript,
-            vec!["tool: ✓ read src/lib.rs · 2 lines".to_string()]
+            vec!["tool: ✓ read src/lib.rs • 2 lines".to_string()]
         );
     }
 
@@ -4843,7 +4858,7 @@ mod tests {
                 status: crate::output::ToolStatus::Success,
                 unicode_mark: "✓",
                 ascii_mark: "OK",
-                label: "parallel_subagents · 2 tasks".to_string(),
+                label: "parallel_subagents • 2 tasks".to_string(),
                 metadata: vec![
                     ("tasks".to_string(), "2".to_string()),
                     ("completed".to_string(), "2".to_string()),
@@ -4853,7 +4868,7 @@ mod tests {
 
         assert_eq!(
             state.transcript,
-            vec!["tool: ✓ parallel_subagents · 2 tasks · 2 completed".to_string()]
+            vec!["tool: ✓ parallel_subagents • 2 tasks • 2 completed".to_string()]
         );
     }
 
@@ -4878,7 +4893,7 @@ mod tests {
                 status: crate::output::ToolStatus::Success,
                 unicode_mark: "✓",
                 ascii_mark: "OK",
-                label: "parallel_subagents · 2 tasks".to_string(),
+                label: "parallel_subagents • 2 tasks".to_string(),
                 metadata: vec![
                     ("tasks".to_string(), "2".to_string()),
                     ("identities".to_string(), "g1=frontend-dev".to_string()),
@@ -4890,7 +4905,7 @@ mod tests {
         assert_eq!(
             state.transcript,
             vec![
-                "tool: ✓ parallel_subagents · 2 tasks · identities g1=frontend-dev · 2 completed"
+                "tool: ✓ parallel_subagents • 2 tasks • identities g1=frontend-dev • 2 completed"
                     .to_string()
             ]
         );
@@ -4917,7 +4932,7 @@ mod tests {
                 status: crate::output::ToolStatus::Success,
                 unicode_mark: "✓",
                 ascii_mark: "OK",
-                label: "parallel_subagents · 1 task".to_string(),
+                label: "parallel_subagents • 1 task".to_string(),
                 metadata: vec![
                     ("tasks".to_string(), "1".to_string()),
                     ("completed".to_string(), "1".to_string()),
@@ -4927,7 +4942,7 @@ mod tests {
 
         assert_eq!(
             state.transcript,
-            vec!["tool: ✓ parallel_subagents · 1 task · 1 completed".to_string()]
+            vec!["tool: ✓ parallel_subagents • 1 task • 1 completed".to_string()]
         );
     }
 
@@ -4957,7 +4972,7 @@ mod tests {
 
         assert_eq!(
             state.transcript,
-            vec!["tool: ✗ bash · exit 101 · 2 lines".to_string()]
+            vec!["tool: ✗ bash • exit 101 • 2 lines".to_string()]
         );
         assert!(!state.transcript[0].contains(command));
         assert!(!state.transcript[0].contains("sk-testcredential"));

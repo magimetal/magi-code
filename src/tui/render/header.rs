@@ -1,6 +1,6 @@
 use super::{overlay_block, render_overlay_fill};
 use crate::{
-    tui::{input, state::MissionControlState, theme::MATRIX_GREEN},
+    tui::{PADDED_INLINE_SEPARATOR, input, state::MissionControlState, theme::MATRIX_GREEN},
     update_check::CURRENT_VERSION,
 };
 use ratatui::{
@@ -37,7 +37,8 @@ fn footer_left_text(state: &MissionControlState) -> String {
         .as_deref()
         .filter(|branch| !branch.is_empty())
     {
-        text.push_str(" - branch: ");
+        text.push_str(PADDED_INLINE_SEPARATOR);
+        text.push_str("branch: ");
         text.push_str(branch);
     }
     text
@@ -102,7 +103,7 @@ mod tests {
         };
         state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Medium);
         let text = render_status_text(state);
-        assert!(text.contains("cwd: /repo - branch: main"), "{text}");
+        assert!(text.contains("cwd: /repo • branch: main"), "{text}");
         assert!(!text.contains("Sess:"), "{text}");
         assert!(!text.contains("Model:"), "{text}");
         assert!(!text.contains("openai-codex/gpt-5"), "{text}");

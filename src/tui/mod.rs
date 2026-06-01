@@ -121,6 +121,24 @@ const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const IDLE_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const EFFECT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+
+pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
+pub(crate) const PADDED_INLINE_SEPARATOR: &str = " • ";
+const LEGACY_PADDED_INLINE_SEPARATOR: &str = " · ";
+
+pub(crate) fn split_once_inline_separator(text: &str) -> Option<(&str, &str)> {
+    text.split_once(PADDED_INLINE_SEPARATOR)
+        .or_else(|| text.split_once(LEGACY_PADDED_INLINE_SEPARATOR))
+}
+
+pub(crate) fn rsplit_once_inline_separator(text: &str) -> Option<(&str, &str)> {
+    text.rsplit_once(PADDED_INLINE_SEPARATOR)
+        .or_else(|| text.rsplit_once(LEGACY_PADDED_INLINE_SEPARATOR))
+}
+
+pub(crate) fn normalize_inline_separators(text: &str) -> String {
+    text.replace(LEGACY_PADDED_INLINE_SEPARATOR, PADDED_INLINE_SEPARATOR)
+}
 const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
 const CANCEL_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const ASSISTANT_VISUAL_PACE_CHARS: usize = 32;

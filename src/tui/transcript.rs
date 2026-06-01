@@ -1,4 +1,7 @@
-use crate::output::redact_sensitive_text;
+use crate::{
+    output::redact_sensitive_text,
+    tui::{PADDED_INLINE_SEPARATOR, split_once_inline_separator},
+};
 use std::collections::{HashMap, VecDeque};
 use unicode_width::UnicodeWidthChar;
 
@@ -50,7 +53,7 @@ fn compact_error_message(message: &str) -> String {
         .filter(|line| !line.is_empty())
         .take(3)
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(PADDED_INLINE_SEPARATOR)
 }
 
 pub(crate) fn append_assistant_delta(transcript: &mut Vec<String>, text: &str) -> usize {
@@ -130,9 +133,12 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
     } else if let Some(body) = entry.strip_prefix("error: ") {
         Some(("! Error", "error", body))
     } else if let Some(body) = entry.strip_prefix("session: ") {
-        Some(("· Session", "session", body))
-    } else if let Some(body) = entry.strip_prefix("session · ") {
-        Some(("· Session", "session", body))
+        Some(("• Session", "session", body))
+    } else if let Some(body) = split_once_inline_separator(entry)
+        .filter(|(prefix, _)| *prefix == "session")
+        .map(|(_, body)| body)
+    {
+        Some(("• Session", "session", body))
     } else {
         None
     }

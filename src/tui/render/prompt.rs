@@ -2,6 +2,7 @@ use super::{
     bordered_block, hotkey_span, overlay_block, pane_text_area, render_overlay_fill_horizontal,
 };
 use crate::tui::{
+    PADDED_INLINE_SEPARATOR,
     layout::TuiPane,
     state::{MAX_AUTOCOMPLETE_VISIBLE_ROWS, MissionControlState, PROMPT_CURSOR_GLYPH},
     theme::MATRIX_GREEN,
@@ -152,7 +153,10 @@ fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
         Span::styled(" ", MATRIX_GREEN.title(state.is_prompt_focused())),
         Span::styled("Prompt ", MATRIX_GREEN.title(state.is_prompt_focused())),
         hotkey_span("[Alt Alt]"),
-        Span::styled(" - ", MATRIX_GREEN.muted(state.is_prompt_focused())),
+        Span::styled(
+            PADDED_INLINE_SEPARATOR,
+            MATRIX_GREEN.muted(state.is_prompt_focused()),
+        ),
         hotkey_span("[Shift-Tab]"),
         Span::styled(
             format!(" Agent: {}", state.selected_primary_agent_name()),
@@ -210,8 +214,8 @@ fn prompt_metadata_title(state: &MissionControlState) -> Line<'static> {
             parts.push(model.to_string());
         }
         let prefix = format!(
-            " {} · Thinking: {} ",
-            parts.join(" · "),
+            " {}{PADDED_INLINE_SEPARATOR}Thinking: {} ",
+            parts.join(PADDED_INLINE_SEPARATOR),
             state.thinking_label()
         );
         Line::from(vec![
