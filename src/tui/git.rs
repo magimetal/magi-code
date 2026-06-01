@@ -95,7 +95,7 @@ pub(crate) fn collect_status(cwd: &Path) -> GitStatusUpdate {
 
 pub(crate) fn collect_diff(cwd: &Path, row: &GitChangedFile) -> String {
     if row.untracked {
-        return redact_sensitive_text("Untracked file; no diff until tracked by Git");
+        return untracked_file_contents(cwd, row);
     }
 
     let mut sections = Vec::new();
@@ -230,6 +230,13 @@ fn diff_command(path: &str, kind: DiffKind) -> GitCommandSpec {
     args.push("--".to_string());
     args.push(path.to_string());
     GitCommandSpec::new(args)
+}
+
+fn untracked_file_contents(cwd: &Path, row: &GitChangedFile) -> String {
+    match std::fs::read(cwd.join(&row.path)) {
+        Ok(bytes) => redact_sensitive_text(&String::from_utf8_lossy(&bytes)),
+        Err(error) => redact_sensitive_text(&format!("Untracked file read failed: {error}")),
+    }
 }
 
 fn diff_section(cwd: &Path, title: &str, spec: GitCommandSpec) -> String {
@@ -423,7 +430,13 @@ mod tests {
     }
 
     #[test]
-    fn diff_collector_returns_untracked_message_only() {
+    fn diff_collector_returns_untracked_file_contents() {
+        let repo = git_repo();
+        fs::write(
+            repo.path().join("new.txt"),
+            "first untracked line\nsecond untracked line\nthird untracked line\n",
+        )
+        .unwrap();
         let row = GitChangedFile {
             status: "??".to_string(),
             path: "new.txt".to_string(),
@@ -431,10 +444,41 @@ mod tests {
             unstaged: false,
             untracked: true,
         };
-        assert_eq!(
-            collect_diff(Path::new("."), &row),
-            "Untracked file; no diff until tracked by Git"
+
+        let diff = collect_diff(repo.path(), &row);
+
+        assert!(diff.contains("first untracked line"), "{diff}");
+        assert!(diff.contains("second untracked line"), "{diff}");
+        assert!(diff.contains("third untracked line"), "{diff}");
+        assert!(
+            !diff.contains("Untracked file; no diff until tracked by Git"),
+            "{diff}"
         );
+        assert!(!diff.contains("Staged diff"), "{diff}");
+        assert!(!diff.contains("Unstaged diff"), "{diff}");
+    }
+
+    #[test]
+    fn diff_collector_redacts_untracked_file_contents() {
+        let repo = git_repo();
+        fs::write(
+            repo.path().join("secret.txt"),
+            "visible line\npassword=supersecret123\n",
+        )
+        .unwrap();
+        let row = GitChangedFile {
+            status: "??".to_string(),
+            path: "secret.txt".to_string(),
+            staged: false,
+            unstaged: false,
+            untracked: true,
+        };
+
+        let diff = collect_diff(repo.path(), &row);
+
+        assert!(diff.contains("visible line"), "{diff}");
+        assert!(!diff.contains("supersecret123"), "{diff}");
+        assert!(diff.contains("password=<redacted>"), "{diff}");
     }
 
     #[test]

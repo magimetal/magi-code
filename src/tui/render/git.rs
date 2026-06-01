@@ -14,7 +14,7 @@ pub(super) fn draw_file_list(frame: &mut Frame<'_>, area: Rect, state: &MissionC
     let active = state.is_activity_tree_focused();
     let block = themed_block("", active)
         .title(hotkey_line(
-            " Git Changes [Alt-2] ",
+            " Git Changes [Alt-1] ",
             MATRIX_GREEN.title(active),
         ))
         .title(
@@ -71,8 +71,8 @@ pub(super) fn draw_diff_detail(frame: &mut Frame<'_>, area: Rect, state: &Missio
     let active = state.is_activity_detail_focused();
     let title = state
         .selected_git_file()
-        .map(|row| format!(" Git Diff [Alt-3] {} ", row.path))
-        .unwrap_or_else(|| " Git Diff [Alt-3] ".to_string());
+        .map(|row| format!(" Git Diff [Alt-2] {} ", row.path))
+        .unwrap_or_else(|| " Git Diff [Alt-2] ".to_string());
     let block = themed_block("", active).title(hotkey_line(title, MATRIX_GREEN.title(active)));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -155,7 +155,31 @@ mod tests {
         );
         state.replace_git_diff_text("diff --git a/src/lib.rs b/src/lib.rs\n-old\n+new".to_string());
         let rendered = rendered(&state);
+        assert!(rendered.contains("Git Changes [Alt-1]"), "{rendered}");
+        assert!(rendered.contains("Git Diff [Alt-2]"), "{rendered}");
         assert!(rendered.contains("src/lib.rs"), "{rendered}");
         assert!(rendered.contains("+new"), "{rendered}");
+    }
+
+    #[test]
+    fn git_tab_renders_untracked_file_contents() {
+        let mut state = MissionControlState::default();
+        state.set_right_column_tab(RightColumnTab::Git);
+        state.replace_git_status(
+            GitPaneStatus::Ready,
+            vec![GitChangedFile {
+                status: "??".to_string(),
+                path: "new.txt".to_string(),
+                staged: false,
+                unstaged: false,
+                untracked: true,
+            }],
+        );
+        state.replace_git_diff_text("first line\nsecond line".to_string());
+        let rendered = rendered(&state);
+        assert!(rendered.contains("??"), "{rendered}");
+        assert!(rendered.contains("new.txt"), "{rendered}");
+        assert!(rendered.contains("first line"), "{rendered}");
+        assert!(rendered.contains("second line"), "{rendered}");
     }
 }

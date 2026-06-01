@@ -577,7 +577,6 @@ fn apply_action(
             state.focus_prompt();
             state.show_help = false;
         }
-        TuiAction::FocusTranscript => state.focus_transcript(),
         TuiAction::FocusActivityTree => state.focus_activity_tree(),
         TuiAction::FocusActivityDetail => state.focus_activity_detail(),
         TuiAction::CyclePrimaryAgent => {
@@ -1033,11 +1032,11 @@ mod tests {
             ),
             InputAction::None
         );
-        assert!(state.is_transcript_focused());
+        assert!(state.is_activity_tree_focused());
         assert_eq!(state.input, "draft");
         assert_eq!(state.prompt_cursor, 3);
         assert_eq!(state.selected, selected);
-        assert_eq!(state.activity_scroll, 5);
+        assert_eq!(state.transcript_scroll, 4);
         assert_eq!(state.detail_scroll, 6);
 
         assert_eq!(
@@ -1047,8 +1046,9 @@ mod tests {
             ),
             InputAction::None
         );
-        assert!(state.is_activity_tree_focused());
-        assert_eq!(state.transcript_scroll, 4);
+        assert!(state.is_activity_detail_focused());
+        assert_eq!(state.selected, selected);
+        assert_eq!(state.activity_scroll, 5);
 
         assert_eq!(
             handle_key(
@@ -1058,7 +1058,7 @@ mod tests {
             InputAction::None
         );
         assert!(state.is_activity_detail_focused());
-        assert_eq!(state.selected, selected);
+        assert_eq!(state.input, "draft");
     }
 
     #[test]
@@ -2722,7 +2722,9 @@ mod tests {
         }
         assert!(help.contains("type normally"));
         assert!(help.contains("arrows move the cursor"));
-        assert!(help.contains("with Transcript focused, [Up]/[Down] scroll transcript"));
+        assert!(help.contains("[Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused"));
+        assert!(help.contains("mouse wheel over Transcript also scrolls transcript"));
+        assert!(!help.contains("with Transcript focused"));
         assert!(help.contains("[Ctrl-Shift-Right] uses activity-focused columns"));
         assert!(help.contains("[Alt-Right]/[Alt-Left] remain secondary aliases"));
         assert!(help.contains("Long prompt: mouse wheel over Prompt scrolls the editor."));

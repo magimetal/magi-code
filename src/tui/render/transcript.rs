@@ -84,10 +84,7 @@ pub(super) fn draw_transcript(
 
 fn transcript_title(state: &MissionControlState) -> Line<'static> {
     hotkey_line(
-        format!(
-            " Transcript [Alt-1]{PADDED_INLINE_SEPARATOR}📝Session: {} ",
-            state.footer_session
-        ),
+        format!(" 📝Session: {} ", state.footer_session),
         MATRIX_GREEN.title(state.is_transcript_focused()),
     )
 }
@@ -673,7 +670,7 @@ mod tests {
             .map(|span| span.content.as_ref())
             .collect::<String>();
 
-        assert_eq!(text, " Transcript [Alt-1] • 📝Session:  ");
+        assert_eq!(text, " 📝Session:  ");
         assert!(!text.contains("inspect repo"));
         assert!(!text.contains("[Alt-C] to cancel"));
     }
@@ -718,8 +715,9 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Transcript [Alt-1]").expect("top title");
+        let title = find_text(buffer, "Session:").expect("top title");
         assert_eq!(title.1, area.y);
+        assert!(find_text(buffer, "Transcript [Alt-1]").is_none());
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
     }
