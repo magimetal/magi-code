@@ -103,6 +103,14 @@ impl ActivityRenderCache {
         self.visible_nodes = None;
         self.selected_detail = None;
     }
+
+    fn invalidate_visible_nodes(&mut self) {
+        self.visible_nodes = None;
+    }
+
+    fn invalidate_selected_detail(&mut self) {
+        self.selected_detail = None;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -369,6 +377,18 @@ impl MissionControlState {
 
     pub(crate) fn invalidate_activity_render_cache(&self) {
         self.activity_render_cache.borrow_mut().clear();
+    }
+
+    pub(crate) fn invalidate_activity_visible_nodes_cache(&self) {
+        self.activity_render_cache
+            .borrow_mut()
+            .invalidate_visible_nodes();
+    }
+
+    pub(crate) fn invalidate_selected_activity_detail_cache(&self) {
+        self.activity_render_cache
+            .borrow_mut()
+            .invalidate_selected_detail();
     }
 
     #[cfg(test)]
@@ -1645,7 +1665,6 @@ impl MissionControlState {
             node.preview_truncated = false;
             activity::append_preview(node, preview);
         }
-        self.invalidate_activity_render_cache();
     }
 
     fn upsert_tool_result_preview(
@@ -2452,6 +2471,42 @@ mod tests {
         assert!(state.click_activity_tree_row(0, 5));
 
         assert_eq!(state.visible_nodes().len(), 1);
+    }
+
+    #[test]
+    fn activity_tree_shows_subagent_reasoning_lines_as_children() {
+        let mut state = MissionControlState::default();
+        let task = ActivityId::new("subagents/g1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 · inspect"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("subagents/g1/reasoning/1"),
+            parent_id: Some(task.clone()),
+            kind: ActivityKind::Assistant,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata {
+                label: "reasoning: checked inputs".to_string(),
+                detail: Some("checked inputs".to_string()),
+                fields: Vec::new(),
+            },
+        });
+
+        let visible = state.visible_nodes();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0], (0, task));
+        assert_eq!(visible[1].0, 1);
+        state.selected = 1;
+        let detail = state.selected_activity_text();
+        assert!(
+            detail.contains("label: reasoning: checked inputs"),
+            "{detail}"
+        );
+        assert!(detail.contains("summary: checked inputs"), "{detail}");
     }
 
     #[test]

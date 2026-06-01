@@ -252,11 +252,14 @@ impl MissionControlState {
         event: ActivityEvent,
     ) -> Option<ActivityCompletionTrigger> {
         let previous_visible_len = self.visible_nodes().len();
+        let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0
             || self.selected >= previous_visible_len.saturating_sub(1)
             || (self.activity_follow_tail && self.activity_scroll != u16::MAX);
 
         let mut completion_trigger = None;
+        let mut invalidate_visible_nodes = false;
+        let mut invalidate_selected_detail = false;
 
         match event {
             ActivityEvent::Started {
@@ -266,7 +269,11 @@ impl MissionControlState {
                 status,
                 metadata,
             } => {
-                if !self.nodes.contains_key(&id) {
+                let new_node = !self.nodes.contains_key(&id);
+                invalidate_visible_nodes |= new_node;
+                invalidate_selected_detail |=
+                    self.activity_update_affects_selected_detail(&previous_selected, &id);
+                if new_node {
                     self.attach(&id, parent_id.as_ref());
                     self.expanded.insert(id.clone());
                 }
@@ -300,7 +307,11 @@ impl MissionControlState {
                 self.update_subagent_transcript_started(&id, &kind, status, &metadata_label);
             }
             ActivityEvent::Delta { id, preview } => {
-                if !self.nodes.contains_key(&id) {
+                let new_node = !self.nodes.contains_key(&id);
+                invalidate_visible_nodes |= new_node;
+                invalidate_selected_detail |=
+                    self.activity_update_affects_selected_detail(&previous_selected, &id);
+                if new_node {
                     self.attach(&id, None);
                     self.nodes.insert(
                         id.clone(),
@@ -325,6 +336,10 @@ impl MissionControlState {
                 metadata,
                 status,
             } => {
+                let new_node = !self.nodes.contains_key(&id);
+                invalidate_visible_nodes |= new_node;
+                invalidate_selected_detail |=
+                    self.activity_update_affects_selected_detail(&previous_selected, &id);
                 let previous_status = self.nodes.get(&id).map(|node| node.status);
                 let metadata = metadata.unwrap_or_else(|| {
                     self.nodes
@@ -349,10 +364,14 @@ impl MissionControlState {
                 status,
                 metadata,
             } => {
+                let new_node = !self.nodes.contains_key(&id);
+                invalidate_visible_nodes |= new_node;
+                invalidate_selected_detail |=
+                    self.activity_update_affects_selected_detail(&previous_selected, &id);
                 let previous_status = self.nodes.get(&id).map(|node| node.status);
                 completion_trigger =
                     ActivityCompletionTrigger::from_transition(&id, previous_status, status);
-                if !self.nodes.contains_key(&id) {
+                if new_node {
                     self.attach(&id, None);
                     self.nodes.insert(
                         id.clone(),
@@ -389,12 +408,42 @@ impl MissionControlState {
             }
         }
 
-        self.invalidate_activity_render_cache();
+        if invalidate_visible_nodes {
+            self.invalidate_activity_visible_nodes_cache();
+        }
+        if invalidate_selected_detail {
+            self.invalidate_selected_activity_detail_cache();
+        }
         if !self.transcript_activity_links.is_empty() {
             self.invalidate_transcript_cache();
         }
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
         completion_trigger
+    }
+
+    fn activity_update_affects_selected_detail(
+        &self,
+        selected: &Option<ActivityId>,
+        id: &ActivityId,
+    ) -> bool {
+        let Some(selected) = selected else {
+            return false;
+        };
+        selected == id || self.activity_is_descendant_of(id, selected)
+    }
+
+    fn activity_is_descendant_of(&self, id: &ActivityId, ancestor: &ActivityId) -> bool {
+        let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
+        while let Some(parent_id) = parent {
+            if &parent_id == ancestor {
+                return true;
+            }
+            parent = self
+                .nodes
+                .get(&parent_id)
+                .and_then(|node| node.parent_id.clone());
+        }
+        false
     }
 
     fn follow_activity_tail_after_append(

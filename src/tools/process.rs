@@ -11,6 +11,7 @@ use std::{
 };
 
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const PROCESS_TABLE_PROBE_INTERVAL: Duration = Duration::from_millis(100);
 const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(1000);
 pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(100);
@@ -89,13 +90,21 @@ fn poll_process_group_exit(
     warnings: &mut Vec<&'static str>,
 ) -> anyhow::Result<bool> {
     let start = Instant::now();
+    let mut last_process_table_probe = start;
     while start.elapsed() < max_wait {
         if observed_status.is_none() {
             *observed_status = child.try_wait()?;
         }
-        match probe_process_group(pgid) {
+        match probe_process_group_with_process_table(
+            pgid,
+            last_process_table_probe.elapsed() >= PROCESS_TABLE_PROBE_INTERVAL,
+        ) {
             SignalResult::NoSuchProcess => return Ok(true),
-            SignalResult::Signaled => {}
+            SignalResult::Signaled => {
+                if last_process_table_probe.elapsed() >= PROCESS_TABLE_PROBE_INTERVAL {
+                    last_process_table_probe = Instant::now();
+                }
+            }
             SignalResult::Failed => warnings.push("process group exit probe command failed"),
         }
         thread::sleep(CLEANUP_POLL_INTERVAL);
@@ -115,11 +124,18 @@ fn poll_process_group_exit(
 
 #[cfg(unix)]
 fn probe_process_group(pgid: u32) -> SignalResult {
+    probe_process_group_with_process_table(pgid, true)
+}
+
+#[cfg(unix)]
+fn probe_process_group_with_process_table(pgid: u32, include_process_table: bool) -> SignalResult {
     match signal_process_group("-0", pgid) {
-        SignalResult::Signaled => match process_group_has_live_members(pgid) {
-            Some(false) => SignalResult::NoSuchProcess,
-            Some(true) | None => SignalResult::Signaled,
-        },
+        SignalResult::Signaled if include_process_table => {
+            match process_group_has_live_members(pgid) {
+                Some(false) => SignalResult::NoSuchProcess,
+                Some(true) | None => SignalResult::Signaled,
+            }
+        }
         other => other,
     }
 }

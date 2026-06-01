@@ -6,12 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control active transcript-card border animation for visible running assistant/tool cards while preserving reduced/off effect modes and selection/modal/small-target skips.
+
 ### Changed
 
-- Polished Mission Control TUI labels by converging inline separators to `•`, adding emoji transcript card role labels, and compacting the context status label.
+- Reduced issue #47 CPU churn across Mission Control and related hot paths by using adaptive idle polling, gating invisible cursor/effect redraws, coalescing activity preview deltas, narrowing activity-cache invalidation, reusing effect layouts, throttling process cleanup probes, and cutting startup/SSE parser work.
+- - Polished Mission Control TUI labels by converging inline separators to `•`, adding emoji transcript card role labels, and compacting the context status label.
 
 ### Fixed
 
+- Fixed Mission Control assistant Markdown/code-block copy text so app-owned transcript selection excludes visual code gutter rails while rendering still shows them.
+- Fixed Mission Control Git tab refresh timing so successful `write`/`edit` results and completed `bash`/`shell` results proactively refresh Git status, including selected diff refresh when the Git tab is active.
+- Fixed Mission Control subagent activity tracking so provider-authored child reasoning summary lines appear as selectable rows under the subagent task in the Activity Tree.
 - Fixed Mission Control transcript wrapping for emoji variation-selector sequences so warning icons stay intact while card rows respect display width.
 
 ## [0.26.0] - 2026-06-01

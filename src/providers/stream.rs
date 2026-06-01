@@ -61,19 +61,6 @@ struct PendingToolCall {
     first_seen_sequence: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct ParserSemanticState {
-    tool_calls: BTreeMap<String, PendingToolCall>,
-    chat_tool_call_indices: BTreeMap<String, String>,
-    emitted_response_item_keys: BTreeSet<String>,
-    reasoning_summary_text: String,
-    completed_reasoning_summary_text: Option<String>,
-    emitted_text_delta: bool,
-    saw_terminal_completion: bool,
-    emitted_done: bool,
-    next_tool_call_sequence: u64,
-}
-
 impl StreamParser {
     #[cfg(test)]
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
@@ -88,31 +75,15 @@ impl StreamParser {
             let raw_event = self.event_buffer[..boundary].to_string();
             self.event_buffer.drain(..boundary + boundary_len);
             if let Some(data) = sse_data(&raw_event) {
-                let before = self.semantic_state();
-                let parsed_events = self.parse_data_event(&data)?;
-                let event_progress = !parsed_events.is_empty();
-                events.extend(parsed_events);
-                semantic_progress |= event_progress || before != self.semantic_state();
+                let parsed = self.parse_data_event(&data)?;
+                semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
+                events.extend(parsed.events);
             }
         }
         Ok(StreamParseOutcome {
             events,
             semantic_progress,
         })
-    }
-
-    fn semantic_state(&self) -> ParserSemanticState {
-        ParserSemanticState {
-            tool_calls: self.tool_calls.clone(),
-            chat_tool_call_indices: self.chat_tool_call_indices.clone(),
-            emitted_response_item_keys: self.emitted_response_item_keys.clone(),
-            reasoning_summary_text: self.reasoning_summary_text.clone(),
-            completed_reasoning_summary_text: self.completed_reasoning_summary_text.clone(),
-            emitted_text_delta: self.emitted_text_delta,
-            saw_terminal_completion: self.saw_terminal_completion,
-            emitted_done: self.emitted_done,
-            next_tool_call_sequence: self.next_tool_call_sequence,
-        }
     }
 
     pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
@@ -148,11 +119,17 @@ impl StreamParser {
         Ok(Vec::new())
     }
 
-    fn parse_data_event(&mut self, data: &str) -> anyhow::Result<Vec<ProviderEvent>> {
+    fn parse_data_event(&mut self, data: &str) -> anyhow::Result<StreamParseOutcome> {
         let mut events = Vec::new();
+        let mut semantic_progress = false;
         if data == "[DONE]" {
+            semantic_progress |= !self.saw_terminal_completion;
             self.saw_terminal_completion = true;
-            return Ok(self.done_event());
+            events.extend(self.done_event());
+            return Ok(StreamParseOutcome {
+                events,
+                semantic_progress,
+            });
         }
         let value = serde_json::from_str::<Value>(data).map_err(|error| {
             anyhow::anyhow!(
@@ -174,6 +151,7 @@ impl StreamParser {
         let is_terminal_completion = is_whole_response_completion(&value, item_type);
         if let Some(summary) = self.reasoning_summary_delta_from_event(&value, item_type) {
             self.reasoning_summary_text.push_str(summary);
+            semantic_progress = true;
             events.push(ProviderEvent::ReasoningSummaryDelta(summary.to_string()));
         }
         if let Some(summary) = self.reasoning_summary_done_from_event(&value, item_type) {
@@ -187,6 +165,7 @@ impl StreamParser {
         ) && let Some(delta) = self.text_delta_from_event(&value, item_type)
         {
             self.emitted_text_delta = true;
+            semantic_progress = true;
             events.push(ProviderEvent::TextDelta(delta.to_string()));
         }
         let response_items = self.parse_response_items(&value, item_type);
@@ -196,7 +175,8 @@ impl StreamParser {
             }
             events.push(ProviderEvent::ResponseItem(item));
         }
-        let tool_calls = self.parse_tool_calls(&value)?;
+        let (tool_calls, tool_call_progress) = self.parse_tool_calls(&value)?;
+        semantic_progress |= tool_call_progress;
         if value
             .pointer("/choices/0/finish_reason")
             .and_then(Value::as_str)
@@ -213,9 +193,14 @@ impl StreamParser {
         }
         if is_terminal_completion {
             self.saw_terminal_completion = true;
+            semantic_progress = true;
             events.extend(self.done_event());
         }
-        Ok(events)
+        semantic_progress |= !events.is_empty();
+        Ok(StreamParseOutcome {
+            events,
+            semantic_progress,
+        })
     }
 
     fn done_event(&mut self) -> Vec<ProviderEvent> {
@@ -335,8 +320,9 @@ impl StreamParser {
         }
     }
 
-    fn parse_tool_calls(&mut self, value: &Value) -> anyhow::Result<Vec<ToolCall>> {
+    fn parse_tool_calls(&mut self, value: &Value) -> anyhow::Result<(Vec<ToolCall>, bool)> {
         let mut calls = Vec::new();
+        let mut semantic_progress = false;
         let event_type = value
             .get("type")
             .and_then(Value::as_str)
@@ -345,9 +331,9 @@ impl StreamParser {
             event_type,
             "response.output_item.done" | "response.function_call_arguments.done"
         );
-        self.collect_tool_call(value, &mut calls, event_is_complete, true)?;
+        semantic_progress |= self.collect_tool_call(value, &mut calls, event_is_complete, true)?;
         if let Some(item) = value.pointer("/item") {
-            self.collect_tool_call(
+            semantic_progress |= self.collect_tool_call(
                 item,
                 &mut calls,
                 event_is_complete,
@@ -356,17 +342,17 @@ impl StreamParser {
         }
         if let Some(output) = value.pointer("/response/output").and_then(Value::as_array) {
             for item in output {
-                self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
         if let Some(output) = value.pointer("/output").and_then(Value::as_array) {
             for item in output {
-                self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
         if let Some(tool_calls) = value.pointer("/tool_calls").and_then(Value::as_array) {
             for item in tool_calls {
-                self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
         if let Some(tool_calls) = value
@@ -374,7 +360,7 @@ impl StreamParser {
             .and_then(Value::as_array)
         {
             for item in tool_calls {
-                self.collect_tool_call(item, &mut calls, false, false)?;
+                semantic_progress |= self.collect_tool_call(item, &mut calls, false, false)?;
             }
         }
         if let Some(tool_calls) = value
@@ -382,7 +368,7 @@ impl StreamParser {
             .and_then(Value::as_array)
         {
             for item in tool_calls {
-                self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
             }
         }
         if value
@@ -390,9 +376,11 @@ impl StreamParser {
             .and_then(Value::as_str)
             == Some("tool_calls")
         {
-            calls.extend(self.complete_pending_chat_tool_calls()?);
+            let (completed, completed_progress) = self.complete_pending_chat_tool_calls()?;
+            semantic_progress |= completed_progress;
+            calls.extend(completed);
         }
-        Ok(calls)
+        Ok((calls, semantic_progress))
     }
 
     fn pending_for_key(&mut self, key: &str, provider_index: Option<u64>) -> &mut PendingToolCall {
@@ -416,12 +404,12 @@ impl StreamParser {
         }
     }
 
-    fn migrate_pending_tool_call(&mut self, from_key: &str, to_key: &str) -> anyhow::Result<()> {
+    fn migrate_pending_tool_call(&mut self, from_key: &str, to_key: &str) -> anyhow::Result<bool> {
         if from_key == to_key {
-            return Ok(());
+            return Ok(false);
         }
         let Some(from_pending) = self.tool_calls.remove(from_key) else {
-            return Ok(());
+            return Ok(false);
         };
         match self.tool_calls.entry(to_key.to_string()) {
             Entry::Vacant(entry) => {
@@ -431,10 +419,10 @@ impl StreamParser {
                 merge_pending_tool_call(entry.get_mut(), from_pending, to_key)?;
             }
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<Vec<ToolCall>> {
+    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<(Vec<ToolCall>, bool)> {
         let mut pending_keys = self
             .tool_calls
             .iter()
@@ -449,6 +437,7 @@ impl StreamParser {
             .collect::<Vec<_>>();
         pending_keys.sort_by_key(|(_, provider_index, sequence)| (*provider_index, *sequence));
         let mut calls = Vec::new();
+        let mut semantic_progress = false;
         for (key, _, _) in pending_keys {
             let Some(pending) = self.tool_calls.get_mut(&key) else {
                 continue;
@@ -456,6 +445,7 @@ impl StreamParser {
             if let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone()) {
                 let arguments = parse_arguments_text(&pending.arguments_text)?;
                 pending.emitted = true;
+                semantic_progress = true;
                 calls.push(ToolCall {
                     id: call_id,
                     name,
@@ -463,7 +453,7 @@ impl StreamParser {
                 });
             }
         }
-        Ok(calls)
+        Ok((calls, semantic_progress))
     }
 
     fn collect_tool_call(
@@ -472,7 +462,8 @@ impl StreamParser {
         calls: &mut Vec<ToolCall>,
         event_is_complete: bool,
         raw_arguments_can_complete: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
+        let mut semantic_progress = false;
         let item_type = value
             .get("type")
             .and_then(Value::as_str)
@@ -502,11 +493,15 @@ impl StreamParser {
         {
             let index_pending_key = index_key.clone();
             if index_pending_key != *key && self.tool_calls.contains_key(&index_pending_key) {
-                self.migrate_pending_tool_call(&index_pending_key, key)?;
+                semantic_progress |= self.migrate_pending_tool_call(&index_pending_key, key)?;
             }
-            self.chat_tool_call_indices
-                .entry(index_key.clone())
-                .or_insert_with(|| key.clone());
+            match self.chat_tool_call_indices.entry(index_key.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(key.clone());
+                    semantic_progress = true;
+                }
+                Entry::Occupied(_) => {}
+            }
         }
         let name = value
             .get("name")
@@ -518,15 +513,21 @@ impl StreamParser {
 
         if matches!(item_type, "response.function_call_arguments.delta") {
             if let (Some(key), Some(delta)) = (key, value.get("delta").and_then(Value::as_str)) {
-                self.pending_for_key(&key, provider_index)
-                    .arguments_text
-                    .push_str(delta);
+                let pending_created = !self.tool_calls.contains_key(&key);
+                let pending = self.pending_for_key(&key, provider_index);
+                semantic_progress |= pending_created;
+                if !delta.is_empty() {
+                    pending.arguments_text.push_str(delta);
+                    semantic_progress = true;
+                }
             }
-            return Ok(());
+            return Ok(semantic_progress);
         }
 
         if let Some(key) = key {
+            let pending_created = !self.tool_calls.contains_key(&key);
             let pending = self.pending_for_key(&key, provider_index);
+            semantic_progress |= pending_created;
             if let Some(call_id) = call_id {
                 if let Some(existing) = &pending.call_id
                     && existing != call_id
@@ -535,10 +536,14 @@ impl StreamParser {
                         "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
                     );
                 }
-                pending.call_id = Some(call_id.to_string());
+                if pending.call_id.as_deref() != Some(call_id) {
+                    pending.call_id = Some(call_id.to_string());
+                    semantic_progress = true;
+                }
             }
             if pending.call_id.is_none() && key.starts_with("call_") {
                 pending.call_id = Some(key.to_string());
+                semantic_progress = true;
             }
             if let Some(name) = name {
                 if let Some(existing) = &pending.name
@@ -548,15 +553,21 @@ impl StreamParser {
                         "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
                     );
                 }
-                pending.name = Some(name.to_string());
+                if pending.name.as_deref() != Some(name) {
+                    pending.name = Some(name.to_string());
+                    semantic_progress = true;
+                }
             }
             if let Some(arguments) = raw_arguments {
+                let arguments_text = arguments_as_text(arguments);
                 if raw_arguments_can_complete {
-                    pending.arguments_text = arguments_as_text(arguments);
-                } else {
-                    pending
-                        .arguments_text
-                        .push_str(&arguments_as_text(arguments));
+                    if pending.arguments_text != arguments_text {
+                        pending.arguments_text = arguments_text;
+                        semantic_progress = true;
+                    }
+                } else if !arguments_text.is_empty() {
+                    pending.arguments_text.push_str(&arguments_text);
+                    semantic_progress = true;
                 }
             }
             let is_complete =
@@ -567,6 +578,7 @@ impl StreamParser {
             {
                 let arguments = parse_arguments_text(&pending.arguments_text)?;
                 pending.emitted = true;
+                semantic_progress = true;
                 calls.push(ToolCall {
                     id: call_id,
                     name,
@@ -574,7 +586,7 @@ impl StreamParser {
                 });
             }
         }
-        Ok(())
+        Ok(semantic_progress)
     }
 }
 
