@@ -697,6 +697,9 @@ fn diagnostic_provider_failure_category(event: &SessionEvent) -> Option<&'static
     if text.contains("response.incomplete") || text.contains("incomplete response") {
         return Some("provider_response_incomplete");
     }
+    if text.contains("provider stream no semantic progress before timeout") {
+        return Some("provider_stream_timeout");
+    }
     if text.contains("provider stream ended") {
         return Some("provider_stream_ended");
     }
@@ -1769,6 +1772,70 @@ mod tests {
             diagnostic.contains("recovered_failed_historical_turn")
                 && diagnostic.contains("summary_chars=")
         }));
+    }
+
+    #[test]
+    fn conversation_replay_recovers_semantic_progress_timeout_turn_as_summary() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"original objective: fix timeout replay recovery"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_call",
+            json!({"id":"timeout_call","name":"parallel_subagents","arguments":{"tasks":[{"intent":"IMPLEMENT"}]}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "tool_result",
+            json!({"call_id":"timeout_call","result":{"tool_name":"parallel_subagents","success":true,"content":"subagent finished narrow fix\nverification ready"}}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "diagnostic",
+            json!({"level":"error","message":"provider stream no semantic progress before timeout"}),
+        );
+        append_test_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"continue"}),
+        );
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let material = replay_material(&replay);
+        let summary = match &replay.items[0] {
+            ProviderConversationItem::Message(message) => &message.content,
+            other => panic!("expected recovery summary message, got {other:?}"),
+        };
+
+        assert_eq!(replay.items.len(), 2);
+        assert!(summary.contains("Session recovery summary for failed historical turn"));
+        assert!(summary.contains("original objective: fix timeout replay recovery"));
+        assert!(summary.contains("tool=parallel_subagents success=true"));
+        assert!(summary.contains("subagent finished narrow fix"));
+        assert!(summary.contains("Last diagnostic/error category: provider_stream_timeout"));
+        assert!(summary.contains("Diagnostic categories: provider_stream_timeout"));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "continue"
+        ));
+        assert!(!replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ResponseItem(_) | ProviderConversationItem::ToolResult(_)
+        )));
+        assert!(
+            material.find("Session recovery summary").unwrap() < material.find("continue").unwrap()
+        );
     }
 
     #[test]
