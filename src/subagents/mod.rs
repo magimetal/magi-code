@@ -834,6 +834,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         activity_sender: config.activity_sender.clone(),
         assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
         assistant_started: false,
+        reasoning_summary_count: 0,
         progress_reporter: reporter
             .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
         cancellation: cancellation.clone(),
@@ -935,6 +936,7 @@ struct SubagentActivitySink {
     activity_sender: Option<ActivitySender>,
     assistant_id: ActivityId,
     assistant_started: bool,
+    reasoning_summary_count: usize,
     progress_reporter: Option<Arc<dyn Fn() + Send + Sync>>,
     cancellation: AgentCancellation,
 }
@@ -948,6 +950,26 @@ impl SubagentActivitySink {
                 metadata: None,
             });
         }
+    }
+
+    fn emit_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            self.reasoning_summary_count += 1;
+            let mut metadata = ActivityMetadata::new(format!("reasoning: {line}"));
+            metadata.detail = Some(line.to_string());
+            self.activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!(
+                    "{}/reasoning/{}",
+                    self.parent_id.as_str(),
+                    self.reasoning_summary_count
+                )),
+                parent_id: Some(self.parent_id.clone()),
+                kind: ActivityKind::Assistant,
+                status: ActivityStatus::Success,
+                metadata,
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -1002,11 +1024,13 @@ impl AgentOutputSink for SubagentActivitySink {
                 })
             }
             OutputEvent::AssistantDelta { text } => self.assistant_delta(&text),
+            OutputEvent::ThinkingSummaryComplete { text } => {
+                self.emit_reasoning_summary_lines(&text)
+            }
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
-            | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),
@@ -1182,6 +1206,58 @@ mod tests {
     };
 
     #[test]
+    fn subagent_activity_sink_emits_reasoning_summary_lines() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let sender: ActivitySender = Arc::new(move |event| {
+            captured.lock().unwrap().push(event);
+        });
+        let mut sink = SubagentActivitySink {
+            parent_id: ActivityId::new("task-g1"),
+            activity_sender: Some(sender),
+            assistant_id: ActivityId::new("task-g1/assistant"),
+            assistant_started: false,
+            reasoning_summary_count: 0,
+            progress_reporter: None,
+            cancellation: AgentCancellation::default(),
+        };
+
+        sink.output_event(OutputEvent::ThinkingSummaryComplete {
+            text: "checked inputs\nverified output".to_string(),
+        })
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            ActivityEvent::Started {
+                id,
+                parent_id: Some(parent_id),
+                kind: ActivityKind::Assistant,
+                status: ActivityStatus::Success,
+                metadata,
+            } if id.as_str() == "task-g1/reasoning/1"
+                && parent_id.as_str() == "task-g1"
+                && metadata.label == "reasoning: checked inputs"
+                && metadata.detail.as_deref() == Some("checked inputs")
+        ));
+        assert!(matches!(
+            &events[1],
+            ActivityEvent::Started {
+                id,
+                parent_id: Some(parent_id),
+                kind: ActivityKind::Assistant,
+                status: ActivityStatus::Success,
+                metadata,
+            } if id.as_str() == "task-g1/reasoning/2"
+                && parent_id.as_str() == "task-g1"
+                && metadata.label == "reasoning: verified output"
+                && metadata.detail.as_deref() == Some("verified output")
+        ));
+    }
+
+    #[test]
     fn subagent_activity_sink_tool_result_final_preview() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let captured = events.clone();
@@ -1193,6 +1269,7 @@ mod tests {
             activity_sender: Some(sender),
             assistant_id: ActivityId::new("task-g1/assistant"),
             assistant_started: false,
+            reasoning_summary_count: 0,
             progress_reporter: None,
             cancellation: AgentCancellation::default(),
         };
@@ -1246,6 +1323,7 @@ mod tests {
             activity_sender: Some(sender),
             assistant_id: ActivityId::new("task-g1/assistant"),
             assistant_started: false,
+            reasoning_summary_count: 0,
             progress_reporter: None,
             cancellation: AgentCancellation::default(),
         };
