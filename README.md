@@ -222,9 +222,9 @@ Additional configuration notes:
 - Mission Control effects are configured with non-secret `tui.effects: "off"|"reduced"|"standard"|"full"` and default to `standard`:
   - `off`: disables TachyonFX effect creation, processing, and animation.
   - `reduced`: keeps a static running indicator plus finite focus, submit, and visible-row activity completion color flashes with no activity motion or assistant reveal.
-  - `standard`: enables animated running prompt indicator, focus flash, prompt submit pulse, visible activity completion flash, rate-limited activity row shimmer/branch sweep for start/non-terminal/selected refresh triggers, and final assistant reveal after run completion.
+  - `standard`: enables animated running prompt indicator, focus flash, prompt submit pulse, visible active transcript-card border pulse for running assistant/tool cards, visible activity completion flash, rate-limited activity row shimmer/branch sweep for start/non-terminal/selected refresh triggers, and final assistant reveal after run completion.
   - `full`: currently matches `standard` for shipped effects.
-- Activity completion and movement effects target only visible activity tree rows; assistant reveal targets only visible final assistant transcript rows.
+- Activity completion and movement effects target only visible activity tree rows; active transcript-card border effects target only visible running card borders; assistant reveal targets only visible final assistant transcript rows.
 - Hidden, scrolled-away, modal-covered, selection-active, and too-small targets skip or cancel.
 - Success completion flashes green; failure flashes lavender; canceled activity does not trigger completion flash.
 - Preview deltas, preview-only final previews, and streamed assistant deltas do not trigger movement/reveal.

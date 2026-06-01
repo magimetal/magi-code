@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control active transcript-card border animation for visible running assistant/tool cards while preserving reduced/off effect modes and selection/modal/small-target skips.
+
 ### Fixed
 
 - Fixed Mission Control subagent activity tracking so provider-authored child reasoning summary lines appear as selectable rows under the subagent task in the Activity Tree.
