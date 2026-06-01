@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control assistant Markdown/code-block copy text so app-owned transcript selection excludes visual code gutter rails while rendering still shows them.
 - Fixed Mission Control transcript wrapping for emoji variation-selector sequences so warning icons stay intact while card rows respect display width.
 
 ## [0.26.0] - 2026-06-01

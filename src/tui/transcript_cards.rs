@@ -1,6 +1,6 @@
 use crate::{
     output::{ActivityId, ActivityStatus, redact_sensitive_text},
-    rendering::{DisplayLine, RenderInputKind, plain_projection, render},
+    rendering::{DisplayLine, DisplayRole, RenderInputKind, plain_projection, render},
     tui::{
         state::{MissionControlState, activity_status_mark, compact_activity_metadata},
         theme::MATRIX_GREEN,
@@ -627,17 +627,18 @@ fn append_card_body_lines(
 
     if card.role == TranscriptCardRole::Assistant {
         for line in &card.assistant_lines {
-            let copy_text = plain_projection(std::slice::from_ref(line));
+            let copy_text = assistant_copy_projection(line);
             if let Some(width) = wide_width {
                 let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-                spans.push(Span::styled("  ", MATRIX_GREEN.pane()));
-                spans.extend(
-                    line.spans
-                        .iter()
-                        .cloned()
-                        .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role))),
-                );
-                push_wide_spans(lines, card, spans, true, width, border_style);
+                spans.push(AssistantVisualSpan::styled("  ", MATRIX_GREEN.pane(), None));
+                spans.extend(line.spans.iter().cloned().map(|span| {
+                    AssistantVisualSpan::styled(
+                        span.text,
+                        MATRIX_GREEN.display_role(span.role),
+                        Some(span.role),
+                    )
+                }));
+                push_wide_assistant_spans(lines, card, spans, true, width, border_style);
             } else {
                 lines.push(TranscriptVisualLine {
                     card_id: card.id.clone(),
@@ -646,7 +647,7 @@ fn append_card_body_lines(
                     copyable: true,
                     copy_continuation: false,
                     is_body: true,
-                    visual_copy_column_offset: 0,
+                    visual_copy_column_offset: code_block_gutter_copy_offset(line),
                     activity_button: None,
                 });
             }
@@ -808,6 +809,110 @@ fn push_wide_spans(
     }
 }
 
+#[derive(Debug, Clone)]
+struct AssistantVisualSpan {
+    text: String,
+    style: Style,
+    role: Option<DisplayRole>,
+}
+
+impl AssistantVisualSpan {
+    fn styled<T: Into<String>>(text: T, style: Style, role: Option<DisplayRole>) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            role,
+        }
+    }
+
+    fn into_ratatui_span(self) -> Span<'static> {
+        Span::styled(self.text, self.style)
+    }
+}
+
+fn push_wide_assistant_spans(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    spans: Vec<AssistantVisualSpan>,
+    is_body: bool,
+    width: u16,
+    edge_style: Style,
+) {
+    for (index, row_spans) in wrap_assistant_spans_to_width(spans, wide_content_width(width))
+        .into_iter()
+        .enumerate()
+    {
+        let copy_text = assistant_wide_copy_text(&row_spans);
+        let visual_copy_column_offset =
+            2u16.saturating_add(assistant_code_gutter_width(&row_spans));
+        lines.push(TranscriptVisualLine {
+            card_id: card.id.clone(),
+            line: wide_body_line(
+                row_spans
+                    .into_iter()
+                    .map(AssistantVisualSpan::into_ratatui_span)
+                    .collect(),
+                width,
+                edge_style,
+            ),
+            copy_text,
+            copyable: true,
+            copy_continuation: index > 0,
+            is_body,
+            visual_copy_column_offset,
+            activity_button: None,
+        });
+    }
+}
+
+fn assistant_wide_copy_text(spans: &[AssistantVisualSpan]) -> String {
+    spans
+        .iter()
+        .filter(|span| span.role != Some(DisplayRole::CodeBlockGutter))
+        .map(|span| span.text.as_str())
+        .collect()
+}
+
+fn assistant_copy_projection(line: &DisplayLine) -> String {
+    if line
+        .spans
+        .iter()
+        .all(|span| span.role != DisplayRole::CodeBlockGutter)
+    {
+        return plain_projection(std::slice::from_ref(line));
+    }
+
+    line.spans
+        .iter()
+        .filter(|span| span.role != DisplayRole::CodeBlockGutter)
+        .map(|span| span.text.as_str())
+        .collect()
+}
+
+fn code_block_gutter_copy_offset(line: &DisplayLine) -> u16 {
+    display_width_to_u16(
+        line.spans
+            .iter()
+            .filter(|span| span.role == DisplayRole::CodeBlockGutter)
+            .map(|span| UnicodeWidthStr::width(span.text.as_str()))
+            .sum(),
+    )
+}
+
+fn assistant_code_gutter_width(spans: &[AssistantVisualSpan]) -> u16 {
+    display_width_to_u16(
+        spans
+            .iter()
+            .filter(|span| span.role == Some(DisplayRole::CodeBlockGutter))
+            .map(|span| UnicodeWidthStr::width(span.text.as_str()))
+            .sum(),
+    )
+}
+
+fn display_width_to_u16(width: usize) -> u16 {
+    width.min(usize::from(u16::MAX)) as u16
+}
+
 fn wide_body_line(
     mut content_spans: Vec<Span<'static>>,
     width: u16,
@@ -862,6 +967,62 @@ fn wrap_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Vec<S
         }
         if !segment.is_empty() {
             row.push(Span::styled(segment, style));
+        }
+    }
+
+    if rows.is_empty() || !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
+fn wrap_assistant_spans_to_width(
+    spans: Vec<AssistantVisualSpan>,
+    max_width: usize,
+) -> Vec<Vec<AssistantVisualSpan>> {
+    let max_width = max_width.max(1);
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut row_width = 0usize;
+
+    for span in spans {
+        let style = span.style;
+        let role = span.role;
+        let mut segment = String::new();
+        let mut index = 0usize;
+        while let Some(unit) = next_display_width_unit(&span.text, index) {
+            index = unit.end;
+            let unit_width = unit.width;
+            if unit_width > max_width {
+                continue;
+            }
+            if row_width.saturating_add(unit_width) > max_width
+                && (!row.is_empty() || !segment.is_empty())
+            {
+                if !segment.is_empty() {
+                    row.push(AssistantVisualSpan::styled(
+                        std::mem::take(&mut segment),
+                        style,
+                        role,
+                    ));
+                }
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+            }
+            segment.push_str(unit.text);
+            row_width = row_width.saturating_add(unit_width);
+            if row_width == max_width {
+                row.push(AssistantVisualSpan::styled(
+                    std::mem::take(&mut segment),
+                    style,
+                    role,
+                ));
+                rows.push(std::mem::take(&mut row));
+                row_width = 0;
+            }
+        }
+        if !segment.is_empty() {
+            row.push(AssistantVisualSpan::styled(segment, style, role));
         }
     }
 
@@ -1868,6 +2029,138 @@ mod tests {
         for row in body_rows {
             assert!(row.ends_with('│'), "{row}");
         }
+    }
+
+    #[test]
+    fn assistant_markdown_code_gutter_stays_visual_but_not_copy_text() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "```rust\nfn main() {}\n```".into(),
+        });
+
+        let rendered = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH)
+            .into_iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("│ fn main() {}"), "{rendered}");
+
+        let copy_text = state.transcript_visual_text();
+        assert!(copy_text.contains("fn main() {}"), "{copy_text}");
+        assert!(!copy_text.contains("│ fn main() {}"), "{copy_text}");
+    }
+
+    #[test]
+    fn compact_assistant_markdown_code_gutter_stays_visual_but_not_copy_text() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "```text\nalpha\n```".into(),
+        });
+
+        let compact_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH - 1);
+        let rendered = compact_lines
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("  │ alpha"), "{rendered}");
+
+        let copy_text = compact_lines
+            .iter()
+            .filter(|line| line.copyable)
+            .map(|line| line.copy_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(copy_text.contains("alpha"), "{copy_text}");
+        assert!(!copy_text.contains("│ alpha"), "{copy_text}");
+    }
+
+    #[test]
+    fn compact_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "```text\nalpha\n```".into(),
+        });
+
+        let width = CARD_LAYOUT_MIN_WIDTH - 1;
+        let rendered = visual_lines(&state, width)
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("  │ alpha"), "{rendered}");
+
+        let alpha_row = visual_lines(&state, width)
+            .iter()
+            .position(|line| line_text(&line.line).contains("  │ alpha"))
+            .expect("alpha row");
+        let start =
+            text_position_for_visual_cell(&state, alpha_row, 4, width).expect("alpha start");
+        let end = text_position_for_visual_cell(&state, alpha_row, 9, width).expect("alpha end");
+        state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+        state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+
+        assert_eq!(
+            state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+            Some("alpha".to_string())
+        );
+    }
+
+    #[test]
+    fn wide_code_gutter_visual_selection_copy_starts_at_visible_code_text() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "```text\nalpha\n```".into(),
+        });
+
+        let width = CARD_LAYOUT_MIN_WIDTH;
+        let rendered = visual_lines(&state, width)
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("│   │ alpha"), "{rendered}");
+
+        let alpha_row = visual_lines(&state, width)
+            .iter()
+            .position(|line| line_text(&line.line).contains("│   │ alpha"))
+            .expect("alpha row");
+        let start =
+            text_position_for_visual_cell(&state, alpha_row, 6, width).expect("alpha start");
+        let end = text_position_for_visual_cell(&state, alpha_row, 11, width).expect("alpha end");
+        state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+        state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+
+        assert_eq!(
+            state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+            Some("alpha".to_string())
+        );
+    }
+
+    #[test]
+    fn wide_assistant_literal_pipe_copy_selection_preserves_authored_text() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "│ literal".into(),
+        });
+
+        let width = CARD_LAYOUT_MIN_WIDTH;
+        let rendered = visual_lines(&state, width)
+            .iter()
+            .map(|line| line_text(&line.line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("│   │ literal"), "{rendered}");
+
+        let start = text_position_for_visual_cell(&state, 1, 4, width).expect("pipe start");
+        let end = text_position_for_visual_cell(&state, 1, 13, width).expect("literal end");
+        state.start_selection(crate::tui::layout::TuiPane::Transcript, start);
+        state.update_selection(crate::tui::layout::TuiPane::Transcript, end);
+
+        assert_eq!(
+            state.finish_selection(crate::tui::layout::TuiPane::Transcript),
+            Some("│ literal".to_string())
+        );
     }
 
     #[test]
