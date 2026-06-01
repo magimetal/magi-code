@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-06-01
+
 ### Fixed
 
 - Fixed session replay recovery for semantic-progress provider timeouts so completed tool results are summarized safely instead of replaying orphaned structured tool state.
