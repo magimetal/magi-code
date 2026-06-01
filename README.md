@@ -73,7 +73,7 @@ Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials 
 Install the latest stable release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.26.0 --locked
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.26.0 --locked magi-code
 ```
 
 Run from the repository you want the agent to work in:

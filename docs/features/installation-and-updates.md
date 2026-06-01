@@ -100,7 +100,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 Install a release tag when one is available. The authenticated SSH form is recommended for protected distribution:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
 Update an installed Cargo binary to the latest stable release with:
@@ -112,8 +112,10 @@ magi-code --update
 `magi-code --update` discovers the newest immutable stable SemVer release tag, then runs the Cargo install equivalent of:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
 ```
+
+If an older installed updater exits with Cargo's multiple binary package ambiguity, run that command once with the desired release tag, then use `magi-code --update` again for future releases.
 
 SSH authentication is delegated to your existing Git/GitHub SSH setup. Provider credentials such as Codex OAuth tokens, `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider keys, and `--api-key` are not install credentials and are not reused for updates.
 
@@ -122,7 +124,7 @@ The command reinstalls into Cargo's active install root/bin directory for the in
 For a moving development snapshot:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force magi-code
 ```
 
 ### Recommended aliases

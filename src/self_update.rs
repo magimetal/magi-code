@@ -6,6 +6,7 @@ type ReleaseSource<'a> = dyn Fn() -> UpdateCheckResult + 'a;
 type CommandRunner<'a> = dyn Fn(&InstallCommand) -> Result<CommandOutput> + 'a;
 
 pub(crate) const AUTHENTICATED_GIT_URL: &str = "ssh://git@github.com/magimetal/magi-code.git";
+const PACKAGE_NAME: &str = env!("CARGO_PKG_NAME");
 const OUTPUT_LIMIT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,7 @@ impl InstallCommand {
                 tag.to_string(),
                 "--locked".to_string(),
                 "--force".to_string(),
+                PACKAGE_NAME.to_string(),
             ],
         }
     }
@@ -195,7 +197,8 @@ mod tests {
                 "--tag",
                 "v1.2.3",
                 "--locked",
-                "--force"
+                "--force",
+                "magi-code"
             ]
         );
         assert!(!command.display().contains("https://github.com"));

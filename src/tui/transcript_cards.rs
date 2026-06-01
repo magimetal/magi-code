@@ -486,10 +486,7 @@ fn tool_name_from_status_body(body: &str) -> Option<&str> {
 }
 
 fn tool_name_from_activity_label(label: &str) -> Option<&str> {
-    let first_segment = label
-        .split(|ch| ch == INLINE_SEPARATOR_CHAR || ch == '·')
-        .next()?
-        .trim();
+    let first_segment = label.split([INLINE_SEPARATOR_CHAR, '·']).next()?.trim();
     first_segment
         .split_whitespace()
         .next()
