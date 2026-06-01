@@ -835,12 +835,15 @@ fn wrap_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Vec<S
     for span in spans {
         let style = span.style;
         let mut segment = String::new();
-        for ch in span.content.as_ref().chars() {
-            let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if ch_width > max_width {
+        let mut index = 0usize;
+        let content = span.content.as_ref();
+        while let Some(unit) = next_display_width_unit(content, index) {
+            index = unit.end;
+            let unit_width = unit.width;
+            if unit_width > max_width {
                 continue;
             }
-            if row_width.saturating_add(ch_width) > max_width
+            if row_width.saturating_add(unit_width) > max_width
                 && (!row.is_empty() || !segment.is_empty())
             {
                 if !segment.is_empty() {
@@ -849,8 +852,8 @@ fn wrap_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Vec<S
                 rows.push(std::mem::take(&mut row));
                 row_width = 0;
             }
-            segment.push(ch);
-            row_width = row_width.saturating_add(ch_width);
+            segment.push_str(unit.text);
+            row_width = row_width.saturating_add(unit_width);
             if row_width == max_width {
                 row.push(Span::styled(std::mem::take(&mut segment), style));
                 rows.push(std::mem::take(&mut row));
@@ -866,6 +869,31 @@ fn wrap_spans_to_width(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Vec<S
         rows.push(row);
     }
     rows
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DisplayWidthUnit<'a> {
+    text: &'a str,
+    end: usize,
+    width: usize,
+}
+
+fn next_display_width_unit(text: &str, start: usize) -> Option<DisplayWidthUnit<'_>> {
+    let mut chars = text[start..].char_indices();
+    let (_, first) = chars.next()?;
+    let mut end = start + first.len_utf8();
+    for (offset, ch) in chars {
+        if UnicodeWidthChar::width(ch).unwrap_or(0) > 0 {
+            break;
+        }
+        end = start + offset + ch.len_utf8();
+    }
+    let unit = &text[start..end];
+    Some(DisplayWidthUnit {
+        text: unit,
+        end,
+        width: UnicodeWidthStr::width(unit),
+    })
 }
 
 fn wide_content_width(width: u16) -> usize {
@@ -993,13 +1021,14 @@ fn pad_wide_edge(text: String, width: u16, end: char) -> String {
 fn truncate_to_display_width(text: &str, max_width: usize) -> String {
     let mut out = String::new();
     let mut width = 0usize;
-    for ch in text.chars() {
-        let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if width.saturating_add(ch_width) > max_width {
+    let mut index = 0usize;
+    while let Some(unit) = next_display_width_unit(text, index) {
+        if width.saturating_add(unit.width) > max_width {
             break;
         }
-        out.push(ch);
-        width = width.saturating_add(ch_width);
+        out.push_str(unit.text);
+        width = width.saturating_add(unit.width);
+        index = unit.end;
     }
     out
 }
@@ -1785,6 +1814,24 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect::<String>()
+    }
+
+    #[test]
+    fn wraps_warning_emoji_sequence_by_display_width() {
+        let text = "- ⚠️ Existing worktree changes remain";
+        let max_width = UnicodeWidthStr::width(text) - 1;
+
+        let rows = wrap_spans_to_width(vec![Span::raw(text.to_string())], max_width);
+
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows.iter().map(|row| spans_text(row)).collect::<String>(),
+            text
+        );
+        assert!(
+            rows.iter().all(|row| spans_display_width(row) <= max_width),
+            "rows exceeded {max_width}: {rows:?}"
+        );
     }
 
     #[test]
