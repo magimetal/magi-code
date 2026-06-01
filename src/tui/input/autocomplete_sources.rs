@@ -1,8 +1,4 @@
-use crate::{
-    commands::{BuiltInCommand, CommandKind, CommandRegistry},
-    skills::SkillDiscovery,
-    tui::state,
-};
+use crate::{commands::CommandRegistry, skills::SkillDiscovery, tui::state};
 use std::path::{Component, Path};
 
 pub(crate) fn tui_autocomplete_candidates(
@@ -11,23 +7,6 @@ pub(crate) fn tui_autocomplete_candidates(
     let mut candidates = commands
         .list()
         .into_iter()
-        .filter(|command| {
-            matches!(
-                command.kind,
-                CommandKind::BuiltIn(
-                    BuiltInCommand::Compact
-                        | BuiltInCommand::Help
-                        | BuiltInCommand::Login
-                        | BuiltInCommand::Logout
-                        | BuiltInCommand::New
-                        | BuiltInCommand::Model
-                        | BuiltInCommand::SystemPrompt
-                        | BuiltInCommand::Skills
-                        | BuiltInCommand::Sessions
-                        | BuiltInCommand::Quit
-                )
-            )
-        })
         .map(|command| {
             state::AutocompleteCandidate::slash_command(
                 command.name.clone(),
@@ -234,11 +213,23 @@ mod tests {
         let registry = CommandRegistry::mvp();
 
         let candidates = tui_autocomplete_candidates(&registry);
+        let slash_names = candidates
+            .iter()
+            .filter(|candidate| candidate.kind == state::AutocompleteKind::SlashCommand)
+            .map(|candidate| candidate.name.as_str())
+            .collect::<Vec<_>>();
+        let registry_names = registry
+            .list()
+            .into_iter()
+            .map(|command| command.name.as_str())
+            .collect::<Vec<_>>();
         let names = candidates
             .iter()
             .map(|candidate| candidate.name.as_str())
             .collect::<Vec<_>>();
 
+        assert_eq!(slash_names, registry_names);
+        assert!(slash_names.contains(&"prune-sessions"));
         assert_eq!(
             names,
             vec![
@@ -248,6 +239,7 @@ mod tests {
                 "logout",
                 "model",
                 "new",
+                "prune-sessions",
                 "quit",
                 "sessions",
                 "skills",
