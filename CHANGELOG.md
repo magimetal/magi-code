@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Updated Mission Control TUI focus labels so Activity Tree uses `Alt-1`, Selected Activity Detail uses `Alt-2`, transcript focus labeling is removed, and footer/session labels use the refreshed icon style.
+
 ## [0.27.0] - 2026-06-01
 
 ### Added
