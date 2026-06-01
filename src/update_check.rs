@@ -10,6 +10,7 @@ pub(crate) const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const REPOSITORY: &str = "magimetal/magi-code";
 const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/magimetal/magi-code/releases";
 const AUTHENTICATED_GIT_URL: &str = "ssh://git@github.com/magimetal/magi-code.git";
+const PACKAGE_NAME: &str = env!("CARGO_PKG_NAME");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -78,7 +79,7 @@ impl fmt::Display for StableVersion {
 
 pub(crate) fn install_command_for_tag(tag: &str) -> String {
     format!(
-        "cargo install --git ssh://git@github.com/{REPOSITORY}.git --tag {tag} --locked --force"
+        "cargo install --git ssh://git@github.com/{REPOSITORY}.git --tag {tag} --locked --force {PACKAGE_NAME}"
     )
 }
 
@@ -394,7 +395,7 @@ mod tests {
         };
         assert_eq!(
             notice.command,
-            "cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.9.1 --locked --force"
+            "cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.9.1 --locked --force magi-code"
         );
     }
 

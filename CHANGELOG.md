@@ -18,6 +18,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Markdown table rendering so table headers, separator rows, and body rows render as separate Markdown display lines instead of collapsing into one paragraph line.
+- Fixed `magi-code --update` and related install docs to include the `magi-code` Cargo package argument, avoiding Cargo ambiguity from nested tracked packages; affected versions whose updater exits with that ambiguity need one manual reinstall with `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code`.
 - Fixed Mission Control assistant Markdown/code-block copy text so app-owned transcript selection excludes visual code gutter rails while rendering still shows them.
 - Fixed Mission Control Git tab refresh timing so successful `write`/`edit` results and completed `bash`/`shell` results proactively refresh Git status, including selected diff refresh when the Git tab is active.
 - Fixed Mission Control subagent activity tracking so provider-authored child reasoning summary lines appear as selectable rows under the subagent task in the Activity Tree.

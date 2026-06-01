@@ -33,7 +33,7 @@ Mission Control currently identifies the app in the header as `MAGI-CODE` and sh
 - Include the newer version/tag and the exact stable update command from `docs/release.md` in user-facing notification copy or detail:
 
   ```sh
-  cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+  cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
   ```
 
 - Keep update-check failure non-fatal and sanitized; startup, prompt entry, provider work, tools, sessions, and TUI rendering must continue if GitHub is unavailable, slow, malformed, or rate-limited.
@@ -59,7 +59,7 @@ Mission Control currently identifies the app in the header as `MAGI-CODE` and sh
 - [x] On Mission Control startup, the app initiates at most one update check for that TUI process without blocking initial TUI rendering beyond a bounded, documented timeout or background dispatch.
 - [x] The update check queries public GitHub release/tag metadata for `magimetal/magi-code` without GitHub authentication and without using provider credentials, tool credentials, OAuth tokens, or user API keys.
 - [x] Prereleases, non-SemVer tags, development branches, and `main` are ignored when determining whether an update is available.
-- [x] If the latest stable release is newer than the running version, Mission Control shows a non-disruptive notification that includes the newer tag/version and the exact `cargo install --git ... --tag vX.Y.Z --locked --force` command.
+- [x] If the latest stable release is newer than the running version, Mission Control shows a non-disruptive notification that includes the newer tag/version and the exact `cargo install --git ... --tag vX.Y.Z --locked --force magi-code` command.
 - [x] If the running version is equal to or newer than the latest stable release, no update-available notification is shown.
 - [x] Network failures, GitHub errors, rate limits, malformed responses, invalid versions, and timeouts do not fail startup or assistant operation; any diagnostic is concise, non-modal, and sanitized.
 - [x] Update-check state is not serialized into session JSONL and is not sent to providers or included in prompt/context construction.
@@ -78,7 +78,7 @@ Mission Control currently identifies the app in the header as `MAGI-CODE` and sh
 ## UX Notes
 
 - Header target copy: `MAGI-CODE v0.9.0 · TAB focus: prompt` (with the actual version from the running binary). If terminal width is tight, preserve legibility and avoid hiding the focus state unexpectedly.
-- Update-available copy should be terse and actionable, for example: `Update available: v0.9.1. Run: cargo install --git https://github.com/magimetal/magi-code.git --tag v0.9.1 --locked --force`.
+- Update-available copy should be terse and actionable, for example: `Update available: v0.9.1. Run: cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.9.1 --locked --force magi-code`.
 - The notification should not steal prompt focus, open a blocking modal by default, or interrupt an active assistant turn.
 - Failure diagnostics, if shown, should be lower priority than update-available notifications and should avoid noisy repetition. A silent failure is acceptable if the implementation logs no secrets and preserves startup reliability.
 - All user-facing update copy must reinforce stable tags, not `main`.
@@ -95,7 +95,7 @@ Mission Control currently identifies the app in the header as `MAGI-CODE` and sh
 - Implemented `src/update_check.rs` for deterministic stable SemVer parsing/comparison and a blocking unauthenticated GitHub Releases check with explicit timeouts.
 - Wired a single isolated startup update check into Mission Control without using `MissionControlApp.worker`, `WorkerState`, or `active_run`; update state remains display-only and is not persisted to session JSONL or provider context.
 - Mission Control header now renders `MAGI-CODE v{CARGO_PKG_VERSION}` while preserving the existing focus affordance.
-- Newer stable releases surface a non-disruptive TUI notice with the immutable tag-based `cargo install --git https://github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force` command; prereleases, invalid SemVer, branches, and `main` are ignored.
+- Newer stable releases surface a non-disruptive TUI notice with the immutable tag-based `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code` command; prereleases, invalid SemVer, branches, and `main` are ignored.
 - README and release documentation describe the header version display, startup network behavior, stable-release-only rule, update command, and non-fatal failure semantics.
 - Implementation review passed after fixing leading-zero SemVer parsing.
 - Verification passed: `cargo fmt --check`, `cargo check`, `cargo test update_check`, `cargo test render_header`, and `cargo clippy -- -D warnings`; a prior full `cargo test` also reported passed.

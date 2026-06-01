@@ -3013,7 +3013,11 @@ mod tests {
         );
         assert!(state.status.is_empty());
         let toast = state.toast.as_ref().expect("toast");
-        assert!(toast.message.contains("--tag v0.9.1 --locked --force"));
+        assert!(
+            toast
+                .message
+                .contains("--tag v0.9.1 --locked --force magi-code")
+        );
         assert!(state.transcript.is_empty());
     }
 

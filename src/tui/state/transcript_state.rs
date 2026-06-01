@@ -54,7 +54,7 @@ pub(super) fn transcript_metadata_fields(fields: &[(String, String)]) -> Vec<Str
 
 fn transcript_label_has_task_count(label: &str) -> bool {
     label
-        .split(|ch| ch == crate::tui::INLINE_SEPARATOR_CHAR || ch == '·')
+        .split([crate::tui::INLINE_SEPARATOR_CHAR, '·'])
         .any(|part| {
             let part = part.trim();
             part.strip_suffix(" tasks")

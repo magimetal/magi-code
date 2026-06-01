@@ -7,7 +7,7 @@
 After the first public release is tagged, install the latest release from GitHub over authenticated SSH by replacing `vX.Y.Z` with an existing release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked magi-code
 ```
 
 Update to the newest stable release with the built-in authenticated self-update path:
@@ -19,8 +19,10 @@ magi-code --update
 `magi-code --update` discovers the latest immutable stable SemVer tag and runs the Cargo install equivalent of:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
 ```
+
+If an older installed updater exits with Cargo's multiple binary package ambiguity, run that command once with the desired release tag, then use `magi-code --update` again for future releases.
 
 `--locked` tells Cargo to use the repository `Cargo.lock` for reproducible dependency resolution. `--force` replaces the currently installed `magi-code` binary in Cargo's active install root/bin directory for the invoking environment; PATH ordering or source-checkout binaries may still select another executable.
 
@@ -29,7 +31,7 @@ SSH authentication is delegated to the user's existing Git/GitHub SSH setup. Pro
 Do not document `main` as the normal install or update target. Users who explicitly accept development snapshots can install it with:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force magi-code
 ```
 
 ## Release policy
@@ -206,7 +208,7 @@ magi-code --update
 The updater runs the Cargo install equivalent of:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
 ```
 
 The check treats `main` as irrelevant for stable user updates, ignores prerelease and non-SemVer tags, avoids GitHub authentication, never uses provider credentials/API keys, and fails non-fatally if the network or GitHub is unavailable. `magi-code --update` is still a separate explicit path using the same authenticated SSH Cargo install source.

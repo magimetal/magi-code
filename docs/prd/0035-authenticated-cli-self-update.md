@@ -25,7 +25,7 @@ For distribution where the repository or install endpoint requires authenticatio
 ### In Scope
 
 - Add a top-level `magi-code --update` CLI flag that performs an update/reinstall operation and then exits without starting an assistant session, TUI, slash-command loop, or provider request.
-- Reinstall the `magi-code` binary by invoking Cargo with `--git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force` semantics equivalent to the documented stable update command.
+- Reinstall the `magi-code` binary by invoking Cargo with `--git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code` semantics equivalent to the documented stable update command.
 - Use the authenticated SSH Git remote `ssh://git@github.com/magimetal/magi-code.git` for the Cargo Git source. Authentication is provided by the user's existing SSH/GitHub configuration; the updater must not embed tokens or provider credentials.
 - Treat the user-requested `--branch main` form as a development-snapshot command, not the v1 self-update default, because `docs/release.md` defines normal user updates as immutable SemVer tags and explicitly says not to document `main` as the normal install/update target.
 - Ensure authenticated install material is treated as install/update credentials, not provider credentials.
@@ -51,7 +51,7 @@ For distribution where the repository or install endpoint requires authenticatio
 - [x] `magi-code --update` is accepted as a top-level startup flag and is documented in `magi-code --help`, README, and release documentation.
 - [x] When `--update` is present, the CLI performs only the updater path and exits; it does not initialize provider requests, start interactive shell mode, start Mission Control, load a prompt for provider submission, or append session JSONL records.
 - [x] The updater resolves the target stable version/tag using the same stable-release policy as PRD-0034 and `docs/release.md`: immutable SemVer release tags only, no `main`, no prereleases, and no non-SemVer tags.
-- [x] The Cargo reinstall command uses the authenticated SSH Git remote and stable tag form: `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force`.
+- [x] The Cargo reinstall command uses the authenticated SSH Git remote and stable tag form: `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code`.
 - [x] The updater never uses the unauthenticated `https://github.com/magimetal/magi-code.git` URL for the self-update install command; if the SSH remote cannot authenticate, it returns an actionable sanitized error rather than falling back silently to HTTPS.
 - [x] SSH/GitHub authentication is delegated to the user's existing Git/SSH setup. No install token, provider API key, Codex OAuth credential, bearer/account data, or credential-bearing URL is stored or constructed by `magi-code --update`.
 - [x] Provider credentials are not used as install credentials: `OPENAI_API_KEY`, `MC_API_KEY`, custom-provider API keys, OpenAI Codex OAuth access/refresh tokens, account ids, bearer headers, and `--api-key` values are never routed into Git/Cargo URLs, command arguments, logs, sessions, or diagnostics.
@@ -77,10 +77,10 @@ For distribution where the repository or install endpoint requires authenticatio
 - Implementation command template:
 
   ```sh
-  cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force
+  cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code
   ```
 
-- The user-requested command shape `cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force` is valid only as an explicit development-snapshot command outside the v1 self-update default. Current release docs require immutable SemVer tags for normal user updates.
+- The user-requested command shape `cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main --locked --force magi-code` is valid only as an explicit development-snapshot command outside the v1 self-update default. Current release docs require immutable SemVer tags for normal user updates.
 - Expected success shape:
 
   ```text
@@ -111,7 +111,7 @@ For distribution where the repository or install endpoint requires authenticatio
 ## Closure Notes
 
 - Implemented top-level `magi-code --update` routing before cwd/config/auth/session/provider/TUI startup so the updater exits without starting an assistant session, Mission Control, provider request, or session persistence path.
-- The self-update command uses the fixed authenticated SSH Git remote `ssh://git@github.com/magimetal/magi-code.git` with immutable stable tag semantics equivalent to `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force`; the updater does not fall back to unauthenticated HTTPS.
+- The self-update command uses the fixed authenticated SSH Git remote `ssh://git@github.com/magimetal/magi-code.git` with immutable stable tag semantics equivalent to `cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag vX.Y.Z --locked --force magi-code`; the updater does not fall back to unauthenticated HTTPS.
 - Release selection reuses the stable SemVer release policy from PRD-0034/update-check behavior and excludes `main`, prereleases, and non-SemVer tags.
 - Updater execution is testable via injectable release-source and command-runner seams; missing Cargo and non-zero Cargo exits return actionable sanitized failures.
 - Displayed updater output is bounded and sanitized before truncation/display, with no raw stdout/stderr passthrough and no provider credential reuse for install authentication.
