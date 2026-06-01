@@ -1227,7 +1227,7 @@ mod tests {
                 status: Some(ActivityStatus::Failed),
                 ..
             } if id.as_str() == "child_tool"
-                && preview.contains("--- TOOL START: bash ---")
+                && !preview.contains("TOOL START")
                 && preview.contains("STATUS: failure")
                 && preview.contains("OUTPUT:\nstderr: boom")
         ));
@@ -1288,7 +1288,7 @@ mod tests {
                 status: Some(ActivityStatus::Success),
                 ..
             } if id.as_str() == "child_edit"
-                && preview.contains("--- TOOL START: edit ---")
+                && !preview.contains("TOOL START")
                 && preview.contains("STATUS: success")
                 && preview.contains("OUTPUT:\napplied 1 edits")
                 && preview.contains("DIFF:\ndiff --git a/src/lib.rs b/src/lib.rs")

@@ -197,7 +197,7 @@ fn heavy_transcript_once() -> u64 {
             text: RENDERING_TRANSCRIPT.to_string(),
         });
     }
-    let lines = state.cached_transcript_lines();
+    let lines = state.cached_transcript_lines(80);
     let visual_rows = state.transcript_visual_rows(96);
     black_box(lines.len() as u64 + visual_rows as u64)
 }
@@ -227,7 +227,7 @@ fn streaming_simulation_once() -> u64 {
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "final synthetic assistant response".repeat(20),
     });
-    let transcript = state.cached_transcript_lines().len();
+    let transcript = state.cached_transcript_lines(80).len();
     let nodes = state.visible_nodes().len();
     let detail_rows = state.detail_visual_rows(80);
     black_box((transcript + nodes + detail_rows) as u64)

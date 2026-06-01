@@ -6,6 +6,22 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added PRD-0058 / ADR-0032 Mission Control transcript card timeline with display-only prompt, reasoning, tool, `parallel_subagents`, assistant, session, diagnostic, cancellation, and error cards; compact narrow-pane fallback; copy-safe transcript text; and finite card-targeted effects.
+
+### Changed
+
+- Simplified visible tool output blocks by removing wrapper banners, showing `read` path values, omitting successful `skill` body output, using safe aggregate `parallel_subagents` summaries, and aligning Mission Control tool/activity headers with the `🔧Tool: <name>` card style.
+
+### Fixed
+
+- Fixed Mission Control transcript card borders, `[view-activity]` placement, truncation noise, and border-color alignment so tool output cards render cleanly across normal and narrow layouts.
+
+### Documentation
+
+- Documented the transcript-card timeline and wrapper-free tool display behavior in Mission Control and tool-safety docs, with PRD/ADR index entries for completed PRD-0058 and ADR-0032.
+
 ## [0.25.0] - 2026-05-31
 
 ### Added

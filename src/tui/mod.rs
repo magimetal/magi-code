@@ -13,6 +13,7 @@ mod terminal;
 mod theme;
 mod toast;
 mod transcript;
+mod transcript_cards;
 mod worker;
 
 #[cfg(test)]
@@ -155,6 +156,7 @@ struct DrainResult {
     activity_completions: Vec<state::ActivityCompletionTrigger>,
     activity_movements: Vec<state::ActivityMovementTrigger>,
     assistant_reveal: bool,
+    transcript_card_arrival: bool,
 }
 
 #[derive(Debug, Default)]
@@ -241,6 +243,7 @@ impl DrainResult {
         self.activity_completions.extend(other.activity_completions);
         self.activity_movements.extend(other.activity_movements);
         self.assistant_reveal |= other.assistant_reveal;
+        self.transcript_card_arrival |= other.transcript_card_arrival;
     }
 }
 
@@ -323,8 +326,19 @@ fn apply_output_event_to_state(
     event: OutputEvent,
     result: &mut DrainResult,
 ) {
+    let triggers_transcript_card = matches!(
+        event,
+        OutputEvent::UserPrompt { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ToolStarted { .. }
+            | OutputEvent::ToolResult { .. }
+            | OutputEvent::Diagnostic { .. }
+            | OutputEvent::HookDiagnostic { .. }
+    );
     state.apply_output_event(&event);
     result.changed = true;
+    result.transcript_card_arrival |= triggers_transcript_card;
 }
 
 fn apply_activity_event_to_state(
@@ -817,9 +831,13 @@ impl MissionControlApp {
             }
             for trigger in &drain_result.activity_completions {
                 effects.trigger_activity_completion(last_area, &state, trigger);
+                effects.trigger_transcript_activity_card(last_area, &state, trigger);
             }
             for trigger in &drain_result.activity_movements {
                 effects.trigger_activity_movement(last_area, &state, trigger);
+            }
+            if drain_result.transcript_card_arrival {
+                effects.trigger_latest_transcript_card(last_area, &state);
             }
             if drain_result.assistant_reveal || assistant_reveal_from_worker_fallback {
                 effects.trigger_assistant_reveal(last_area, &state);

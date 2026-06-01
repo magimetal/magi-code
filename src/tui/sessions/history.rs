@@ -420,11 +420,11 @@ mod tests {
         hydrate_session_history(&mut ui_state, &events);
 
         let detail = ui_state.selected_activity_text();
-        assert!(detail.contains("--- TOOL START: bash ---"));
+        assert!(!detail.contains("TOOL START"));
         assert!(detail.contains("STATUS: failure"));
         assert!(detail.contains("COMMAND: false"));
         assert!(detail.contains("OUTPUT:\nstderr: boom"));
-        assert!(detail.contains("--- TOOL END: bash ---"));
+        assert!(!detail.contains("TOOL END"));
     }
 
     #[test]

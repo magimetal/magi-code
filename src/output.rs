@@ -891,13 +891,11 @@ pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDispla
 
 pub(crate) fn format_pending_tool_block(summary: &ToolDisplaySummary) -> String {
     let mut lines = Vec::new();
-    lines.push(format!("--- TOOL START: {} ---", summary.tool_name));
     lines.push(format!("STATUS: {}", tool_status_label(summary.status)));
     lines.push(format!("LABEL: {}", summary.label));
     for (key, value) in &summary.metadata {
         lines.push(format!("{}: {}", key.to_ascii_uppercase(), value));
     }
-    lines.push(format!("--- TOOL PENDING: {} ---", summary.tool_name));
     let mut block = lines.join("\n");
     block.push('\n');
     block
@@ -1397,8 +1395,8 @@ mod tests {
         }
 
         let text = output.text();
-        assert!(text.contains("ab\n--- TOOL START: read ---"));
-        assert!(text.contains("--- TOOL END: read ---\nc\n"));
+        assert!(text.contains("ab\nSTATUS: success"));
+        assert!(text.contains("OUTPUT:\nok\nc\n"));
         assert!(output.flushes < 4);
     }
 
@@ -2322,7 +2320,7 @@ mod tests {
             .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("--- TOOL START: skill ---"));
+        assert!(!text.contains("TOOL START"));
         assert!(text.contains("STATUS: running"));
         assert!(text.contains("LABEL: skill rust-dev"));
         assert!(text.contains("REFERENCE: references/checklist.md"));
@@ -2375,7 +2373,7 @@ mod tests {
             .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("before\n--- TOOL START: write ---"));
+        assert!(text.contains("before\nSTATUS: writing"));
     }
 
     #[test]
@@ -2467,10 +2465,10 @@ mod tests {
         renderer.finish().unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("--- TOOL START: read ---"));
+        assert!(!text.contains("TOOL START"));
         assert!(text.contains("STATUS: success"));
         assert!(text.contains("PATH: file.txt"));
         assert!(text.contains("OUTPUT:\nhello"));
-        assert!(text.contains("--- TOOL END: read ---\ndone\n"));
+        assert!(text.contains("OUTPUT:\nhello\ndone\n"));
     }
 }

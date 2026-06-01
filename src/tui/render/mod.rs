@@ -1515,7 +1515,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(rendered.contains("✦ Assistant …"));
+        assert!(rendered.contains("Assistant …"));
 
         state.apply_output_event(&OutputEvent::AssistantComplete {
             text: "working".to_string(),
@@ -1529,8 +1529,8 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(completed.contains("✦ Assistant"));
-        assert!(!completed.contains("✦ Assistant …"));
+        assert!(completed.contains("Assistant"));
+        assert!(!completed.contains("Assistant …"));
     }
 
     #[test]
@@ -1827,9 +1827,9 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(rendered.contains("◇ You"));
-        assert!(rendered.contains("✦ Assistant"));
-        assert!(rendered.contains("⚙ Tool"));
+        assert!(rendered.contains("You"));
+        assert!(rendered.contains("Assistant"));
+        assert!(rendered.contains("bash echo ok"));
         assert!(rendered.contains("# Plan"));
         assert!(rendered.contains("• use "));
         assert!(rendered.contains("language: rust"));
@@ -1917,7 +1917,7 @@ mod tests {
         assert_eq!(buffer[tool_body].bg, MATRIX_GREEN.background);
         assert!(buffer[tool_body].modifier.contains(Modifier::DIM));
 
-        let error_label = find_text(buffer, "! Error").unwrap();
+        let error_label = find_text(buffer, "Error").unwrap();
         assert_eq!(buffer[error_label].fg, MATRIX_GREEN.lavender_cool);
         assert_eq!(buffer[error_label].bg, MATRIX_GREEN.error_bg);
         assert!(buffer[error_label].modifier.contains(Modifier::BOLD));
@@ -1953,13 +1953,13 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
         let rendered = rendered_text_in_area(buffer, layout.transcript);
 
-        assert_eq!(rendered.matches("── user turn ──").count(), 1, "{rendered}");
+        assert_eq!(rendered.matches("user turn").count(), 1, "{rendered}");
         let first_prompt = find_text(buffer, "first prompt").unwrap();
-        let separator = find_text(buffer, "── user turn ──").unwrap();
+        let separator = find_text(buffer, "user turn").unwrap();
         let second_prompt = find_text(buffer, "second prompt").unwrap();
         assert!(first_prompt.1 < separator.1, "{rendered}");
         assert!(separator.1 < second_prompt.1, "{rendered}");
-        assert_eq!(buffer[separator].fg, MATRIX_GREEN.green_muted);
+        assert_eq!(buffer[separator].fg, MATRIX_GREEN.green_dim);
         assert!(buffer[separator].modifier.contains(Modifier::DIM));
     }
 
@@ -2639,8 +2639,8 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
         let transcript_text = find_text(buffer, "padded transcript").unwrap();
 
-        assert_eq!(transcript_text.0, layout.transcript.x + 2);
-        assert_eq!(transcript_text.1, layout.transcript.y + 1);
+        assert_eq!(transcript_text.0, layout.transcript.x + 6);
+        assert_eq!(transcript_text.1, layout.transcript.y + 2);
         assert_eq!(buffer[transcript_text].bg, MATRIX_GREEN.background);
     }
 

@@ -1,7 +1,4 @@
-use crate::{
-    output::redact_sensitive_text,
-    rendering::{RenderInputKind, plain_projection, render},
-};
+use crate::output::redact_sensitive_text;
 use std::collections::{HashMap, VecDeque};
 use unicode_width::UnicodeWidthChar;
 
@@ -9,18 +6,10 @@ const MAX_TRANSCRIPT_LINES: usize = 500;
 
 pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
 
-#[derive(Debug, Clone)]
-pub(crate) struct CachedTranscriptEntry {
-    pub(crate) entry: String,
-    pub(crate) active: bool,
-    pub(crate) label_override: Option<&'static str>,
-    pub(crate) lines: Vec<ratatui::text::Line<'static>>,
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct TranscriptRenderCache {
     pub(crate) rendered_lines: Option<Vec<ratatui::text::Line<'static>>>,
-    pub(crate) rendered_entries: Vec<Option<CachedTranscriptEntry>>,
+    pub(crate) rendered_lines_width: Option<u16>,
     pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
 }
@@ -28,29 +17,30 @@ pub(crate) struct TranscriptRenderCache {
 impl TranscriptRenderCache {
     pub(crate) fn clear(&mut self) {
         self.rendered_lines = None;
+        self.rendered_lines_width = None;
         self.visual_text = None;
         self.visual_rows.clear();
     }
 }
 
-pub(crate) fn push_transcript(transcript: &mut Vec<String>, line: String) {
+pub(crate) fn push_transcript(transcript: &mut Vec<String>, line: String) -> usize {
     transcript.push(sanitize_preview(&line));
-    truncate_transcript(transcript);
+    truncate_transcript(transcript)
 }
 
-pub(crate) fn push_error_transcript(transcript: &mut Vec<String>, message: &str) {
+pub(crate) fn push_error_transcript(transcript: &mut Vec<String>, message: &str) -> usize {
     let message = compact_error_message(&sanitize_preview(message));
     if message.is_empty() {
-        return;
+        return 0;
     }
 
     let line = format!("error: {message}");
     if transcript.last().is_some_and(|last| last == &line) {
-        return;
+        return 0;
     }
 
     transcript.push(line);
-    truncate_transcript(transcript);
+    truncate_transcript(transcript)
 }
 
 fn compact_error_message(message: &str) -> String {
@@ -63,22 +53,22 @@ fn compact_error_message(message: &str) -> String {
         .join(" · ")
 }
 
-pub(crate) fn append_assistant_delta(transcript: &mut Vec<String>, text: &str) {
+pub(crate) fn append_assistant_delta(transcript: &mut Vec<String>, text: &str) -> usize {
     let text = sanitize_preview(text);
     if let Some(last) = transcript.last_mut()
         && last.starts_with("assistant: ")
     {
         last.push_str(&text);
-        return;
+        return 0;
     }
     transcript.push(format!("assistant: {text}"));
-    truncate_transcript(transcript);
+    truncate_transcript(transcript)
 }
 
-pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str) {
+pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str) -> usize {
     let text = sanitize_preview(text);
     if text.is_empty() {
-        return;
+        return 0;
     }
     let final_line = format!("assistant: {text}");
     if let Some(last) = transcript.last_mut()
@@ -88,16 +78,19 @@ pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str)
         if text.starts_with(streamed) || !streamed.ends_with(&text) {
             *last = final_line;
         }
-        return;
+        return 0;
     }
     transcript.push(final_line);
-    truncate_transcript(transcript);
+    truncate_transcript(transcript)
 }
 
-fn truncate_transcript(transcript: &mut Vec<String>) {
+fn truncate_transcript(transcript: &mut Vec<String>) -> usize {
     if transcript.len() > MAX_TRANSCRIPT_LINES {
         let drain = transcript.len() - MAX_TRANSCRIPT_LINES;
         transcript.drain(0..drain);
+        drain
+    } else {
+        0
     }
 }
 
@@ -143,70 +136,6 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
     } else {
         None
     }
-}
-
-fn format_transcript_label_and_body(label: &str, body: &str) -> String {
-    let body = body.trim_end_matches('\n');
-    if body.is_empty() {
-        return label.to_string();
-    }
-
-    let mut formatted = String::with_capacity(label.len() + body.len() + 4);
-    formatted.push_str(label);
-    for line in body.split('\n') {
-        formatted.push('\n');
-        formatted.push_str("  ");
-        formatted.push_str(line);
-    }
-    formatted
-}
-
-pub(crate) fn transcript_entry_visual_text_with_label(
-    entry: &str,
-    label_override: Option<&str>,
-) -> String {
-    let Some((label, kind, body)) = transcript_entry_parts(entry) else {
-        return entry.to_string();
-    };
-    let label = label_override.unwrap_or(label);
-    let body = body.trim_end_matches('\n');
-    if body.is_empty() {
-        return label.to_string();
-    }
-    if kind != "assistant" {
-        return format_transcript_label_and_body(label, body);
-    }
-    let rendered = render(body, RenderInputKind::Markdown);
-    let body_text = plain_projection(&rendered);
-    format_transcript_label_and_body(label, &body_text)
-}
-
-pub(crate) fn transcript_visual_text_with_active_assistant(
-    entries: &[String],
-    active_assistant_index: Option<usize>,
-) -> String {
-    let mut formatted = String::new();
-    let mut user_turn_seen = false;
-    for (index, entry) in entries.iter().enumerate() {
-        if index > 0 {
-            formatted.push_str("\n\n");
-        }
-        if matches!(transcript_entry_parts(entry), Some((_, "you", _))) {
-            if user_turn_seen {
-                formatted.push_str(TRANSCRIPT_TURN_SEPARATOR);
-                formatted.push('\n');
-            }
-            user_turn_seen = true;
-        }
-        let label_override = active_assistant_index
-            .filter(|active_index| *active_index == index)
-            .map(|_| "✦ Assistant …");
-        formatted.push_str(&transcript_entry_visual_text_with_label(
-            entry,
-            label_override,
-        ));
-    }
-    formatted
 }
 
 pub(crate) fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {

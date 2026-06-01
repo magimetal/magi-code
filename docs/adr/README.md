@@ -98,3 +98,4 @@ Maintain in `docs/adr/README.md`:
 | 0029 | Use TachyonFX for Configurable Mission Control Effects | Accepted | 2026-05-27 |
 | 0030 | Session Compaction Checkpoints | Accepted | 2026-05-27 |
 | 0031 | Custom Provider Endpoint Selection Config | Accepted | 2026-05-28 |
+| 0032 | Display-Only Derived Transcript Cards | Accepted | 2026-05-31 |

@@ -6,7 +6,6 @@ use crate::output::{
 
 pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_ACTIVITY_PREVIEW_LINES: usize = 200;
-pub(crate) const ACTIVITY_PREVIEW_TRUNCATED_MARKER: &str = "[… activity preview truncated …]";
 
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {
@@ -147,23 +146,16 @@ fn bound_preview(text: &str) -> (String, bool) {
         truncated = true;
     }
 
-    let marker = if truncated || by_lines.len() > MAX_ACTIVITY_PREVIEW_BYTES {
+    if by_lines.len() > MAX_ACTIVITY_PREVIEW_BYTES {
         truncated = true;
-        format!("\n{ACTIVITY_PREVIEW_TRUNCATED_MARKER}")
-    } else {
-        String::new()
-    };
-    let max_text_bytes = MAX_ACTIVITY_PREVIEW_BYTES.saturating_sub(marker.len());
+    }
     let mut out = String::new();
     for ch in by_lines.chars() {
-        if out.len().saturating_add(ch.len_utf8()) > max_text_bytes {
+        if out.len().saturating_add(ch.len_utf8()) > MAX_ACTIVITY_PREVIEW_BYTES {
             truncated = true;
             break;
         }
         out.push(ch);
-    }
-    if truncated {
-        out.push_str(&marker);
     }
     (out, truncated)
 }
@@ -172,5 +164,30 @@ pub(super) fn final_preview_detail(tool_name: &str) -> String {
     match tool_name {
         "bash" | "shell" => "bash preview: final output only".to_string(),
         _ => "final tool output preview".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD_ACTIVITY_PREVIEW_TRUNCATED_MARKER: &str = "[… activity preview truncated …]";
+
+    #[test]
+    fn bound_preview_limits_bytes_without_visible_marker() {
+        let (bounded, truncated) = bound_preview(&"x".repeat(MAX_ACTIVITY_PREVIEW_BYTES + 1));
+
+        assert!(truncated);
+        assert!(bounded.len() <= MAX_ACTIVITY_PREVIEW_BYTES);
+        assert!(!bounded.contains(OLD_ACTIVITY_PREVIEW_TRUNCATED_MARKER));
+    }
+
+    #[test]
+    fn bound_preview_limits_lines_without_visible_marker() {
+        let (bounded, truncated) = bound_preview(&"line\n".repeat(MAX_ACTIVITY_PREVIEW_LINES + 20));
+
+        assert!(truncated);
+        assert!(bounded.lines().count() <= MAX_ACTIVITY_PREVIEW_LINES);
+        assert!(!bounded.contains(OLD_ACTIVITY_PREVIEW_TRUNCATED_MARKER));
     }
 }

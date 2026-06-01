@@ -387,6 +387,9 @@ impl MissionControlState {
         }
 
         self.invalidate_activity_render_cache();
+        if !self.transcript_activity_links.is_empty() {
+            self.invalidate_transcript_cache();
+        }
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
         completion_trigger
     }

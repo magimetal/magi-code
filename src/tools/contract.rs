@@ -43,7 +43,6 @@ pub(crate) mod display_label {
     pub(crate) const ENGINE: &str = "ENGINE";
     pub(crate) const SKILL: &str = "SKILL";
     pub(crate) const REFERENCE: &str = "REFERENCE";
-    pub(crate) const KIND: &str = "KIND";
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
     pub(crate) const TASK_IDS: &str = "TASK_IDS";
     pub(crate) const IDENTITIES: &str = "IDENTITIES";

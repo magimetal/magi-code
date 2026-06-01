@@ -22,15 +22,21 @@ The model can request these built-in tools:
 | `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
 | `code_search` | Search programming/API docs, examples, GitHub discussions, and code-oriented sources through EXA REST `/search`. Accepts `query` and `maxTokens` 1,000–10,000 (default 5,000); query is enriched with official documentation/code examples/GitHub terms and output is capped. Requires `EXA_API_KEY`. |
 
-Visible tool-call blocks remain plain in `--print` and trailing-prompt modes. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `edit` calls appear as soon as they start with `STATUS: running`, safe path/edit-count metadata, and then resolve with the final success/failure block. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. `skill` calls that load a reference file show the requested relative reference path in transcript/tool info and Mission Control activity metadata while running and after completion. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
+Visible tool-call blocks remain plain in `--print` and trailing-prompt modes and use concise `STATUS`, metadata, and optional `OUTPUT` lines without `--- TOOL START/END` wrappers. Mutating `write` calls appear as soon as they start with `STATUS: writing`, safe path/size metadata, and then resolve with the final success/failure block. Mutating `edit` calls appear as soon as they start with `STATUS: running`, safe path/edit-count metadata, and then resolve with the final success/failure block. `read` calls show requested path values instead of path counts. `web_search` and `code_search` calls show query/result/truncation metadata and redact EXA credential-shaped text. Successful `skill` calls are metadata-only: they show skill/reference metadata and omit loaded file body output. `parallel_subagents` calls show safe aggregate summary output and never raw child output. Pending `write`/`edit` entries do not include file contents or edit replacement payloads. Mission Control activity detail may additionally show successful `edit` changes as display-only diffs; those diffs are not added to provider tool results, JSONL sessions, or classic plain tool blocks.
 
 ```text
---- TOOL START: read ---
 STATUS: success
-PATHS: 1
+PATHS: README.md
 OUTPUT:
 <tool output>
---- TOOL END: read ---
+```
+
+`parallel_subagents` uses the same wrapper-free shape but displays only a bounded aggregate summary:
+
+```text
+STATUS: success
+OUTPUT:
+summary: total=2 completed=2 failed=0
 ```
 
 `read` accepts a bounded list of known file paths:
@@ -84,7 +90,7 @@ Safety boundaries:
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
 - `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
 - Search outputs are bounded: EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and provider-visible tool output 48 KiB with explicit `[truncated]` markers.
-- Visible tool output mirrors tool result content. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
+- Visible tool output generally follows tool result content, except successful `skill` calls omit loaded bodies and `parallel_subagents` display only safe aggregate summaries. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 
 ## Related docs

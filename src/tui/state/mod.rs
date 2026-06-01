@@ -24,11 +24,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
-pub(crate) use super::transcript::{
-    CachedTranscriptEntry, TranscriptRenderCache, transcript_entry_parts,
-};
+pub(crate) use super::transcript::{TranscriptRenderCache, transcript_entry_parts};
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
+pub(crate) use super::transcript_cards::TranscriptActivityLink;
 pub(crate) const MOUSE_WHEEL_SCROLL_ROWS: u16 = 3;
 pub(crate) use super::input::autocomplete::{
     AutocompleteCandidate, AutocompleteKind, AutocompleteState,
@@ -114,6 +113,7 @@ pub(crate) struct MissionControlState {
     pub(crate) children: HashMap<ActivityId, Vec<ActivityId>>,
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: Vec<String>,
+    pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
     pub(crate) right_column_tab: RightColumnTab,
@@ -331,19 +331,26 @@ impl MissionControlState {
         self.transcript_cache.borrow_mut().clear();
     }
 
-    pub(crate) fn cached_transcript_lines(&self) -> Vec<Line<'static>> {
+    pub(crate) fn cached_transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
         let selection_active = self
             .selection
             .as_ref()
             .is_some_and(|selection| selection.pane == TuiPane::Transcript);
         if selection_active {
-            return super::render::transcript::uncached_transcript_lines(self);
+            return super::render::transcript::uncached_transcript_lines(self, width);
         }
-        if let Some(lines) = self.transcript_cache.borrow().rendered_lines.clone() {
-            return lines;
+        {
+            let cache = self.transcript_cache.borrow();
+            if cache.rendered_lines_width == Some(width)
+                && let Some(lines) = cache.rendered_lines.clone()
+            {
+                return lines;
+            }
         }
-        let lines = super::render::transcript::cached_transcript_lines(self);
-        self.transcript_cache.borrow_mut().rendered_lines = Some(lines.clone());
+        let lines = super::render::transcript::cached_transcript_lines(self, width);
+        let mut cache = self.transcript_cache.borrow_mut();
+        cache.rendered_lines = Some(lines.clone());
+        cache.rendered_lines_width = Some(width);
         lines
     }
 
@@ -456,14 +463,64 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> Option<TextPosition> {
-        let text = self.transcript_visual_text();
         let render_scroll = usize::from(self.transcript_render_scroll(visible_rows, wrap_width));
-        transcript::text_position_for_visual_cell(
-            &text,
+        super::transcript_cards::text_position_for_visual_cell(
+            self,
             render_scroll.saturating_add(usize::from(row)),
             usize::from(column),
             wrap_width,
         )
+    }
+
+    pub(crate) fn transcript_activity_button_for_cell(
+        &self,
+        row: u16,
+        column: u16,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> Option<ActivityId> {
+        let render_scroll = usize::from(self.transcript_render_scroll(visible_rows, wrap_width));
+        super::transcript_cards::activity_button_for_visual_cell(
+            self,
+            render_scroll.saturating_add(usize::from(row)),
+            usize::from(column),
+            wrap_width,
+        )
+    }
+
+    pub(crate) fn select_activity_id(&mut self, id: &ActivityId) -> bool {
+        if !self.nodes.contains_key(id) {
+            return false;
+        }
+
+        let previous_selection = self.selected_activity_id();
+        let mut parent = self.nodes.get(id).and_then(|node| node.parent_id.clone());
+        let mut expanded_changed = false;
+        while let Some(parent_id) = parent {
+            expanded_changed |= self.expanded.insert(parent_id.clone());
+            parent = self
+                .nodes
+                .get(&parent_id)
+                .and_then(|node| node.parent_id.clone());
+        }
+        if expanded_changed {
+            self.invalidate_activity_render_cache();
+        }
+
+        let Some(index) = self
+            .visible_nodes()
+            .iter()
+            .position(|(_, visible_id)| visible_id == id)
+        else {
+            return expanded_changed;
+        };
+        let selected_changed = self.selected != index;
+        self.selected = index;
+        self.activity_follow_tail = index >= self.visible_nodes().len().saturating_sub(1);
+        if selected_changed || previous_selection.as_ref() != Some(id) {
+            self.reset_detail_scroll();
+        }
+        expanded_changed || selected_changed
     }
 
     pub(crate) fn show_copy_success_toast(&mut self, now: Instant) {
@@ -569,8 +626,7 @@ impl MissionControlState {
         {
             return rows;
         }
-        let rows =
-            transcript::ratatui_wrapped_visual_rows(&self.transcript_visual_text(), wrap_width);
+        let rows = super::transcript_cards::visual_rows(self, wrap_width);
         self.transcript_cache
             .borrow_mut()
             .visual_rows
@@ -585,10 +641,7 @@ impl MissionControlState {
         let text = if self.transcript.is_empty() {
             "Transcript will appear here. Type a prompt below.".to_string()
         } else {
-            transcript::transcript_visual_text_with_active_assistant(
-                &self.transcript,
-                self.active_assistant_transcript_index(),
-            )
+            super::transcript_cards::visual_text(self)
         };
         self.transcript_cache.borrow_mut().visual_text = Some(text.clone());
         text
@@ -1025,6 +1078,7 @@ impl MissionControlState {
         self.children.clear();
         self.expanded.clear();
         self.transcript.clear();
+        self.transcript_activity_links.clear();
         self.active_tool_transcripts.clear();
         self.running_prompt = None;
         self.assistant_streaming = false;
@@ -1271,6 +1325,7 @@ impl MissionControlState {
                 self.pending_tool_result_context_usage = true;
                 self.finish_tool_transcript(
                     ActivityId::new(call.id.clone()),
+                    call.name.clone(),
                     transcript_tool_row(call, summary),
                 );
                 if !call.id.trim().is_empty() {
@@ -1319,7 +1374,8 @@ impl MissionControlState {
         }
         let before = self.transcript.len();
         let last = self.transcript.last().cloned();
-        transcript::push_error_transcript(&mut self.transcript, message);
+        let drained = transcript::push_error_transcript(&mut self.transcript, message);
+        self.normalize_transcript_indices_after_drain(drained);
         if self.transcript.len() != before || self.transcript.last() != last.as_ref() {
             self.invalidate_transcript_cache();
         }
@@ -1364,7 +1420,8 @@ impl MissionControlState {
 
     fn push_transcript(&mut self, line: String) {
         self.active_thinking_transcript_index = None;
-        transcript::push_transcript(&mut self.transcript, line);
+        let drained = transcript::push_transcript(&mut self.transcript, line);
+        self.normalize_transcript_indices_after_drain(drained);
         self.retain_valid_active_tool_transcripts();
         self.invalidate_transcript_cache();
     }
@@ -1393,7 +1450,21 @@ impl MissionControlState {
             subagents,
         };
         let line = active.render_line();
-        transcript::push_transcript(&mut self.transcript, line);
+        let drained = transcript::push_transcript(&mut self.transcript, line);
+        self.normalize_transcript_indices_after_drain(drained);
+        let index = active
+            .index
+            .saturating_sub(drained)
+            .min(self.transcript.len().saturating_sub(1));
+        let mut active = active;
+        active.index = index;
+        self.transcript_activity_links.insert(
+            index,
+            TranscriptActivityLink {
+                activity_id: id.clone(),
+                tool_name: call.name.clone(),
+            },
+        );
         self.active_tool_transcripts.insert(id, active);
         self.invalidate_transcript_cache();
     }
@@ -1411,7 +1482,7 @@ impl MissionControlState {
             self.invalidate_transcript_cache();
         }
     }
-    fn finish_tool_transcript(&mut self, id: ActivityId, final_row: String) {
+    fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
         self.active_thinking_transcript_index = None;
         self.retain_valid_active_tool_transcripts();
         if let Some(active) = self.active_tool_transcripts.remove(&id)
@@ -1421,24 +1492,65 @@ impl MissionControlState {
             self.invalidate_transcript_cache();
             return;
         }
+        let index = self.transcript.len();
         self.push_transcript(format!("tool: {final_row}"));
+        if !id.as_str().trim().is_empty() {
+            let normalized_index = index.min(self.transcript.len().saturating_sub(1));
+            self.transcript_activity_links.insert(
+                normalized_index,
+                TranscriptActivityLink {
+                    activity_id: id,
+                    tool_name,
+                },
+            );
+            self.invalidate_transcript_cache();
+        }
     }
 
     fn retain_valid_active_tool_transcripts(&mut self) {
         let len = self.transcript.len();
         self.active_tool_transcripts
             .retain(|_, active| active.index < len);
+        self.transcript_activity_links
+            .retain(|index, _| *index < len);
+    }
+
+    fn normalize_transcript_indices_after_drain(&mut self, drained: usize) {
+        if drained == 0 {
+            return;
+        }
+        self.transcript_activity_links = self
+            .transcript_activity_links
+            .drain()
+            .filter_map(|(index, link)| index.checked_sub(drained).map(|index| (index, link)))
+            .collect();
+        self.active_tool_transcripts.retain(|_, active| {
+            if let Some(index) = active.index.checked_sub(drained) {
+                active.index = index;
+                true
+            } else {
+                false
+            }
+        });
+        self.active_thinking_transcript_index = self
+            .active_thinking_transcript_index
+            .and_then(|index| index.checked_sub(drained));
+        self.assistant_reveal_transcript_baseline = self
+            .assistant_reveal_transcript_baseline
+            .map(|index| index.saturating_sub(drained));
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
         self.active_thinking_transcript_index = None;
-        transcript::append_assistant_delta(&mut self.transcript, text);
+        let drained = transcript::append_assistant_delta(&mut self.transcript, text);
+        self.normalize_transcript_indices_after_drain(drained);
         self.invalidate_transcript_cache();
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
         self.active_thinking_transcript_index = None;
-        transcript::reconcile_assistant_text(&mut self.transcript, text);
+        let drained = transcript::reconcile_assistant_text(&mut self.transcript, text);
+        self.normalize_transcript_indices_after_drain(drained);
         self.invalidate_transcript_cache();
     }
 
@@ -1456,9 +1568,14 @@ impl MissionControlState {
             return;
         }
         let index = self.transcript.len();
-        transcript::push_transcript(&mut self.transcript, format!("thinking: {text}"));
-        self.active_thinking_transcript_index =
-            Some(index.min(self.transcript.len().saturating_sub(1)));
+        let drained =
+            transcript::push_transcript(&mut self.transcript, format!("thinking: {text}"));
+        self.normalize_transcript_indices_after_drain(drained);
+        self.active_thinking_transcript_index = Some(
+            index
+                .saturating_sub(drained)
+                .min(self.transcript.len().saturating_sub(1)),
+        );
         self.retain_valid_active_tool_transcripts();
         self.invalidate_transcript_cache();
     }
@@ -1904,13 +2021,13 @@ mod tests {
             text: "**hello**".to_string(),
         });
         let visual = state.transcript_visual_text();
-        assert!(visual.contains("✦ Assistant …"));
+        assert!(visual.contains("Assistant …"));
         assert!(state.transcript_cache.borrow().visual_text.is_some());
 
         state.finish_assistant_streaming();
         assert!(state.transcript_cache.borrow().visual_text.is_none());
-        assert!(state.transcript_visual_text().contains("✦ Assistant\n"));
-        assert!(!state.transcript_visual_text().contains("✦ Assistant …"));
+        assert!(state.transcript_visual_text().contains("Assistant\n"));
+        assert!(!state.transcript_visual_text().contains("Assistant …"));
     }
 
     #[test]
@@ -1919,7 +2036,7 @@ mod tests {
         state.apply_output_event(&OutputEvent::UserPrompt {
             text: "hi".to_string(),
         });
-        let _ = state.cached_transcript_lines();
+        let _ = state.cached_transcript_lines(80);
         let _ = state.transcript_visual_rows(8);
         assert!(state.transcript_cache.borrow().rendered_lines.is_some());
         assert!(state.transcript_cache.borrow().visual_rows.contains_key(&8));
@@ -1963,10 +2080,7 @@ mod tests {
         let node = state.nodes.get(&id).unwrap();
         assert!(node.preview.len() <= activity::MAX_ACTIVITY_PREVIEW_BYTES);
         assert!(node.preview_truncated);
-        assert!(
-            node.preview
-                .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER)
-        );
+        assert!(!node.preview.contains("[… activity preview truncated …]"));
     }
 
     #[test]
@@ -1988,14 +2102,11 @@ mod tests {
         assert!(!node.preview.contains("old delta"));
         assert!(node.preview.len() <= activity::MAX_ACTIVITY_PREVIEW_BYTES);
         assert!(node.preview_truncated);
-        assert!(
-            node.preview
-                .contains(activity::ACTIVITY_PREVIEW_TRUNCATED_MARKER)
-        );
+        assert!(!node.preview.contains("[… activity preview truncated …]"));
     }
 
     #[test]
-    fn activity_detail_reports_preview_truncation() {
+    fn activity_detail_omits_visible_preview_truncation_marker() {
         let mut state = MissionControlState::default();
         let id = ActivityId::new("tool-detail-large");
         state.apply_activity_event(ActivityEvent::Started {
@@ -2006,12 +2117,18 @@ mod tests {
             metadata: ActivityMetadata::new("detail preview"),
         });
         state.apply_activity_event(ActivityEvent::Delta {
-            id,
+            id: id.clone(),
             preview: "x".repeat(activity::MAX_ACTIVITY_PREVIEW_BYTES + 1),
         });
 
+        let node = state.nodes.get(&id).unwrap();
+        assert!(node.preview_truncated);
         let detail = state.selected_activity_text();
-        assert!(detail.contains("preview truncated"), "{detail}");
+        assert!(
+            !detail.contains("[… activity preview truncated …]"),
+            "{detail}"
+        );
+        assert!(!detail.contains("preview truncated"), "{detail}");
     }
 
     #[test]
@@ -2339,8 +2456,8 @@ mod tests {
             text: "# Title\n\n- item".to_string(),
         });
 
-        let cached = state.cached_transcript_lines();
-        let uncached = super::super::render::transcript::uncached_transcript_lines(&state);
+        let cached = state.cached_transcript_lines(80);
+        let uncached = super::super::render::transcript::uncached_transcript_lines(&state, 80);
         assert_eq!(
             cached_render_line_text(&cached),
             cached_render_line_text(&uncached)
@@ -2348,7 +2465,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_transcript_lines_reuses_unchanged_entry_rendering() {
+    fn cached_transcript_lines_reuses_width_cache() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::UserPrompt {
             text: "first".to_string(),
@@ -2356,28 +2473,29 @@ mod tests {
         state.apply_output_event(&OutputEvent::AssistantDelta {
             text: "one".to_string(),
         });
-        let _ = state.cached_transcript_lines();
-        let first_cached = state.transcript_cache.borrow().rendered_entries[0]
-            .as_ref()
-            .unwrap()
-            .lines
-            .clone();
-
-        state.apply_output_event(&OutputEvent::AssistantDelta {
-            text: " two".to_string(),
-        });
-        let _ = state.cached_transcript_lines();
-        let cache = state.transcript_cache.borrow();
-
+        let first = state.cached_transcript_lines(80);
         assert_eq!(
-            cache.rendered_entries[0].as_ref().unwrap().lines,
-            first_cached
+            state.transcript_cache.borrow().rendered_lines_width,
+            Some(80)
         );
+
+        let second = state.cached_transcript_lines(80);
         assert_eq!(
-            cache.rendered_entries[0].as_ref().unwrap().entry,
-            "you: first"
+            cached_render_line_text(&first),
+            cached_render_line_text(&second)
         );
-        assert_eq!(cache.rendered_entries.len(), 2);
+
+        let narrow = state.cached_transcript_lines(20);
+        assert_eq!(
+            state.transcript_cache.borrow().rendered_lines_width,
+            Some(20)
+        );
+        assert_ne!(
+            cached_render_line_text(&second),
+            cached_render_line_text(&narrow)
+        );
+        assert!(cached_render_line_text(&second).contains('╭'));
+        assert!(!cached_render_line_text(&narrow).contains('╭'));
     }
 
     #[test]
@@ -2803,7 +2921,39 @@ mod tests {
             detail.contains("REFERENCE: references/checklist.md"),
             "{detail}"
         );
-        assert!(detail.contains("KIND: reference"), "{detail}");
+        assert!(!detail.contains("TOOL START"), "{detail}");
+        assert!(!detail.contains("KIND: reference"), "{detail}");
+    }
+
+    #[test]
+    fn skill_tool_transcript_card_omits_duplicate_metadata_prefix_and_truncation_marker() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_skill_ref",
+            "skill",
+            serde_json::json!({"name":"cli-defuddle","reference":"SKILL.md"}),
+        );
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "skill",
+                true,
+                &"# Skill body\n".repeat(300),
+                serde_json::json!({"kind":"skill","reference":"SKILL.md"}),
+            ),
+        );
+
+        let visual = state.transcript_visual_text();
+        assert!(
+            visual.contains("STATUS: success\n  SKILL: cli-defuddle\n  REFERENCE: SKILL.md"),
+            "{visual}"
+        );
+        assert!(!visual.contains("reference SKILL.md\n  STATUS"), "{visual}");
+        assert!(!visual.contains("TOOL START"), "{visual}");
+        assert!(!visual.contains("activity preview truncated"), "{visual}");
+        assert!(!visual.contains("# Skill body"), "{visual}");
     }
 
     #[test]
@@ -3086,15 +3236,49 @@ mod tests {
         );
 
         let detail = state.selected_activity_text();
-        assert!(detail.contains("--- TOOL START: read ---"));
+        assert!(!detail.contains("TOOL START"));
         assert!(detail.contains("STATUS: success"));
         assert!(detail.contains("PATH: file.txt"));
         assert!(detail.contains("OUTPUT:\nhello"));
-        assert!(detail.contains("--- TOOL END: read ---"));
+        assert!(!detail.contains("TOOL END"));
         assert_eq!(
             state.nodes.get(&id).unwrap().status,
             ActivityStatus::Success
         );
+    }
+
+    #[test]
+    fn multi_file_read_result_detail_and_transcript_show_path_values() {
+        let mut state = MissionControlState::default();
+        let call = test_tool_call(
+            "call_read_multi",
+            "read",
+            serde_json::json!({"paths":["a.txt", "b.txt"],"limit":2}),
+        );
+
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "read",
+                true,
+                "--- FILE: a.txt ---\na\n--- FILE: b.txt ---\nb",
+                serde_json::json!({}),
+            ),
+        );
+
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("STATUS: success"), "{detail}");
+        assert!(detail.contains("PATHS: a.txt, b.txt"), "{detail}");
+        assert!(detail.contains("LIMIT: 2"), "{detail}");
+        assert!(!detail.contains("TOOL START"), "{detail}");
+        assert!(!detail.contains("TOOL END"), "{detail}");
+        assert!(!detail.contains("activity preview truncated"), "{detail}");
+
+        let visual = state.transcript_visual_text();
+        assert!(visual.contains("PATHS: a.txt, b.txt"), "{visual}");
+        assert!(!visual.contains("TOOL START"), "{visual}");
+        assert!(!visual.contains("activity preview truncated"), "{visual}");
     }
 
     #[test]
@@ -3200,7 +3384,7 @@ mod tests {
         );
 
         let detail = state.selected_activity_text();
-        assert!(detail.contains("--- TOOL START: bash ---"));
+        assert!(!detail.contains("TOOL START"));
         assert!(detail.contains("STATUS: failure"));
         assert!(detail.contains("OUTPUT:\ntoken=<redacted>\nboom"));
         assert!(!detail.contains(secret));
@@ -3238,7 +3422,7 @@ mod tests {
 
         state.apply_activity_event(ActivityEvent::FinalPreview {
             id: child.clone(),
-            preview: "--- TOOL START: bash ---\nSTATUS: failure\nOUTPUT:\nerror detail\n--- TOOL END: bash ---".to_string(),
+            preview: "STATUS: failure\nOUTPUT:\nerror detail\n".to_string(),
             metadata: Some(ActivityMetadata {
                 label: "bash failing-command".to_string(),
                 detail: Some("bash preview: final output only".to_string()),
@@ -3442,7 +3626,7 @@ mod tests {
             state.transcript,
             vec!["thinking: provider summary".to_string()]
         );
-        assert!(state.transcript_visual_text().contains("✧ Thinking"));
+        assert!(state.transcript_visual_text().contains("Reasoning summary"));
     }
 
     #[test]
@@ -3866,7 +4050,7 @@ mod tests {
 
         assert_eq!(
             state.transcript_visual_text(),
-            "◇ You\n  inspect\n  then summarize\n\n✦ Assistant …\n  I'll read."
+            "You\n  inspect\n  then summarize\n\nAssistant …\n  I'll read."
         );
     }
 
@@ -3878,7 +4062,7 @@ mod tests {
         });
 
         assert!(state.assistant_streaming);
-        assert_eq!(state.transcript_visual_text(), "✦ Assistant …\n  Streaming");
+        assert_eq!(state.transcript_visual_text(), "Assistant …\n  Streaming");
 
         state.apply_output_event(&OutputEvent::AssistantComplete {
             text: "Streaming done".to_string(),
@@ -3887,7 +4071,7 @@ mod tests {
         assert!(!state.assistant_streaming);
         assert_eq!(
             state.transcript_visual_text(),
-            "✦ Assistant\n  Streaming done"
+            "Assistant\n  Streaming done"
         );
     }
 
@@ -3901,10 +4085,7 @@ mod tests {
         state.finish_assistant_streaming();
 
         assert!(!state.assistant_streaming);
-        assert_eq!(
-            state.transcript_visual_text(),
-            "✦ Assistant\n  Still running"
-        );
+        assert_eq!(state.transcript_visual_text(), "Assistant\n  Still running");
     }
 
     #[test]
@@ -3922,7 +4103,7 @@ mod tests {
 
         assert_eq!(
             state.transcript_visual_text(),
-            "◇ You\n  first\n\n✦ Assistant\n  answer\n\n── user turn ──\n◇ You\n  second"
+            "You\n  first\n\nAssistant\n  answer\n\n── user turn ──\nYou\n  second"
         );
     }
 
@@ -4300,34 +4481,34 @@ mod tests {
         };
         let visual = state.transcript_visual_text();
 
-        assert_eq!(state.transcript_visual_rows(8), 8);
+        assert_eq!(state.transcript_visual_rows(8), 7);
         assert_eq!(
             state
-                .transcript_text_position_for_cell(3, 0, 10, 8)
+                .transcript_text_position_for_cell(2, 0, 10, 8)
                 .map(|position| position.byte),
             Some(visual.find("alpha").unwrap().saturating_sub(2))
         );
         assert_eq!(
             state
-                .transcript_text_position_for_cell(3, 2, 10, 8)
+                .transcript_text_position_for_cell(2, 2, 10, 8)
                 .map(|position| position.byte),
             visual.find("alpha")
         );
         assert_eq!(
             state
-                .transcript_text_position_for_cell(4, 0, 10, 8)
+                .transcript_text_position_for_cell(3, 0, 10, 8)
                 .map(|position| position.byte),
             visual.find("beta")
         );
         assert_eq!(
             state
-                .transcript_text_position_for_cell(5, 0, 10, 8)
+                .transcript_text_position_for_cell(4, 0, 10, 8)
                 .map(|position| position.byte),
             visual.find("superca")
         );
         assert_eq!(
             state
-                .transcript_text_position_for_cell(6, 0, 10, 8)
+                .transcript_text_position_for_cell(5, 0, 10, 8)
                 .map(|position| position.byte),
             Some(visual.find("superca").unwrap() + 8)
         );

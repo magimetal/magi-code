@@ -3174,7 +3174,7 @@ fn visible_tool_blocks_do_not_change_provider_continuation() {
         .unwrap();
 
     assert_eq!(sink.blocks.len(), 1);
-    assert!(sink.blocks[0].contains("--- TOOL START: read ---"));
+    assert!(!sink.blocks[0].contains("TOOL START"));
     assert!(sink.blocks[0].contains("OUTPUT:\nhello"));
     assert_eq!(output.tool_results[0].content, "hello");
     assert!(!output.tool_results[0].content.contains("TOOL START"));

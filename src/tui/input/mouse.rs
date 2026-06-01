@@ -310,17 +310,35 @@ pub(crate) fn handle_mouse_event(
         (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Transcript)
             .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
-            .and_then(|(row, col, text_area)| {
-                state.transcript_text_position_for_cell(
+            .map(|(row, col, text_area)| {
+                if let Some(activity_id) = state.transcript_activity_button_for_cell(
                     row,
                     col,
                     text_area.height.max(1),
                     text_area.width.max(1),
-                )
-            })
-            .map(|pos| {
-                state.start_selection(render::TuiPane::Transcript, pos);
-                MouseHandlingResult::changed(true)
+                ) {
+                    let selection_changed = state.clear_selection();
+                    let tab_changed = state.set_right_column_tab(RightColumnTab::Activity);
+                    let focus_changed = !state.is_activity_tree_focused();
+                    state.focus_activity_tree();
+                    let activity_changed = state.select_activity_id(&activity_id);
+                    return MouseHandlingResult::changed(
+                        selection_changed || tab_changed || focus_changed || activity_changed,
+                    );
+                }
+
+                state
+                    .transcript_text_position_for_cell(
+                        row,
+                        col,
+                        text_area.height.max(1),
+                        text_area.width.max(1),
+                    )
+                    .map(|pos| {
+                        state.start_selection(render::TuiPane::Transcript, pos);
+                        MouseHandlingResult::changed(true)
+                    })
+                    .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection()))
             })
             .unwrap_or_else(|| MouseHandlingResult::changed(state.clear_selection())),
         (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
@@ -921,6 +939,113 @@ mod tests {
         ));
         assert_eq!(state.selected_activity_id(), Some(parent.clone()));
         assert!(state.expanded.contains(&parent));
+    }
+
+    #[test]
+    fn mouse_transcript_activity_button_selects_activity_and_focuses_tree() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let target = crate::output::ActivityId::new("call_read");
+        let sibling = crate::output::ActivityId::new("call_bash");
+        let mut state = state::MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            right_column_tab: RightColumnTab::Git,
+            ..Default::default()
+        };
+        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript_activity_links.insert(
+            0,
+            state::TranscriptActivityLink {
+                activity_id: target.clone(),
+                tool_name: "read".to_string(),
+            },
+        );
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: target.clone(),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Success,
+            metadata: crate::output::ActivityMetadata::new("read src/lib.rs"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: sibling.clone(),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("bash cargo check"),
+        });
+        state.invalidate_transcript_cache();
+        assert_eq!(state.selected_activity_id(), Some(sibling));
+
+        let transcript = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::Transcript)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
+        let lines = state.cached_transcript_lines(text.width.max(1));
+        let (row, col) = lines
+            .iter()
+            .enumerate()
+            .find_map(|(row, line)| {
+                let text = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>();
+                text.find("[view-activity]").map(|byte_col| {
+                    (
+                        row as u16,
+                        unicode_width::UnicodeWidthStr::width(&text[..byte_col]) as u16,
+                    )
+                })
+            })
+            .expect("activity button rendered");
+        assert!(
+            col > text.width / 2,
+            "activity button should be right-aligned: col={col}"
+        );
+        let result = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x + col,
+                row: text.y + row,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+
+        assert!(result.changed);
+        assert_eq!(state.right_column_tab(), RightColumnTab::Activity);
+        assert!(state.is_activity_tree_focused());
+        assert_eq!(state.selected_activity_id(), Some(target));
+        assert!(state.selection.is_none());
+    }
+
+    #[test]
+    fn mouse_transcript_click_without_activity_button_keeps_selection_behavior() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = state::MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+            transcript: vec!["tool: ✓ read · done".to_string()],
+            ..Default::default()
+        };
+        let transcript = render::layout_for(area, &state)
+            .pane_area(render::TuiPane::Transcript)
+            .unwrap();
+        let text = render::content_text_area_for_pane(render::TuiPane::Transcript, transcript);
+        let result = handle_mouse_event(
+            crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: text.x + 4,
+                row: text.y,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            area,
+            &mut state,
+        );
+
+        assert!(result.changed);
+        assert!(!state.is_activity_tree_focused());
+        assert!(state.selection.is_some());
     }
 
     #[test]

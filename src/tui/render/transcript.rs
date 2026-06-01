@@ -1,28 +1,20 @@
 use super::{hotkey_line, hotkey_span, padded_title_text, pane_text_area, themed_block};
-use crate::{
-    rendering::{DisplayLine, RenderInputKind, render},
-    tui::{
-        effects::TuiEffectFrame,
-        layout::TuiPane,
-        state::{CachedTranscriptEntry, MissionControlState, transcript_entry_parts},
-        theme::MATRIX_GREEN,
-        transcript::TRANSCRIPT_TURN_SEPARATOR,
-    },
+use crate::tui::{
+    effects::TuiEffectFrame,
+    layout::TuiPane,
+    state::{MissionControlState, transcript_entry_parts},
+    theme::MATRIX_GREEN,
 };
-const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES: usize = 24 * 1024;
-const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES: usize = 240;
-const STREAMING_ASSISTANT_PREVIEW_MARKER: &str =
-    "[… streaming preview truncated; final message will render fully …]";
 
 use ratatui::{
     Frame,
     layout::{Alignment, Rect},
-    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
 
 const MIN_ASSISTANT_REVEAL_WIDTH: u16 = 8;
+const MIN_TRANSCRIPT_CARD_EFFECT_WIDTH: u16 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct AssistantRevealIdentity {
@@ -33,6 +25,12 @@ pub(crate) struct AssistantRevealIdentity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AssistantRevealTarget {
     pub(crate) identity: AssistantRevealIdentity,
+    pub(crate) area: Rect,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptCardEffectTarget {
+    pub(crate) id: crate::tui::transcript_cards::TranscriptCardId,
     pub(crate) area: Rect,
 }
 
@@ -74,7 +72,7 @@ pub(super) fn draw_transcript(
     }
     frame.render_widget(block, area);
     frame.render_widget(
-        Paragraph::new(transcript_lines(state))
+        Paragraph::new(transcript_lines(state, wrap_width))
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
@@ -156,8 +154,55 @@ fn context_usage_title(
     title
 }
 
-fn transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
-    state.cached_transcript_lines()
+fn transcript_lines(state: &MissionControlState, wrap_width: u16) -> Vec<Line<'static>> {
+    state.cached_transcript_lines(wrap_width)
+}
+
+pub(crate) fn transcript_card_target_area_for_entry(
+    transcript_area: Rect,
+    state: &MissionControlState,
+    entry_index: usize,
+) -> Option<TranscriptCardEffectTarget> {
+    transcript_card_target_area(transcript_area, state, |id| id.entry_index == entry_index)
+}
+
+pub(crate) fn transcript_card_target_area_for_activity(
+    transcript_area: Rect,
+    state: &MissionControlState,
+    activity_id: &crate::output::ActivityId,
+) -> Option<TranscriptCardEffectTarget> {
+    transcript_card_target_area(transcript_area, state, |id| {
+        id.activity_id.as_ref() == Some(activity_id)
+    })
+}
+
+pub(crate) fn transcript_card_target_area_for_id(
+    transcript_area: Rect,
+    state: &MissionControlState,
+    target_id: &crate::tui::transcript_cards::TranscriptCardId,
+) -> Option<TranscriptCardEffectTarget> {
+    transcript_card_target_area(transcript_area, state, |id| id == target_id)
+}
+
+fn transcript_card_target_area(
+    transcript_area: Rect,
+    state: &MissionControlState,
+    matches_id: impl Fn(&crate::tui::transcript_cards::TranscriptCardId) -> bool,
+) -> Option<TranscriptCardEffectTarget> {
+    if state.selection.is_some() || !crate::tui::effects::transcript_effects_visible(state) {
+        return None;
+    }
+    let text_area = super::content_text_area_for_pane(TuiPane::Transcript, transcript_area);
+    if text_area.width < MIN_TRANSCRIPT_CARD_EFFECT_WIDTH || text_area.height == 0 {
+        return None;
+    }
+    let lines = crate::tui::transcript_cards::visual_lines(state, text_area.width);
+    let (card_id, start, end) = transcript_card_line_range_by(&lines, matches_id)?;
+    let render_scroll =
+        usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
+    let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
+    visible_rect_for_logical_range(&lines, (start, end), render_scroll, visible_end, text_area)
+        .map(|area| TranscriptCardEffectTarget { id: card_id, area })
 }
 
 pub(crate) fn assistant_reveal_target_area(
@@ -173,9 +218,10 @@ pub(crate) fn assistant_reveal_target_area(
     }
     let entry_index = latest_completed_assistant_entry_index(state)?;
     let entry = state.transcript.get(entry_index)?;
-    let lines = state.cached_transcript_lines();
-    let range = transcript_entry_logical_line_range(state, entry_index)?;
-    if range.entry_line_count == 0 {
+    let lines = crate::tui::transcript_cards::visual_lines(state, text_area.width);
+    let (start, end) = transcript_card_body_line_range(&lines, entry_index)
+        .or_else(|| transcript_card_line_range(&lines, entry_index))?;
+    if start >= end {
         return None;
     }
 
@@ -186,25 +232,52 @@ pub(crate) fn assistant_reveal_target_area(
     let render_scroll =
         usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
     let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
-    let body_range = (range.start.saturating_add(1), range.end);
-    visible_rect_for_logical_range(&lines, body_range, render_scroll, visible_end, text_area)
-        .or_else(|| {
-            visible_rect_for_logical_range(
-                &lines,
-                (range.start, range.start.saturating_add(1)),
-                render_scroll,
-                visible_end,
-                text_area,
-            )
-        })
+    visible_rect_for_logical_range(&lines, (start, end), render_scroll, visible_end, text_area)
         .map(|area| AssistantRevealTarget { identity, area })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TranscriptEntryLineRange {
-    start: usize,
-    end: usize,
-    entry_line_count: usize,
+fn transcript_card_body_line_range(
+    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+    entry_index: usize,
+) -> Option<(usize, usize)> {
+    let start = lines
+        .iter()
+        .position(|line| line.card_id.entry_index == entry_index && line.is_body)?;
+    let end = lines[start..]
+        .iter()
+        .position(|line| line.card_id.entry_index != entry_index || !line.is_body)
+        .map(|offset| start + offset)
+        .unwrap_or(lines.len());
+    Some((start, end))
+}
+
+fn transcript_card_line_range(
+    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+    entry_index: usize,
+) -> Option<(usize, usize)> {
+    let start = lines
+        .iter()
+        .position(|line| line.card_id.entry_index == entry_index)?;
+    let end = lines[start..]
+        .iter()
+        .position(|line| line.card_id.entry_index != entry_index)
+        .map(|offset| start + offset)
+        .unwrap_or(lines.len());
+    Some((start, end))
+}
+
+fn transcript_card_line_range_by(
+    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
+    matches_id: impl Fn(&crate::tui::transcript_cards::TranscriptCardId) -> bool,
+) -> Option<(crate::tui::transcript_cards::TranscriptCardId, usize, usize)> {
+    let start = lines.iter().position(|line| matches_id(&line.card_id))?;
+    let card_id = lines[start].card_id.clone();
+    let end = lines[start..]
+        .iter()
+        .position(|line| line.card_id != card_id)
+        .map(|offset| start + offset)
+        .unwrap_or(lines.len());
+    Some((card_id, start, end))
 }
 
 fn latest_completed_assistant_entry_index(state: &MissionControlState) -> Option<usize> {
@@ -214,72 +287,8 @@ fn latest_completed_assistant_entry_index(state: &MissionControlState) -> Option
     })
 }
 
-fn transcript_entry_logical_line_range(
-    state: &MissionControlState,
-    target_index: usize,
-) -> Option<TranscriptEntryLineRange> {
-    let mut start = 0usize;
-    let mut user_turn_seen = false;
-    let active_assistant_index = state.active_assistant_transcript_index();
-    let mut cache = state.transcript_cache.borrow_mut();
-    cache
-        .rendered_entries
-        .resize_with(state.transcript.len(), || None);
-    cache.rendered_entries.truncate(state.transcript.len());
-
-    for (index, entry) in state.transcript.iter().enumerate() {
-        if index > 0 {
-            start = start.saturating_add(1);
-        }
-        if transcript_entry_kind(entry) == Some("you") {
-            if user_turn_seen {
-                start = start.saturating_add(1);
-            }
-            user_turn_seen = true;
-        }
-        let label_override = active_assistant_index
-            .filter(|active_index| *active_index == index)
-            .map(|_| "✦ Assistant …");
-        let entry_line_count = cache.rendered_entries[index]
-            .as_ref()
-            .filter(|cached| {
-                cached.entry == *entry
-                    && cached.active == state.is_transcript_focused()
-                    && cached.label_override == label_override
-            })
-            .map(|cached| cached.lines.len())
-            .unwrap_or_else(|| {
-                let mut entry_lines = Vec::new();
-                append_transcript_entry_lines(
-                    &mut entry_lines,
-                    entry,
-                    state.is_transcript_focused(),
-                    label_override,
-                );
-                let len = entry_lines.len();
-                cache.rendered_entries[index] = Some(CachedTranscriptEntry {
-                    entry: entry.clone(),
-                    active: state.is_transcript_focused(),
-                    label_override,
-                    lines: entry_lines,
-                });
-                len
-            });
-        let end = start.saturating_add(entry_line_count);
-        if index == target_index {
-            return Some(TranscriptEntryLineRange {
-                start,
-                end,
-                entry_line_count,
-            });
-        }
-        start = end;
-    }
-    None
-}
-
 fn visible_rect_for_logical_range(
-    lines: &[Line<'static>],
+    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
     logical_range: (usize, usize),
     visible_start: usize,
     visible_end: usize,
@@ -307,7 +316,7 @@ fn visible_rect_for_logical_range(
 }
 
 fn visual_row_range_for_logical_lines(
-    lines: &[Line<'static>],
+    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
     logical_start: usize,
     logical_end: usize,
     wrap_width: u16,
@@ -322,21 +331,13 @@ fn visual_row_range_for_logical_lines(
         if index == logical_start {
             start = Some(visual_row);
         }
-        let rows =
-            crate::tui::transcript::ratatui_wrapped_visual_rows(&line_plain_text(line), wrap_width);
+        let rows = crate::tui::transcript_cards::visual_line_rows(line, wrap_width);
         visual_row = visual_row.saturating_add(rows);
         if index + 1 == end_line {
             return start.map(|start| (start, visual_row));
         }
     }
     None
-}
-
-fn line_plain_text(line: &Line<'static>) -> String {
-    line.spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect()
 }
 
 fn stable_content_marker(entry: &str) -> u64 {
@@ -348,318 +349,147 @@ fn stable_content_marker(entry: &str) -> u64 {
     hash
 }
 
-pub(in crate::tui) fn cached_transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
-    if state.transcript.is_empty() {
-        state.transcript_cache.borrow_mut().rendered_entries.clear();
-        return vec![Line::from(Span::styled(
-            "Transcript will appear here. Type a prompt below.",
-            MATRIX_GREEN.dim(state.is_transcript_focused()),
-        ))];
-    }
-
-    let mut lines = Vec::new();
-    let mut user_turn_seen = false;
-    let active_assistant_index = state.active_assistant_transcript_index();
-    let mut cache = state.transcript_cache.borrow_mut();
-    cache
-        .rendered_entries
-        .resize_with(state.transcript.len(), || None);
-    cache.rendered_entries.truncate(state.transcript.len());
-
-    for (index, entry) in state.transcript.iter().enumerate() {
-        if index > 0 {
-            lines.push(Line::from(""));
-        }
-        if transcript_entry_kind(entry) == Some("you") {
-            if user_turn_seen {
-                lines.push(transcript_turn_separator_line(
-                    state.is_transcript_focused(),
-                ));
-            }
-            user_turn_seen = true;
-        }
-        let label_override = active_assistant_index
-            .filter(|active_index| *active_index == index)
-            .map(|_| "✦ Assistant …");
-        let cached = cache.rendered_entries[index]
-            .as_ref()
-            .filter(|cached| {
-                cached.entry == *entry
-                    && cached.active == state.is_transcript_focused()
-                    && cached.label_override == label_override
-            })
-            .map(|cached| cached.lines.clone());
-        let entry_lines = cached.unwrap_or_else(|| {
-            let mut entry_lines = Vec::new();
-            append_transcript_entry_lines(
-                &mut entry_lines,
-                entry,
-                state.is_transcript_focused(),
-                label_override,
-            );
-            cache.rendered_entries[index] = Some(CachedTranscriptEntry {
-                entry: entry.clone(),
-                active: state.is_transcript_focused(),
-                label_override,
-                lines: entry_lines.clone(),
-            });
-            entry_lines
-        });
-        lines.extend(entry_lines);
-    }
-    lines
+pub(in crate::tui) fn cached_transcript_lines(
+    state: &MissionControlState,
+    width: u16,
+) -> Vec<Line<'static>> {
+    crate::tui::transcript_cards::visual_lines(state, width)
+        .into_iter()
+        .map(|line| line.line)
+        .collect()
 }
 
-pub(in crate::tui) fn uncached_transcript_lines(state: &MissionControlState) -> Vec<Line<'static>> {
+pub(in crate::tui) fn uncached_transcript_lines(
+    state: &MissionControlState,
+    width: u16,
+) -> Vec<Line<'static>> {
     if let Some(selection) = state
         .selection
         .as_ref()
         .filter(|selection| selection.pane == TuiPane::Transcript)
         .and_then(|selection| selection.byte_range())
     {
-        let text = state.transcript_visual_text();
-        let base = if state.transcript.is_empty() {
-            MATRIX_GREEN.dim(state.is_transcript_focused())
-        } else {
-            MATRIX_GREEN.pane()
-        };
-        return lines_with_selection(&text, Some(selection), base);
+        return selected_transcript_lines(state, width, selection);
     }
 
-    if state.transcript.is_empty() {
-        return vec![Line::from(Span::styled(
-            "Transcript will appear here. Type a prompt below.",
-            MATRIX_GREEN.dim(state.is_transcript_focused()),
-        ))];
-    }
-
-    let mut lines = Vec::new();
-    let mut user_turn_seen = false;
-    let active_assistant_index = state.active_assistant_transcript_index();
-    for (index, entry) in state.transcript.iter().enumerate() {
-        if index > 0 {
-            lines.push(Line::from(""));
-        }
-        if transcript_entry_kind(entry) == Some("you") {
-            if user_turn_seen {
-                lines.push(transcript_turn_separator_line(
-                    state.is_transcript_focused(),
-                ));
-            }
-            user_turn_seen = true;
-        }
-        let label_override = active_assistant_index
-            .filter(|active_index| *active_index == index)
-            .map(|_| "✦ Assistant …");
-        append_transcript_entry_lines(
-            &mut lines,
-            entry,
-            state.is_transcript_focused(),
-            label_override,
-        );
-    }
-    lines
-}
-
-fn lines_with_selection(
-    text: &str,
-    selection: Option<(usize, usize)>,
-    base_style: Style,
-) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut line_start = 0usize;
-    for segment in text.split_inclusive('\n') {
-        let line = segment.strip_suffix('\n').unwrap_or(segment);
-        lines.push(line_with_selection(line, line_start, selection, base_style));
-        line_start += segment.len();
-    }
-    if text.is_empty() || text.ends_with('\n') {
-        lines.push(line_with_selection("", text.len(), selection, base_style));
-    }
-    lines
-}
-
-fn line_with_selection(
-    line: &str,
-    line_start: usize,
-    selection: Option<(usize, usize)>,
-    base_style: Style,
-) -> Line<'static> {
-    let line_end = line_start + line.len();
-    let Some((sel_start, sel_end)) = selection else {
-        return Line::from(Span::styled(line.to_string(), base_style));
-    };
-    let start = sel_start.clamp(line_start, line_end);
-    let end = sel_end.clamp(line_start, line_end);
-    if start >= end {
-        return Line::from(Span::styled(line.to_string(), base_style));
-    }
-    let mut spans = Vec::new();
-    if line_start < start {
-        spans.push(Span::styled(
-            line[..start - line_start].to_string(),
-            base_style,
-        ));
-    }
-    spans.push(Span::styled(
-        line[start - line_start..end - line_start].to_string(),
-        MATRIX_GREEN.selection(),
-    ));
-    if end < line_end {
-        spans.push(Span::styled(
-            line[end - line_start..].to_string(),
-            base_style,
-        ));
-    }
-    Line::from(spans)
-}
-fn transcript_entry_kind(entry: &str) -> Option<&'static str> {
-    transcript_entry_parts(entry).map(|(_, kind, _)| kind)
-}
-
-fn transcript_turn_separator_line(active: bool) -> Line<'static> {
-    Line::from(Span::styled(
-        TRANSCRIPT_TURN_SEPARATOR,
-        MATRIX_GREEN.muted(active).add_modifier(Modifier::DIM),
-    ))
-}
-
-fn append_transcript_entry_lines(
-    lines: &mut Vec<Line<'static>>,
-    entry: &str,
-    active: bool,
-    label_override: Option<&str>,
-) {
-    let Some((label, kind, body)) = transcript_entry_parts(entry) else {
-        lines.extend(
-            entry
-                .split('\n')
-                .map(|line| Line::from(Span::styled(line.to_string(), MATRIX_GREEN.pane()))),
-        );
-        return;
-    };
-
-    let label = label_override.unwrap_or(label);
-    let label_style = match kind {
-        "error" => MATRIX_GREEN.transcript_error_label(),
-        "session" => MATRIX_GREEN.muted(active),
-        _ => MATRIX_GREEN.accent(active).add_modifier(Modifier::BOLD),
-    };
-    lines.push(Line::from(Span::styled(label.to_string(), label_style)));
-
-    let body = body.trim_end_matches('\n');
-    if body.is_empty() {
-        return;
-    }
-    if kind == "assistant" {
-        let body = streaming_assistant_render_body(body, label_override.is_some());
-        lines.extend(
-            render(&body, RenderInputKind::Markdown)
-                .into_iter()
-                .map(|line| indent_display_line(line, "  ")),
-        );
-    } else {
-        let body_style = transcript_body_style(kind);
-        lines.extend(
-            body.split('\n')
-                .map(|line| Line::from(Span::styled(format!("  {line}"), body_style))),
-        );
-    }
-}
-
-fn streaming_assistant_render_body(body: &str, streaming: bool) -> std::borrow::Cow<'_, str> {
-    if !streaming
-        || (body.len() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES
-            && body.lines().count() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES)
-    {
-        return std::borrow::Cow::Borrowed(body);
-    }
-
-    let suffix = utf8_suffix(body, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES);
-    let recent = suffix
-        .lines()
-        .rev()
-        .take(STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES)
-        .collect::<Vec<_>>()
+    crate::tui::transcript_cards::visual_lines(state, width)
         .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n");
-    std::borrow::Cow::Owned(format!("{STREAMING_ASSISTANT_PREVIEW_MARKER}\n{recent}"))
+        .map(|line| line.line)
+        .collect()
 }
 
-fn utf8_suffix(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut start = text.len().saturating_sub(max_bytes);
-    while start < text.len() && !text.is_char_boundary(start) {
-        start = start.saturating_add(1);
-    }
-    &text[start..]
+fn selected_transcript_lines(
+    state: &MissionControlState,
+    width: u16,
+    selection: (usize, usize),
+) -> Vec<Line<'static>> {
+    let mut byte_base = 0usize;
+    let mut copy_line_seen = false;
+    crate::tui::transcript_cards::visual_lines(state, width)
+        .into_iter()
+        .map(|visual_line| {
+            if !visual_line.copyable {
+                return visual_line.line;
+            }
+            if !visual_line.copy_continuation && copy_line_seen {
+                byte_base = byte_base.saturating_add(1);
+            }
+            copy_line_seen = true;
+            let line_start = byte_base;
+            let line_end = line_start.saturating_add(visual_line.copy_text.len());
+            byte_base = line_end;
+            let start = selection.0.max(line_start);
+            let end = selection.1.min(line_end);
+            if start >= end {
+                visual_line.line
+            } else {
+                visual_line_with_selection(&visual_line, start - line_start, end - line_start)
+            }
+        })
+        .collect()
 }
 
-fn transcript_body_style(kind: &str) -> Style {
-    match kind {
-        "you" => MATRIX_GREEN.transcript_user_body(),
-        "tool" => MATRIX_GREEN.transcript_tool_body(),
-        "error" => MATRIX_GREEN.transcript_error_body(),
-        "session" => MATRIX_GREEN.transcript_session_body(),
-        _ => MATRIX_GREEN.pane(),
-    }
-}
-
-fn indent_display_line(line: DisplayLine, indent: &'static str) -> Line<'static> {
-    let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-    spans.push(Span::styled(indent, MATRIX_GREEN.pane()));
-    spans.extend(
-        line.spans
-            .into_iter()
-            .map(|span| Span::styled(span.text, MATRIX_GREEN.display_role(span.role))),
+fn visual_line_with_selection(
+    visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
+    copy_start: usize,
+    copy_end: usize,
+) -> Line<'static> {
+    let rendered_text = crate::tui::transcript_cards::rendered_line_text(&visual_line.line);
+    let prefix_byte = byte_index_for_display_column(
+        &rendered_text,
+        usize::from(visual_line.visual_copy_column_offset),
     );
+    let rendered_start = prefix_byte
+        .saturating_add(copy_start.min(visual_line.copy_text.len()))
+        .min(rendered_text.len());
+    let rendered_end = prefix_byte
+        .saturating_add(copy_end.min(visual_line.copy_text.len()))
+        .min(rendered_text.len());
+    line_with_rendered_selection(&visual_line.line, rendered_start, rendered_end)
+}
+
+fn line_with_rendered_selection(
+    line: &Line<'static>,
+    selection_start: usize,
+    selection_end: usize,
+) -> Line<'static> {
+    if selection_start >= selection_end {
+        return line.clone();
+    }
+
+    let mut spans = Vec::new();
+    let mut span_start = 0usize;
+    for span in &line.spans {
+        let text = span.content.as_ref();
+        let span_end = span_start.saturating_add(text.len());
+        let start = selection_start.max(span_start).min(span_end);
+        let end = selection_end.max(span_start).min(span_end);
+        if span_start < start {
+            spans.push(Span::styled(
+                text[..start - span_start].to_string(),
+                span.style,
+            ));
+        }
+        if start < end {
+            spans.push(Span::styled(
+                text[start - span_start..end - span_start].to_string(),
+                MATRIX_GREEN.selection(),
+            ));
+        }
+        if end < span_end {
+            spans.push(Span::styled(
+                text[end - span_start..].to_string(),
+                span.style,
+            ));
+        }
+        span_start = span_end;
+    }
     Line::from(spans)
+}
+
+fn byte_index_for_display_column(text: &str, column: usize) -> usize {
+    if column == 0 {
+        return 0;
+    }
+    let mut width = 0usize;
+    for (offset, ch) in text.char_indices() {
+        let next_width =
+            width.saturating_add(unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0));
+        if next_width > column {
+            return offset;
+        }
+        width = next_width;
+        if width == column {
+            return offset + ch.len_utf8();
+        }
+    }
+    text.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ratatui::{backend::TestBackend, style::Modifier};
-
-    fn line_text(lines: &[Line<'static>]) -> String {
-        lines
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    #[test]
-    fn streaming_large_assistant_uses_bounded_preview_until_complete() {
-        let large = format!(
-            "old-start\n{}\nrecent-end",
-            "middle line\n".repeat(STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES + 20)
-        );
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::AssistantDelta {
-            text: large.clone(),
-        });
-
-        let streaming = line_text(&uncached_transcript_lines(&state));
-        assert!(streaming.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
-        assert!(streaming.contains("recent-end"));
-        assert!(!streaming.contains("old-start"));
-
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete { text: large });
-        let complete = line_text(&uncached_transcript_lines(&state));
-        assert!(!complete.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
-        assert!(complete.contains("old-start"));
-        assert!(complete.contains("recent-end"));
-    }
 
     #[test]
     fn assistant_reveal_target_maps_bottom_pinned_final_body_rows() {
@@ -675,7 +505,7 @@ mod tests {
         let target = assistant_reveal_target_area(area, &state).expect("target");
 
         assert_eq!(target.identity.entry_index, 1);
-        assert_eq!(target.area, Rect::new(2, 5, 76, 1));
+        assert_eq!(target.area, Rect::new(2, 6, 76, 1));
     }
 
     #[test]
@@ -741,6 +571,58 @@ mod tests {
             assistant_reveal_target_area(Rect::new(0, 0, 80, 8), &state),
             None
         );
+    }
+
+    #[test]
+    fn draw_transcript_renders_tool_activity_button() {
+        let mut state = MissionControlState::default();
+        let id = crate::output::ActivityId::new("call_read");
+        state.transcript.push("tool: ✓ read · done".to_string());
+        state.transcript_activity_links.insert(
+            0,
+            crate::tui::state::TranscriptActivityLink {
+                activity_id: id.clone(),
+                tool_name: "read".to_string(),
+            },
+        );
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id,
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Success,
+            metadata: crate::output::ActivityMetadata::new("read src/lib.rs"),
+        });
+        let backend = TestBackend::new(80, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| {
+                draw_transcript(
+                    frame,
+                    Rect::new(0, 0, 80, 8),
+                    &state,
+                    TuiEffectFrame::default(),
+                )
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "🔧").is_some());
+        assert!(find_text(buffer, "Tool: read").is_some());
+        assert!(find_text(buffer, "╭─ read").is_none());
+        assert!(find_text(buffer, "read src/lib.rs").is_none());
+        let button = find_text(buffer, "[view-activity]").expect("activity button");
+        assert_eq!(
+            buffer[(button.0 + "[view-activity]".len() as u16, button.1)].symbol(),
+            "╯"
+        );
+        assert!(
+            button.0 > 40,
+            "button should render on right edge: {button:?}"
+        );
+        assert_eq!(buffer[button].fg, MATRIX_GREEN.green_bright);
+        assert!(!state.transcript_visual_text().contains("[view-activity]"));
+        assert!(!state.transcript_visual_text().contains("[activity]"));
     }
 
     #[test]
@@ -841,6 +723,156 @@ mod tests {
         assert!(!buffer[hint].modifier.contains(Modifier::BOLD));
     }
 
+    #[test]
+    fn wide_transcript_visual_rows_match_rendered_wrapping_and_tail_at_48_and_80() {
+        for width in [48, 80] {
+            let state = long_transcript_state();
+            let area = Rect::new(0, 0, width + 4, 8);
+            let text_area =
+                crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+            let rendered_rows = crate::tui::transcript_cards::visual_lines(&state, width)
+                .iter()
+                .map(|line| crate::tui::transcript_cards::visual_line_rows(line, width))
+                .sum::<usize>();
+
+            assert_eq!(text_area.width, width);
+            assert_eq!(
+                rendered_rows,
+                crate::tui::transcript_cards::visual_lines(&state, width).len(),
+                "width {width} should pre-wrap decorated card rows before rendering"
+            );
+            assert_eq!(state.transcript_visual_rows(width), rendered_rows);
+            assert_eq!(
+                state.transcript_render_scroll(text_area.height, text_area.width),
+                state.transcript_scroll_overflow(text_area.height, text_area.width)
+            );
+
+            let backend = TestBackend::new(area.width, area.height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal
+                .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+                .unwrap();
+
+            assert!(
+                find_text(terminal.backend().buffer(), "LATEST-LINE").is_some(),
+                "width {width} should keep latest assistant row visible when bottom-pinned"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_transcript_selection_preserves_card_decoration_and_highlights_content_only() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "hello wide selection".to_string(),
+        });
+        let area = Rect::new(0, 0, 56, 8);
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let start = state
+            .transcript_text_position_for_cell(1, 4, text_area.height, text_area.width)
+            .expect("selection start");
+        let end = state
+            .transcript_text_position_for_cell(1, 9, text_area.height, text_area.width)
+            .expect("selection end");
+        state.start_selection(TuiPane::Transcript, start);
+        state.update_selection(TuiPane::Transcript, end);
+
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "╭─ You").is_some());
+        let row_start = find_text(buffer, "│   hello").expect("decorated body row");
+        assert_eq!(buffer[row_start].symbol(), "│");
+        let right_border = (text_area.x + text_area.width - 1, row_start.1);
+        assert_eq!(buffer[right_border].symbol(), "│");
+        assert_ne!(buffer[right_border].bg, MATRIX_GREEN.selection);
+        assert_ne!(buffer[row_start].bg, MATRIX_GREEN.selection);
+        assert_ne!(
+            buffer[(row_start.0 + 1, row_start.1)].bg,
+            MATRIX_GREEN.selection
+        );
+        for offset in 4..9 {
+            assert_eq!(
+                buffer[(row_start.0 + offset, row_start.1)].bg,
+                MATRIX_GREEN.selection
+            );
+        }
+        assert_ne!(
+            buffer[(row_start.0 + 9, row_start.1)].bg,
+            MATRIX_GREEN.selection
+        );
+    }
+
+    #[test]
+    fn compact_transcript_selection_highlights_content_without_border_columns() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "hello compact selection".to_string(),
+        });
+        let area = Rect::new(0, 0, 36, 8);
+        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
+        let start = state
+            .transcript_text_position_for_cell(1, 2, text_area.height, text_area.width)
+            .expect("selection start");
+        let end = state
+            .transcript_text_position_for_cell(1, 7, text_area.height, text_area.width)
+            .expect("selection end");
+        state.start_selection(TuiPane::Transcript, start);
+        state.update_selection(TuiPane::Transcript, end);
+
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let row_start = find_text(buffer, "  hello compact").expect("compact body row");
+        assert_no_text_area_symbol(buffer, text_area, "│");
+        assert_ne!(buffer[row_start].bg, MATRIX_GREEN.selection);
+        assert_ne!(
+            buffer[(row_start.0 + 1, row_start.1)].bg,
+            MATRIX_GREEN.selection
+        );
+        for offset in 2..7 {
+            assert_eq!(
+                buffer[(row_start.0 + offset, row_start.1)].bg,
+                MATRIX_GREEN.selection
+            );
+        }
+        assert_ne!(
+            buffer[(row_start.0 + 7, row_start.1)].bg,
+            MATRIX_GREEN.selection
+        );
+    }
+
+    fn long_transcript_state() -> MissionControlState {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "please inspect the transcript timeline with enough prompt words to wrap inside a decorated wide card".to_string(),
+        });
+        state.transcript.push(
+            "tool: ⟳ bash · running with enough tool preview words to wrap inside the bordered card display"
+                .to_string(),
+        );
+        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
+            text: "assistant response carries enough markdown words to wrap after the wide card prefix and still finish on LATEST-LINE".to_string(),
+        });
+        state
+    }
+
+    fn assert_no_text_area_symbol(buffer: &ratatui::buffer::Buffer, area: Rect, symbol: &str) {
+        for y in area.y..area.y + area.height {
+            for x in area.x..area.x + area.width {
+                assert_ne!(buffer[(x, y)].symbol(), symbol, "symbol at ({x}, {y})");
+            }
+        }
+    }
+
     fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
         let width = buffer.area.width;
         let height = buffer.area.height;
@@ -849,7 +881,7 @@ mod tests {
                 .map(|x| buffer[(x, y)].symbol())
                 .collect::<String>();
             if let Some(index) = row.find(needle) {
-                return Some((index as u16, y));
+                return Some((row[..index].chars().count() as u16, y));
             }
         }
         None

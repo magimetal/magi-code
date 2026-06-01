@@ -3,6 +3,7 @@ use super::{
     render,
     state::{ActivityCompletionTrigger, ActivityMovementTrigger, MissionControlState},
     theme::MATRIX_GREEN,
+    transcript_cards::TranscriptCardId,
 };
 use crate::{
     config::TuiEffectMode,
@@ -24,6 +25,7 @@ const RUNNING_STATUS_FRAMES: [&str; 4] = ["run ◐", "run ◓", "run ◑", "run 
 const RUNNING_STATUS_STATIC: &str = "run";
 const MAX_ACTIVITY_COMPLETION_EFFECTS: usize = 16;
 const MAX_ACTIVITY_MOVEMENT_EFFECTS: usize = 16;
+const MAX_TRANSCRIPT_CARD_EFFECTS: usize = 16;
 const ACTIVITY_MOVEMENT_PER_ID_INTERVAL: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,6 +34,7 @@ enum TuiFxKey {
     FocusBorder,
     ActivityCompletion(ActivityId),
     ActivityMovement(ActivityId),
+    TranscriptCard(TranscriptCardId),
     AssistantReveal,
     #[default]
     PromptSubmit,
@@ -44,6 +47,11 @@ pub(crate) struct TuiEffectFrame {
 
 #[derive(Debug, Clone)]
 struct ActivityEffectTarget {
+    area_ref: RefRect,
+}
+
+#[derive(Debug, Clone)]
+struct TranscriptCardEffectTarget {
     area_ref: RefRect,
 }
 
@@ -68,6 +76,8 @@ pub(crate) struct TuiEffects {
     activity_movement_targets: BTreeMap<ActivityId, ActivityEffectTarget>,
     activity_movement_order: VecDeque<ActivityId>,
     activity_movement_last_by_id: BTreeMap<ActivityId, Instant>,
+    transcript_card_targets: BTreeMap<TranscriptCardId, TranscriptCardEffectTarget>,
+    transcript_card_order: VecDeque<TranscriptCardId>,
     assistant_reveal_target: Option<AssistantRevealEffectTarget>,
     last_assistant_reveal_identity: Option<AssistantRevealIdentity>,
 }
@@ -88,6 +98,8 @@ impl TuiEffects {
             activity_movement_targets: BTreeMap::new(),
             activity_movement_order: VecDeque::new(),
             activity_movement_last_by_id: BTreeMap::new(),
+            transcript_card_targets: BTreeMap::new(),
+            transcript_card_order: VecDeque::new(),
             assistant_reveal_target: None,
             last_assistant_reveal_identity: None,
         }
@@ -120,11 +132,13 @@ impl TuiEffects {
         if self.mode == TuiEffectMode::Off {
             self.running_status_changed = false;
             self.clear_activity_targets();
+            self.clear_transcript_card_targets();
             self.clear_assistant_reveal_target();
             return;
         }
         let area = frame.area();
         self.sync_activity_targets(area, state);
+        self.sync_transcript_card_targets(area, state);
         self.sync_assistant_reveal_target(area, state);
         if area.width > 0 && area.height > 0 {
             self.manager
@@ -132,6 +146,7 @@ impl TuiEffects {
         }
         if !self.manager.is_running() {
             self.clear_activity_targets();
+            self.clear_transcript_card_targets();
             self.clear_assistant_reveal_target();
         }
         self.running_status_changed = false;
@@ -217,6 +232,60 @@ impl TuiEffects {
         };
         self.manager
             .add_unique_effect(TuiFxKey::PromptSubmit, prompt_submit_effect(area));
+    }
+
+    pub(crate) fn trigger_latest_transcript_card(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+    ) {
+        if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full)
+            || !transcript_effects_visible(state)
+        {
+            return;
+        }
+        let Some(entry_index) = state.transcript.len().checked_sub(1) else {
+            return;
+        };
+        let layout = layout_for(terminal_area, state);
+        let Some(target) = render::transcript::transcript_card_target_area_for_entry(
+            layout.transcript,
+            state,
+            entry_index,
+        ) else {
+            return;
+        };
+        self.insert_transcript_card_target(
+            target.id,
+            target.area,
+            transcript_card_arrival_effect(),
+        );
+    }
+
+    pub(crate) fn trigger_transcript_activity_card(
+        &mut self,
+        terminal_area: Rect,
+        state: &MissionControlState,
+        trigger: &ActivityCompletionTrigger,
+    ) {
+        if !matches!(self.mode, TuiEffectMode::Standard | TuiEffectMode::Full)
+            || !transcript_effects_visible(state)
+        {
+            return;
+        }
+        let layout = layout_for(terminal_area, state);
+        let Some(target) = render::transcript::transcript_card_target_area_for_activity(
+            layout.transcript,
+            state,
+            &trigger.id,
+        ) else {
+            return;
+        };
+        self.insert_transcript_card_target(
+            target.id,
+            target.area,
+            transcript_card_finalization_effect(trigger.status),
+        );
     }
 
     pub(crate) fn trigger_activity_completion(
@@ -351,6 +420,30 @@ impl TuiEffects {
         );
     }
 
+    fn insert_transcript_card_target(&mut self, id: TranscriptCardId, area: Rect, effect: Effect) {
+        if self.transcript_card_targets.contains_key(&id) {
+            self.transcript_card_order
+                .retain(|existing| existing != &id);
+        }
+        while self.transcript_card_targets.len() >= MAX_TRANSCRIPT_CARD_EFFECTS {
+            let Some(evicted) = self.transcript_card_order.pop_front() else {
+                break;
+            };
+            self.transcript_card_targets.remove(&evicted);
+            self.manager
+                .cancel_unique_effect(TuiFxKey::TranscriptCard(evicted));
+        }
+
+        let area_ref = RefRect::new(area);
+        self.manager.add_unique_effect(
+            TuiFxKey::TranscriptCard(id.clone()),
+            fx::dynamic_area(area_ref.clone(), effect),
+        );
+        self.transcript_card_targets
+            .insert(id.clone(), TranscriptCardEffectTarget { area_ref });
+        self.transcript_card_order.push_back(id);
+    }
+
     fn allow_activity_movement_trigger(&mut self, id: &ActivityId, now: Instant) -> bool {
         if self
             .activity_movement_last_by_id
@@ -383,6 +476,36 @@ impl TuiEffects {
         );
     }
 
+    fn sync_transcript_card_targets(&mut self, terminal_area: Rect, state: &MissionControlState) {
+        let layout = layout_for(terminal_area, state);
+        let ids = self
+            .transcript_card_targets
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        for id in ids {
+            match render::transcript::transcript_card_target_area_for_id(
+                layout.transcript,
+                state,
+                &id,
+            ) {
+                Some(target) => {
+                    if let Some(active_target) = self.transcript_card_targets.get(&id) {
+                        active_target.area_ref.set(target.area);
+                    }
+                }
+                None => {
+                    if self.transcript_card_targets.remove(&id).is_some() {
+                        self.transcript_card_order
+                            .retain(|existing| existing != &id);
+                        self.manager
+                            .cancel_unique_effect(TuiFxKey::TranscriptCard(id));
+                    }
+                }
+            }
+        }
+    }
+
     fn sync_assistant_reveal_target(&mut self, terminal_area: Rect, state: &MissionControlState) {
         let Some(active_identity) = self
             .assistant_reveal_target
@@ -412,6 +535,11 @@ impl TuiEffects {
         self.activity_movement_targets.clear();
         self.activity_movement_order.clear();
         self.activity_movement_last_by_id.clear();
+    }
+
+    fn clear_transcript_card_targets(&mut self) {
+        self.transcript_card_targets.clear();
+        self.transcript_card_order.clear();
     }
 
     fn cancel_assistant_reveal(&mut self) {
@@ -545,7 +673,7 @@ fn visible_activity_effect_area(
     render::activity::activity_tree_row_area(activity_tree_area, state, id)
 }
 
-fn transcript_effects_visible(state: &MissionControlState) -> bool {
+pub(in crate::tui) fn transcript_effects_visible(state: &MissionControlState) -> bool {
     activity_tree_effects_visible(state)
 }
 
@@ -606,6 +734,29 @@ fn assistant_reveal_effect() -> Effect {
         fx::fade_from_fg(MATRIX_GREEN.cyan_mint, (260, Interpolation::SineOut))
             .with_filter(CellFilter::Text),
     ])
+}
+
+fn transcript_card_arrival_effect() -> Effect {
+    fx::parallel(&[
+        fx::fade_from_fg(MATRIX_GREEN.cyan_mint, (180, Interpolation::SineOut))
+            .with_filter(CellFilter::Text),
+        fx::sweep_in(
+            Motion::LeftToRight,
+            6,
+            0,
+            MATRIX_GREEN.background,
+            (150, Interpolation::SineOut),
+        )
+        .with_filter(CellFilter::NonEmpty),
+    ])
+}
+
+fn transcript_card_finalization_effect(status: ActivityStatus) -> Effect {
+    let color = match status {
+        ActivityStatus::Failed => MATRIX_GREEN.lavender_cool,
+        _ => MATRIX_GREEN.green_neon,
+    };
+    fx::fade_from_fg(color, (220, Interpolation::SineOut)).with_filter(CellFilter::Text)
 }
 
 fn running_status_effect(area: Rect) -> Effect {
@@ -698,6 +849,81 @@ mod tests {
             text: text.to_string(),
         });
         state
+    }
+
+    #[test]
+    fn transcript_card_effects_respect_modes_and_tiny_targets() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "inspect".to_string(),
+        });
+        let mut off = TuiEffects::new(TuiEffectMode::Off);
+        let mut reduced = TuiEffects::new(TuiEffectMode::Reduced);
+        let mut standard = TuiEffects::new(TuiEffectMode::Standard);
+
+        off.trigger_latest_transcript_card(Rect::new(0, 0, 100, 30), &state);
+        reduced.trigger_latest_transcript_card(Rect::new(0, 0, 100, 30), &state);
+        standard.trigger_latest_transcript_card(Rect::new(0, 0, 8, 2), &state);
+
+        assert!(off.transcript_card_targets.is_empty());
+        assert!(reduced.transcript_card_targets.is_empty());
+        assert!(standard.transcript_card_targets.is_empty());
+
+        standard.trigger_latest_transcript_card(Rect::new(0, 0, 100, 30), &state);
+        assert_eq!(standard.transcript_card_targets.len(), 1);
+        assert!(standard.needs_redraw());
+    }
+
+    #[test]
+    fn transcript_card_effect_replaces_duplicate_key_and_cancels_when_hidden() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: "inspect".to_string(),
+        });
+        let mut effects = TuiEffects::new(TuiEffectMode::Standard);
+
+        effects.trigger_latest_transcript_card(Rect::new(0, 0, 100, 30), &state);
+        effects.trigger_latest_transcript_card(Rect::new(0, 0, 100, 30), &state);
+
+        assert_eq!(effects.transcript_card_targets.len(), 1);
+        assert_eq!(effects.transcript_card_order.len(), 1);
+
+        state.show_help = true;
+        effects.sync_transcript_card_targets(Rect::new(0, 0, 100, 30), &state);
+
+        assert!(effects.transcript_card_targets.is_empty());
+        assert!(effects.transcript_card_order.is_empty());
+    }
+
+    #[test]
+    fn transcript_activity_card_effect_targets_linked_tool_card() {
+        let mut state = state_with_activities(1);
+        let activity_id = ActivityId::new("tool-0");
+        state
+            .transcript
+            .push("tool: ✓ read · completed".to_string());
+        state.transcript_activity_links.insert(
+            0,
+            crate::tui::transcript_cards::TranscriptActivityLink {
+                activity_id: activity_id.clone(),
+                tool_name: "read".to_string(),
+            },
+        );
+        let trigger = ActivityCompletionTrigger {
+            id: activity_id,
+            status: ActivityStatus::Success,
+        };
+        let mut effects = TuiEffects::new(TuiEffectMode::Standard);
+
+        effects.trigger_transcript_activity_card(Rect::new(0, 0, 100, 30), &state, &trigger);
+
+        assert_eq!(effects.transcript_card_targets.len(), 1);
+        assert!(
+            effects
+                .transcript_card_targets
+                .keys()
+                .any(|id| id.entry_index == 0)
+        );
     }
 
     #[test]

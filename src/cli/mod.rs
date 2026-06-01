@@ -502,12 +502,12 @@ mod tests {
 
         let text = String::from_utf8(output).unwrap();
         assert_eq!(run_output.text, "done");
-        assert!(text.contains("--- TOOL START: read ---"));
+        assert!(!text.contains("TOOL START"));
         assert!(text.contains("STATUS: success"));
         assert!(text.contains("PATH: file.txt"));
         assert!(text.contains("OUTPUT:\nhello"));
-        assert!(text.contains("--- TOOL END: read ---\ndone\n"));
-        assert_eq!(text.matches("--- TOOL START: read ---").count(), 1);
+        assert!(text.contains("OUTPUT:\nhello\ndone\n"));
+        assert_eq!(text.matches("STATUS: success").count(), 1);
     }
 
     #[test]
@@ -551,8 +551,8 @@ mod tests {
         .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("before\n--- TOOL START: read ---"));
-        assert!(text.contains("--- TOOL END: read ---\nafter\n"));
+        assert!(text.contains("before\nSTATUS: success"));
+        assert!(text.contains("OUTPUT:\nhello\nafter\n"));
         assert_eq!(text.matches("after").count(), 1);
     }
 
@@ -608,7 +608,7 @@ mod tests {
         let first = text.find("PATH: file.txt").unwrap();
         let second = text.find("PATH: other.txt").unwrap();
         assert!(first < second);
-        assert_eq!(text.matches("--- TOOL START: read ---").count(), 2);
+        assert_eq!(text.matches("STATUS: success").count(), 2);
     }
 
     #[test]
@@ -741,12 +741,12 @@ mod tests {
         .unwrap();
 
         let text = String::from_utf8(output).unwrap();
-        assert!(text.contains("--- TOOL START: read ---"));
+        assert!(!text.contains("TOOL START"));
         assert!(text.contains("STATUS: success"));
         assert!(text.contains("PATH: file.txt"));
         assert!(text.contains("OUTPUT:\nhello"));
-        assert!(text.contains("--- TOOL END: read ---\ndone\n> bye\n"));
-        assert_eq!(text.matches("--- TOOL START: read ---").count(), 1);
+        assert!(text.contains("OUTPUT:\nhello\ndone\n> bye\n"));
+        assert_eq!(text.matches("STATUS: success").count(), 1);
         assert_eq!(text.matches("done").count(), 1);
     }
 

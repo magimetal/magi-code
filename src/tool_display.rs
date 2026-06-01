@@ -26,8 +26,8 @@ fn format_tool_block_with_options(
     } else {
         result.tool_name.as_str()
     };
+    let use_parallel_subagents_safe_output = is_tool(tool_name, ToolCapability::ParallelSubagents);
     let mut lines = Vec::new();
-    lines.push(format!("--- TOOL START: {tool_name} ---"));
     lines.push(format!(
         "STATUS: {}",
         if result.success { "success" } else { "failure" }
@@ -36,18 +36,22 @@ fn format_tool_block_with_options(
     if activity_detail && result.success && is_tool(&call.name, ToolCapability::Write) {
         append_write_activity_detail_lines(&mut lines, &call.arguments);
     }
-    lines.push("OUTPUT:".to_string());
+    if should_display_output(&call.name, result) {
+        lines.push("OUTPUT:".to_string());
+    }
 
     let mut block = lines.join("\n");
     block.push('\n');
-    let display_content = if is_tool(tool_name, ToolCapability::ParallelSubagents) {
-        parallel_subagents_safe_output(result)
-    } else {
-        redact_sensitive_text(&result.content)
-    };
-    block.push_str(&display_content);
-    if !display_content.ends_with('\n') {
-        block.push('\n');
+    if should_display_output(&call.name, result) {
+        let display_content = if use_parallel_subagents_safe_output {
+            parallel_subagents_safe_output(result)
+        } else {
+            redact_sensitive_text(&result.content)
+        };
+        block.push_str(&display_content);
+        if !display_content.ends_with('\n') {
+            block.push('\n');
+        }
     }
     if activity_detail
         && result.success
@@ -60,8 +64,17 @@ fn format_tool_block_with_options(
             block.push('\n');
         }
     }
-    block.push_str(&format!("--- TOOL END: {tool_name} ---\n"));
     block
+}
+
+fn should_display_output(call_name: &str, result: &ToolResult) -> bool {
+    if result.content.is_empty() {
+        return false;
+    }
+    !matches!(
+        ToolCapability::from_dispatch_name(call_name),
+        Some(ToolCapability::Skill) if result.success
+    )
 }
 
 fn is_tool(name: &str, capability: ToolCapability) -> bool {
@@ -101,7 +114,13 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
     match ToolCapability::from_dispatch_name(&call.name) {
         Some(ToolCapability::Read) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
-            push_arg_array_count(lines, label::PATHS, &call.arguments, arg_key::PATHS);
+            push_arg_or_meta_string_array(
+                lines,
+                label::PATHS,
+                &call.arguments,
+                &result.metadata,
+                arg_key::PATHS,
+            );
             push_arg_or_meta_usize(
                 lines,
                 label::OFFSET,
@@ -187,7 +206,6 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
         Some(ToolCapability::Skill) => {
             push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
             push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
-            push_meta_value(lines, label::KIND, &result.metadata, meta::KIND);
         }
         Some(ToolCapability::ParallelSubagents) => {
             if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {
@@ -256,9 +274,27 @@ fn push_arg_string(lines: &mut Vec<String>, label: &str, args: &Value, key: &str
     }
 }
 
-fn push_arg_array_count(lines: &mut Vec<String>, label: &str, args: &Value, key: &str) {
-    if let Some(count) = args.get(key).and_then(Value::as_array).map(Vec::len) {
-        lines.push(format!("{label}: {count}"));
+fn push_arg_or_meta_string_array(
+    lines: &mut Vec<String>,
+    label: &str,
+    args: &Value,
+    meta: &Value,
+    key: &str,
+) {
+    let values = args
+        .get(key)
+        .or_else(|| meta.get(key))
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(redact_sensitive_text)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if !values.is_empty() {
+        lines.push(format!("{label}: {}", values.join(", ")));
     }
 }
 
@@ -374,6 +410,63 @@ mod tests {
     }
 
     #[test]
+    fn skill_activity_detail_is_metadata_only_without_wrapper_or_truncation_noise() {
+        let block = format_tool_activity_detail_block(
+            &call(
+                "skill",
+                json!({"name":"cli-defuddle","reference":"SKILL.md"}),
+            ),
+            &result(
+                "skill",
+                true,
+                "# long skill body\n".repeat(300).as_str(),
+                json!({"kind":"skill"}),
+            ),
+        );
+
+        assert_eq!(
+            block,
+            "STATUS: success\nSKILL: cli-defuddle\nREFERENCE: SKILL.md\n"
+        );
+        assert!(!block.contains("TOOL START"), "{block}");
+        assert!(!block.contains("OUTPUT:"), "{block}");
+        assert!(!block.contains("activity preview truncated"), "{block}");
+    }
+
+    #[test]
+    fn parallel_subagents_tool_block_omits_wrapper_and_keeps_safe_summary() {
+        let block = format_tool_block(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+            ),
+            &result(
+                "parallel_subagents",
+                true,
+                "child output",
+                json!({"summary":{"total":1,"completed":1,"failed":0}}),
+            ),
+        );
+
+        assert!(
+            !block.contains("--- TOOL START: parallel_subagents ---"),
+            "{block}"
+        );
+        assert!(
+            !block.contains("--- TOOL END: parallel_subagents ---"),
+            "{block}"
+        );
+        assert!(block.contains("STATUS: success"), "{block}");
+        assert!(block.contains("TASK_COUNT: 1"), "{block}");
+        assert!(block.contains("TASK_IDS: g1"), "{block}");
+        assert!(
+            block.contains("summary: total=1 completed=1 failed=0"),
+            "{block}"
+        );
+        assert!(!block.contains("child output"), "{block}");
+    }
+
+    #[test]
     fn edit_tool_activity_detail_includes_success_diff() {
         let diff =
             "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new";
@@ -446,24 +539,28 @@ mod tests {
             &call("read", json!({"paths":["file.txt"],"offset":2,"limit":3})),
             &result("read", true, "hello", json!({})),
         );
-        assert!(block.contains("--- TOOL START: read ---"));
+        assert!(!block.contains("TOOL START"));
         assert!(block.contains("STATUS: success"));
-        assert!(block.contains("PATHS: 1"));
+        assert!(block.contains("PATHS: file.txt"));
         assert!(block.contains("OFFSET: 2"));
         assert!(block.contains("LIMIT: 3"));
-        assert!(block.contains("OUTPUT:\nhello\n--- TOOL END: read ---"));
+        assert!(block.contains("OUTPUT:\nhello\n"));
+        assert!(!block.contains("TOOL END"));
+        assert!(!block.contains("activity preview truncated"));
     }
 
     #[test]
-    fn formats_multi_file_read_tool_block_with_path_count() {
+    fn formats_multi_file_read_tool_block_with_path_values() {
         let block = format_tool_block(
             &call("read", json!({"paths":["a.txt", "b.txt"], "limit": 2})),
             &result("read", true, "--- FILE: a.txt ---\na", json!({})),
         );
 
-        assert!(block.contains("PATHS: 2"), "{block}");
+        assert!(block.contains("PATHS: a.txt, b.txt"), "{block}");
         assert!(block.contains("LIMIT: 2"), "{block}");
         assert!(!block.contains("PATH: a.txt"), "{block}");
+        assert!(!block.contains("TOOL START"), "{block}");
+        assert!(!block.contains("TOOL END"), "{block}");
     }
 
     #[test]
@@ -518,7 +615,7 @@ mod tests {
             ),
         );
 
-        assert!(block.contains("--- TOOL START: bash ---"));
+        assert!(!block.contains("TOOL START"));
         assert!(block.contains("COMMAND: echo hi"));
         assert!(block.contains("TIMEOUT: 3"));
         assert!(block.contains("EXIT_CODE: 0"));
@@ -625,9 +722,10 @@ mod tests {
             ),
             &result("skill", true, "body", json!({"kind":"reference"})),
         );
-        assert!(skill.contains("SKILL: rust-dev"));
-        assert!(skill.contains("REFERENCE: references/checklist.md"));
-        assert!(skill.contains("KIND: reference"));
+        assert_eq!(
+            skill,
+            "STATUS: success\nSKILL: rust-dev\nREFERENCE: references/checklist.md\n"
+        );
         let sub = format_tool_block(
             &call(
                 "parallel_subagents",
