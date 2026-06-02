@@ -1170,6 +1170,47 @@ mod tests {
     }
 
     #[test]
+    fn responses_endpoint_provider_streams_reasoning_summary_events() {
+        let transport = CapturingTransport {
+            chunks: vec![
+                concat!(
+                    "data: {\"type\":\"response.output_item.done\",",
+                    "\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",",
+                    "\"summary\":[{\"type\":\"summary_text\",\"text\":\"checked options\"}],",
+                    "\"encrypted_content\":\"opaque\"}}\n\n",
+                    "data: {\"type\":\"response.completed\"}\n\n"
+                )
+                .to_string(),
+            ],
+        };
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            Some("secret".to_string()),
+            "https://provider.test/v1",
+            true,
+            transport,
+        );
+        let mut events = Vec::new();
+        provider
+            .stream(ProviderRequest::new("codex-test", vec![]), &mut |event| {
+                events.push(event);
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(events.contains(&ProviderEvent::ReasoningSummaryComplete(
+            "checked options".to_string()
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ResponseItem(item)
+                if item.get("encrypted_content").and_then(Value::as_str) == Some("opaque")
+        )));
+        assert!(events.contains(&ProviderEvent::Done));
+    }
+
+    #[test]
     fn responses_endpoint_provider_streams_function_call_events() {
         let transport = CapturingTransport {
             chunks: vec![concat!(

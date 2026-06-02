@@ -703,10 +703,12 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         body["tools"] = mvp_tool_definitions_json();
         body["tool_choice"] = json!("auto");
     }
-    if request.explicit_reasoning_supported()
-        && let Some(effort) = request.thinking_level.explicit_effort()
-    {
-        body["reasoning"] = json!({"effort": effort});
+    if request.explicit_reasoning_supported() {
+        let mut reasoning = json!({"summary": "auto"});
+        if let Some(effort) = request.thinking_level.explicit_effort() {
+            reasoning["effort"] = json!(effort);
+        }
+        body["reasoning"] = reasoning;
     }
     body
 }
@@ -1739,7 +1741,24 @@ mod tests {
 
         let responses_body = openai_compatible_responses_body("gpt-5", &request);
         assert_eq!(responses_body["reasoning"]["effort"], "high");
-        assert!(responses_body["reasoning"].get("summary").is_none());
+        assert_eq!(responses_body["reasoning"]["summary"], "auto");
+
+        let default_responses_body = openai_compatible_responses_body("gpt-5", &default);
+        assert_eq!(default_responses_body["reasoning"]["summary"], "auto");
+        assert!(default_responses_body["reasoning"].get("effort").is_none());
+    }
+
+    #[test]
+    fn custom_responses_body_requests_reasoning_summary_when_supported() {
+        let request = ProviderRequest::new("gpt-5", vec![ChatMessage::user("think")])
+            .with_thinking_level(crate::thinking::ThinkingLevel::High)
+            .with_explicit_reasoning_support(true);
+
+        let body = openai_compatible_responses_body("gpt-5", &request);
+
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["reasoning"]["summary"], "auto");
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
     }
 
     #[test]

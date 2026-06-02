@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed custom OpenAI-compatible Responses providers to request provider-authored reasoning summaries and stream completed reasoning summary events while preserving encrypted reasoning continuation data.
+
 ## [0.28.2] - 2026-06-01
 
 ### Added
