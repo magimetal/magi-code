@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.28.3`
+
+`v0.28.3` is a patch release because it contains a focused custom OpenAI-compatible Responses provider reasoning-summary fix.
+
+Before tagging `v0.28.3`:
+
+1. Confirm `Cargo.toml` has `version = "0.28.3"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.28.3] - YYYY-MM-DD` section.
+3. Confirm the `v0.28.3` changelog calls out:
+   - Custom OpenAI-compatible Responses providers requesting provider-authored reasoning summaries.
+   - Completed reasoning summary stream events surfacing correctly.
+   - Encrypted reasoning continuation data remaining preserved for provider replay.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.28.3`.
+8. Publish a GitHub Release for `v0.28.3` using the changelog notes.
+
+Do not tag `v0.28.3` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.28.2`, or from a dirty working tree.
+
 ## Release `v0.28.2`
 
 `v0.28.2` is a minor release because it adds user-visible live tokenizer-backed Mission Control context usage projection for OpenAI/Codex models, with fallback estimates and provider-exact reconciliation.
