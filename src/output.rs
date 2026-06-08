@@ -22,6 +22,47 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
         .into_owned()
 }
 
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StreamingRedactor {
+    pending: String,
+}
+
+impl StreamingRedactor {
+    const HOLD_BACK_CHARS: usize = 96;
+
+    pub(crate) fn push(&mut self, text: &str) -> String {
+        self.pending.push_str(text);
+        let char_count = self.pending.chars().count();
+        if char_count <= Self::HOLD_BACK_CHARS {
+            return String::new();
+        }
+        let emit_chars = char_count - Self::HOLD_BACK_CHARS;
+        let split = self
+            .pending
+            .char_indices()
+            .nth(emit_chars)
+            .map(|(index, _)| index)
+            .unwrap_or(self.pending.len());
+        let candidate = &self.pending[..split];
+        let safe_split = candidate
+            .rfind(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']'))
+            .map(|index| index + self.pending[index..].chars().next().unwrap().len_utf8())
+            .unwrap_or(0);
+        if safe_split == 0 {
+            return String::new();
+        }
+        let emitted = self.pending.drain(..safe_split).collect::<String>();
+        redact_sensitive_text(&emitted)
+    }
+
+    pub(crate) fn flush(&mut self) -> String {
+        if self.pending.is_empty() {
+            return String::new();
+        }
+        redact_sensitive_text(&std::mem::take(&mut self.pending))
+    }
+}
+
 pub(crate) fn is_credential_like_key(key: &str) -> bool {
     let normalized = key.to_ascii_lowercase().replace('-', "_");
     matches!(
@@ -376,7 +417,9 @@ pub(crate) struct PlainOutputRenderer<'a, W: Write> {
     wrote_stream: bool,
     at_line_start: bool,
     active_thinking_text: String,
+    active_thinking_redactor: StreamingRedactor,
     active_thinking_open: bool,
+    assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
 }
 
@@ -387,13 +430,27 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             wrote_stream: false,
             at_line_start: true,
             active_thinking_text: String::new(),
+            active_thinking_redactor: StreamingRedactor::default(),
             active_thinking_open: false,
+            assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
         }
     }
 
+    fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.writer.write_all(text.as_bytes())?;
+        self.wrote_stream = true;
+        self.at_line_start = text.ends_with('\n');
+        Ok(())
+    }
+
     fn flush_assistant(&mut self) -> anyhow::Result<()> {
-        if self.assistant_unflushed_bytes > 0 {
+        let text = self.assistant_redactor.flush();
+        self.write_assistant_visible(&text)?;
+        if self.assistant_unflushed_bytes > 0 || !text.is_empty() {
             self.writer.flush()?;
             self.assistant_unflushed_bytes = 0;
         }
@@ -408,6 +465,22 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
         Ok(())
     }
 
+    fn write_thinking_visible(&mut self, text: &str) -> anyhow::Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.writer.write_all(text.as_bytes())?;
+        self.active_thinking_text.push_str(text);
+        self.wrote_stream = true;
+        self.at_line_start = text.ends_with('\n');
+        Ok(())
+    }
+
+    fn flush_active_thinking_redactor(&mut self) -> anyhow::Result<()> {
+        let text = self.active_thinking_redactor.flush();
+        self.write_thinking_visible(&text)
+    }
+
     fn render_thinking_delta(&mut self, text: &str) -> anyhow::Result<()> {
         self.flush_assistant()?;
         if !self.active_thinking_open {
@@ -418,16 +491,17 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
             self.active_thinking_open = true;
             self.at_line_start = true;
         }
-        let text = redact_sensitive_text(text);
-        self.writer.write_all(text.as_bytes())?;
+        let emitted = self.active_thinking_redactor.push(text);
+        self.write_thinking_visible(&emitted)?;
+        if text.contains('\n') {
+            self.flush_active_thinking_redactor()?;
+        }
         self.writer.flush()?;
-        self.active_thinking_text.push_str(&text);
-        self.wrote_stream = true;
-        self.at_line_start = text.ends_with('\n');
         Ok(())
     }
 
     fn render_thinking_complete(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_active_thinking_redactor()?;
         let text = redact_sensitive_text(text);
         if !self.active_thinking_open {
             return self.render_tool_block(&format!(
@@ -454,6 +528,7 @@ impl<'a, W: Write> PlainOutputRenderer<'a, W> {
 
     fn flush_thinking(&mut self) -> anyhow::Result<()> {
         if self.active_thinking_open {
+            self.flush_active_thinking_redactor()?;
             if !self.at_line_start {
                 writeln!(self.writer)?;
             }
@@ -501,10 +576,9 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             }
             OutputEvent::AssistantDelta { text } => {
                 self.flush_thinking()?;
-                self.writer.write_all(text.as_bytes())?;
+                let emitted = self.assistant_redactor.push(text);
+                self.write_assistant_visible(&emitted)?;
                 self.flush_assistant_if_needed(text)?;
-                self.wrote_stream = true;
-                self.at_line_start = text.ends_with('\n');
                 Ok(())
             }
             OutputEvent::Diagnostic { level, message } => self.render_tool_block(&format!(
@@ -526,11 +600,11 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
 
     fn finish(&mut self) -> anyhow::Result<()> {
         self.flush_thinking()?;
+        self.flush_assistant()?;
         if self.wrote_stream && !self.at_line_start {
             writeln!(self.writer)?;
             self.at_line_start = true;
         }
-        self.flush_assistant()?;
         Ok(())
     }
 }
@@ -552,7 +626,9 @@ pub(crate) struct RichTranscriptRenderer<'a, W: Write> {
     assistant_indent_pending: bool,
     thinking_indent_pending: bool,
     active_thinking_text: String,
+    active_thinking_redactor: StreamingRedactor,
     active_thinking_open: bool,
+    assistant_redactor: StreamingRedactor,
     assistant_unflushed_bytes: usize,
 }
 
@@ -567,13 +643,35 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             assistant_indent_pending: false,
             thinking_indent_pending: false,
             active_thinking_text: String::new(),
+            active_thinking_redactor: StreamingRedactor::default(),
             active_thinking_open: false,
+            assistant_redactor: StreamingRedactor::default(),
             assistant_unflushed_bytes: 0,
         }
     }
 
+    fn write_assistant_visible(&mut self, text: &str) -> anyhow::Result<()> {
+        for ch in text.chars() {
+            if self.assistant_indent_pending {
+                write!(self.writer, "  ")?;
+                self.assistant_indent_pending = false;
+                self.at_line_start = false;
+            }
+            write!(self.writer, "{ch}")?;
+            if ch == '\n' {
+                self.at_line_start = true;
+                self.assistant_indent_pending = true;
+            } else {
+                self.at_line_start = false;
+            }
+        }
+        Ok(())
+    }
+
     fn flush_assistant(&mut self) -> anyhow::Result<()> {
-        if self.assistant_unflushed_bytes > 0 {
+        let text = self.assistant_redactor.flush();
+        self.write_assistant_visible(&text)?;
+        if self.assistant_unflushed_bytes > 0 || !text.is_empty() {
             self.writer.flush()?;
             self.assistant_unflushed_bytes = 0;
         }
@@ -586,6 +684,30 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.flush_assistant()?;
         }
         Ok(())
+    }
+
+    fn write_thinking_visible(&mut self, text: &str) -> anyhow::Result<()> {
+        for ch in text.chars() {
+            if self.thinking_indent_pending {
+                write!(self.writer, "  ")?;
+                self.thinking_indent_pending = false;
+                self.at_line_start = false;
+            }
+            write!(self.writer, "{ch}")?;
+            if ch == '\n' {
+                self.at_line_start = true;
+                self.thinking_indent_pending = true;
+            } else {
+                self.at_line_start = false;
+            }
+        }
+        self.active_thinking_text.push_str(text);
+        Ok(())
+    }
+
+    fn flush_active_thinking_redactor(&mut self) -> anyhow::Result<()> {
+        let text = self.active_thinking_redactor.flush();
+        self.write_thinking_visible(&text)
     }
 
     fn render_header(
@@ -669,20 +791,8 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
         if self.current_section != Some(RichSection::Assistant) {
             self.begin_section(RichSection::Assistant, "Assistant")?;
         }
-        for ch in text.chars() {
-            if self.assistant_indent_pending {
-                write!(self.writer, "  ")?;
-                self.assistant_indent_pending = false;
-                self.at_line_start = false;
-            }
-            write!(self.writer, "{ch}")?;
-            if ch == '\n' {
-                self.at_line_start = true;
-                self.assistant_indent_pending = true;
-            } else {
-                self.at_line_start = false;
-            }
-        }
+        let emitted = self.assistant_redactor.push(text);
+        self.write_assistant_visible(&emitted)?;
         self.note_assistant_delta_for_flush(text)?;
         Ok(())
     }
@@ -692,27 +802,17 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
             self.begin_section(RichSection::Thinking, "Thinking summary")?;
             self.active_thinking_open = true;
         }
-        let text = redact_sensitive_text(text);
-        for ch in text.chars() {
-            if self.thinking_indent_pending {
-                write!(self.writer, "  ")?;
-                self.thinking_indent_pending = false;
-                self.at_line_start = false;
-            }
-            write!(self.writer, "{ch}")?;
-            if ch == '\n' {
-                self.at_line_start = true;
-                self.thinking_indent_pending = true;
-            } else {
-                self.at_line_start = false;
-            }
+        let emitted = self.active_thinking_redactor.push(text);
+        self.write_thinking_visible(&emitted)?;
+        if text.contains('\n') {
+            self.flush_active_thinking_redactor()?;
         }
         self.writer.flush()?;
-        self.active_thinking_text.push_str(&text);
         Ok(())
     }
 
     fn render_thinking_complete(&mut self, text: &str) -> anyhow::Result<()> {
+        self.flush_active_thinking_redactor()?;
         let text = redact_sensitive_text(text);
         if !self.active_thinking_open {
             self.begin_section(RichSection::Thinking, "Thinking summary")?;
@@ -735,6 +835,7 @@ impl<'a, W: Write> RichTranscriptRenderer<'a, W> {
 
     fn flush_thinking(&mut self) -> anyhow::Result<()> {
         if self.active_thinking_open {
+            self.flush_active_thinking_redactor()?;
             if !self.at_line_start {
                 writeln!(self.writer)?;
                 self.at_line_start = true;
@@ -782,7 +883,7 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             } => self.render_header(session_id.as_deref(), model, cwd),
             OutputEvent::UserPrompt { text } => {
                 self.begin_section(RichSection::User, "You")?;
-                self.render_indented_block(text)
+                self.render_indented_block(&redact_sensitive_text(text))
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
@@ -814,11 +915,11 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
 
     fn finish(&mut self) -> anyhow::Result<()> {
         self.flush_thinking()?;
+        self.flush_assistant()?;
         if !self.at_line_start {
             writeln!(self.writer)?;
             self.at_line_start = true;
         }
-        self.flush_assistant()?;
         Ok(())
     }
 }
@@ -1440,6 +1541,111 @@ mod tests {
 
         assert!(output.text().contains("Assistant\n  hello world\n"));
         assert_eq!(output.flushes, 1);
+    }
+
+    #[test]
+    fn plain_renderer_redacts_split_assistant_secret_across_deltas() {
+        let assistant_secret = "sentinelAssistantToken123";
+        let thinking_secret = "sentinelThinkingToken123";
+        let mut output = Vec::new();
+        let mut renderer = PlainOutputRenderer::new(&mut output);
+
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "assistant api_".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "key=".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: format!("{assistant_secret}\n"),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "thinking Bear".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "er ".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: format!("{thinking_secret}\n"),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryComplete {
+                text: format!("thinking Bearer {thinking_secret}\n"),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("api_key=<redacted>"), "{text}");
+        assert!(text.contains("Bearer <redacted>"), "{text}");
+        assert!(!text.contains(assistant_secret), "{text}");
+        assert!(!text.contains(thinking_secret), "{text}");
+    }
+
+    #[test]
+    fn rich_renderer_redacts_assistant_and_user_prompt_secrets() {
+        let user_secret = "sentinelUserSecret123";
+        let assistant_secret = "sentinelAssistantBearer123";
+        let thinking_secret = "sentinelRichThinking123";
+        let mut output = Vec::new();
+        let mut renderer = RichTranscriptRenderer::new(
+            &mut output,
+            RichStyle {
+                color: false,
+                unicode: false,
+            },
+        );
+
+        renderer
+            .render(&OutputEvent::UserPrompt {
+                text: format!("please use api_key={user_secret}"),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "assistant Bear".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: "er ".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::AssistantDelta {
+                text: format!("{assistant_secret}\n"),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: "api_".to_string(),
+            })
+            .unwrap();
+        renderer
+            .render(&OutputEvent::ThinkingSummaryDelta {
+                text: format!("key={thinking_secret}\n"),
+            })
+            .unwrap();
+        renderer.finish().unwrap();
+
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("api_key=<redacted>"), "{text}");
+        assert!(text.contains("Bearer <redacted>"), "{text}");
+        assert!(!text.contains(user_secret), "{text}");
+        assert!(!text.contains(assistant_secret), "{text}");
+        assert!(!text.contains(thinking_secret), "{text}");
     }
 
     #[test]

@@ -56,18 +56,6 @@ fn compact_error_message(message: &str) -> String {
         .join(PADDED_INLINE_SEPARATOR)
 }
 
-pub(crate) fn append_assistant_delta(transcript: &mut Vec<String>, text: &str) -> usize {
-    let text = sanitize_preview(text);
-    if let Some(last) = transcript.last_mut()
-        && last.starts_with("assistant: ")
-    {
-        last.push_str(&text);
-        return 0;
-    }
-    transcript.push(format!("assistant: {text}"));
-    truncate_transcript(transcript)
-}
-
 pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str) -> usize {
     let text = sanitize_preview(text);
     if text.is_empty() {

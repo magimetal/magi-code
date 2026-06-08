@@ -9,6 +9,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed provider POST waits before response headers so they time out on the provider read-idle window instead of waiting for the broad stream wall timeout.
+- Fixed provider stream cancellation during response-header waits, idle SSE reads, retry backoff, and post-delta cancellation so canceled runs return promptly while preserving flushed assistant transcript chunks.
+- Fixed streaming transcript redaction so assistant, thinking, and rich transcript output redacts credential-like values split across provider deltas before display.
+- Fixed session replay of orphaned or duplicate tool results so they downgrade to bounded legacy notes instead of replaying invalid structured tool state.
+- Fixed oversized session JSONL, SSE event buffers, and streamed tool-call arguments to fail with bounded sanitized errors instead of materializing unbounded provider/session data.
 - Fixed Mission Control double standalone Alt prompt focus so it works while modal overlays are active instead of modal key handling swallowing the second Alt press.
 
 ## [0.28.3] - 2026-06-02

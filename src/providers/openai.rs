@@ -371,6 +371,12 @@ fn stream_with_transport_attempt_result<T: HttpTransport>(
 ) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
+        if let Err(error) = cancellation.check() {
+            return Err(StreamAttemptError {
+                error,
+                made_semantic_progress: false,
+            });
+        }
         match stream_attempt(
             transport,
             http_request.clone(),
@@ -385,7 +391,13 @@ fn stream_with_transport_attempt_result<T: HttpTransport>(
                     && attempt < PROVIDER_STREAM_MAX_ATTEMPTS =>
             {
                 last_retryable_error = Some(attempt_error.error);
-                std::thread::sleep(provider_retry_backoff(attempt));
+                if let Err(error) = sleep_cancellable(provider_retry_backoff(attempt), cancellation)
+                {
+                    return Err(StreamAttemptError {
+                        error,
+                        made_semantic_progress: false,
+                    });
+                }
             }
             Err(attempt_error)
                 if !attempt_error.made_semantic_progress
@@ -423,26 +435,27 @@ fn stream_attempt<T: HttpTransport>(
     let mut parser = StreamParser::default();
     let mut made_semantic_progress = false;
     let mut last_semantic_progress = Instant::now();
-    let stream_result = transport.stream_json(http_request, &mut |chunk| {
-        cancellation.check()?;
-        let outcome = parser.push_chunk_outcome(chunk)?;
-        if outcome.semantic_progress {
-            made_semantic_progress = true;
-            last_semantic_progress = Instant::now();
-        } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
-            return Err(crate::providers::error::ProviderError::stream_terminal(
-                "provider stream no semantic progress before timeout",
-            )
-            .into());
-        }
-        cancellation.check()?;
-        for event in outcome.events {
-            on_event(event)?;
+    let stream_result =
+        transport.stream_json_cancellable(http_request, cancellation, &mut |chunk| {
             cancellation.check()?;
-        }
-        cancellation.check()?;
-        Ok(())
-    });
+            let outcome = parser.push_chunk_outcome(chunk)?;
+            if outcome.semantic_progress {
+                made_semantic_progress = true;
+                last_semantic_progress = Instant::now();
+            } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
+                return Err(crate::providers::error::ProviderError::stream_terminal(
+                    "provider stream no semantic progress before timeout",
+                )
+                .into());
+            }
+            cancellation.check()?;
+            for event in outcome.events {
+                on_event(event)?;
+                cancellation.check()?;
+            }
+            cancellation.check()?;
+            Ok(())
+        });
     if let Err(error) = stream_result {
         return Err(StreamAttemptError {
             error,
@@ -478,6 +491,19 @@ fn stream_attempt<T: HttpTransport>(
     Ok(())
 }
 
+fn sleep_cancellable(duration: Duration, cancellation: &AgentCancellation) -> anyhow::Result<()> {
+    const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+    let start = Instant::now();
+    loop {
+        cancellation.check()?;
+        let elapsed = start.elapsed();
+        if elapsed >= duration {
+            return Ok(());
+        }
+        std::thread::sleep(duration.saturating_sub(elapsed).min(CANCEL_POLL_INTERVAL));
+    }
+}
+
 #[cfg(not(test))]
 fn provider_retry_backoff(attempt: usize) -> Duration {
     match attempt {
@@ -488,7 +514,7 @@ fn provider_retry_backoff(attempt: usize) -> Duration {
 
 #[cfg(test)]
 fn provider_retry_backoff(_attempt: usize) -> Duration {
-    Duration::ZERO
+    Duration::from_millis(100)
 }
 
 fn package_user_agent() -> String {
@@ -1065,6 +1091,7 @@ fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinki
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::cancellation::{AgentCancellationHandle, is_run_canceled};
     use crate::providers::{ChatMessage, ProviderRequest};
 
     #[derive(Debug, Clone)]
@@ -1192,6 +1219,23 @@ mod tests {
             "{error}"
         );
         assert_eq!(delivered.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn retry_backoff_sleep_observes_cancellation_promptly() {
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let started = Instant::now();
+        let canceler = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            handle.cancel();
+        });
+
+        let error = sleep_cancellable(Duration::from_secs(5), &cancellation).unwrap_err();
+        canceler.join().unwrap();
+
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

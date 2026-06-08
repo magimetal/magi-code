@@ -20,6 +20,9 @@ pub struct Usage {
     pub reasoning_tokens: Option<u64>,
 }
 
+const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
+const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ProviderEvent {
     TextDelta(String),
@@ -81,6 +84,7 @@ impl StreamParser {
                 events.extend(parsed.events);
             }
         }
+        self.ensure_event_buffer_within_limit()?;
         Ok(StreamParseOutcome {
             events,
             semantic_progress,
@@ -521,8 +525,7 @@ impl StreamParser {
                 let pending_created = !self.tool_calls.contains_key(&key);
                 let pending = self.pending_for_key(&key, provider_index);
                 semantic_progress |= pending_created;
-                if !delta.is_empty() {
-                    pending.arguments_text.push_str(delta);
+                if Self::push_tool_arguments_delta(pending, delta)? {
                     semantic_progress = true;
                 }
             }
@@ -566,12 +569,10 @@ impl StreamParser {
             if let Some(arguments) = raw_arguments {
                 let arguments_text = arguments_as_text(arguments);
                 if raw_arguments_can_complete {
-                    if pending.arguments_text != arguments_text {
-                        pending.arguments_text = arguments_text;
+                    if Self::set_tool_arguments_text(pending, arguments_text)? {
                         semantic_progress = true;
                     }
-                } else if !arguments_text.is_empty() {
-                    pending.arguments_text.push_str(&arguments_text);
+                } else if Self::push_tool_arguments_delta(pending, &arguments_text)? {
                     semantic_progress = true;
                 }
             }
@@ -592,6 +593,51 @@ impl StreamParser {
             }
         }
         Ok(semantic_progress)
+    }
+
+    fn ensure_event_buffer_within_limit(&self) -> anyhow::Result<()> {
+        if self.event_buffer.len() <= MAX_SSE_EVENT_BUFFER_BYTES {
+            return Ok(());
+        }
+        Err(ProviderError::stream_terminal(format!(
+            "provider SSE event exceeded maximum buffered size of {MAX_SSE_EVENT_BUFFER_BYTES} bytes before a frame boundary"
+        ))
+        .into())
+    }
+
+    fn push_tool_arguments_delta(
+        pending: &mut PendingToolCall,
+        delta: &str,
+    ) -> anyhow::Result<bool> {
+        if delta.is_empty() {
+            return Ok(false);
+        }
+        let next_len = pending.arguments_text.len().saturating_add(delta.len());
+        if next_len > MAX_TOOL_ARGUMENT_BYTES {
+            return Err(ProviderError::stream_terminal(format!(
+                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
+            ))
+            .into());
+        }
+        pending.arguments_text.push_str(delta);
+        Ok(true)
+    }
+
+    fn set_tool_arguments_text(
+        pending: &mut PendingToolCall,
+        arguments_text: String,
+    ) -> anyhow::Result<bool> {
+        if arguments_text.len() > MAX_TOOL_ARGUMENT_BYTES {
+            return Err(ProviderError::stream_terminal(format!(
+                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
+            ))
+            .into());
+        }
+        if pending.arguments_text == arguments_text {
+            return Ok(false);
+        }
+        pending.arguments_text = arguments_text;
+        Ok(true)
     }
 }
 
@@ -623,6 +669,16 @@ fn merge_pending_tool_call(
     if !source.arguments_text.is_empty() {
         let target_arguments = std::mem::take(&mut target.arguments_text);
         target.arguments_text = source.arguments_text;
+        let next_len = target
+            .arguments_text
+            .len()
+            .saturating_add(target_arguments.len());
+        if next_len > MAX_TOOL_ARGUMENT_BYTES {
+            return Err(ProviderError::stream_terminal(format!(
+                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
+            ))
+            .into());
+        }
         target.arguments_text.push_str(&target_arguments);
     }
     target.emitted |= source.emitted;
@@ -1415,6 +1471,82 @@ mod tests {
                 })
             ]
         );
+    }
+
+    #[test]
+    fn stream_parser_rejects_oversized_incomplete_event_buffer() {
+        let mut parser = StreamParser::default();
+        let leak_marker = "plain-buffer-leak-marker";
+        let chunk = format!(
+            "data: {leak_marker}{}",
+            "x".repeat(MAX_SSE_EVENT_BUFFER_BYTES)
+        );
+
+        let error = parser.push_chunk(&chunk).unwrap_err().to_string();
+
+        assert!(error.contains("maximum buffered size"), "{error}");
+        assert!(!error.contains(leak_marker), "{error}");
+        assert!(error.len() < 256, "{error}");
+    }
+
+    #[test]
+    fn stream_parser_rejects_oversized_tool_arguments_delta() {
+        let mut parser = StreamParser::default();
+        let leak_marker = "plain-tool-argument-leak-marker";
+        let first_delta = format!(
+            "{leak_marker}{}",
+            "x".repeat((MAX_TOOL_ARGUMENT_BYTES / 2) - leak_marker.len())
+        );
+        let second_delta = "y".repeat((MAX_TOOL_ARGUMENT_BYTES / 2) + 1);
+        let first_event = json!({
+            "type":"response.function_call_arguments.delta",
+            "item_id":"call_1",
+            "delta": first_delta,
+        });
+        let second_event = json!({
+            "type":"response.function_call_arguments.delta",
+            "item_id":"call_1",
+            "delta": second_delta,
+        });
+
+        parser
+            .push_chunk(&format!("data: {first_event}\n\n"))
+            .unwrap();
+        let error = parser
+            .push_chunk(&format!("data: {second_event}\n\n"))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("tool call arguments"), "{error}");
+        assert!(error.contains("maximum size"), "{error}");
+        assert!(!error.contains(leak_marker), "{error}");
+        assert!(error.len() < 256, "{error}");
+    }
+
+    #[test]
+    fn stream_parser_rejects_oversized_complete_tool_arguments() {
+        let mut parser = StreamParser::default();
+        let arguments = format!(
+            "{{\"payload\":\"{}\"}}",
+            "x".repeat(MAX_TOOL_ARGUMENT_BYTES)
+        );
+        let event = json!({
+            "type":"response.output_item.done",
+            "item":{
+                "type":"function_call",
+                "call_id":"call_1",
+                "name":"read",
+                "arguments": arguments,
+            }
+        });
+
+        let error = parser
+            .push_chunk(&format!("data: {event}\n\n"))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("tool call arguments"), "{error}");
+        assert!(error.contains("maximum size"), "{error}");
     }
 
     #[test]

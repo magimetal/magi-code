@@ -1363,6 +1363,48 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
     );
 }
 
+#[test]
+fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = ActiveCancelingProvider::new(Arc::clone(&cancel), 100);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "stream forever",
+                tools: None,
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::new(cancel),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+            },
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert_eq!(
+        assistant_chunk_text(&session.read_events().unwrap()),
+        "chunk-0"
+    );
+    assert!(
+        session
+            .read_events()
+            .unwrap()
+            .iter()
+            .all(|event| event.event_type != "assistant_output")
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn hooks_warn_continue_and_do_not_change_provider_tool_output() {

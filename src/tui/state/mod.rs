@@ -128,6 +128,8 @@ pub(crate) struct MissionControlState {
     pub(crate) git_pane: GitPaneState,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
+    pub(crate) active_assistant_text: String,
+    pub(crate) active_thinking_text: String,
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) assistant_reveal_transcript_baseline: Option<usize>,
     pub(crate) assistant_reveal_final_answer_seen: bool,
@@ -1106,6 +1108,8 @@ impl MissionControlState {
         self.active_tool_transcripts.clear();
         self.running_prompt = None;
         self.assistant_streaming = false;
+        self.active_assistant_text.clear();
+        self.active_thinking_text.clear();
         self.active_thinking_transcript_index = None;
         self.assistant_reveal_transcript_baseline = None;
         self.assistant_reveal_final_answer_seen = false;
@@ -1284,6 +1288,8 @@ impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
             OutputEvent::SessionHeader { model, cwd, .. } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
                 self.assistant_streaming = false;
                 self.push_transcript(format!(
                     "session: {model}{PADDED_INLINE_SEPARATOR}{}",
@@ -1291,6 +1297,8 @@ impl MissionControlState {
                 ))
             }
             OutputEvent::UserPrompt { text } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
                 self.assistant_streaming = false;
                 self.assistant_reveal_transcript_baseline = Some(self.transcript.len());
                 self.assistant_reveal_final_answer_seen = false;
@@ -1313,25 +1321,31 @@ impl MissionControlState {
                 );
             }
             OutputEvent::ThinkingSummaryDelta { text } => {
+                self.finish_assistant_live_redaction();
                 self.assistant_streaming = false;
                 self.append_thinking_delta(text);
             }
             OutputEvent::ThinkingSummaryComplete { text } => {
+                self.finish_assistant_live_redaction();
                 self.assistant_streaming = false;
                 self.reconcile_thinking_summary(text);
             }
             OutputEvent::AssistantDelta { text } => {
+                self.finish_thinking_live_redaction();
                 self.assistant_streaming = true;
                 self.append_assistant_delta(text);
             }
             OutputEvent::AssistantComplete { text } => {
                 self.assistant_streaming = false;
+                self.finish_assistant_live_redaction();
                 if !text.trim().is_empty() {
                     self.assistant_reveal_final_answer_seen = true;
                 }
                 self.reconcile_assistant_text(text);
             }
             OutputEvent::Diagnostic { level, message } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
                 self.assistant_streaming = false;
                 self.push_transcript(format!(
                     "{}: {}",
@@ -1340,10 +1354,14 @@ impl MissionControlState {
                 ));
             }
             OutputEvent::HookDiagnostic { diagnostic } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
                 self.assistant_streaming = false;
                 self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
             }
             OutputEvent::ToolStarted { call, label } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
                 if !call.id.trim().is_empty() {
                     self.start_tool_transcript(call, label);
                 }
@@ -1353,6 +1371,8 @@ impl MissionControlState {
                 result,
                 summary,
             } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
                 self.finish_tool_transcript(
                     ActivityId::new(call.id.clone()),
                     call.name.clone(),
@@ -1393,6 +1413,7 @@ impl MissionControlState {
 
     pub(crate) fn finish_assistant_streaming(&mut self) {
         if self.assistant_streaming {
+            self.finish_assistant_live_redaction();
             self.assistant_streaming = false;
             self.invalidate_transcript_cache();
         }
@@ -1604,14 +1625,31 @@ impl MissionControlState {
             .map(|index| index.saturating_sub(drained));
     }
 
-    fn append_assistant_delta(&mut self, text: &str) {
+    fn finish_assistant_live_redaction(&mut self) {
+        self.active_assistant_text.clear();
+    }
+
+    fn finish_thinking_live_redaction(&mut self) {
+        self.active_thinking_text.clear();
         self.active_thinking_transcript_index = None;
-        let drained = transcript::append_assistant_delta(&mut self.transcript, text);
+    }
+
+    fn append_assistant_delta(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.active_thinking_transcript_index = None;
+        self.active_assistant_text.push_str(text);
+        let drained = transcript::reconcile_assistant_text(
+            &mut self.transcript,
+            self.active_assistant_text.as_str(),
+        );
         self.normalize_transcript_indices_after_drain(drained);
         self.invalidate_transcript_cache();
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
+        self.active_assistant_text.clear();
         self.active_thinking_transcript_index = None;
         let drained = transcript::reconcile_assistant_text(&mut self.transcript, text);
         self.normalize_transcript_indices_after_drain(drained);
@@ -1619,21 +1657,29 @@ impl MissionControlState {
     }
 
     fn append_thinking_delta(&mut self, text: &str) {
-        let text = transcript::sanitize_preview(text);
         if text.is_empty() {
             return;
         }
+        self.active_thinking_text.push_str(text);
+        self.reconcile_active_thinking_summary();
+    }
+
+    fn reconcile_active_thinking_summary(&mut self) {
+        let text = transcript::sanitize_preview(&self.active_thinking_text);
+        if text.is_empty() {
+            return;
+        }
+        let line = format!("thinking: {text}");
         if let Some(index) = self.active_thinking_transcript_index
-            && let Some(line) = self.transcript.get_mut(index)
-            && line.starts_with("thinking: ")
+            && let Some(transcript_line) = self.transcript.get_mut(index)
+            && transcript_line.starts_with("thinking: ")
         {
-            line.push_str(&text);
+            *transcript_line = line;
             self.invalidate_transcript_cache();
             return;
         }
         let index = self.transcript.len();
-        let drained =
-            transcript::push_transcript(&mut self.transcript, format!("thinking: {text}"));
+        let drained = transcript::push_transcript(&mut self.transcript, line);
         self.normalize_transcript_indices_after_drain(drained);
         self.active_thinking_transcript_index = Some(
             index
@@ -1645,6 +1691,7 @@ impl MissionControlState {
     }
 
     fn reconcile_thinking_summary(&mut self, text: &str) {
+        self.active_thinking_text.clear();
         let text = transcript::sanitize_preview(text);
         if text.is_empty() {
             self.active_thinking_transcript_index = None;
@@ -3745,6 +3792,25 @@ mod tests {
     }
 
     #[test]
+    fn thinking_summary_deltas_redact_split_secret_preview() {
+        let secret = "sentinelThinkingPreview123";
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+            text: "Bear".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+            text: "er ".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+            text: format!("{secret}\n"),
+        });
+
+        let joined = state.transcript.join("\n");
+        assert!(joined.contains("Bearer <redacted>"), "{joined}");
+        assert!(!joined.contains(secret), "{joined}");
+    }
+
+    #[test]
     fn thinking_summary_deltas_update_one_active_transcript_entry() {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
@@ -4346,6 +4412,31 @@ mod tests {
         });
 
         assert_eq!(state.transcript, vec!["assistant: Hello world".to_string()]);
+    }
+
+    #[test]
+    fn assistant_deltas_redact_split_secret_preview_without_buffering_safe_text() {
+        let secret = "sentinelAssistantPreview123";
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "Answer: ".to_string(),
+        });
+
+        assert_eq!(state.transcript, vec!["assistant: Answer: ".to_string()]);
+
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "api_".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "key=".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: format!("{secret}\n"),
+        });
+
+        let joined = state.transcript.join("\n");
+        assert!(joined.contains("api_key=<redacted>"), "{joined}");
+        assert!(!joined.contains(secret), "{joined}");
     }
 
     #[test]

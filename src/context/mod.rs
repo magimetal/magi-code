@@ -415,13 +415,37 @@ pub(crate) struct ConversationReplay {
 }
 
 const REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
+const REPLAY_JSONL_MAX_LINES: usize = 100_000;
+const REPLAY_JSONL_MAX_BYTES: usize = 32 * 1024 * 1024;
 const UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT: usize = 128_000;
 const FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT: usize = 12_000;
 const FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT: usize = 4_000;
 const FAILED_TURN_RECOVERY_TOOL_OUTPUT_CHAR_LIMIT: usize = 3_000;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConversationReplayLimits {
+    max_lines: usize,
+    max_bytes: usize,
+}
+
+impl Default for ConversationReplayLimits {
+    fn default() -> Self {
+        Self {
+            max_lines: REPLAY_JSONL_MAX_LINES,
+            max_bytes: REPLAY_JSONL_MAX_BYTES,
+        }
+    }
+}
+
 pub(crate) fn build_conversation_replay(
     session: Option<&Session>,
+) -> anyhow::Result<ConversationReplay> {
+    build_conversation_replay_with_limits(session, ConversationReplayLimits::default())
+}
+
+fn build_conversation_replay_with_limits(
+    session: Option<&Session>,
+    limits: ConversationReplayLimits,
 ) -> anyhow::Result<ConversationReplay> {
     let Some(session) = session else {
         return Ok(ConversationReplay {
@@ -432,7 +456,7 @@ pub(crate) fn build_conversation_replay(
         });
     };
     let mut builder = ConversationReplayBuilder::default();
-    let tolerant = session.read_events_tolerant()?;
+    let tolerant = session.read_events_tolerant_bounded(limits.max_lines, limits.max_bytes)?;
     let (checkpoint, mut replay_diagnostics) =
         latest_valid_compaction_checkpoint(session.id(), &tolerant.events);
     let start_index = checkpoint
@@ -463,6 +487,7 @@ struct ConversationReplayBuilder {
     pending_assistant: String,
     assistant_chunks_in_current_response: bool,
     exact_provider_call_ids: std::collections::HashSet<String>,
+    pending_tool_call_ids: std::collections::HashSet<String>,
     active_turn: Option<ReplayTurn>,
 }
 
@@ -477,6 +502,7 @@ struct ReplayTurn {
     original_provider_visible_chars: usize,
     provider_activity_after_user: bool,
     cwd: Option<PathBuf>,
+    tool_call_ids: std::collections::HashSet<String>,
 }
 
 impl ConversationReplayBuilder {
@@ -530,10 +556,25 @@ impl ConversationReplayBuilder {
             Some(SessionEventKind::ProviderResponseItem) => {
                 self.flush_assistant_chunks();
                 if let Some(item) = event.payload.get("item").cloned() {
-                    if item.get("type").and_then(Value::as_str) == Some("function_call")
+                    let item_type = item.get("type").and_then(Value::as_str);
+                    if item_type == Some("function_call")
                         && let Some(call_id) = item.get("call_id").and_then(Value::as_str)
                     {
-                        self.exact_provider_call_ids.insert(call_id.to_string());
+                        self.register_tool_call_id(call_id);
+                    }
+                    if item_type == Some("function_call_output") {
+                        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                            self.push_legacy_note(event);
+                            return;
+                        };
+                        if !self.pending_tool_call_ids.remove(call_id) {
+                            self.replay_diagnostics.push(format!(
+                                "downgraded_orphan_provider_tool_result call_id={}",
+                                sanitize_recovery_text(call_id, 256)
+                            ));
+                            self.push_legacy_note(event);
+                            return;
+                        }
                     }
                     if provider_response_item_is_success_completion(&item)
                         && let Some(turn) = self.active_turn.as_mut()
@@ -580,6 +621,10 @@ impl ConversationReplayBuilder {
         let Some(turn) = self.active_turn.take() else {
             return;
         };
+        for call_id in &turn.tool_call_ids {
+            self.pending_tool_call_ids.remove(call_id);
+            self.exact_provider_call_ids.remove(call_id);
+        }
         let committed = turn.saw_completed_assistant || turn.saw_provider_success_completion;
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
@@ -670,6 +715,14 @@ impl ConversationReplayBuilder {
         self.push_message(ChatMessage::assistant(text));
     }
 
+    fn register_tool_call_id(&mut self, call_id: &str) {
+        self.exact_provider_call_ids.insert(call_id.to_string());
+        self.pending_tool_call_ids.insert(call_id.to_string());
+        if let Some(turn) = self.active_turn.as_mut() {
+            turn.tool_call_ids.insert(call_id.to_string());
+        }
+    }
+
     fn push_tool_call(&mut self, event: &SessionEvent) {
         let Some(call_id) = event.payload.get("id").and_then(Value::as_str) else {
             self.push_legacy_note(event);
@@ -687,7 +740,7 @@ impl ConversationReplayBuilder {
             .get("arguments")
             .cloned()
             .unwrap_or(Value::Null);
-        self.exact_provider_call_ids.insert(call_id.to_string());
+        self.register_tool_call_id(call_id);
         self.push_replay_item(ProviderConversationItem::ResponseItem(json!({
             "type": "function_call",
             "call_id": call_id,
@@ -703,6 +756,14 @@ impl ConversationReplayBuilder {
             return;
         };
         if call_id.trim().is_empty() {
+            self.push_legacy_note(event);
+            return;
+        }
+        if !self.pending_tool_call_ids.remove(call_id) {
+            self.replay_diagnostics.push(format!(
+                "downgraded_orphan_session_tool_result call_id={}",
+                sanitize_recovery_text(call_id, 256)
+            ));
             self.push_legacy_note(event);
             return;
         }
@@ -908,6 +969,19 @@ fn failed_turn_recovery_summary(turn: &ReplayTurn, oversized: bool) -> Option<St
         }
     }
 
+    let legacy_notes = failed_turn_legacy_notes(&turn.items);
+    if !legacy_notes.is_empty() {
+        summary.push_str("Downgraded/orphan session events:\n");
+        for note in legacy_notes {
+            summary.push_str("- ");
+            summary.push_str(&sanitize_recovery_text(
+                &note,
+                FAILED_TURN_RECOVERY_FIELD_CHAR_LIMIT,
+            ));
+            summary.push('\n');
+        }
+    }
+
     summary.push_str(
         "Pending next action: Continue from this recovered context and the later user prompt.\n",
     );
@@ -970,6 +1044,19 @@ fn failed_turn_tool_calls_without_results(items: &[ProviderConversationItem]) ->
                         .map(ToString::to_string)
                 }
             }
+            _ => None,
+        })
+        .collect()
+}
+
+fn failed_turn_legacy_notes(items: &[ProviderConversationItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => Some(format!("{event_type}: {content}")),
             _ => None,
         })
         .collect()
@@ -1405,6 +1492,126 @@ mod tests {
     }
 
     #[test]
+    fn conversation_replay_downgrades_orphan_tool_results_without_structured_replay() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"old request"})),
+            (
+                "tool_result",
+                json!({"call_id":"orphan_call","result":{"tool_name":"read","success":true,"content":"orphan output"}}),
+            ),
+            (
+                "provider_response_item",
+                json!({"item":{"type":"function_call_output","call_id":"orphan_provider","output":"provider orphan"}}),
+            ),
+            ("assistant_output", json!({"text":"done"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::LegacyReplayNote { event_type, content }
+                if event_type == "tool_result" && content.contains("orphan output")
+        )));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::LegacyReplayNote { event_type, content }
+                if event_type == "provider_response_item" && content.contains("provider orphan")
+        )));
+        assert!(!replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ToolResult(result) if result.call_id == "orphan_call"
+        )));
+        assert!(!replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ResponseItem(value)
+                if value.get("type").and_then(Value::as_str) == Some("function_call_output")
+        )));
+        assert!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .any(|message| message.contains("downgraded_orphan_session_tool_result"))
+        );
+        assert!(
+            replay
+                .replay_diagnostics
+                .iter()
+                .any(|message| message.contains("downgraded_orphan_provider_tool_result"))
+        );
+    }
+
+    #[test]
+    fn conversation_replay_downgrades_orphan_tool_result_with_call_id() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"old request"})),
+            (
+                "tool_call",
+                json!({"id":"call_1","name":"read","arguments":{"path":"a.txt"}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"matched output"}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"orphan duplicate output"}}),
+            ),
+            ("assistant_output", json!({"text":"done"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let structured_results = replay
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    ProviderConversationItem::ToolResult(result) if result.call_id == "call_1"
+                )
+            })
+            .count();
+
+        assert_eq!(structured_results, 1);
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::ToolResult(result)
+                if result.output == "matched output"
+        )));
+        assert!(replay.items.iter().any(|item| matches!(
+            item,
+            ProviderConversationItem::LegacyReplayNote { event_type, content }
+                if event_type == "tool_result" && content.contains("orphan duplicate output")
+        )));
+        assert!(replay.replay_diagnostics.iter().any(|message| {
+            message.contains("downgraded_orphan_session_tool_result") && message.contains("call_1")
+        }));
+    }
+
+    #[test]
     fn full_conversation_replay_excludes_local_only_session_events() {
         let temp = TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -1604,6 +1811,41 @@ mod tests {
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::User && message.content == "survives"
         ));
+    }
+
+    #[test]
+    fn conversation_replay_rejects_oversized_jsonl_without_materializing_all_events() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let event = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"x".repeat(512)}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!("{}\n", serde_json::to_string(&event).unwrap()),
+        )
+        .unwrap();
+
+        let error = build_conversation_replay_with_limits(
+            Some(&session),
+            ConversationReplayLimits {
+                max_lines: 100,
+                max_bytes: 128,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("session JSONL tolerant read limit exceeded"),
+            "{error}"
+        );
+        assert!(error.contains("bytes > 128 bytes"), "{error}");
     }
 
     #[test]

@@ -191,7 +191,6 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             }
             collector.cancellation.check()
         });
-    collector.cancellation.check()?;
     if let Err(error) = stream_result {
         if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
             collector
@@ -200,6 +199,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
         }
         return Err(error);
     }
+    collector.cancellation.check()?;
     Ok(tool_calls)
 }
 

@@ -610,7 +610,7 @@ fn required_non_blank_payload_string(
 
 pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
     let mut latest = None;
-    for event in session.read_events()? {
+    for event in session.read_events_tolerant()?.events {
         if event.kind() == Some(SessionEventKind::SessionTitle)
             && let Some(title) = event.payload.get("title").and_then(Value::as_str)
             && let Some(title) = sanitize_session_title(title)
@@ -623,7 +623,8 @@ pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>>
 
 pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
     Ok(session
-        .read_events()?
+        .read_events_tolerant()?
+        .events
         .into_iter()
         .filter(|event| event.kind() == Some(SessionEventKind::UserInput))
         .count())
@@ -861,6 +862,14 @@ impl Session {
     }
 
     pub fn read_events_tolerant(&self) -> anyhow::Result<TolerantSessionEvents> {
+        self.read_events_tolerant_bounded(usize::MAX, usize::MAX)
+    }
+
+    pub(crate) fn read_events_tolerant_bounded(
+        &self,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> anyhow::Result<TolerantSessionEvents> {
         validate_session_id(self.id.clone())?;
         if !self.path.exists() {
             return Ok(TolerantSessionEvents {
@@ -868,23 +877,55 @@ impl Session {
                 diagnostics: Vec::new(),
             });
         }
+        let metadata_len = fs::metadata(&self.path)
+            .map(|metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
+        if metadata_len > max_bytes {
+            anyhow::bail!(
+                "session JSONL tolerant read limit exceeded at {}: {} bytes > {} bytes",
+                self.path.display(),
+                metadata_len,
+                max_bytes
+            );
+        }
         let file = fs::File::open(&self.path)?;
         let mut events = Vec::new();
         let mut diagnostics = Vec::new();
+        let mut total_bytes = 0usize;
         for (index, line) in BufReader::new(file).lines().enumerate() {
             let line_number = index + 1;
+            if line_number > max_lines {
+                anyhow::bail!(
+                    "session JSONL tolerant read limit exceeded at {}: {} lines > {} lines",
+                    self.path.display(),
+                    line_number,
+                    max_lines
+                );
+            }
             match line {
-                Ok(line) => match serde_json::from_str::<SessionEvent>(&line) {
-                    Ok(event) => events.push(event),
-                    Err(error) => diagnostics.push(SessionReadDiagnostic {
-                        line: line_number,
-                        message: format!(
-                            "failed to parse session JSONL at {} line {}: {error}",
+                Ok(line) => {
+                    let line_bytes = line.len() + 1;
+                    total_bytes = total_bytes.saturating_add(line_bytes);
+                    if total_bytes > max_bytes {
+                        anyhow::bail!(
+                            "session JSONL tolerant read limit exceeded at {} line {}: {} bytes > {} bytes",
                             self.path.display(),
-                            line_number
-                        ),
-                    }),
-                },
+                            line_number,
+                            total_bytes,
+                            max_bytes
+                        );
+                    }
+                    match serde_json::from_str::<SessionEvent>(&line) {
+                        Ok(event) => events.push(event),
+                        Err(error) => diagnostics.push(SessionReadDiagnostic {
+                            line: line_number,
+                            message: format!(
+                                "failed to parse session JSONL at {} line {}: {error}",
+                                self.path.display(),
+                                line_number
+                            ),
+                        }),
+                    }
+                }
                 Err(error) => diagnostics.push(SessionReadDiagnostic {
                     line: line_number,
                     message: format!(
@@ -1189,6 +1230,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(session_user_input_count(&session).unwrap(), 2);
+    }
+
+    #[test]
+    fn session_title_and_user_count_tolerate_malformed_lines() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let first_title = SessionEvent::new_kind(
+            SessionEventKind::SessionTitle,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"title":"First title", "provider":"p", "model":"m"}),
+        );
+        let user_input = SessionEvent::new_kind(
+            SessionEventKind::UserInput,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"one"}),
+        );
+        let latest_title = SessionEvent::new_kind(
+            SessionEventKind::SessionTitle,
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"title":"Latest title", "provider":"p", "model":"m"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\nnot json\n{}\n{}\n",
+                serde_json::to_string(&first_title).unwrap(),
+                serde_json::to_string(&user_input).unwrap(),
+                serde_json::to_string(&latest_title).unwrap()
+            ),
+        )
+        .unwrap();
+
+        assert!(session.read_events().is_err());
+        assert_eq!(
+            latest_session_title(&session).unwrap().as_deref(),
+            Some("Latest title")
+        );
+        assert_eq!(session_user_input_count(&session).unwrap(), 1);
     }
 
     #[test]

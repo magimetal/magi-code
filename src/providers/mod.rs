@@ -30,16 +30,17 @@ mod tests {
         parse_codex_model_catalog_response,
     };
     use super::*;
-    use crate::agent::cancellation::{AgentCancellation, is_run_canceled};
+    use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
     use base64::Engine;
     use serde_json::{Value, json};
     use std::{
         collections::VecDeque,
+        io::{Read, Write},
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, AtomicUsize, Ordering},
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     #[derive(Default)]
@@ -219,6 +220,146 @@ mod tests {
             ),
         )
         .into()
+    }
+
+    fn cancel_after(
+        delay: Duration,
+        handle: AgentCancellationHandle,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            handle.cancel();
+        })
+    }
+
+    #[test]
+    fn provider_cancellation_during_header_wait_returns_promptly() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let release_server = Arc::new(AtomicBool::new(false));
+        let server_release = Arc::clone(&release_server);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut request_bytes = [0_u8; 2048];
+            let _ = stream.read(&mut request_bytes);
+            while !server_release.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            None,
+            base_url,
+            false,
+            ReqwestHttpTransport,
+        );
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let canceler = cancel_after(Duration::from_millis(50), handle);
+        let started = Instant::now();
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new_without_tools("codex-test", vec![ChatMessage::user("hello")]),
+                &cancellation,
+                &mut |_| Ok(()),
+            )
+            .unwrap_err();
+
+        release_server.store(true, Ordering::SeqCst);
+        canceler.join().unwrap();
+        server.join().unwrap();
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn provider_cancellation_during_idle_read_returns_promptly() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let release_server = Arc::new(AtomicBool::new(false));
+        let server_release = Arc::clone(&release_server);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut request_bytes = [0_u8; 2048];
+            let _ = stream.read(&mut request_bytes);
+            let headers = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: keep-alive\r\n\r\n";
+            stream.write_all(headers.as_bytes()).unwrap();
+            while !server_release.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let provider = OpenAiCompatibleProvider::custom(
+            "test",
+            "codex-test",
+            None,
+            base_url,
+            false,
+            ReqwestHttpTransport,
+        );
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let canceler = cancel_after(Duration::from_millis(50), handle);
+        let started = Instant::now();
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new_without_tools("codex-test", vec![ChatMessage::user("hello")]),
+                &cancellation,
+                &mut |_| Ok(()),
+            )
+            .unwrap_err();
+
+        release_server.store(true, Ordering::SeqCst);
+        canceler.join().unwrap();
+        server.join().unwrap();
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn provider_retry_backoff_observes_cancellation() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Error(retryable_503_error()),
+            ScriptStep::Chunks(vec!["data: [DONE]\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = provider_with_scripted_transport(transport);
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let canceler = cancel_after(Duration::from_millis(50), handle);
+        let started = Instant::now();
+        let mut events = Vec::new();
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new("codex-test", vec![]),
+                &cancellation,
+                &mut |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+
+        canceler.join().unwrap();
+        assert!(is_run_canceled(&error));
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        assert!(events.is_empty());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

@@ -1,6 +1,16 @@
-use crate::{output::redact_sensitive_text, providers::error::ProviderError};
+use crate::{
+    agent::cancellation::AgentCancellation, output::redact_sensitive_text,
+    providers::error::ProviderError,
+};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, sync::Mutex, sync::mpsc, thread, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    sync::Mutex,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -22,6 +32,15 @@ pub trait HttpTransport {
         request: HttpRequest,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()>;
+
+    fn stream_json_cancellable(
+        &self,
+        request: HttpRequest,
+        _cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_json(request, on_chunk)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,6 +52,15 @@ impl HttpTransport for ReqwestHttpTransport {
         request: HttpRequest,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+    }
+
+    fn stream_json_cancellable(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let HttpRequest {
             url, headers, body, ..
         } = request;
@@ -41,8 +69,12 @@ impl HttpTransport for ReqwestHttpTransport {
         for (name, value) in &headers {
             builder = builder.header(name, value);
         }
-        let response =
-            send_provider_request_with_header_timeout(builder, body, PROVIDER_READ_IDLE_TIMEOUT)?;
+        let response = send_provider_request_with_header_timeout(
+            builder,
+            body,
+            PROVIDER_READ_IDLE_TIMEOUT,
+            cancellation,
+        )?;
         if !response.status().is_success() {
             let status = response.status();
             let body = read_bounded_redacted_response_body(response);
@@ -53,7 +85,12 @@ impl HttpTransport for ReqwestHttpTransport {
             )
             .into());
         }
-        stream_reader_with_idle_timeout(response, PROVIDER_READ_IDLE_TIMEOUT, on_chunk)
+        stream_reader_with_idle_timeout(
+            response,
+            PROVIDER_READ_IDLE_TIMEOUT,
+            cancellation,
+            on_chunk,
+        )
     }
 }
 
@@ -61,6 +98,7 @@ fn send_provider_request_with_header_timeout(
     builder: reqwest::blocking::RequestBuilder,
     body: Value,
     idle_timeout: Duration,
+    cancellation: &AgentCancellation,
 ) -> anyhow::Result<reqwest::blocking::Response> {
     run_provider_header_wait_with_idle_timeout(
         move || {
@@ -70,12 +108,14 @@ fn send_provider_request_with_header_timeout(
                 .map_err(|error| ProviderError::transport(error.to_string()).into())
         },
         idle_timeout,
+        cancellation,
     )
 }
 
 fn run_provider_header_wait_with_idle_timeout<T, F>(
     operation: F,
     idle_timeout: Duration,
+    cancellation: &AgentCancellation,
 ) -> anyhow::Result<T>
 where
     T: Send + 'static,
@@ -86,13 +126,20 @@ where
         let _ = sender.send(operation());
     });
 
-    match receiver.recv_timeout(idle_timeout) {
+    match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
         Ok(result) => result,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(ProviderError::transport(format!(
             "provider response header timeout after {}s without bytes",
             idle_timeout.as_secs()
         ))
         .into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
+            cancellation.check()?;
+            Err(ProviderError::transport(
+                "provider response header wait worker disconnected".to_string(),
+            )
+            .into())
+        }
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(ProviderError::transport(
             "provider response header wait worker disconnected".to_string(),
         )
@@ -100,9 +147,37 @@ where
     }
 }
 
+fn recv_timeout_cancellable<T>(
+    receiver: &mpsc::Receiver<T>,
+    timeout: Duration,
+    cancellation: &AgentCancellation,
+) -> Result<T, mpsc::RecvTimeoutError> {
+    const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+    let start = Instant::now();
+    loop {
+        if cancellation.is_canceled() {
+            return Err(mpsc::RecvTimeoutError::Disconnected);
+        }
+        let elapsed = start.elapsed();
+        if elapsed >= timeout {
+            return Err(mpsc::RecvTimeoutError::Timeout);
+        }
+        let remaining = timeout.saturating_sub(elapsed);
+        let wait = remaining.min(CANCEL_POLL_INTERVAL);
+        match receiver.recv_timeout(wait) {
+            Ok(value) => return Ok(value),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(mpsc::RecvTimeoutError::Disconnected);
+            }
+        }
+    }
+}
+
 fn stream_reader_with_idle_timeout<R>(
     mut reader: R,
     idle_timeout: Duration,
+    cancellation: &AgentCancellation,
     on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()>
 where
@@ -128,7 +203,7 @@ where
 
     let mut pending_utf8 = Vec::new();
     loop {
-        match receiver.recv_timeout(idle_timeout) {
+        match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
             Ok(Ok(bytes)) if bytes.is_empty() => break,
             Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
             Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
@@ -138,6 +213,10 @@ where
                     idle_timeout.as_secs()
                 ))
                 .into());
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
+                cancellation.check()?;
+                break;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
@@ -318,6 +397,7 @@ mod tests {
         run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
         stream_reader_with_idle_timeout,
     };
+    use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
     use std::{
         io::{self, Read},
         sync::{
@@ -362,6 +442,7 @@ mod tests {
                 Ok(())
             },
             Duration::from_millis(100),
+            &AgentCancellation::default(),
         )
         .unwrap_err()
         .to_string();
@@ -381,6 +462,7 @@ mod tests {
         let error = stream_reader_with_idle_timeout(
             StalledReader,
             Duration::from_millis(100),
+            &AgentCancellation::default(),
             &mut |chunk| {
                 chunks.push(chunk.to_string());
                 Ok(())
@@ -392,6 +474,54 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(error.contains("idle timeout"), "{error}");
         assert!(chunks.is_empty());
+    }
+
+    #[test]
+    fn provider_header_wait_observes_cancellation_before_idle_timeout() {
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let started = Instant::now();
+        let canceler = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            handle.cancel();
+        });
+
+        let error = run_provider_header_wait_with_idle_timeout(
+            move || {
+                std::thread::sleep(Duration::from_secs(5));
+                Ok(())
+            },
+            Duration::from_secs(5),
+            &cancellation,
+        )
+        .unwrap_err();
+        canceler.join().unwrap();
+
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn provider_stream_idle_wait_observes_cancellation_before_idle_timeout() {
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let started = Instant::now();
+        let canceler = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            handle.cancel();
+        });
+
+        let error = stream_reader_with_idle_timeout(
+            StalledReader,
+            Duration::from_secs(5),
+            &cancellation,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+        canceler.join().unwrap();
+
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
