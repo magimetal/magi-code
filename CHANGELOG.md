@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.28.4] - 2026-06-08
+
 ### Fixed
 
 - Fixed provider POST waits before response headers so they time out on the provider read-idle window instead of waiting for the broad stream wall timeout.

@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.28.4`
+
+`v0.28.4` is a patch release because it contains focused streaming, transcript, session replay, and cancellation reliability fixes.
+
+Before tagging `v0.28.4`:
+
+1. Confirm `Cargo.toml` has `version = "0.28.4"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.28.4] - YYYY-MM-DD` section.
+3. Confirm the `v0.28.4` changelog calls out:
+   - Provider response-header, idle SSE read, retry backoff, and post-delta cancellation returning promptly.
+   - Pending assistant transcript chunks flushing before canceled runs finish.
+   - Streaming assistant/thinking transcript redaction for credentials split across provider deltas.
+   - Orphaned or duplicate tool results downgrading to bounded legacy replay notes.
+   - Oversized session JSONL, SSE event buffers, and tool-call arguments failing with bounded sanitized errors.
+   - Mission Control standalone Alt prompt focus working while modal overlays are active.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.28.4`.
+8. Publish a GitHub Release for `v0.28.4` using the changelog notes.
+
+Do not tag `v0.28.4` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.28.3`, or from a dirty working tree.
+
 ## Release `v0.28.3`
 
 `v0.28.3` is a patch release because it contains a focused custom OpenAI-compatible Responses provider reasoning-summary fix.
