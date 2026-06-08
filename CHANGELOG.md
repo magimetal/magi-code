@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control double standalone Alt prompt focus so it works while modal overlays are active instead of modal key handling swallowing the second Alt press.
+
 ## [0.28.3] - 2026-06-02
 
 ### Fixed

@@ -335,18 +335,6 @@ fn handle_key_inner_at(
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
 
-    let modal_viewports = modal::ModalKeyViewports {
-        system_prompt: system_prompt_viewport,
-        login_picker: login_picker_viewport,
-        model_picker: model_picker_viewport,
-        sessions_modal: sessions_modal_viewport,
-        skills_modal: skills_modal_viewport,
-    };
-    if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
-        state.clear_pending_standalone_alt();
-        return action;
-    }
-
     if is_standalone_alt_key(key) {
         if state
             .last_standalone_alt
@@ -360,6 +348,19 @@ fn handle_key_inner_at(
         }
         return InputAction::None;
     }
+
+    let modal_viewports = modal::ModalKeyViewports {
+        system_prompt: system_prompt_viewport,
+        login_picker: login_picker_viewport,
+        model_picker: model_picker_viewport,
+        sessions_modal: sessions_modal_viewport,
+        skills_modal: skills_modal_viewport,
+    };
+    if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
+        state.clear_pending_standalone_alt();
+        return action;
+    }
+
     state.clear_pending_standalone_alt();
 
     if state.running_prompt_cancelable()
@@ -1130,6 +1131,45 @@ mod tests {
             ),
             InputAction::None
         );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
+    fn double_alt_focuses_prompt_with_modal_active() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        state.open_system_prompt_modal("modal content".to_string());
+        let first = Instant::now();
+        let standalone_alt = modified_key(KeyCode::Null, KeyModifiers::ALT);
+
+        assert_eq!(
+            handle_key_at(
+                standalone_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first
+            ),
+            InputAction::None
+        );
+        assert!(state.system_prompt_modal_visible());
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_alt.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                standalone_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.system_prompt_modal_visible());
         assert!(state.is_prompt_focused());
         assert!(state.last_standalone_alt.is_none());
     }
