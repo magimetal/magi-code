@@ -33,19 +33,20 @@ impl HttpTransport for ReqwestHttpTransport {
         request: HttpRequest,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        let HttpRequest {
+            url, headers, body, ..
+        } = request;
         let client = provider_client()?;
-        let mut builder = client.post(&request.url);
-        for (name, value) in &request.headers {
+        let mut builder = client.post(&url);
+        for (name, value) in &headers {
             builder = builder.header(name, value);
         }
-        let response = builder
-            .json(&request.body)
-            .send()
-            .map_err(|error| ProviderError::transport(error.to_string()))?;
+        let response =
+            send_provider_request_with_header_timeout(builder, body, PROVIDER_READ_IDLE_TIMEOUT)?;
         if !response.status().is_success() {
             let status = response.status();
             let body = read_bounded_redacted_response_body(response);
-            let endpoint = sanitize_provider_error_url(&request.url);
+            let endpoint = sanitize_provider_error_url(&url);
             return Err(ProviderError::http_status(
                 status.as_u16(),
                 format!("provider request failed for {endpoint} with status {status}: {body}"),
@@ -53,6 +54,49 @@ impl HttpTransport for ReqwestHttpTransport {
             .into());
         }
         stream_reader_with_idle_timeout(response, PROVIDER_READ_IDLE_TIMEOUT, on_chunk)
+    }
+}
+
+fn send_provider_request_with_header_timeout(
+    builder: reqwest::blocking::RequestBuilder,
+    body: Value,
+    idle_timeout: Duration,
+) -> anyhow::Result<reqwest::blocking::Response> {
+    run_provider_header_wait_with_idle_timeout(
+        move || {
+            builder
+                .json(&body)
+                .send()
+                .map_err(|error| ProviderError::transport(error.to_string()).into())
+        },
+        idle_timeout,
+    )
+}
+
+fn run_provider_header_wait_with_idle_timeout<T, F>(
+    operation: F,
+    idle_timeout: Duration,
+) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+{
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let _ = sender.send(operation());
+    });
+
+    match receiver.recv_timeout(idle_timeout) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(ProviderError::transport(format!(
+            "provider response header timeout after {}s without bytes",
+            idle_timeout.as_secs()
+        ))
+        .into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ProviderError::transport(
+            "provider response header wait worker disconnected".to_string(),
+        )
+        .into()),
     }
 }
 
@@ -271,10 +315,15 @@ mod tests {
     use super::{
         provider_client, provider_client_builder, provider_client_is_cached,
         read_bounded_redacted_response_body_with_limit, redact_response_body,
-        sanitize_provider_error_url, stream_reader_with_idle_timeout,
+        run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
+        stream_reader_with_idle_timeout,
     };
     use std::{
         io::{self, Read},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
         time::{Duration, Instant},
     };
 
@@ -298,6 +347,31 @@ mod tests {
             std::thread::sleep(Duration::from_secs(5));
             Ok(0)
         }
+    }
+
+    #[test]
+    fn provider_header_timeout_returns_before_blocking_send_finishes() {
+        let finished = Arc::new(AtomicBool::new(false));
+        let operation_finished = Arc::clone(&finished);
+        let started = Instant::now();
+
+        let error = run_provider_header_wait_with_idle_timeout(
+            move || {
+                std::thread::sleep(Duration::from_secs(5));
+                operation_finished.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            Duration::from_millis(100),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            error.contains("provider response header timeout"),
+            "{error}"
+        );
+        assert!(!finished.load(Ordering::SeqCst));
     }
 
     #[test]

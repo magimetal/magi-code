@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed provider POST waits before response headers so they time out on the provider read-idle window instead of waiting for the broad stream wall timeout.
 - Fixed Mission Control double standalone Alt prompt focus so it works while modal overlays are active instead of modal key handling swallowing the second Alt press.
 
 ## [0.28.3] - 2026-06-02
