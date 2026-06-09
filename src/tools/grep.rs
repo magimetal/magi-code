@@ -7,6 +7,7 @@ use super::{
         spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
     },
 };
+use crate::agent::cancellation::AgentCancellation;
 use regex::Regex;
 use serde_json::json;
 use std::{
@@ -30,19 +31,26 @@ use super::fff::{FffContentSearchMode, FffContentSearchRequest};
 use std::os::unix::process::CommandExt;
 
 impl ToolRuntime {
-    pub(super) fn ffgrep(&self, args: FfgrepArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn ffgrep(
+        &self,
+        args: FfgrepArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
         let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
         let path = self.resolve_existing_with_policy(
             &path_arg,
             self.ffgrep_absolute_paths,
             "tools.ffgrep.absolute_paths",
         )?;
+        cancellation.check()?;
         if let Ok(result) = self.ffgrep_fff_adapter(args.clone(), FffContentSearchMode::Regex)
             && result.success
         {
             return Ok(result);
         }
-        if let Some(result) = self.ffgrep_rg(&args.pattern, &path, args.limit, args.context)? {
+        if let Some(result) =
+            self.ffgrep_rg(&args.pattern, &path, args.limit, args.context, cancellation)?
+        {
             return Ok(result);
         }
         self.ffgrep_fallback(
@@ -50,6 +58,7 @@ impl ToolRuntime {
             &path,
             args.limit.unwrap_or(100),
             args.context.unwrap_or(0),
+            cancellation,
         )
     }
 
@@ -115,8 +124,9 @@ impl ToolRuntime {
         path: &Path,
         limit: Option<usize>,
         context: Option<usize>,
+        cancellation: &AgentCancellation,
     ) -> anyhow::Result<Option<ToolResult>> {
-        self.ffgrep_rg_with_bin(pattern, path, limit, context, Path::new("rg"))
+        self.ffgrep_rg_with_bin(pattern, path, limit, context, Path::new("rg"), cancellation)
     }
 
     pub(super) fn ffgrep_rg_with_bin(
@@ -126,6 +136,7 @@ impl ToolRuntime {
         limit: Option<usize>,
         context: Option<usize>,
         rg_bin: &Path,
+        cancellation: &AgentCancellation,
     ) -> anyhow::Result<Option<ToolResult>> {
         let mut command = Command::new(rg_bin);
         command.arg("--line-number").arg("--color").arg("never");
@@ -160,6 +171,9 @@ impl ToolRuntime {
         let start = Instant::now();
         let mut timed_out = false;
         let cleanup = loop {
+            if cancellation.is_canceled() {
+                break terminate_child_tree_and_wait(&mut child)?;
+            }
             if let Some(status) = child.try_wait()? {
                 break CleanupOutcome::completed(Some(status));
             }
@@ -173,6 +187,10 @@ impl ToolRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
+        if cancellation.is_canceled() {
+            let _ = terminate_child_tree_and_wait(&mut child);
+            cancellation.check()?;
+        }
         let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
         let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
         let mut reader_warnings = Vec::new();
@@ -217,6 +235,7 @@ impl ToolRuntime {
         path: &Path,
         limit: usize,
         context: usize,
+        cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         self.ffgrep_fallback_with_limits(
             pattern,
@@ -224,6 +243,7 @@ impl ToolRuntime {
             limit,
             context,
             DEFAULT_FFGREP_FALLBACK_LIMITS,
+            cancellation,
         )
     }
 
@@ -234,6 +254,7 @@ impl ToolRuntime {
         limit: usize,
         context: usize,
         limits: FfgrepFallbackLimits,
+        cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let regex = Regex::new(pattern)?;
         let start = Instant::now();
@@ -249,6 +270,7 @@ impl ToolRuntime {
                     context,
                     limits,
                     start,
+                    cancellation,
                 },
                 &mut scan,
             )?;
@@ -259,6 +281,9 @@ impl ToolRuntime {
             }) {
                 if scan.truncated || scan.timed_out {
                     break;
+                }
+                if cancellation.is_canceled() {
+                    cancellation.check()?;
                 }
                 if start.elapsed() >= limits.max_elapsed {
                     scan.timed_out = true;
@@ -279,6 +304,7 @@ impl ToolRuntime {
                             context,
                             limits,
                             start,
+                            cancellation,
                         },
                         &mut scan,
                     )?;
@@ -324,6 +350,7 @@ struct FfgrepFallbackFileRequest<'a> {
     context: usize,
     limits: FfgrepFallbackLimits,
     start: Instant,
+    cancellation: &'a AgentCancellation,
 }
 
 fn process_ffgrep_fallback_file(
@@ -333,6 +360,7 @@ fn process_ffgrep_fallback_file(
     if scan.truncated || scan.timed_out {
         return Ok(());
     }
+    request.cancellation.check()?;
     if request.start.elapsed() >= request.limits.max_elapsed {
         scan.timed_out = true;
         scan.truncated = true;
@@ -352,6 +380,7 @@ fn process_ffgrep_fallback_file(
     let mut previous: VecDeque<(usize, String)> = VecDeque::new();
     let mut after_remaining = 0usize;
     for (index, line) in BufReader::new(handle).lines().enumerate() {
+        request.cancellation.check()?;
         if request.start.elapsed() >= request.limits.max_elapsed {
             scan.timed_out = true;
             scan.truncated = true;

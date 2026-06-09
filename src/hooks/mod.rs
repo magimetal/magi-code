@@ -522,6 +522,19 @@ impl HookRuntime {
             .enumerate()
             .filter(|(_, hook)| hook.matches_tool(&call.name))
         {
+            if let Some(context) = context
+                && context.cancellation.is_canceled()
+            {
+                let diagnostic = self.diagnostic(
+                    phase,
+                    call,
+                    hook,
+                    HookFailureCategory::Runner,
+                    result.is_some(),
+                    "prompt canceled".to_string(),
+                );
+                return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+            }
             let activity = self.hook_activity(context, phase, call, hook, index);
             let started_record = HookLifecycleRecord::started(
                 phase,
@@ -578,7 +591,12 @@ impl HookRuntime {
                 continue;
             }
             let run_started = Instant::now();
-            match self.run_command(&hook.command, &payload_text, hook) {
+            match self.run_command(
+                &hook.command,
+                &payload_text,
+                hook,
+                context.map(|context| &context.cancellation),
+            ) {
                 Ok(run) if run.success() => {
                     lifecycle_records
                         .push(started_record.success(Some(run_started.elapsed().as_millis())));
@@ -717,6 +735,7 @@ impl HookRuntime {
         command: &str,
         stdin_json: &str,
         hook: &HookDefinition,
+        cancellation: Option<&crate::agent::cancellation::AgentCancellation>,
     ) -> anyhow::Result<HookRun> {
         if stdin_json.len() > HOOK_MAX_STDIN_BYTES {
             return Ok(HookRun::stdin_error(io::Error::new(
@@ -768,6 +787,11 @@ impl HookRuntime {
         let mut stdin_error = None;
         let mut observed_status = None;
         let cleanup = loop {
+            if let Some(cancellation) = cancellation
+                && cancellation.is_canceled()
+            {
+                break crate::tools::process::terminate_child_tree_and_wait(&mut child)?;
+            }
             if !stdin_done && stdin_error.is_none() {
                 match stdin_rx.try_recv() {
                     Ok(Ok(())) => stdin_done = true,
@@ -797,6 +821,12 @@ impl HookRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
+        if let Some(cancellation) = cancellation
+            && cancellation.is_canceled()
+        {
+            let _ = crate::tools::process::terminate_child_tree_and_wait(&mut child);
+            return Err(crate::agent::cancellation::AgentRunCanceled.into());
+        }
         let stdin_join_timed_out = if !stdin_done && stdin_error.is_none() {
             match recv_thread_completion_with_timeout(&stdin_rx, PIPE_READER_JOIN_TIMEOUT) {
                 Some(Ok(())) => {

@@ -2800,13 +2800,12 @@ fn context_usage_emits_again_before_tool_continuation_request() {
         .enumerate()
         .filter_map(|(index, event)| match event {
             OutputEvent::ContextUsage {
-                max_tokens, source, ..
-            } if matches!(
-                source,
-                crate::output::ContextUsageSource::FallbackEstimate
-                    | crate::output::ContextUsageSource::TokenizerEstimate
-            ) =>
-            {
+                max_tokens,
+                source:
+                    crate::output::ContextUsageSource::FallbackEstimate
+                    | crate::output::ContextUsageSource::TokenizerEstimate,
+                ..
+            } => {
                 assert_eq!(*max_tokens, 1_200);
                 Some(index)
             }

@@ -94,7 +94,10 @@ pub struct CliArgs {
     #[arg(long, help = "Override provider name")]
     pub provider: Option<String>,
 
-    #[arg(long, help = "Override provider API key for this process")]
+    #[arg(
+        long,
+        help = "Deprecated: override provider API key for this process; prefer provider-specific environment variables or /login because argv can be exposed"
+    )]
     pub api_key: Option<String>,
 
     #[arg(long, help = "Do not create or attach to a session")]
@@ -119,6 +122,11 @@ pub fn run(args: CliArgs) -> Result<()> {
 
     let cwd = env::current_dir()?;
     validate_tui_launch(&args)?;
+    if args.api_key.is_some() {
+        eprintln!(
+            "warning: --api-key is deprecated because command-line arguments can be exposed by process listings; prefer provider-specific environment variables or /login"
+        );
+    }
     let paths = McPaths::resolve()?;
     paths.ensure_runtime_dirs()?;
     let (config, settings) = crate::config::load_config_with_settings(
@@ -348,6 +356,22 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn clap_definition_is_valid() {
+        <CliArgs as clap::CommandFactory>::command().debug_assert();
+    }
+
+    #[test]
+    fn api_key_help_warns_but_still_parses_for_compatibility() {
+        let help = <CliArgs as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("--api-key"));
+        assert!(help.contains("Deprecated"));
+        let args = CliArgs::parse_from(["magi-code", "--api-key", "placeholder"]);
+        assert_eq!(args.api_key.as_deref(), Some("placeholder"));
     }
 
     #[test]

@@ -329,18 +329,22 @@ impl ToolRuntime {
         arguments: Value,
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolResult> {
+        context.cancellation.check()?;
         let tool = ToolCapability::from_dispatch_name(name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
         match tool {
             ToolCapability::Read => {
                 self.read(serde_json::from_value::<ReadArgs>(arguments)?.validate()?)
             }
-            ToolCapability::Bash => self.bash(serde_json::from_value(arguments)?),
+            ToolCapability::Bash => {
+                self.bash(serde_json::from_value(arguments)?, &context.cancellation)
+            }
             ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
             ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
-            ToolCapability::Ffgrep => {
-                self.ffgrep(serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?)
-            }
+            ToolCapability::Ffgrep => self.ffgrep(
+                serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::Fffind => {
                 self.fffind(serde_json::from_value::<FffindArgs>(arguments)?.validate()?)
             }
@@ -369,10 +373,14 @@ impl ToolRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::args::{
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FFGREP_OUTPUT_MAX_BYTES,
-        FILE_EDIT_MAX_COUNT, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES,
-        FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, FfgrepArgs, FfgrepFallbackLimits, WebSearchArgs,
+    use crate::{
+        agent::cancellation::AgentCancellation,
+        tools::args::{
+            BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FFGREP_OUTPUT_MAX_BYTES,
+            FILE_EDIT_MAX_COUNT, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
+            FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, FfgrepArgs,
+            FfgrepFallbackLimits, WebSearchArgs,
+        },
     };
     use serde_json::json;
     use std::{
@@ -2007,7 +2015,14 @@ mod tests {
         make_executable(&fake);
         let start = Instant::now();
         let result = runtime
-            .ffgrep_rg_with_bin("match", temp.path(), Some(5), None, &fake)
+            .ffgrep_rg_with_bin(
+                "match",
+                temp.path(),
+                Some(5),
+                None,
+                &fake,
+                &AgentCancellation::default(),
+            )
             .unwrap()
             .unwrap();
         assert!(start.elapsed() < Duration::from_secs(1));
@@ -2033,7 +2048,14 @@ mod tests {
         fs::write(&fake, "#!/bin/sh\necho file:1:match\nsleep 10\n").unwrap();
         make_executable(&fake);
         let result = runtime
-            .ffgrep_rg_with_bin("match", temp.path(), Some(10), None, &fake)
+            .ffgrep_rg_with_bin(
+                "match",
+                temp.path(),
+                Some(10),
+                None,
+                &fake,
+                &AgentCancellation::default(),
+            )
             .unwrap()
             .unwrap();
         assert!(!result.success);
@@ -2046,7 +2068,7 @@ mod tests {
         let (temp, runtime) = runtime();
         fs::write(temp.path().join("a.txt"), "one\nmatch\nthree\n").unwrap();
         let result = runtime
-            .ffgrep_fallback("match", temp.path(), 10, 1)
+            .ffgrep_fallback("match", temp.path(), 10, 1, &AgentCancellation::default())
             .unwrap();
         assert!(result.content.contains("a.txt:1:one"));
         assert!(result.content.contains("a.txt:2:match"));
@@ -2057,7 +2079,9 @@ mod tests {
     fn ffgrep_fallback_stops_at_limit_without_scanning_all_matches() {
         let (temp, runtime) = runtime();
         fs::write(temp.path().join("a.txt"), b"match\nmatch\n\0later match\n").unwrap();
-        let result = runtime.ffgrep_fallback("match", temp.path(), 2, 0).unwrap();
+        let result = runtime
+            .ffgrep_fallback("match", temp.path(), 2, 0, &AgentCancellation::default())
+            .unwrap();
         assert_eq!(result.content.lines().count(), 2);
         assert_eq!(result.metadata["engine"], "rust");
         assert_eq!(result.metadata["matches_returned"], 2);
@@ -2087,6 +2111,7 @@ mod tests {
                     max_files: 1,
                     max_bytes: 1024,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
         assert_eq!(file_bound.metadata["truncated"], true);
@@ -2105,6 +2130,7 @@ mod tests {
                     max_files: 100,
                     max_bytes: 1,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
         assert_eq!(byte_bound.metadata["truncated"], true);
@@ -2122,6 +2148,7 @@ mod tests {
                     max_files: 100,
                     max_bytes: 1024,
                 },
+                &AgentCancellation::default(),
             )
             .unwrap();
         assert!(!elapsed_bound.success);
@@ -2136,7 +2163,7 @@ mod tests {
         fs::write(temp.path().join("bin.dat"), b"early match\n\0hidden").unwrap();
         fs::write(temp.path().join("a.txt"), "visible match\n").unwrap();
         let result = runtime
-            .ffgrep_fallback("match", temp.path(), 10, 0)
+            .ffgrep_fallback("match", temp.path(), 10, 0, &AgentCancellation::default())
             .unwrap();
         assert!(result.content.contains("visible match"));
         assert!(!result.content.contains("early match"));
@@ -2637,6 +2664,7 @@ mod tests {
                     &temp.path().join("src"),
                     Some(limit),
                     Some(context),
+                    &AgentCancellation::default(),
                 )
                 .unwrap()
                 .expect("direct rg should spawn");
@@ -2925,11 +2953,7 @@ mod tests {
         root: &Path,
         external_root: bool,
     ) -> Vec<FfgrepFffAdapterBenchCase> {
-        let default_paths = if external_root {
-            &["src"][..]
-        } else {
-            &["src"][..]
-        };
+        let default_paths = &["src"][..];
         let plain_defaults = if external_root {
             &["function", "const ", "class ", "import "][..]
         } else {
@@ -3024,6 +3048,7 @@ mod tests {
         metadata.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_ffgrep_fff_adapter_bench_observation(
         runtime: &ToolRuntime,
         engine: FfgrepFffAdapterBenchEngine,
@@ -3061,6 +3086,7 @@ mod tests {
                         &runtime.cwd_canonical.join(path),
                         Some(limit),
                         Some(context),
+                        &AgentCancellation::default(),
                     )
                     .expect("ffgrep fff adapter benchmark direct rg dispatch")
                     .expect("ffgrep fff adapter benchmark rg should spawn"),
@@ -3194,6 +3220,7 @@ mod tests {
         format!("{:x}", hasher.finalize())[..16].to_string()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ffgrep_fff_adapter_benchmark_line(
         scenario: &str,
         root_label: &str,
@@ -3343,7 +3370,7 @@ mod tests {
                 &absolute_root,
             );
 
-            let (current, adapter) = if scenario_count % 2 == 0 {
+            let (current, adapter) = if scenario_count.is_multiple_of(2) {
                 let current = run_ffgrep_fff_adapter_bench_observation(
                     &runtime,
                     FfgrepFffAdapterBenchEngine::DirectRg,

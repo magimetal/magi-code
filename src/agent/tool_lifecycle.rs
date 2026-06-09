@@ -288,10 +288,11 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
         )?;
         let turn_id = format!("turn-{}", run.turn_state.iteration());
         let message_id = format!("tool-{}", activity.activity_id.as_str());
-        let dispatch_context = ToolDispatchContext::new_with_hook_context(
+        let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
             Some(activity.activity_id.clone()),
             activity.activity_sender.clone(),
             run.hook_context.for_tool_call(turn_id, message_id),
+            run.cancellation.clone(),
         );
         let outcome = execute_tool_call(
             run.tools,

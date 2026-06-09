@@ -530,6 +530,10 @@ fn print_fffind_benchmark_line(value: Value) {
     println!("{FFFIND_BENCH_PREFIX}{value}");
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "benchmark output builder mirrors JSON fields for call-site clarity"
+)]
 fn fffind_benchmark_line(
     cfg: &FffindBenchConfig,
     scenario: &str,
@@ -943,7 +947,7 @@ fn paired_speedup_stats(ratios: &mut [f64]) -> Option<ContentSearchPairedSpeedup
         return None;
     }
     ratios.sort_by(f64::total_cmp);
-    let median = if ratios.len() % 2 == 0 {
+    let median = if ratios.len().is_multiple_of(2) {
         let upper = ratios.len() / 2;
         (ratios[upper - 1] + ratios[upper]) / 2.0
     } else {
@@ -1603,6 +1607,10 @@ fn print_content_search_benchmark_line(value: Value) {
     println!("{CONTENT_SEARCH_BENCH_PREFIX}{value}");
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "benchmark output builder mirrors JSON fields for call-site clarity"
+)]
 fn content_search_benchmark_line(
     cfg: &ContentSearchBenchConfig,
     scenario: &str,
@@ -1660,6 +1668,10 @@ fn content_search_benchmark_line(
     value
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "benchmark harness records each scenario dimension explicitly"
+)]
 fn record_content_search_observation(
     cfg: &ContentSearchBenchConfig,
     scenario_count: &mut usize,
@@ -1840,6 +1852,10 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "benchmark harness coordinates paired engines with explicit dimensions"
+)]
 fn run_content_search_engine_pair(
     cfg: &ContentSearchBenchConfig,
     scenario_count: &mut usize,

@@ -7,7 +7,10 @@ use super::{
         spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
     },
 };
-use crate::shell::runtime::{self, ShellStdin};
+use crate::{
+    agent::cancellation::AgentCancellation,
+    shell::runtime::{self, ShellStdin},
+};
 use serde_json::json;
 use std::{
     sync::{
@@ -19,7 +22,11 @@ use std::{
 };
 
 impl ToolRuntime {
-    pub(super) fn bash(&self, args: BashArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn bash(
+        &self,
+        args: BashArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
         args.validate()?;
         let command = args
             .effective_command()
@@ -57,6 +64,9 @@ impl ToolRuntime {
         let start = Instant::now();
         let mut timed_out = false;
         let cleanup = loop {
+            if cancellation.is_canceled() {
+                break terminate_child_tree_and_wait(&mut child)?;
+            }
             if let Some(status) = child.try_wait()? {
                 break CleanupOutcome::completed(Some(status));
             }
@@ -70,6 +80,10 @@ impl ToolRuntime {
             }
             thread::sleep(Duration::from_millis(20));
         };
+        if cancellation.is_canceled() {
+            let _ = terminate_child_tree_and_wait(&mut child);
+            cancellation.check()?;
+        }
         let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
         let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
         let mut reader_warnings = Vec::new();
@@ -118,7 +132,16 @@ impl ToolRuntime {
 
 #[cfg(test)]
 mod tests {
-    use crate::tools::{BashToolSettings, ToolRuntime, ToolSettings};
+    use crate::{
+        agent::cancellation::AgentCancellation,
+        output::ToolDispatchContext,
+        tools::{BashToolSettings, ToolRuntime, ToolSettings},
+    };
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        thread,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn bash_allows_shell_expansion_by_default() {
@@ -153,6 +176,36 @@ mod tests {
             "{}",
             result.content
         );
+    }
+
+    #[test]
+    fn bash_cancellation_stops_running_process_promptly() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut context = ToolDispatchContext::new(None, None);
+        context.cancellation = AgentCancellation::new(Arc::clone(&cancel));
+        let started = Instant::now();
+        let cancel_handle = Arc::clone(&cancel);
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            cancel_handle.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+
+        let result = runtime.dispatch_with_context(
+            "bash",
+            serde_json::json!({"command":"sleep 2", "timeout":10}),
+            context,
+        );
+        canceller.join().unwrap();
+
+        assert!(!result.success);
+        assert!(
+            result.content.contains("prompt canceled"),
+            "{}",
+            result.content
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

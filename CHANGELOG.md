@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added CI Rust checks for formatting, build, tests, clippy warnings, and pull-request public API SemVer compatibility validation.
+
+### Changed
+
+- Deprecated `--api-key` help text with runtime warning to steer users toward provider-specific environment variables or `/login`.
+
+### Fixed
+
+- Fixed cancellation propagation through tool dispatch and hook execution so canceled runs can terminate hook subprocesses promptly.
+- Fixed Rust quality warnings across agent tests, tool search/bash paths, output handling, subagent handling, and profiling helpers.
+
 ## [0.29.1] - 2026-06-09
 
 ### Added

@@ -333,11 +333,14 @@ impl HookContextMetadata {
     }
 }
 
+use crate::agent::cancellation::AgentCancellation;
+
 #[derive(Clone)]
 pub(crate) struct ToolDispatchContext {
     pub(crate) parent_activity_id: Option<ActivityId>,
     pub(crate) activity_sender: Option<ActivitySender>,
     pub(crate) hook_context: HookContextMetadata,
+    pub(crate) cancellation: AgentCancellation,
 }
 
 impl ToolDispatchContext {
@@ -357,10 +360,25 @@ impl ToolDispatchContext {
         activity_sender: Option<ActivitySender>,
         hook_context: HookContextMetadata,
     ) -> Self {
+        Self::new_with_hook_context_and_cancellation(
+            parent_activity_id,
+            activity_sender,
+            hook_context,
+            AgentCancellation::default(),
+        )
+    }
+
+    pub(crate) fn new_with_hook_context_and_cancellation(
+        parent_activity_id: Option<ActivityId>,
+        activity_sender: Option<ActivitySender>,
+        hook_context: HookContextMetadata,
+        cancellation: AgentCancellation,
+    ) -> Self {
         Self {
             parent_activity_id,
             activity_sender,
             hook_context,
+            cancellation,
         }
     }
 }

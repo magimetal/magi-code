@@ -287,6 +287,8 @@ See [Security notes](docs/features/security.md) and [Tools and safety model](doc
 
 ## Project docs
 
+Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pull requests against the base branch. New public exports should be intentional and covered by `tests/foundation.rs` or equivalent external-use evidence.
+
 - [Feature documentation](docs/features/)
 - [Release checklist and update policy](docs/release.md)
 - [PRDs](docs/prd/)

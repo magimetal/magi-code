@@ -449,7 +449,10 @@ impl SubagentScheduler {
         let mut observed_stall = false;
 
         while remaining > 0 {
-            self.config.cancellation.check()?;
+            if self.config.cancellation.is_canceled() {
+                self.cancel_unfinished_tasks();
+                self.config.cancellation.check()?;
+            }
             match receiver.recv_timeout(self.wait.poll_interval) {
                 Ok(event) => {
                     if let Err(error) = self.apply_worker_event(event, &mut results, &mut remaining)
@@ -631,6 +634,14 @@ impl SubagentScheduler {
             .iter()
             .filter(|state| !state.completed)
             .all(|state| state.last_progress.is_none())
+    }
+
+    fn cancel_unfinished_tasks(&mut self) {
+        for state in &mut self.states {
+            if !state.completed {
+                state.cancel_handle.cancel();
+            }
+        }
     }
 
     fn fail_task(

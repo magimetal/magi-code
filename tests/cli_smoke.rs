@@ -157,15 +157,11 @@ fn print_mode_streams_and_persists_session_with_local_provider() {
     assert_eq!(events[chunk_index]["payload"]["text"], "SMOKE_DONE");
     assert_eq!(events[output_index]["payload"]["text"], "SMOKE_DONE");
     assert!(
-        event_types
-            .iter()
-            .any(|event_type| *event_type == "tool_call"),
+        event_types.contains(&"tool_call"),
         "event order: {event_types:?}"
     );
     assert!(
-        event_types
-            .iter()
-            .any(|event_type| *event_type == "tool_result"),
+        event_types.contains(&"tool_result"),
         "event order: {event_types:?}"
     );
 }
