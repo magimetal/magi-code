@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.28.5] - 2026-06-09
+
 ### Changed
 
 - Changed dynamic `AGENTS.md` instruction context delimiters to use explicit `<Additional-Context-Files>` and `<Context File=...>` wrappers in provider-visible prompt construction.
