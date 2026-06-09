@@ -6,13 +6,29 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Added
-
-- Added configurable nested `parallel_subagents` depth with default depth 2, settings-bounded depth 1–4, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
-
 ### Changed
 
 - Switched production `ffgrep` to FFF-first content search with fallback to existing `rg`/Rust behavior, preserving schema, cwd-relative `path:line:content`, hard visible limits, safe metadata, and documented deterministic ordering/context differences (ADR-0034).
+
+## [0.28.5] - 2026-06-09
+
+### Changed
+
+- Changed dynamic `AGENTS.md` instruction context delimiters to use explicit `<Additional-Context-Files>` and `<Context File=...>` wrappers in provider-visible prompt construction.
+
+### Added
+
+- Added opt-in provider-visible tool output compression for recognized `bash` commands (`git status`, `git diff`, `cargo check`, and `cargo test`) while preserving raw local and session tool results.
+- Added configurable nested `parallel_subagents` depth with default depth 2, settings-bounded depth 1–4, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
+
+### Fixed
+
+- Fixed Mission Control Git tab counter refresh so subagent changes and run completion update status counts without focusing the Git tab.
+- Fixed Mission Control transcript header context percentage and thinking-token values to use fixed-width fields, reducing horizontal jitter and stale glyph fragments during volatile updates.
+
+### Documentation
+
+- Regenerated repository agent guidance docs with root, docs, source, provider, tool, agent, and Mission Control knowledge bases.
 
 ## [0.28.4] - 2026-06-08
 

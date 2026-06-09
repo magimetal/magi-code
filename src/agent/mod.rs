@@ -8,6 +8,7 @@ mod session_persistence;
 mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
+mod tool_output_compression;
 mod turn_state;
 mod util;
 

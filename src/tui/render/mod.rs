@@ -1555,14 +1555,17 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
         let rendered_transcript = rendered_text_in_area(buffer, layout.transcript);
         let transcript = find_text(buffer, "Session:").unwrap();
-        let usage =
-            find_text(buffer, "Context 5%/272k • 🧠 Thinking: 0 • latest").unwrap_or_else(|| {
+        let usage = find_text(buffer, "Context   5%/272k • 🧠 Thinking:      0 • latest")
+            .unwrap_or_else(|| {
                 panic!("usage label missing from transcript: {rendered_transcript}")
             });
 
+        let latest = find_text(buffer, "latest").unwrap();
+
         assert_eq!(transcript.1, layout.transcript.y);
         assert_eq!(usage.1, layout.transcript.y);
-        assert!(usage.0 > layout.transcript.x + layout.transcript.width / 2);
+        assert_eq!(latest.1, layout.transcript.y);
+        assert!(latest.0 > layout.transcript.x + layout.transcript.width / 2);
     }
 
     #[test]

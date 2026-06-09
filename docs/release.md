@@ -44,6 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.28.5`
+
+`v0.28.5` is a minor release because it includes user-visible provider-visible tool output compression configuration and configurable nested `parallel_subagents` depth, plus Mission Control status fixes and prompt-context delimiter polish.
+
+Before tagging `v0.28.5`:
+
+1. Confirm `Cargo.toml` has `version = "0.28.5"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.28.5] - YYYY-MM-DD` section.
+3. Confirm the `v0.28.5` changelog calls out:
+   - Provider-visible tool output compression for recognized `bash` commands while preserving raw local/session results.
+   - Configurable nested `parallel_subagents` depth, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
+   - Mission Control Git tab counter refresh after subagent changes and run completion.
+   - Mission Control transcript header fixed-width context percentage and thinking-token values.
+   - Dynamic `AGENTS.md` context delimiter wrappers and regenerated repository agent guidance docs.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.28.5`.
+8. Publish a GitHub Release for `v0.28.5` using the changelog notes.
+
+Do not tag `v0.28.5` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.28.4`, or from a dirty working tree.
+
 ## Release `v0.28.4`
 
 `v0.28.4` is a patch release because it contains focused streaming, transcript, session replay, and cancellation reliability fixes.

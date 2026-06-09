@@ -116,11 +116,16 @@ Safety boundaries:
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
 - `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
 - Search outputs are bounded: `ffgrep` content output is capped at 64 KiB, EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and EXA provider-visible tool output 48 KiB with explicit `[truncated]` markers.
-- Visible tool output generally follows tool result content, except successful `skill` calls omit loaded bodies and `parallel_subagents` display only safe aggregate summaries. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
+- Visible tool output generally follows tool result content, except successful `skill` calls omit loaded bodies, `parallel_subagents` display only safe aggregate summaries, and opt-in provider-visible tool output compression can summarize recognized `bash` outputs only for the next provider request. Local/session raw `ToolResult` preservation remains unchanged. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
+
+## Provider-visible tool output compression
+
+`tools.output_compression.enabled` defaults to `false`. When enabled, recognized `bash` commands send deterministic curated summaries to the provider while local display and JSONL session tool results keep raw output. Current rules cover `git status`, `git diff`, `cargo check`, and `cargo test`; non-`bash`, unrecognized, and compound shell commands pass through unchanged. See [Tool output compression](tool-output-compression.md) for rule format, examples, and extension guidance.
 
 ## Related docs
 
+- [Tool output compression](tool-output-compression.md)
 - [Tool-call bash hooks](tool-call-hooks.md)
 - [Parallel subagents](parallel-subagents.md)
 
