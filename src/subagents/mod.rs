@@ -33,7 +33,8 @@ use std::{
 pub const MAX_SUBAGENT_TASKS: usize = 10;
 pub const DEFAULT_SUBAGENT_CONCURRENCY: usize = 4;
 pub const MAX_SUBAGENT_CONCURRENCY: usize = 4;
-pub const MAX_SUBAGENT_DEPTH: usize = 1;
+pub const DEFAULT_SUBAGENT_MAX_DEPTH: usize = 2;
+pub const MAX_SUBAGENT_MAX_DEPTH: usize = 4;
 #[cfg(not(test))]
 const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(120);
 #[cfg(test)]
@@ -203,8 +204,12 @@ fn run_parallel_subagents_with_wait(
     config: SubagentRunConfig,
     wait: SchedulerWaitConfig,
 ) -> anyhow::Result<ParallelSubagentsOutput> {
-    if config.depth >= MAX_SUBAGENT_DEPTH {
-        anyhow::bail!("parallel_subagents nesting limit reached");
+    if config.depth >= config.parent_tools.parallel_subagents_max_depth() {
+        anyhow::bail!(
+            "parallel_subagents nesting limit reached (depth {}, max_depth {})",
+            config.depth,
+            config.parent_tools.parallel_subagents_max_depth()
+        );
     }
     config.cancellation.check()?;
     let concurrency = args.validated_concurrency()?.min(args.tasks.len());
@@ -755,7 +760,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             parent_id: Some(batch_id.clone()),
             kind: ActivityKind::SubagentTask,
             status: ActivityStatus::Running,
-            metadata: subagent_task_activity_metadata(&id, &task),
+            metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1),
         },
     );
     let child_run = match child_agent_for_task(&task, config) {
@@ -920,9 +925,16 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
     }
 }
 
-fn subagent_task_activity_metadata(id: &str, task: &SubagentTask) -> ActivityMetadata {
-    let mut metadata = ActivityMetadata::new(format!("{} · {}", id, task.intent));
+fn subagent_task_activity_metadata(
+    id: &str,
+    task: &SubagentTask,
+    depth: usize,
+) -> ActivityMetadata {
+    let mut metadata = ActivityMetadata::new(format!("{} · depth {} · {}", id, depth, task.intent));
     metadata.detail = Some(subagent_prompt(id, task));
+    metadata
+        .fields
+        .push(("depth".to_string(), depth.to_string()));
     if let Some(identity) = &task.identity {
         metadata
             .fields
@@ -1602,6 +1614,7 @@ mod tests {
 
     struct NestedSubagentsProvider {
         requests: Mutex<Vec<ProviderRequest>>,
+        respect_schema_hiding: bool,
     }
 
     struct ChildCancelingProvider {
@@ -1707,6 +1720,14 @@ mod tests {
         fn new() -> Self {
             Self {
                 requests: Mutex::new(Vec::new()),
+                respect_schema_hiding: true,
+            }
+        }
+
+        fn ignoring_schema_hiding() -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                respect_schema_hiding: false,
             }
         }
     }
@@ -1718,9 +1739,11 @@ mod tests {
             on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             let has_tool_result = !request.tool_results().is_empty();
-            self.requests.lock().unwrap().push(request);
-            if has_tool_result {
-                on_event(ProviderEvent::TextDelta("nested rejected".to_string()))?;
+            self.requests.lock().unwrap().push(request.clone());
+            if self.respect_schema_hiding && !request.parallel_subagents_tool_enabled() {
+                on_event(ProviderEvent::TextDelta("schema hidden".to_string()))?;
+            } else if has_tool_result {
+                on_event(ProviderEvent::TextDelta("nested complete".to_string()))?;
             } else {
                 on_event(ProviderEvent::ToolCall(ToolCall {
                     id: "nested_1".to_string(),
@@ -2856,13 +2879,17 @@ mod tests {
             cwd: None,
         };
 
-        let metadata = subagent_task_activity_metadata("g1", &task);
+        let metadata = subagent_task_activity_metadata("g1", &task, 2);
         let expected_prompt = subagent_prompt("g1", &task);
 
-        assert_eq!(metadata.label, "g1 · inspect parent detail payload");
+        assert_eq!(
+            metadata.label,
+            "g1 · depth 2 · inspect parent detail payload"
+        );
         assert_eq!(
             metadata.fields,
             vec![
+                ("depth".to_string(), "2".to_string()),
                 ("identity".to_string(), "frontend-dev".to_string()),
                 ("agent".to_string(), "issue-43-plan".to_string()),
             ]
@@ -2915,10 +2942,11 @@ mod tests {
                 _ => None,
             })
             .expect("subagent task start event");
-        assert_eq!(task_metadata.label, "g1 · one");
+        assert_eq!(task_metadata.label, "g1 · depth 1 · one");
         assert_eq!(
             task_metadata.fields,
             vec![
+                ("depth".to_string(), "1".to_string()),
                 ("identity".to_string(), "frontend-dev".to_string()),
                 ("agent".to_string(), "reviewer".to_string()),
             ]
@@ -3087,6 +3115,50 @@ mod tests {
     #[test]
     fn nested_parallel_subagents_tool_call_is_rejected() {
         let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(NestedSubagentsProvider::ignoring_schema_hiding());
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.parent_tools = ToolRuntime::new_with_settings(
+            temp.path(),
+            crate::tools::ToolSettings {
+                parallel_subagents: crate::tools::ParallelSubagentsToolSettings {
+                    max_depth: 1,
+                    ..crate::tools::ParallelSubagentsToolSettings::default()
+                },
+                ..crate::tools::ToolSettings::default()
+            },
+        )
+        .unwrap();
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "launch nested".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+        assert_eq!(output.summary.completed, 1);
+        let requests = provider.requests.lock().unwrap();
+        let all_tool_results = requests
+            .iter()
+            .flat_map(|request| request.tool_results())
+            .collect::<Vec<_>>();
+        let nested_result = all_tool_results
+            .iter()
+            .find(|result| result.call_id == "nested_1")
+            .expect("nested tool result");
+        assert!(!nested_result.success);
+        assert!(nested_result.output.contains("nesting limit"));
+    }
+
+    #[test]
+    fn default_max_depth_allows_one_nested_batch_and_hides_schema_at_limit() {
+        let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(NestedSubagentsProvider::new());
         let output = run_parallel_subagents(
             ParallelSubagentsArgs {
@@ -3102,18 +3174,30 @@ mod tests {
             config(provider.clone(), temp.path()),
         )
         .unwrap();
+
         assert_eq!(output.summary.completed, 1);
         let requests = provider.requests.lock().unwrap();
+        assert!(
+            requests
+                .iter()
+                .any(ProviderRequest::parallel_subagents_tool_enabled),
+            "child request before max depth should expose parallel_subagents"
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| !request.parallel_subagents_tool_enabled()),
+            "grandchild request at max depth should hide parallel_subagents"
+        );
         let all_tool_results = requests
             .iter()
             .flat_map(|request| request.tool_results())
             .collect::<Vec<_>>();
-        let nested_result = all_tool_results
-            .iter()
-            .find(|result| result.call_id == "nested_1")
-            .expect("nested tool result");
-        assert!(!nested_result.success);
-        assert!(nested_result.output.contains("nesting limit"));
+        assert!(all_tool_results.iter().any(|result| {
+            result.call_id == "nested_1"
+                && result.success
+                && result.output.contains("schema hidden")
+        }));
     }
 
     #[test]
@@ -3228,7 +3312,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = Arc::new(CountingProvider::new("never"));
         let mut cfg = config(provider, temp.path());
-        cfg.depth = MAX_SUBAGENT_DEPTH;
+        cfg.depth = cfg.parent_tools.parallel_subagents_max_depth();
         let err = run_parallel_subagents(
             ParallelSubagentsArgs {
                 concurrency: None,

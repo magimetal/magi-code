@@ -66,6 +66,8 @@ Built-in `edit` keeps broad replacements explicit. Omitted or `false` `allow_mul
 
 `bash` / `shell` runs through the host shell with bounded output and configurable preflight. `tools.bash.shell_expansion` defaults to `true` for normal `$VAR`, `~`, command-substitution, and brace expansion; set it to `false` in `~/.mc/settings.json` to reject those expansion characters before execution.
 
+`parallel_subagents` can delegate up to 10 tasks with concurrency 1–4. Nested subagent batches are allowed to depth 2 by default; set `tools.parallel_subagents.max_depth` in `~/.mc/settings.json` to `1` for top-level-only delegation or up to `4` for deeper bounded nesting. Mission Control activity shows subagent depth, and providers stop seeing the `parallel_subagents` tool schema at the configured limit.
+
 ## Quick start
 
 Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional but recommended for fastest searches.

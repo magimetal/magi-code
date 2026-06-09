@@ -248,20 +248,44 @@ impl ToolCapability {
 }
 
 static MVP_TOOL_DEFINITIONS_JSON: OnceLock<Value> = OnceLock::new();
+static MVP_TOOL_DEFINITIONS_WITHOUT_PARALLEL_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
 
-fn build_mvp_tool_definitions_json() -> Value {
+fn build_tool_definitions_json(include_parallel_subagents: bool) -> Value {
     Value::Array(
         MVP_TOOL_CAPABILITIES
             .iter()
+            .filter(|tool| {
+                include_parallel_subagents || **tool != ToolCapability::ParallelSubagents
+            })
             .map(|tool| tool.provider_definition_json())
             .collect(),
     )
+}
+
+fn build_mvp_tool_definitions_json() -> Value {
+    build_tool_definitions_json(true)
+}
+
+fn build_mvp_tool_definitions_without_parallel_subagents_json() -> Value {
+    build_tool_definitions_json(false)
 }
 
 pub fn mvp_tool_definitions_json() -> Value {
     MVP_TOOL_DEFINITIONS_JSON
         .get_or_init(build_mvp_tool_definitions_json)
         .clone()
+}
+
+pub(crate) fn mvp_tool_definitions_json_with_parallel_subagents(
+    include_parallel_subagents: bool,
+) -> Value {
+    if include_parallel_subagents {
+        mvp_tool_definitions_json()
+    } else {
+        MVP_TOOL_DEFINITIONS_WITHOUT_PARALLEL_SUBAGENTS_JSON
+            .get_or_init(build_mvp_tool_definitions_without_parallel_subagents_json)
+            .clone()
+    }
 }
 
 #[cfg(test)]

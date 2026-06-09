@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added configurable nested `parallel_subagents` depth with default depth 2, settings-bounded depth 1–4, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
+
 ## [0.28.4] - 2026-06-08
 
 ### Fixed

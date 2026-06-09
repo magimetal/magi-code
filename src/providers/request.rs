@@ -125,6 +125,7 @@ pub struct ProviderRequest {
     explicit_reasoning_supported: bool,
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
+    parallel_subagents_tool_enabled: bool,
 }
 
 impl ProviderRequest {
@@ -278,6 +279,15 @@ impl ProviderRequest {
         self.prompt_cache_key.as_deref()
     }
 
+    pub(crate) fn with_parallel_subagents_tool_enabled(mut self, enabled: bool) -> Self {
+        self.parallel_subagents_tool_enabled = enabled;
+        self
+    }
+
+    pub(crate) fn parallel_subagents_tool_enabled(&self) -> bool {
+        self.parallel_subagents_tool_enabled
+    }
+
     fn from_messages(
         model: impl Into<String>,
         messages: Vec<ChatMessage>,
@@ -304,6 +314,7 @@ impl ProviderRequest {
             explicit_reasoning_supported: false,
             semantic_progress_timeout: None,
             prompt_cache_key: None,
+            parallel_subagents_tool_enabled: true,
         }
     }
 

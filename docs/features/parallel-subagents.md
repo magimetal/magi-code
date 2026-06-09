@@ -17,9 +17,9 @@ Limits and behavior:
 | Maximum tasks per batch | `10` |
 | Default concurrency | `4` |
 | Allowed requested concurrency | `1` to `4` |
-| Nesting depth limit | `1` |
+| Nesting depth limit | `2` by default; configurable with `tools.parallel_subagents.max_depth` (`1` to `4`) |
 
-Each child receives bounded inherited context and explicit task instructions. Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and effective tool settings as the parent unless narrowed by task context or overridden by a selected identity profile.
+Each child receives bounded inherited context and explicit task instructions. Children use the same provider, tools, skills, `AGENTS.md` discovery, context/cache behavior, and effective tool settings as the parent unless narrowed by task context or overridden by a selected identity profile. Subagent task activity metadata includes its depth so Mission Control can show where nested work sits. When the current subagent depth reaches `tools.parallel_subagents.max_depth`, `parallel_subagents` is omitted from provider tool schemas for that child; runtime dispatch still rejects direct recursive calls at the same limit.
 
 Hook behavior is inherited by default. Parent tool-call hooks can still match the top-level `parallel_subagents` tool call, and those parent hook lifecycle records persist in the parent session. Child subagent tool calls also inherit the same parent hook configuration when hooks are enabled and non-inert; inherited hooks run with each child task cwd and child tool/root constraints.
 
@@ -39,7 +39,7 @@ reasoning: high
 You are a frontend development specialist. Prioritize user-visible behavior, accessibility, small components, and browser validation when UI behavior changes.
 ```
 
-Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Profile overrides change only the selected child agent run. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime.
+Optional `model` uses provider-qualified `provider/model-name` syntax, including configured custom provider ids such as `local-ai/gpt-test`. Optional `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default reasoning behavior. Profile overrides change only the selected child agent run. Tools, auth source, permissions, skills, cwd, concurrency, and nesting limits stay inherited from the parent runtime. Set `tools.parallel_subagents.max_depth` in `~/.mc/settings.json` to control nesting depth; default is `2`, and `1` restores top-level-only subagents.
 
 ---
 

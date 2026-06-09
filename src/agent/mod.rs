@@ -462,6 +462,7 @@ impl AgentSession {
             base_conversation.clone(),
             None,
             prompt_cache_key.as_deref(),
+            run.tools,
         );
         self.ensure_request_context_fits(&initial_request)?;
         let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
@@ -516,6 +517,7 @@ impl AgentSession {
                 request_conversation,
                 run.semantic_progress_timeout,
                 prompt_cache_key.as_deref(),
+                run.tools,
             );
             self.ensure_request_context_fits(&request)?;
             let context_projection =
@@ -631,10 +633,15 @@ impl AgentSession {
         conversation: Vec<ProviderConversationItem>,
         semantic_progress_timeout: Option<Duration>,
         prompt_cache_key: Option<&str>,
+        tools: Option<&ToolRuntime>,
     ) -> ProviderRequest {
+        let parallel_subagents_tool_enabled = tools
+            .map(ToolRuntime::parallel_subagents_schema_enabled)
+            .unwrap_or(true);
         let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
-            .with_explicit_reasoning_support(self.explicit_reasoning_supported);
+            .with_explicit_reasoning_support(self.explicit_reasoning_supported)
+            .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled);
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }

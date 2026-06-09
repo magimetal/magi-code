@@ -9,7 +9,7 @@ use crate::{
         stream::StreamParser,
         transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
     },
-    tools::mvp_tool_definitions_json,
+    tools::mvp_tool_definitions_json_with_parallel_subagents,
 };
 use serde_json::{Value, json};
 use std::{
@@ -697,7 +697,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
         body["stream_options"] = json!({"include_usage": true});
     }
     if request.tools_enabled() {
-        body["tools"] = chat_completion_tools_json();
+        body["tools"] = chat_completion_tools_json(request.parallel_subagents_tool_enabled());
         body["tool_choice"] = json!("auto");
     }
     if request.explicit_reasoning_supported()
@@ -726,7 +726,9 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
     if request.tools_enabled() {
-        body["tools"] = mvp_tool_definitions_json();
+        body["tools"] = mvp_tool_definitions_json_with_parallel_subagents(
+            request.parallel_subagents_tool_enabled(),
+        );
         body["tool_choice"] = json!("auto");
     }
     if request.explicit_reasoning_supported() {
@@ -845,14 +847,18 @@ fn chat_completion_message_json(message: &ChatMessage) -> Value {
 
 static CHAT_COMPLETION_TOOLS_JSON: OnceLock<Value> = OnceLock::new();
 
-fn chat_completion_tools_json() -> Value {
-    CHAT_COMPLETION_TOOLS_JSON
-        .get_or_init(build_chat_completion_tools_json)
-        .clone()
+fn chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
+    if include_parallel_subagents {
+        CHAT_COMPLETION_TOOLS_JSON
+            .get_or_init(|| build_chat_completion_tools_json(true))
+            .clone()
+    } else {
+        build_chat_completion_tools_json(false)
+    }
 }
 
-fn build_chat_completion_tools_json() -> Value {
-    let tools = mvp_tool_definitions_json()
+fn build_chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
+    let tools = mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents)
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -945,7 +951,9 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
     if request.tools_enabled() {
-        body["tools"] = mvp_tool_definitions_json();
+        body["tools"] = mvp_tool_definitions_json_with_parallel_subagents(
+            request.parallel_subagents_tool_enabled(),
+        );
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(true);
     }
@@ -1092,18 +1100,18 @@ fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinki
 mod tests {
     use super::*;
     use crate::agent::cancellation::{AgentCancellationHandle, is_run_canceled};
-    use crate::providers::{ChatMessage, ProviderRequest};
+    use crate::tools::mvp_tool_definitions_json;
 
     #[derive(Debug, Clone)]
     struct NoopTransport;
 
     #[test]
     fn chat_completion_tools_cache_matches_uncached_transform_and_preserves_order() {
-        let cached = chat_completion_tools_json();
-        let rebuilt = build_chat_completion_tools_json();
+        let cached = chat_completion_tools_json(true);
+        let rebuilt = build_chat_completion_tools_json(true);
 
         assert_eq!(cached, rebuilt);
-        assert_eq!(chat_completion_tools_json(), cached);
+        assert_eq!(chat_completion_tools_json(true), cached);
         let chat_names = cached
             .as_array()
             .unwrap()
@@ -1146,7 +1154,7 @@ mod tests {
             false
         );
 
-        let chat_tools = chat_completion_tools_json();
+        let chat_tools = chat_completion_tools_json(true);
         let chat_edit = chat_tools
             .as_array()
             .unwrap()
@@ -1720,6 +1728,42 @@ mod tests {
         assert!(codex_body.get("tools").is_none());
         assert!(codex_body.get("tool_choice").is_none());
         assert!(codex_body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn provider_bodies_hide_parallel_subagents_when_request_disables_it() {
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
+            .with_parallel_subagents_tool_enabled(false);
+
+        let chat_body = openai_compatible_chat_completions_body("model-a", &request);
+        let chat_names = chat_body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(!chat_names.contains(&"parallel_subagents"));
+        assert!(chat_names.contains(&"read"));
+
+        let custom_body = openai_compatible_responses_body("model-a", &request);
+        let custom_names = custom_body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(!custom_names.contains(&"parallel_subagents"));
+        assert!(custom_names.contains(&"read"));
+
+        let codex_body = codex_responses_body("gpt-5", &request);
+        let codex_names = codex_body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(!codex_names.contains(&"parallel_subagents"));
+        assert!(codex_names.contains(&"read"));
     }
 
     #[test]

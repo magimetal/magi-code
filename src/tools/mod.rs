@@ -1,4 +1,8 @@
-use crate::{output::ToolDispatchContext, skills::SkillDiscovery};
+use crate::{
+    output::ToolDispatchContext,
+    skills::SkillDiscovery,
+    subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -18,8 +22,12 @@ pub(crate) mod process;
 mod skill;
 
 use args::{CodeSearchArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs, WebSearchArgs};
-pub(crate) use capability::MVP_TOOL_CAPABILITIES;
-pub use capability::{ToolCapability, mvp_tool_definitions_json};
+pub use capability::ToolCapability;
+#[allow(unused_imports)]
+pub use capability::mvp_tool_definitions_json;
+pub(crate) use capability::{
+    MVP_TOOL_CAPABILITIES, mvp_tool_definitions_json_with_parallel_subagents,
+};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolResultDisplay {
@@ -84,8 +92,28 @@ absolute_path_tool_settings!(
     EditToolSettings,
     WriteToolSettings,
     FfgrepToolSettings,
-    ParallelSubagentsToolSettings,
 );
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ParallelSubagentsToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+    #[serde(default = "default_subagent_max_depth")]
+    pub max_depth: usize,
+}
+
+impl Default for ParallelSubagentsToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+            max_depth: DEFAULT_SUBAGENT_MAX_DEPTH,
+        }
+    }
+}
+
+fn default_subagent_max_depth() -> usize {
+    DEFAULT_SUBAGENT_MAX_DEPTH
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BashToolSettings {
@@ -119,6 +147,8 @@ pub struct ToolRuntime {
     bash_absolute_paths: bool,
     bash_shell_expansion: bool,
     parallel_subagents_absolute_paths: bool,
+    parallel_subagents_max_depth: usize,
+    subagent_depth: usize,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
@@ -140,6 +170,11 @@ impl std::fmt::Debug for ToolRuntime {
                 "parallel_subagents_absolute_paths",
                 &self.parallel_subagents_absolute_paths,
             )
+            .field(
+                "parallel_subagents_max_depth",
+                &self.parallel_subagents_max_depth,
+            )
+            .field("subagent_depth", &self.subagent_depth)
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .finish_non_exhaustive()
@@ -171,6 +206,11 @@ impl ToolRuntime {
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
             parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
+            parallel_subagents_max_depth: settings
+                .parallel_subagents
+                .max_depth
+                .clamp(1, MAX_SUBAGENT_MAX_DEPTH),
+            subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
@@ -193,7 +233,7 @@ impl ToolRuntime {
     pub fn clone_for_cwd_with_subagent_depth(
         &self,
         cwd: &Path,
-        _depth: usize,
+        depth: usize,
     ) -> anyhow::Result<Self> {
         let cwd_canonical = cwd.canonicalize()?;
         Ok(Self {
@@ -206,6 +246,8 @@ impl ToolRuntime {
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
             parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
+            parallel_subagents_max_depth: self.parallel_subagents_max_depth,
+            subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
@@ -222,6 +264,14 @@ impl ToolRuntime {
 
     pub(crate) fn parallel_subagents_absolute_paths(&self) -> bool {
         self.parallel_subagents_absolute_paths
+    }
+
+    pub(crate) fn parallel_subagents_max_depth(&self) -> usize {
+        self.parallel_subagents_max_depth
+    }
+
+    pub(crate) fn parallel_subagents_schema_enabled(&self) -> bool {
+        self.subagent_depth < self.parallel_subagents_max_depth
     }
 
     pub(crate) fn dispatch_with_context(
@@ -321,6 +371,10 @@ mod tests {
         assert!(defaults.bash.absolute_paths);
         assert!(defaults.bash.shell_expansion);
         assert!(defaults.parallel_subagents.absolute_paths);
+        assert_eq!(
+            defaults.parallel_subagents.max_depth,
+            DEFAULT_SUBAGENT_MAX_DEPTH
+        );
 
         let omitted: ToolSettings = serde_json::from_value(json!({
             "read": {},
@@ -339,7 +393,7 @@ mod tests {
             "write": {"absolute_paths": false},
             "ffgrep": {"absolute_paths": false},
             "bash": {"absolute_paths": false, "shell_expansion": false},
-            "parallel_subagents": {"absolute_paths": false}
+            "parallel_subagents": {"absolute_paths": false, "max_depth": 1}
         }))
         .unwrap();
         assert!(!false_values.read.absolute_paths);
@@ -349,6 +403,7 @@ mod tests {
         assert!(!false_values.bash.absolute_paths);
         assert!(!false_values.bash.shell_expansion);
         assert!(!false_values.parallel_subagents.absolute_paths);
+        assert_eq!(false_values.parallel_subagents.max_depth, 1);
 
         let temp = TempDir::new().unwrap();
         let runtime = ToolRuntime::new_with_settings(temp.path(), false_values)
@@ -362,6 +417,8 @@ mod tests {
         assert!(!runtime.bash_absolute_paths);
         assert!(!runtime.bash_shell_expansion);
         assert!(!runtime.parallel_subagents_absolute_paths);
+        assert_eq!(runtime.parallel_subagents_max_depth, 1);
+        assert!(!runtime.parallel_subagents_schema_enabled());
     }
 
     #[test]
