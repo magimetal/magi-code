@@ -2102,7 +2102,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         ContextBudget {
             enabled: true,
-            max_tokens: 999,
+            max_tokens: 1200,
             reserve_tokens: 0,
             keep_recent_tokens: 0,
         },
@@ -2125,7 +2125,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
         event,
         OutputEvent::ContextUsage {
             current_tokens: 42,
-            max_tokens: 999,
+            max_tokens: 1200,
             reasoning_tokens: Some(9),
             ..
         }
@@ -2838,7 +2838,7 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 999,
+            max_tokens: 1200,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -2860,7 +2860,7 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
         event,
         OutputEvent::ContextUsage {
             current_tokens: 42,
-            max_tokens: 999,
+            max_tokens: 1200,
             ..
         }
     )));

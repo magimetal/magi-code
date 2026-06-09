@@ -24,17 +24,24 @@ use std::{
 };
 use walkdir::WalkDir;
 
+use super::fff::{FffContentSearchMode, FffContentSearchRequest};
+
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
 impl ToolRuntime {
     pub(super) fn ffgrep(&self, args: FfgrepArgs) -> anyhow::Result<ToolResult> {
-        let path_arg = args.path.unwrap_or_else(|| ".".to_string());
+        let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
         let path = self.resolve_existing_with_policy(
             &path_arg,
             self.ffgrep_absolute_paths,
             "tools.ffgrep.absolute_paths",
         )?;
+        if let Ok(result) = self.ffgrep_fff_adapter(args.clone(), FffContentSearchMode::Regex)
+            && result.success
+        {
+            return Ok(result);
+        }
         if let Some(result) = self.ffgrep_rg(&args.pattern, &path, args.limit, args.context)? {
             return Ok(result);
         }
@@ -44,6 +51,62 @@ impl ToolRuntime {
             args.limit.unwrap_or(100),
             args.context.unwrap_or(0),
         )
+    }
+
+    pub(super) fn ffgrep_fff_adapter(
+        &self,
+        args: FfgrepArgs,
+        mode: FffContentSearchMode,
+    ) -> anyhow::Result<ToolResult> {
+        let path_arg = args.path.unwrap_or_else(|| ".".to_string());
+        let resolved = self.resolve_existing_with_policy(
+            &path_arg,
+            self.ffgrep_absolute_paths,
+            "tools.ffgrep.absolute_paths",
+        )?;
+        if !resolved.starts_with(&self.cwd_canonical) {
+            anyhow::bail!("ffgrep fff path must be under cwd");
+        }
+        let path_filter = resolved
+            .strip_prefix(&self.cwd_canonical)
+            .map(Path::to_path_buf)
+            .ok()
+            .filter(|path| !path.as_os_str().is_empty());
+        let result = self.fff_search.content_search(FffContentSearchRequest {
+            cwd: self.cwd_canonical.clone(),
+            path_filter,
+            pattern: args.pattern,
+            mode,
+            limit: args.limit.unwrap_or(100),
+            context: args.context.unwrap_or(0),
+            wait: Duration::from_secs(5),
+        })?;
+        if mode == FffContentSearchMode::Regex && result.regex_fallback_error_present {
+            anyhow::bail!("ffgrep fff regex search failed; regex fallback error present");
+        }
+        Ok(ToolResult {
+            tool_name: tool_name::FFGREP.to_string(),
+            success: !result.timed_out,
+            content: result.lines.join("\n"),
+            metadata: json!({
+                (meta::ENGINE): "fff",
+                (meta::MATCHES_RETURNED): result.matches_returned,
+                "total_matches_seen": result.total_matches_seen,
+                (meta::TRUNCATED): result.truncated,
+                (meta::TIMED_OUT): result.timed_out,
+                (meta::INDEX_READY): result.index_ready,
+                "files_searched": result.files_searched,
+                "total_files": result.total_files,
+                "filtered_file_count": result.filtered_file_count,
+                "files_with_matches": result.files_with_matches,
+                "output_bytes": result.output_bytes,
+                "output_byte_limit": result.output_byte_limit,
+                "output_byte_truncated": result.output_byte_truncated,
+                "regex_fallback_error_present": result.regex_fallback_error_present,
+                "next_file_offset_nonzero": result.next_file_offset_nonzero,
+            }),
+            display: ToolResultDisplay::default(),
+        })
     }
 
     pub(super) fn ffgrep_rg(

@@ -408,6 +408,7 @@ struct HookPathPolicies {
     edit_absolute_paths: bool,
     write_absolute_paths: bool,
     ffgrep_absolute_paths: bool,
+    fffind_absolute_paths: bool,
 }
 
 impl HookPathPolicies {
@@ -417,6 +418,7 @@ impl HookPathPolicies {
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
+            fffind_absolute_paths: settings.fffind.absolute_paths,
         }
     }
 }
@@ -428,6 +430,7 @@ impl Default for HookPathPolicies {
             edit_absolute_paths: true,
             write_absolute_paths: true,
             ffgrep_absolute_paths: true,
+            fffind_absolute_paths: true,
         }
     }
 }
@@ -1302,6 +1305,13 @@ fn affected_path_source(tool_name: &str, policies: HookPathPolicies) -> Option<A
                 allow_absolute_paths: policies.ffgrep_absolute_paths,
             },
         }),
+        "fffind" => Some(AffectedPathSource {
+            kind: "read_target",
+            source: "request.path",
+            resolution: AffectedPathResolution::Existing {
+                allow_absolute_paths: policies.fffind_absolute_paths,
+            },
+        }),
         "write" => Some(AffectedPathSource {
             kind: "write_target",
             source: "request.path",
@@ -1645,6 +1655,20 @@ mod tests {
         );
         assert_eq!(read_payload["affected_paths"][0]["kind"], "read_target");
 
+        let fffind_payload = build_payload(
+            temp.path(),
+            HookPhase::Before,
+            &hook,
+            &call("fffind", json!({"query":"file", "path":"."})),
+            None,
+            &settings,
+        );
+        assert_eq!(fffind_payload["affected_paths"][0]["kind"], "read_target");
+        assert_eq!(
+            fffind_payload["affected_paths"][0]["source"],
+            "request.path"
+        );
+
         let bash_payload = build_payload(
             temp.path(),
             HookPhase::Before,
@@ -1691,6 +1715,7 @@ mod tests {
         let policies = HookPathPolicies::default();
         let read_paths = affected_path_values(&cwd, "read", &read_target, policies);
         let ffgrep_paths = affected_path_values(&cwd, "ffgrep", &outside, policies);
+        let fffind_paths = affected_path_values(&cwd, "fffind", &outside, policies);
         let write_paths = affected_path_values(&cwd, "write", &outside.join("new.txt"), policies);
         let edit_paths = affected_path_values(&cwd, "edit", &edit_target, policies);
 
@@ -1700,6 +1725,10 @@ mod tests {
         );
         assert_eq!(
             ffgrep_paths[0]["path"],
+            outside.canonicalize().unwrap().display().to_string()
+        );
+        assert_eq!(
+            fffind_paths[0]["path"],
             outside.canonicalize().unwrap().display().to_string()
         );
         assert_eq!(
@@ -1730,10 +1759,12 @@ mod tests {
             edit_absolute_paths: false,
             write_absolute_paths: false,
             ffgrep_absolute_paths: false,
+            fffind_absolute_paths: false,
         };
 
         assert!(affected_path_values(&cwd, "read", &read_target, policies)[0].is_null());
         assert!(affected_path_values(&cwd, "ffgrep", &outside, policies)[0].is_null());
+        assert!(affected_path_values(&cwd, "fffind", &outside, policies)[0].is_null());
         assert!(
             affected_path_values(&cwd, "write", &outside.join("new.txt"), policies)[0].is_null()
         );

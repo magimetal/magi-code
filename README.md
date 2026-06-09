@@ -40,7 +40,7 @@
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode for scripts, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | `openai-codex` and configured OpenAI-compatible custom providers. Codex reasoning-capable models request provider-authored reasoning summaries by default, show those summaries live in CLI and Mission Control, surface subagent reasoning summary lines in the Mission Control activity tree, replay readable summaries from sessions, and parse reported reasoning-token usage without displaying hidden chain-of-thought or `encrypted_content`. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. | [Configuration](docs/features/configuration.md) |
-| Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, guarded shell execution, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
+| Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, fuzzy path discovery, guarded shell execution, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
 | Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, manual `/compact` replay checkpoints, opt-in `/prune-sessions` cleanup, local-only hook lifecycle history, and local cache entries. Mission Control context usage is live/projected during streaming: OpenAI Codex-supported models use tokenizer-backed projection, unsupported providers/models use estimates, and provider-reported usage wins when available. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles with optional provider/model/reasoning overrides, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
@@ -56,7 +56,23 @@ Built-in `read` accepts a bounded `paths` list of known UTF-8 files:
 { "paths": ["README.md", "docs/features/tools-and-safety.md"], "offset": 1, "limit": 2000 }
 ```
 
-`paths` accepts 1 to 8 files. Each file keeps the 1 MiB read cap and 2,000-line maximum; multi-file `ToolResult.content` is also capped at 1 MiB including headers, separators, content, and per-file `ERROR:` text. `offset`/`limit` apply to every requested path. `read` does not search or expand globs; use `ffgrep` to discover files/content, then `read` known paths.
+`paths` accepts 1 to 8 files. Each file keeps the 1 MiB read cap and 2,000-line maximum; multi-file `ToolResult.content` is also capped at 1 MiB including headers, separators, content, and per-file `ERROR:` text. `offset`/`limit` apply to every requested path. `read` does not search or expand globs; use `fffind` for fuzzy path discovery or `ffgrep` for content search, then `read` known paths.
+
+Built-in `fffind` fuzzy-searches indexed cwd-relative file and directory paths with bounded output:
+
+```json
+{ "query": "lib", "kind": "mixed", "limit": 20 }
+```
+
+`kind` defaults to `files` and accepts `files`, `directories`, or `mixed`. Optional `path` filters results to a directory under cwd. Directory output ends with `/`. The tool is read-only and does not replace `ffgrep` content search.
+
+Built-in `ffgrep` searches file contents with FFF by default and falls back to the existing `rg` path, then Rust regex walker when `rg` cannot spawn:
+
+```json
+{ "pattern": "fn run", "path": "src", "limit": 20, "context": 2 }
+```
+
+`ffgrep` keeps the same schema and returns FFF-backed cwd-relative `path:line:content` lines with a hard visible `limit` and a 64 KiB provider-visible output byte cap. Fallback path text follows existing `rg`/Rust behavior when absolute paths are allowed and the search target is outside cwd. FFF ordering is deterministic but may differ from exact `rg` traversal order, especially with context plus small limits. Metadata reports `engine: "fff"` on the default path, `engine: "rg"` or `"rust"` on fallback.
 
 Built-in `edit` keeps broad replacements explicit. Omitted or `false` `allow_multiple_matches` preserves the ambiguous-match error when `oldText` appears more than once; `allow_multiple_matches: true` replaces every non-overlapping literal occurrence in the original file content.
 
@@ -72,7 +88,7 @@ Provider-visible curated tool output compression is opt-in and disabled by defau
 
 ## Quick start
 
-Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional but recommended for fastest searches.
+Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or a configured custom provider. `rg`/ripgrep is optional; `ffgrep` uses FFF by default and falls back to `rg`/Rust when needed.
 
 Install the latest stable release tag:
 

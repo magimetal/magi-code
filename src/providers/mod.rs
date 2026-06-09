@@ -772,7 +772,7 @@ mod tests {
 
     fn assert_tool_schema_contract(tools: &Value) {
         let tools = tools.as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 10);
         assert_eq!(
             tools
                 .iter()
@@ -784,6 +784,7 @@ mod tests {
                 "edit",
                 "write",
                 "ffgrep",
+                "fffind",
                 "skill",
                 "parallel_subagents",
                 "web_search",
@@ -841,28 +842,34 @@ mod tests {
             tools[4]["parameters"]["properties"]["context"]["minimum"],
             0
         );
-        assert_eq!(tools[5]["parameters"]["required"], json!(["name"]));
-        assert_eq!(tools[5]["parameters"]["x-maxBytes"], 1024 * 1024);
-        assert_eq!(tools[6]["parameters"]["required"], json!(["tasks"]));
+        assert_eq!(tools[5]["parameters"]["required"], json!(["query"]));
+        assert_eq!(tools[5]["parameters"]["x-defaultLimit"], 50);
         assert_eq!(
-            tools[6]["parameters"]["properties"]["tasks"]["maxItems"],
+            tools[5]["parameters"]["properties"]["limit"]["maximum"],
+            200
+        );
+        assert_eq!(tools[6]["parameters"]["required"], json!(["name"]));
+        assert_eq!(tools[6]["parameters"]["x-maxBytes"], 1024 * 1024);
+        assert_eq!(tools[7]["parameters"]["required"], json!(["tasks"]));
+        assert_eq!(
+            tools[7]["parameters"]["properties"]["tasks"]["maxItems"],
             10
         );
         assert_eq!(
-            tools[6]["parameters"]["properties"]["concurrency"]["maximum"],
+            tools[7]["parameters"]["properties"]["concurrency"]["maximum"],
             4
         );
         assert_eq!(
-            tools[7]["parameters"]["properties"]["queries"]["maxItems"],
+            tools[8]["parameters"]["properties"]["queries"]["maxItems"],
             5
         );
         assert_eq!(
-            tools[7]["parameters"]["properties"]["numResults"]["maximum"],
+            tools[8]["parameters"]["properties"]["numResults"]["maximum"],
             10
         );
-        assert_eq!(tools[8]["parameters"]["required"], json!(["query"]));
+        assert_eq!(tools[9]["parameters"]["required"], json!(["query"]));
         assert_eq!(
-            tools[8]["parameters"]["properties"]["maxTokens"]["maximum"],
+            tools[9]["parameters"]["properties"]["maxTokens"]["maximum"],
             10_000
         );
     }
