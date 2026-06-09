@@ -1266,6 +1266,67 @@ fn edit_call(id: &str, path: &str, old_text: &str, new_text: &str) -> ProviderEv
 }
 
 #[test]
+fn tool_output_compression_changes_provider_output_only() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("before.txt"), "before\n").unwrap();
+    std::fs::write(temp.path().join("after.txt"), "RAW_PROVIDER_POISON\n").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![bash_call(
+            "call_diff",
+            "git diff --no-index before.txt after.txt",
+        )],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new_with_settings(
+        temp.path(),
+        crate::tools::ToolSettings {
+            output_compression: crate::tools::ToolOutputCompressionSettings { enabled: true },
+            ..crate::tools::ToolSettings::default()
+        },
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "diff files",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(
+        output.tool_results[0]
+            .content
+            .contains("RAW_PROVIDER_POISON")
+    );
+    assert!(
+        sink.blocks
+            .iter()
+            .any(|block| block.contains("RAW_PROVIDER_POISON"))
+    );
+    let requests = provider.requests();
+    assert_eq!(requests[1].tool_results().len(), 1);
+    let provider_output = &requests[1].tool_results()[0].output;
+    assert!(provider_output.contains("[tool_output_compression]"));
+    assert!(provider_output.contains("rule: bash.git_diff"));
+    assert!(!provider_output.contains("RAW_PROVIDER_POISON"));
+}
+
+#[test]
 fn cancellation_before_start_skips_provider_request() {
     let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());

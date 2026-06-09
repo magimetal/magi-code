@@ -1105,6 +1105,46 @@ mod tests {
     #[derive(Debug, Clone)]
     struct NoopTransport;
 
+    fn compressed_tool_request() -> ProviderRequest {
+        ProviderRequest::from_conversation(
+            "model-a",
+            vec![ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_1".to_string(),
+                tool_name: "bash".to_string(),
+                success: true,
+                output: "[tool_output_compression]\ntool: bash\nrule: bash.git_status\nRAW_ABSENT_SUMMARY".to_string(),
+            })],
+        )
+    }
+
+    #[test]
+    fn responses_body_uses_curated_provider_tool_result_output() {
+        let body = codex_responses_body("model-a", &compressed_tool_request());
+        let item = body["input"].as_array().unwrap().first().unwrap();
+
+        assert_eq!(item["type"], "function_call_output");
+        assert_eq!(
+            item["output"],
+            "[tool_output_compression]\ntool: bash\nrule: bash.git_status\nRAW_ABSENT_SUMMARY"
+        );
+        assert!(body.to_string().contains("[tool_output_compression]"));
+        assert!(!body.to_string().contains("RAW_TOOL_OUTPUT_POISON"));
+    }
+
+    #[test]
+    fn chat_body_uses_curated_provider_tool_result_output() {
+        let body = openai_compatible_chat_completions_body("model-a", &compressed_tool_request());
+        let message = body["messages"].as_array().unwrap().first().unwrap();
+
+        assert_eq!(message["role"], "tool");
+        assert_eq!(
+            message["content"],
+            "[tool_output_compression]\ntool: bash\nrule: bash.git_status\nRAW_ABSENT_SUMMARY"
+        );
+        assert!(body.to_string().contains("[tool_output_compression]"));
+        assert!(!body.to_string().contains("RAW_TOOL_OUTPUT_POISON"));
+    }
+
     #[test]
     fn chat_completion_tools_cache_matches_uncached_transform_and_preserves_order() {
         let cached = chat_completion_tools_json(true);

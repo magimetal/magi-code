@@ -46,6 +46,12 @@ pub struct ToolResult {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolOutputCompressionSettings {
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSettings {
     #[serde(default)]
     pub read: ReadToolSettings,
@@ -59,6 +65,8 @@ pub struct ToolSettings {
     pub bash: BashToolSettings,
     #[serde(default)]
     pub parallel_subagents: ParallelSubagentsToolSettings,
+    #[serde(default)]
+    pub output_compression: ToolOutputCompressionSettings,
 }
 
 impl ToolSettings {
@@ -148,6 +156,7 @@ pub struct ToolRuntime {
     bash_shell_expansion: bool,
     parallel_subagents_absolute_paths: bool,
     parallel_subagents_max_depth: usize,
+    output_compression: ToolOutputCompressionSettings,
     subagent_depth: usize,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     skills: Arc<BTreeMap<String, crate::skills::Skill>>,
@@ -174,6 +183,7 @@ impl std::fmt::Debug for ToolRuntime {
                 "parallel_subagents_max_depth",
                 &self.parallel_subagents_max_depth,
             )
+            .field("output_compression", &self.output_compression)
             .field("subagent_depth", &self.subagent_depth)
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
@@ -210,6 +220,7 @@ impl ToolRuntime {
                 .parallel_subagents
                 .max_depth
                 .clamp(1, MAX_SUBAGENT_MAX_DEPTH),
+            output_compression: settings.output_compression,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             skills: Arc::new(BTreeMap::new()),
@@ -247,6 +258,7 @@ impl ToolRuntime {
             bash_shell_expansion: self.bash_shell_expansion,
             parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
             parallel_subagents_max_depth: self.parallel_subagents_max_depth,
+            output_compression: self.output_compression.clone(),
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
             skills: Arc::clone(&self.skills),
@@ -272,6 +284,10 @@ impl ToolRuntime {
 
     pub(crate) fn parallel_subagents_schema_enabled(&self) -> bool {
         self.subagent_depth < self.parallel_subagents_max_depth
+    }
+
+    pub(crate) fn output_compression_settings(&self) -> &ToolOutputCompressionSettings {
+        &self.output_compression
     }
 
     pub(crate) fn dispatch_with_context(
@@ -375,6 +391,7 @@ mod tests {
             defaults.parallel_subagents.max_depth,
             DEFAULT_SUBAGENT_MAX_DEPTH
         );
+        assert!(!defaults.output_compression.enabled);
 
         let omitted: ToolSettings = serde_json::from_value(json!({
             "read": {},
@@ -382,7 +399,8 @@ mod tests {
             "write": {},
             "ffgrep": {},
             "bash": {},
-            "parallel_subagents": {}
+            "parallel_subagents": {},
+            "output_compression": {}
         }))
         .unwrap();
         assert_eq!(omitted, defaults);
@@ -393,7 +411,8 @@ mod tests {
             "write": {"absolute_paths": false},
             "ffgrep": {"absolute_paths": false},
             "bash": {"absolute_paths": false, "shell_expansion": false},
-            "parallel_subagents": {"absolute_paths": false, "max_depth": 1}
+            "parallel_subagents": {"absolute_paths": false, "max_depth": 1},
+            "output_compression": {"enabled": true}
         }))
         .unwrap();
         assert!(!false_values.read.absolute_paths);
@@ -404,6 +423,7 @@ mod tests {
         assert!(!false_values.bash.shell_expansion);
         assert!(!false_values.parallel_subagents.absolute_paths);
         assert_eq!(false_values.parallel_subagents.max_depth, 1);
+        assert!(false_values.output_compression.enabled);
 
         let temp = TempDir::new().unwrap();
         let runtime = ToolRuntime::new_with_settings(temp.path(), false_values)
@@ -418,6 +438,7 @@ mod tests {
         assert!(!runtime.bash_shell_expansion);
         assert!(!runtime.parallel_subagents_absolute_paths);
         assert_eq!(runtime.parallel_subagents_max_depth, 1);
+        assert!(runtime.output_compression_settings().enabled);
         assert!(!runtime.parallel_subagents_schema_enabled());
     }
 

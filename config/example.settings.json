@@ -40,7 +40,8 @@
     "write": { "absolute_paths": true },
     "ffgrep": { "absolute_paths": true },
     "bash": { "absolute_paths": true },
-    "parallel_subagents": { "absolute_paths": true }
+    "parallel_subagents": { "absolute_paths": true },
+    "output_compression": { "enabled": false }
   },
   "hooks": {
     "enabled": false,

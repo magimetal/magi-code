@@ -70,7 +70,8 @@ Configuration precedence:
     "write": { "absolute_paths": true },
     "ffgrep": { "absolute_paths": true },
     "bash": { "absolute_paths": true, "shell_expansion": true },
-    "parallel_subagents": { "absolute_paths": true, "max_depth": 2 }
+    "parallel_subagents": { "absolute_paths": true, "max_depth": 2 },
+    "output_compression": { "enabled": false }
   },
   "hooks": {
     "enabled": false,
@@ -136,6 +137,7 @@ Notes:
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `tools.parallel_subagents.max_depth` defaults to `2`, allowing one nested subagent batch from a child and hiding the `parallel_subagents` provider schema at the limit. Accepted settings are bounded to `1` through `4`; set `1` to restore top-level-only subagents. Mission Control subagent task activity includes depth metadata for nested visibility.
+- `tools.output_compression.enabled` defaults to `false`. Set it to `true` to send curated provider-visible summaries for recognized `bash` outputs (`git status`, `git diff`, `cargo check`, `cargo test`) while preserving raw local/session tool results. See [Tool output compression](tool-output-compression.md).
 - `tools.bash.shell_expansion` defaults to `true`, so the `bash` / `shell` tool permits normal shell expansion such as `$VAR`, `~`, command substitution, and brace expansion. Set it to `false` to restore the stricter cwd preflight that rejects `$`, `~`, backticks, `{`, and `}` before execution.
 - `bash` / `shell` still runs through the host shell with configurable preflight and is not an OS sandbox; `tools.bash.absolute_paths` and `tools.bash.shell_expansion` only control pre-execution checks, not OS-level isolation.
 - `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hooks: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`.
@@ -163,6 +165,7 @@ Notes:
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |
 | Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Parallel subagent max depth | `tools.parallel_subagents.max_depth` | None | Optional non-secret tool limit. Defaults `2`, bounded `1`–`4`; set `1` for top-level-only subagents. |
+| Tool output compression | `tools.output_compression.enabled` | None | Optional non-secret provider-visible compression flag. Defaults off; when true, recognized `bash` commands send curated summaries to provider while raw local/session tool results stay preserved. |
 | Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
@@ -194,6 +197,7 @@ Codex model discovery uses this OAuth auth path. It does not use `--api-key`, `M
 
 - [Tool-call bash hooks](tool-call-hooks.md)
 - [Provider authentication](provider-authentication.md)
+- [Tool output compression](tool-output-compression.md)
 - [Tools and safety model](tools-and-safety.md)
 
 ---

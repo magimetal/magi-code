@@ -2,6 +2,7 @@ use super::{
     AgentOutputSink, AgentRunOutput,
     session_persistence::SessionPersistence,
     tool_continuation::{activity_id_for_call, tool_activity_metadata},
+    tool_output_compression::provider_visible_tool_output,
     turn_state::AgentTurnState,
 };
 use crate::{
@@ -180,11 +181,16 @@ pub(super) fn execute_tool_call(
         json!({"call_id": call.id.clone(), "result": result.clone()}),
         output_sink,
     )?;
+    let provider_output = tools
+        .map(|tools| {
+            provider_visible_tool_output(&call, &result, tools.output_compression_settings())
+        })
+        .unwrap_or_else(|| result.content.clone());
     let provider_result = ProviderToolResult {
         call_id: call.id.clone(),
         tool_name: result.tool_name.clone(),
         success: result.success,
-        output: result.content.clone(),
+        output: provider_output,
     };
 
     let mut after_hook_failure = None;

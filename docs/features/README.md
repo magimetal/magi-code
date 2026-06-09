@@ -18,6 +18,7 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Sessions, context, and cache](sessions-context-cache.md) | JSONL sessions, structured replay, context budget failure, local cache keys/catalogs. |
 | [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md) | AGENTS.md precedence, prompt overrides, skill roots, primary-agent profiles. |
 | [Tools and safety model](tools-and-safety.md) | Built-in tool contracts, visibility, path/symlink boundaries, search-tool credential model. |
+| [Tool output compression](tool-output-compression.md) | Opt-in provider-visible curated summaries for recognized bash outputs while raw local/session results stay preserved. |
 | [Tool-call bash hooks](tool-call-hooks.md) | Before/after hook settings, payloads, failure policies, script examples, privacy. |
 | [Parallel subagents](parallel-subagents.md) | Delegation limits, concurrency, inherited context, identity profiles. |
 | [Troubleshooting](troubleshooting.md) | Build/launch, auth/provider, session/context/skill fixes. |

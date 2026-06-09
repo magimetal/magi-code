@@ -66,6 +66,8 @@ Built-in `edit` keeps broad replacements explicit. Omitted or `false` `allow_mul
 
 `bash` / `shell` runs through the host shell with bounded output and configurable preflight. `tools.bash.shell_expansion` defaults to `true` for normal `$VAR`, `~`, command-substitution, and brace expansion; set it to `false` in `~/.mc/settings.json` to reject those expansion characters before execution.
 
+Provider-visible curated tool output compression is opt-in and disabled by default. Set `tools.output_compression.enabled` to `true` to send compact deterministic summaries for recognized `bash` commands (`git status`, `git diff`, `cargo check`, `cargo test`) while preserving raw local/session tool results where magi-code already stores or displays them. Unrecognized commands and all non-`bash` tools pass through unchanged.
+
 `parallel_subagents` can delegate up to 10 tasks with concurrency 1–4. Nested subagent batches are allowed to depth 2 by default; set `tools.parallel_subagents.max_depth` in `~/.mc/settings.json` to `1` for top-level-only delegation or up to `4` for deeper bounded nesting. Mission Control activity shows subagent depth, and providers stop seeing the `parallel_subagents` tool schema at the configured limit.
 
 ## Quick start
@@ -167,6 +169,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Sessions, context, cache | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Instructions, prompt templates, skills, primary agents | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
 | Built-in tools and boundaries | [Tools and safety model](docs/features/tools-and-safety.md) |
+| Provider-visible tool summaries | [Tool output compression](docs/features/tool-output-compression.md) |
 | Tool-call hooks | [Tool-call bash hooks](docs/features/tool-call-hooks.md) |
 | Subagent delegation | [Parallel subagents](docs/features/parallel-subagents.md) |
 | Common fixes | [Troubleshooting](docs/features/troubleshooting.md) |

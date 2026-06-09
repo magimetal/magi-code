@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added opt-in provider-visible tool output compression for recognized `bash` commands (`git status`, `git diff`, `cargo check`, and `cargo test`) while preserving raw local and session tool results.
 - Added configurable nested `parallel_subagents` depth with default depth 2, settings-bounded depth 1–4, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
 
 ### Fixed
