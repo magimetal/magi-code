@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-06-09
+
 ### Added
 
 - Added provider-visible subagent identity lists to delegated subagents when `parallel_subagents` remains enabled, so child agents can select available identities without parent prompts repeating them.
