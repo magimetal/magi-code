@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added configurable nested `parallel_subagents` depth with default depth 2, settings-bounded depth 1–4, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
 
+### Fixed
+
+- Fixed Mission Control transcript header context percentage and thinking-token values to use fixed-width fields, reducing horizontal jitter and stale glyph fragments during volatile updates.
+
 ## [0.28.4] - 2026-06-08
 
 ### Fixed

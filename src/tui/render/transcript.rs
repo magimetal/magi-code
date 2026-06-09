@@ -120,10 +120,11 @@ fn context_usage_title(
         .saturating_mul(100)
         .checked_div(max_tokens)
         .map_or("--".to_string(), |percent| percent.to_string());
-    let mut title = format!("🗄️Context {percent}%/{}", compact_context_limit(max_tokens));
+    let percent = format!("{percent:>3}%");
+    let mut title = format!("🗄️Context {percent}/{}", compact_context_limit(max_tokens));
     if let Some(reasoning_tokens) = reasoning_tokens {
         title.push_str(&format!(
-            "{PADDED_INLINE_SEPARATOR}🧠Thinking: {reasoning_tokens}"
+            "{PADDED_INLINE_SEPARATOR}🧠Thinking: {reasoning_tokens:>6}"
         ));
     }
     title
@@ -679,8 +680,71 @@ mod tests {
     fn context_usage_title_uses_icon_labels_and_compact_limit() {
         let title = context_usage_title(16274, 272000, Some(0));
 
-        assert_eq!(title, "🗄️Context 5%/272k • 🧠Thinking: 0");
+        assert_eq!(title, "🗄️Context   5%/272k • 🧠Thinking:      0");
         assert!(!title.contains("16274"));
+    }
+
+    #[test]
+    fn context_usage_title_uses_fixed_width_volatile_fields() {
+        assert_eq!(
+            context_usage_title(3000, 100000, None),
+            "🗄️Context   3%/100k"
+        );
+        assert_eq!(
+            context_usage_title(30000, 100000, None),
+            "🗄️Context  30%/100k"
+        );
+        assert_eq!(
+            context_usage_title(100000, 100000, None),
+            "🗄️Context 100%/100k"
+        );
+        assert_eq!(context_usage_title(0, 0, None), "🗄️Context  --%/0");
+        assert!(context_usage_title(16274, 272000, Some(42)).contains("🧠Thinking:     42"));
+    }
+
+    #[test]
+    fn draw_transcript_keeps_context_header_columns_stable_between_percent_widths() {
+        let mut state = MissionControlState::default();
+        state.context_usage = Some(crate::tui::state::ContextUsageState {
+            current_tokens: 30000,
+            max_tokens: 100000,
+            reasoning_tokens: None,
+            source: crate::output::ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        let area = Rect::new(0, 0, 80, 8);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let context_30 = find_ascii_text(buffer, "Context").expect("30% context label");
+        let percent_30 = find_ascii_text(buffer, " 30%").expect("30% field");
+        assert_eq!(buffer[(percent_30.0 + 1, percent_30.1)].symbol(), "3");
+        assert_eq!(buffer[(percent_30.0 + 2, percent_30.1)].symbol(), "0");
+        assert_eq!(buffer[(percent_30.0 + 3, percent_30.1)].symbol(), "%");
+
+        state.context_usage = Some(crate::tui::state::ContextUsageState {
+            current_tokens: 3000,
+            max_tokens: 100000,
+            reasoning_tokens: None,
+            source: crate::output::ContextUsageSource::ProviderExact,
+            request_sequence: 2,
+        });
+        terminal
+            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let context_3 = find_ascii_text(buffer, "Context").expect("3% context label");
+        let percent_3 = find_ascii_text(buffer, "  3%").expect("3% field");
+
+        assert_eq!(context_3, context_30);
+        assert_eq!(percent_3, percent_30);
+        assert_eq!(buffer[(percent_30.0 + 1, percent_30.1)].symbol(), " ");
+        assert_eq!(buffer[(percent_30.0 + 2, percent_30.1)].symbol(), "3");
+        assert_eq!(buffer[(percent_30.0 + 3, percent_30.1)].symbol(), "%");
     }
 
     #[test]
@@ -691,12 +755,15 @@ mod tests {
         ]
         .join(PADDED_INLINE_SEPARATOR);
 
-        assert_eq!(title, "🗄️Context 5%/272k • 🧠Thinking: 0 • latest");
+        assert_eq!(title, "🗄️Context   5%/272k • 🧠Thinking:      0 • latest");
     }
 
     #[test]
     fn context_usage_title_rounds_non_even_thousand_limits() {
-        assert_eq!(context_usage_title(5000, 272600, None), "🗄️Context 1%/273k");
+        assert_eq!(
+            context_usage_title(5000, 272600, None),
+            "🗄️Context   1%/273k"
+        );
     }
 
     #[test]
@@ -993,6 +1060,27 @@ mod tests {
                 assert_ne!(buffer[(x, y)].symbol(), symbol, "symbol at ({x}, {y})");
             }
         }
+    }
+
+    fn find_ascii_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
+        let needle = needle.chars().map(|ch| ch.to_string()).collect::<Vec<_>>();
+        let needle_width = u16::try_from(needle.len()).ok()?;
+        if needle_width == 0 || needle_width > buffer.area.width {
+            return None;
+        }
+
+        for y in 0..buffer.area.height {
+            for x in 0..=buffer.area.width - needle_width {
+                if needle
+                    .iter()
+                    .enumerate()
+                    .all(|(offset, symbol)| buffer[(x + offset as u16, y)].symbol() == symbol)
+                {
+                    return Some((x, y));
+                }
+            }
+        }
+        None
     }
 
     fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
