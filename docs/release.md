@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.29.0`
+
+`v0.29.0` is a minor release because it changes production `ffgrep` to use FFF-first content search while preserving the existing tool schema and fallback behavior.
+
+Before tagging `v0.29.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.29.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.29.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.29.0` changelog calls out:
+   - Production `ffgrep` now uses FFF-first content search.
+   - Fallback to existing `rg`/Rust behavior remains available.
+   - Schema, cwd-relative `path:line:content`, hard visible limits, safe metadata, and documented deterministic ordering/context differences are preserved.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.29.0`.
+8. Publish a GitHub Release for `v0.29.0` using the changelog notes.
+
+Do not tag `v0.29.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.28.5`, or from a dirty working tree.
+
 ## Release `v0.28.5`
 
 `v0.28.5` is a minor release because it includes user-visible provider-visible tool output compression configuration and configurable nested `parallel_subagents` depth, plus Mission Control status fixes and prompt-context delimiter polish.

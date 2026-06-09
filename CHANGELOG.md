@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-06-09
+
 ### Changed
 
 - Switched production `ffgrep` to FFF-first content search with fallback to existing `rg`/Rust behavior, preserving schema, cwd-relative `path:line:content`, hard visible limits, safe metadata, and documented deterministic ordering/context differences (ADR-0034).
