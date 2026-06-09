@@ -471,17 +471,21 @@ fn git_refresh_for_output_event(
     let capability = ToolCapability::from_dispatch_name(&call.name)?;
     let refresh = match capability {
         ToolCapability::Write | ToolCapability::Edit if result.success => true,
-        ToolCapability::Bash => true,
+        ToolCapability::Bash | ToolCapability::ParallelSubagents => true,
         _ => false,
     };
     if !refresh {
         return None;
     }
-    Some(if state.right_column_tab() == state::RightColumnTab::Git {
+    Some(git_refresh_for_current_tab(state))
+}
+
+fn git_refresh_for_current_tab(state: &state::MissionControlState) -> git::GitRefreshReason {
+    if state.right_column_tab() == state::RightColumnTab::Git {
         git::GitRefreshReason::StatusAndSelectedDiff
     } else {
         git::GitRefreshReason::StatusOnly
-    })
+    }
 }
 
 fn apply_activity_event_to_state(
@@ -581,6 +585,8 @@ fn apply_control_event_to_state(
             state.finish_assistant_streaming();
             state.clear_running_prompt();
             result.run_finished = true;
+            result.git_refresh =
+                strongest_git_refresh(result.git_refresh, Some(git_refresh_for_current_tab(state)));
         }
         TuiEvent::SessionTitleUpdated { session_id, title } => {
             state.apply_session_title_update(&session_id, &title);
@@ -962,10 +968,6 @@ impl MissionControlApp {
                     && state.status == "run complete"
                     && has_current_run_completed_assistant_entry(&state);
                 self.active_run = false;
-                if state.right_column_tab() == state::RightColumnTab::Git {
-                    self.refresh_git_pane(&mut state, git::GitRefreshReason::StatusAndSelectedDiff);
-                    needs_redraw = true;
-                }
             }
             if self
                 .worker
@@ -2556,6 +2558,60 @@ mod tests {
 
         let result = drain_tui_events(&receiver, &mut state);
 
+        assert_eq!(
+            result.git_refresh,
+            Some(git::GitRefreshReason::StatusAndSelectedDiff)
+        );
+    }
+
+    #[test]
+    fn parallel_subagents_tool_result_requests_git_refresh_while_off_git_tab() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        send_tool_result(&sender, "parallel_subagents", true);
+        let mut state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(result.git_refresh, Some(git::GitRefreshReason::StatusOnly));
+    }
+
+    #[test]
+    fn parallel_subagents_tool_result_requests_status_and_diff_while_git_tab_active() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        send_tool_result(&sender, "parallel_subagents", true);
+        let mut state = state::MissionControlState::default();
+        state.set_right_column_tab(state::RightColumnTab::Git);
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert_eq!(
+            result.git_refresh,
+            Some(git::GitRefreshReason::StatusAndSelectedDiff)
+        );
+    }
+
+    #[test]
+    fn run_finished_requests_git_refresh_while_off_git_tab() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender.send(TuiEvent::RunFinished).unwrap();
+        let mut state = state::MissionControlState::default();
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.run_finished);
+        assert_eq!(result.git_refresh, Some(git::GitRefreshReason::StatusOnly));
+    }
+
+    #[test]
+    fn run_finished_requests_status_and_diff_while_git_tab_active() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        sender.send(TuiEvent::RunFinished).unwrap();
+        let mut state = state::MissionControlState::default();
+        state.set_right_column_tab(state::RightColumnTab::Git);
+
+        let result = drain_tui_events(&receiver, &mut state);
+
+        assert!(result.run_finished);
         assert_eq!(
             result.git_refresh,
             Some(git::GitRefreshReason::StatusAndSelectedDiff)

@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control Git tab counter refresh so subagent changes and run completion update status counts without focusing the Git tab.
 - Fixed Mission Control transcript header context percentage and thinking-token values to use fixed-width fields, reducing horizontal jitter and stale glyph fragments during volatile updates.
 
 ### Documentation
