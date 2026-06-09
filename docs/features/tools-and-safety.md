@@ -16,7 +16,8 @@ The model can request these built-in tools:
 | `bash` / `shell` | Run a non-interactive command in the active working directory with configurable cwd preflight, timeout, and bounded captured output. Unix-like hosts use `/bin/bash -lc`; native Windows hosts use PowerShell. |
 | `edit` | Apply up to 64 exact text replacements to a UTF-8 file up to 1 MiB. Multiple matches for the same `oldText` fail by default; `allow_multiple_matches: true` explicitly replaces every non-overlapping occurrence. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
-| `ffgrep` | Search with ripgrep when available, otherwise a Rust regex walker. |
+| `ffgrep` | Search file contents with FFF by default, falling back to ripgrep and then a Rust regex walker when needed. |
+| `fffind` | Fuzzy-search indexed cwd-relative file and directory paths with bounded output. |
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
@@ -56,7 +57,32 @@ Rules:
 - Each file remains limited to 1 MiB and UTF-8 text. `offset` and `limit` apply uniformly to every requested path; `limit` is at most 2,000 lines per file.
 - Multi-file output uses `--- FILE: <requested path> ---` sections. File-specific errors appear as `ERROR:` sections, and successful file sections remain visible when another requested file fails.
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.
-- `read` does not search, expand globs, or discover files. Use `ffgrep` for finding paths/content first, then `read` known paths.
+- `read` does not search, expand globs, or discover files. Use `fffind` for fuzzy path discovery or `ffgrep` for content search, then `read` known paths.
+
+`fffind` discovers paths without reading file contents:
+
+```json
+{ "query": "lib", "kind": "mixed", "path": "src", "limit": 20, "offset": 0 }
+```
+
+Rules:
+
+- `query` is required, trimmed, and limited to 512 characters.
+- `kind` defaults to `files`; `directories` results end with `/` in output, and `mixed` can return both files and directories.
+- `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
+- `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
+- `fffind` is read-only, FFF-backed, and does not replace `ffgrep` content search.
+
+`ffgrep` searches file contents:
+
+```json
+{ "pattern": "fn run", "path": "src", "limit": 20, "context": 2 }
+```
+
+- FFF is the default backend. If FFF initialization/search/regex handling fails, `ffgrep` falls back to the previous `rg` behavior; if `rg` cannot spawn, it uses the Rust regex walker.
+- Output remains newline-separated `path:line:content` with cwd-relative, slash-normalized paths for FFF-backed searches under runtime cwd, a hard visible `limit` after context expansion, and a 64 KiB provider-visible output byte cap. If absolute paths are allowed and FFF falls back to `rg`/Rust outside cwd, fallback path text follows that backend's existing behavior.
+- FFF result ordering is deterministic for the same cwd/index/query/path/context/limit, but it does not promise exact `rg` traversal order. With context plus small limits, the visible subset may differ from old `rg`-first output.
+- Metadata includes `engine`; default success reports `fff`, fallback reports `rg` or `rust`.
 
 `edit` replaces exact UTF-8 text and stays ambiguity-safe by default:
 
@@ -81,15 +107,15 @@ Rules:
 Safety boundaries:
 
 - Tool calls and effects are represented in the session transcript.
-- Relative paths are resolved from the active working directory and cannot escape it. `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
+- Relative paths are resolved from the active working directory and cannot escape it. `read`, `edit`, `write`, `ffgrep`, `fffind`, `bash`, and `parallel_subagents` allow absolute paths by default; each can opt out with `tools.<tool>.absolute_paths: false` to require cwd-bounded absolute-path behavior.
 - `bash` / `shell` allows shell expansion by default. Set `tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
-- `read` and `ffgrep` are read-only.
+- `read`, `ffgrep`, and `fffind` are read-only.
 - `edit` and `write` reject final symlink mutation targets and enforce size/count limits. `edit` also rejects overlapping replacement ranges before writing.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `skill` resolves names only against the already-discovered skill list; absolute paths, traversal, directories, symlink escapes, non-UTF-8 files, and files over 1 MiB are rejected.
 - `web_search` and `code_search` use direct EXA REST only, require `EXA_API_KEY` in the process environment, do not use `MC_API_KEY`/`OPENAI_API_KEY`, do not read EXA keys from settings/auth files, and have no MCP or `fetch_content` fallback.
-- Search outputs are bounded: EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and provider-visible tool output 48 KiB with explicit `[truncated]` markers.
+- Search outputs are bounded: `ffgrep` content output is capped at 64 KiB, EXA connect timeout 5s, request timeout 20s, web inline content 2,000 chars/source and 8,000 chars/query, code context up to `maxTokens * 4` chars (clamped 4,000–40,000), and EXA provider-visible tool output 48 KiB with explicit `[truncated]` markers.
 - Visible tool output generally follows tool result content, except successful `skill` calls omit loaded bodies and `parallel_subagents` display only safe aggregate summaries. Do not ask tools to read or print secrets unless you accept those secrets appearing in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
 

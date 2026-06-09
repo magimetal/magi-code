@@ -16,12 +16,16 @@ mod bash;
 mod capability;
 pub(crate) mod contract;
 mod exa;
+mod fff;
 mod fs;
 mod grep;
 pub(crate) mod process;
 mod skill;
 
-use args::{CodeSearchArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs, WebSearchArgs};
+use args::{
+    CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs,
+    WebSearchArgs,
+};
 pub use capability::ToolCapability;
 #[allow(unused_imports)]
 pub use capability::mvp_tool_definitions_json;
@@ -55,6 +59,8 @@ pub struct ToolSettings {
     pub write: WriteToolSettings,
     #[serde(default)]
     pub ffgrep: FfgrepToolSettings,
+    #[serde(default)]
+    pub fffind: FffindToolSettings,
     #[serde(default)]
     pub bash: BashToolSettings,
     #[serde(default)]
@@ -92,6 +98,7 @@ absolute_path_tool_settings!(
     EditToolSettings,
     WriteToolSettings,
     FfgrepToolSettings,
+    FffindToolSettings,
 );
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,12 +151,14 @@ pub struct ToolRuntime {
     edit_absolute_paths: bool,
     write_absolute_paths: bool,
     ffgrep_absolute_paths: bool,
+    fffind_absolute_paths: bool,
     bash_absolute_paths: bool,
     bash_shell_expansion: bool,
     parallel_subagents_absolute_paths: bool,
     parallel_subagents_max_depth: usize,
     subagent_depth: usize,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    fff_search: Arc<fff::FffSearchService>,
     skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
 }
@@ -164,6 +173,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("edit_absolute_paths", &self.edit_absolute_paths)
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
+            .field("fffind_absolute_paths", &self.fffind_absolute_paths)
             .field("bash_absolute_paths", &self.bash_absolute_paths)
             .field("bash_shell_expansion", &self.bash_shell_expansion)
             .field(
@@ -175,6 +185,7 @@ impl std::fmt::Debug for ToolRuntime {
                 &self.parallel_subagents_max_depth,
             )
             .field("subagent_depth", &self.subagent_depth)
+            .field("fff_index_count", &self.fff_search.index_count())
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .finish_non_exhaustive()
@@ -203,6 +214,7 @@ impl ToolRuntime {
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
+            fffind_absolute_paths: settings.fffind.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
             parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
@@ -212,6 +224,7 @@ impl ToolRuntime {
                 .clamp(1, MAX_SUBAGENT_MAX_DEPTH),
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
+            fff_search: Arc::new(fff::FffSearchService::default()),
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
         })
@@ -243,12 +256,14 @@ impl ToolRuntime {
             edit_absolute_paths: self.edit_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             ffgrep_absolute_paths: self.ffgrep_absolute_paths,
+            fffind_absolute_paths: self.fffind_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
             parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
             parallel_subagents_max_depth: self.parallel_subagents_max_depth,
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
+            fff_search: Arc::clone(&self.fff_search),
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
         })
@@ -310,6 +325,9 @@ impl ToolRuntime {
             ToolCapability::Ffgrep => {
                 self.ffgrep(serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?)
             }
+            ToolCapability::Fffind => {
+                self.fffind(serde_json::from_value::<FffindArgs>(arguments)?.validate()?)
+            }
             ToolCapability::Skill => {
                 self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
             }
@@ -336,13 +354,15 @@ impl ToolRuntime {
 mod tests {
     use super::*;
     use crate::tools::args::{
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FILE_EDIT_MAX_COUNT,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, FfgrepFallbackLimits, WebSearchArgs,
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FFGREP_OUTPUT_MAX_BYTES,
+        FILE_EDIT_MAX_COUNT, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES,
+        FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, FfgrepArgs, FfgrepFallbackLimits, WebSearchArgs,
     };
     use serde_json::json;
     use std::{
-        fs, thread,
+        fs,
+        process::Command,
+        thread,
         time::{Duration, Instant},
     };
     use tempfile::TempDir;
@@ -368,6 +388,7 @@ mod tests {
         assert!(defaults.edit.absolute_paths);
         assert!(defaults.write.absolute_paths);
         assert!(defaults.ffgrep.absolute_paths);
+        assert!(defaults.fffind.absolute_paths);
         assert!(defaults.bash.absolute_paths);
         assert!(defaults.bash.shell_expansion);
         assert!(defaults.parallel_subagents.absolute_paths);
@@ -381,6 +402,7 @@ mod tests {
             "edit": {},
             "write": {},
             "ffgrep": {},
+            "fffind": {},
             "bash": {},
             "parallel_subagents": {}
         }))
@@ -392,6 +414,7 @@ mod tests {
             "edit": {"absolute_paths": false},
             "write": {"absolute_paths": false},
             "ffgrep": {"absolute_paths": false},
+            "fffind": {"absolute_paths": false},
             "bash": {"absolute_paths": false, "shell_expansion": false},
             "parallel_subagents": {"absolute_paths": false, "max_depth": 1}
         }))
@@ -400,6 +423,7 @@ mod tests {
         assert!(!false_values.edit.absolute_paths);
         assert!(!false_values.write.absolute_paths);
         assert!(!false_values.ffgrep.absolute_paths);
+        assert!(!false_values.fffind.absolute_paths);
         assert!(!false_values.bash.absolute_paths);
         assert!(!false_values.bash.shell_expansion);
         assert!(!false_values.parallel_subagents.absolute_paths);
@@ -414,6 +438,7 @@ mod tests {
         assert!(!runtime.edit_absolute_paths);
         assert!(!runtime.write_absolute_paths);
         assert!(!runtime.ffgrep_absolute_paths);
+        assert!(!runtime.fffind_absolute_paths);
         assert!(!runtime.bash_absolute_paths);
         assert!(!runtime.bash_shell_expansion);
         assert!(!runtime.parallel_subagents_absolute_paths);
@@ -1367,6 +1392,7 @@ mod tests {
                 "edit",
                 "write",
                 "ffgrep",
+                "fffind",
                 "skill",
                 "parallel_subagents",
                 "web_search",
@@ -1380,7 +1406,7 @@ mod tests {
         assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
         let definitions = mvp_tool_definitions_json();
         let definitions = definitions.as_array().unwrap();
-        assert_eq!(definitions.len(), 9);
+        assert_eq!(definitions.len(), 10);
         assert!(
             !definitions
                 .iter()
@@ -1416,6 +1442,31 @@ mod tests {
         assert!(read_description.contains("files"));
         assert!(read_description.contains("paths"));
         assert!(read_description.contains("ffgrep"));
+
+        let fffind = definitions
+            .iter()
+            .find(|definition| definition["name"] == "fffind")
+            .unwrap();
+        assert_eq!(fffind["parameters"]["required"], json!(["query"]));
+        assert_eq!(fffind["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            fffind["parameters"]["properties"]["query"]["maxLength"],
+            512
+        );
+        assert_eq!(
+            fffind["parameters"]["properties"]["kind"]["enum"],
+            json!(["files", "directories", "mixed"])
+        );
+        assert_eq!(
+            fffind["parameters"]["properties"]["limit"]["maximum"],
+            crate::tools::args::FFFIND_MAX_LIMIT
+        );
+        assert!(
+            fffind["description"]
+                .as_str()
+                .unwrap()
+                .contains("Fuzzy-search")
+        );
 
         let skill = definitions
             .iter()
@@ -1461,6 +1512,7 @@ mod tests {
                 contract::tool_name::EDIT,
                 contract::tool_name::WRITE,
                 contract::tool_name::FFGREP,
+                contract::tool_name::FFFIND,
                 contract::tool_name::SKILL,
                 contract::tool_name::PARALLEL_SUBAGENTS,
                 contract::tool_name::WEB_SEARCH,
@@ -2077,6 +2129,1540 @@ mod tests {
         let result = runtime.dispatch("ffgrep", json!({"pattern":"beta","path":".","limit":10}));
         assert!(result.success, "{}", result.content);
         assert!(result.content.contains("beta"));
+    }
+
+    fn seed_ffgrep_fff_fixture(temp: &TempDir) {
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("src/a.rs"),
+            "intro\nbefore plain\nneedle_plain alpha\nafter plain one\nafter plain two\ngap\nfn sentinel_alpha() {}\nregex after one\nregex after two\n",
+        )
+        .unwrap();
+        fs::create_dir_all(temp.path().join("src/nested")).unwrap();
+        fs::write(
+            temp.path().join("src/nested/b.rs"),
+            "nested start\nneedle_plain beta\nfn sentinel_beta() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/overlap.txt"),
+            "overlap before\nneedle_overlap one\noverlap middle\nneedle_overlap two\noverlap after\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/binary.png"),
+            b"needle_plain hidden_binary\0\n",
+        )
+        .unwrap();
+        fs::write(temp.path().join("outside.rs"), "needle_plain outside\n").unwrap();
+    }
+
+    #[cfg(unix)]
+    fn seed_unreadable_ffgrep_fff_file(temp: &TempDir) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let unreadable = temp.path().join("src/unreadable.txt");
+        fs::write(&unreadable, "needle_plain hidden_unreadable\n").unwrap();
+        let mut permissions = fs::metadata(&unreadable).unwrap().permissions();
+        permissions.set_mode(0o000);
+        fs::set_permissions(&unreadable, permissions).unwrap();
+    }
+
+    fn rg_available() -> bool {
+        Command::new("rg")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    fn ffgrep_fff_args(pattern: &str, path: &str, limit: usize, context: usize) -> FfgrepArgs {
+        FfgrepArgs {
+            pattern: pattern.to_string(),
+            path: Some(path.to_string()),
+            limit: Some(limit),
+            context: Some(context),
+        }
+    }
+
+    #[test]
+    fn ffgrep_fff_adapter_repeat_calls_are_deterministic() {
+        let (temp, runtime) = runtime();
+        seed_ffgrep_fff_fixture(&temp);
+
+        let deterministic_metadata_keys = [
+            "engine",
+            "matches_returned",
+            "total_matches_seen",
+            "truncated",
+            "timed_out",
+            "index_ready",
+            "files_searched",
+            "total_files",
+            "filtered_file_count",
+            "files_with_matches",
+            "regex_fallback_error_present",
+            "next_file_offset_nonzero",
+        ];
+
+        for (case_name, pattern, mode, path, limit, context) in [
+            (
+                "regex_context_zero",
+                "fn sentinel_[a-z]+",
+                fff::FffContentSearchMode::Regex,
+                "src",
+                10,
+                0,
+            ),
+            (
+                "regex_context_two",
+                "fn sentinel_[a-z]+",
+                fff::FffContentSearchMode::Regex,
+                "src",
+                10,
+                2,
+            ),
+            (
+                "plain_context_zero",
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                "src",
+                10,
+                0,
+            ),
+            (
+                "plain_context_two",
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                "src",
+                10,
+                2,
+            ),
+            (
+                "plain_context_limit_three",
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                "src",
+                3,
+                2,
+            ),
+            (
+                "plain_context_limit_one",
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                "src",
+                1,
+                2,
+            ),
+            (
+                "scoped_nested_path",
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                "src/nested",
+                10,
+                0,
+            ),
+        ] {
+            let first = runtime
+                .ffgrep_fff_adapter(ffgrep_fff_args(pattern, path, limit, context), mode)
+                .unwrap();
+            assert!(first.success, "{case_name}: {}", first.content);
+            assert_eq!(first.metadata["engine"], "fff", "{case_name}");
+            assert_eq!(
+                first.content.lines().count(),
+                first.metadata["matches_returned"].as_u64().unwrap() as usize,
+                "{case_name}"
+            );
+            assert!(
+                first.content.lines().count() <= limit,
+                "{case_name}: adapter exceeded hard visible limit: {}",
+                first.content
+            );
+            assert!(
+                !first
+                    .content
+                    .contains(temp.path().to_string_lossy().as_ref()),
+                "{case_name}: adapter leaked temp root: {}",
+                first.content
+            );
+            for key in deterministic_metadata_keys {
+                assert!(
+                    !first.metadata[key].is_null(),
+                    "{case_name}: missing deterministic metadata key {key}"
+                );
+            }
+
+            for repeat in 1..=4 {
+                let next = runtime
+                    .ffgrep_fff_adapter(ffgrep_fff_args(pattern, path, limit, context), mode)
+                    .unwrap();
+                assert_eq!(
+                    next.success, first.success,
+                    "{case_name}: success changed on repeat {repeat}"
+                );
+                assert_eq!(
+                    next.content, first.content,
+                    "{case_name}: content changed on repeat {repeat}"
+                );
+                for key in deterministic_metadata_keys {
+                    assert_eq!(
+                        next.metadata[key], first.metadata[key],
+                        "{case_name}: metadata key {key} changed on repeat {repeat}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn normalize_ffgrep_fixture_output(content: &str, temp: &TempDir) -> Vec<String> {
+        let mut roots = [
+            temp.path().to_path_buf(),
+            temp.path()
+                .canonicalize()
+                .unwrap_or_else(|_| temp.path().to_path_buf()),
+        ]
+        .into_iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect::<Vec<_>>();
+        roots.sort_by_key(|root| std::cmp::Reverse(root.len()));
+        roots.dedup();
+        content
+            .lines()
+            .filter(|line| *line != "--")
+            .map(|line| {
+                let mut line = line.replace('\\', "/");
+                for root in &roots {
+                    line = line.replace(&format!("{root}/"), "");
+                }
+                if let Some((path, rest)) = line.split_once('-')
+                    && let Some((line_no, text)) = rest.split_once('-')
+                    && line_no.parse::<u64>().is_ok()
+                {
+                    return format!("{path}:{line_no}:{text}");
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum FfgrepFffAcceptedDivergence {
+        None,
+        Order,
+        ContextLimitSelection,
+    }
+
+    fn assert_ffgrep_fixture_contract_or_accepted_divergence(
+        adapter_lines: &[String],
+        current_lines: &[String],
+        pattern: &str,
+        context: usize,
+        limit: usize,
+        accepted_divergence: FfgrepFffAcceptedDivergence,
+    ) {
+        let mut adapter_sorted = adapter_lines.to_vec();
+        adapter_sorted.sort();
+        let mut current_sorted = current_lines.to_vec();
+        current_sorted.sort();
+
+        match accepted_divergence {
+            FfgrepFffAcceptedDivergence::None => {
+                assert_eq!(
+                    adapter_lines, current_lines,
+                    "unexpected ffgrep_fff divergence for pattern={pattern} context={context} limit={limit}"
+                );
+            }
+            FfgrepFffAcceptedDivergence::Order => {
+                assert_eq!(
+                    adapter_sorted, current_sorted,
+                    "accepted order divergence must preserve semantic lines for pattern={pattern} context={context} limit={limit}"
+                );
+                if adapter_lines != current_lines {
+                    eprintln!(
+                        "accepted contract divergence: ffgrep_fff output order differs from rg for pattern={pattern} context={context} limit={limit}; semantic lines match unordered; production ffgrep is now FFF-backed with rg/Rust fallback"
+                    );
+                }
+            }
+            FfgrepFffAcceptedDivergence::ContextLimitSelection => {
+                assert!(
+                    adapter_lines.len() <= limit,
+                    "adapter exceeded accepted hard visible limit for pattern={pattern} context={context} limit={limit}: {adapter_lines:?}"
+                );
+                assert!(
+                    current_lines.len() <= limit,
+                    "direct rg baseline exceeded hard visible limit for pattern={pattern} context={context} limit={limit}: {current_lines:?}"
+                );
+                assert!(
+                    context > 0,
+                    "context-limit divergence only expected for context-expanded output"
+                );
+                if adapter_sorted != current_sorted {
+                    eprintln!(
+                        "accepted contract divergence: ffgrep_fff context-limit selection differs from rg for pattern={pattern} context={context} limit={limit}; both outputs preserve hard visible limit; production ffgrep is now FFF-backed with rg/Rust fallback; adapter={adapter_lines:?} current={current_lines:?}"
+                    );
+                } else if adapter_lines != current_lines {
+                    eprintln!(
+                        "accepted contract divergence: ffgrep_fff output order differs from rg for pattern={pattern} context={context} limit={limit}; semantic lines match unordered; production ffgrep is now FFF-backed with rg/Rust fallback"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ffgrep_fff_regex_plain_limit_and_scoped_adapter_contract() {
+        let (temp, runtime) = runtime();
+        seed_ffgrep_fff_fixture(&temp);
+        #[cfg(unix)]
+        seed_unreadable_ffgrep_fff_file(&temp);
+
+        let regex = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("fn sentinel_[a-z]+", "src", 10, 0),
+                fff::FffContentSearchMode::Regex,
+            )
+            .unwrap();
+        assert!(regex.success, "{}", regex.content);
+        assert_eq!(regex.metadata["engine"], "fff");
+        assert!(regex.content.contains("src/a.rs:7:fn sentinel_alpha() {}"));
+        assert!(
+            regex
+                .content
+                .contains("src/nested/b.rs:3:fn sentinel_beta() {}")
+        );
+        assert!(
+            !regex
+                .content
+                .contains(temp.path().to_string_lossy().as_ref())
+        );
+        assert!(!regex.content.contains("outside"));
+
+        let plain = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("needle_plain", "src", 10, 2),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap();
+        assert!(plain.success, "{}", plain.content);
+        assert!(plain.content.contains("src/a.rs:1:intro"));
+        assert!(plain.content.contains("src/a.rs:5:after plain two"));
+        assert!(plain.content.contains("src/nested/b.rs:1:nested start"));
+        assert!(!plain.content.contains("hidden_binary"));
+        assert!(!plain.content.contains("hidden_unreadable"));
+        assert!(
+            !plain
+                .content
+                .contains(temp.path().to_string_lossy().as_ref())
+        );
+
+        let limited = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("needle_plain", "src", 1, 2),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap();
+        assert_eq!(limited.content.lines().count(), 1, "{}", limited.content);
+        assert_eq!(limited.metadata["matches_returned"], 1);
+        assert_eq!(limited.metadata["truncated"], true);
+
+        let limited_context = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("needle_plain", "src", 3, 2),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap();
+        assert_eq!(limited_context.content.lines().count(), 3);
+        assert_eq!(
+            limited_context.content.lines().collect::<Vec<_>>(),
+            vec![
+                "src/a.rs:1:intro",
+                "src/a.rs:2:before plain",
+                "src/a.rs:3:needle_plain alpha"
+            ]
+        );
+        assert_eq!(limited_context.metadata["truncated"], true);
+
+        let overlap = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("needle_overlap", "src", 10, 2),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap();
+        assert_eq!(
+            overlap.content.lines().collect::<Vec<_>>(),
+            vec![
+                "src/overlap.txt:1:overlap before",
+                "src/overlap.txt:2:needle_overlap one",
+                "src/overlap.txt:3:overlap middle",
+                "src/overlap.txt:4:needle_overlap two",
+                "src/overlap.txt:5:overlap after"
+            ]
+        );
+
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("outside.rs"), "needle_plain outside\n").unwrap();
+        let outside_error = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args(
+                    "needle_plain",
+                    outside.path().join("outside.rs").to_str().unwrap(),
+                    10,
+                    0,
+                ),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(outside_error.contains("under cwd"), "{outside_error}");
+    }
+
+    #[test]
+    fn ffgrep_fff_regex_mode_invalid_regex_fails_instead_of_fallback() {
+        let (temp, runtime) = runtime();
+        seed_ffgrep_fff_fixture(&temp);
+
+        let error = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("[", "src", 10, 0),
+                fff::FffContentSearchMode::Regex,
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("regex fallback"), "{error}");
+    }
+
+    #[test]
+    fn ffgrep_fff_default_dispatch_falls_back_to_rg_on_invalid_regex() {
+        if !rg_available() {
+            eprintln!("skipping ffgrep_fff invalid-regex fallback proof: rg unavailable");
+            return;
+        }
+        let (temp, runtime) = runtime();
+        seed_ffgrep_fff_fixture(&temp);
+
+        let result = runtime.dispatch(
+            "ffgrep",
+            json!({"pattern": "[", "path": "src", "limit": 10}),
+        );
+
+        assert!(!result.success);
+        assert_eq!(result.metadata["engine"], "rg");
+        assert_eq!(result.metadata["exit_code"], 2);
+    }
+
+    #[test]
+    fn ffgrep_fff_contract_with_direct_rg_documents_accepted_divergence() {
+        if !rg_available() {
+            eprintln!("skipping ffgrep_fff contract divergence check: rg unavailable");
+            return;
+        }
+        let (temp, runtime) = runtime();
+        seed_ffgrep_fff_fixture(&temp);
+
+        for (pattern, mode, context, limit, accepted_divergence) in [
+            (
+                "fn sentinel_[a-z]+",
+                fff::FffContentSearchMode::Regex,
+                0,
+                10,
+                FfgrepFffAcceptedDivergence::Order,
+            ),
+            (
+                "fn sentinel_[a-z]+",
+                fff::FffContentSearchMode::Regex,
+                2,
+                10,
+                FfgrepFffAcceptedDivergence::Order,
+            ),
+            (
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                0,
+                10,
+                FfgrepFffAcceptedDivergence::Order,
+            ),
+            (
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                2,
+                10,
+                FfgrepFffAcceptedDivergence::Order,
+            ),
+            (
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                2,
+                3,
+                FfgrepFffAcceptedDivergence::ContextLimitSelection,
+            ),
+            (
+                "needle_plain",
+                fff::FffContentSearchMode::PlainText,
+                2,
+                1,
+                FfgrepFffAcceptedDivergence::ContextLimitSelection,
+            ),
+            (
+                "needle_overlap",
+                fff::FffContentSearchMode::PlainText,
+                2,
+                10,
+                FfgrepFffAcceptedDivergence::None,
+            ),
+        ] {
+            let current = runtime
+                .ffgrep_rg(
+                    pattern,
+                    &temp.path().join("src"),
+                    Some(limit),
+                    Some(context),
+                )
+                .unwrap()
+                .expect("direct rg should spawn");
+            let adapter = runtime
+                .ffgrep_fff_adapter(ffgrep_fff_args(pattern, "src", limit, context), mode)
+                .unwrap();
+            assert_eq!(current.metadata["engine"], "rg");
+            assert_eq!(adapter.metadata["engine"], "fff");
+            assert!(
+                current.success || !current.content.is_empty(),
+                "current rg failed without comparable output: {:?}",
+                current.metadata
+            );
+            assert!(adapter.success, "{}", adapter.content);
+            assert!(current.content.lines().count() <= limit);
+            assert!(adapter.content.lines().count() <= limit);
+            assert!(
+                !adapter
+                    .content
+                    .contains(temp.path().to_string_lossy().as_ref())
+            );
+
+            let current_lines = normalize_ffgrep_fixture_output(&current.content, &temp);
+            let adapter_lines = normalize_ffgrep_fixture_output(&adapter.content, &temp);
+            assert_ffgrep_fixture_contract_or_accepted_divergence(
+                &adapter_lines,
+                &current_lines,
+                pattern,
+                context,
+                limit,
+                accepted_divergence,
+            );
+        }
+    }
+
+    #[test]
+    fn ffgrep_fff_adapter_scoped_path_filter_uses_scoped_index_before_broad_root() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("aaa_scoped/deep")).unwrap();
+        fs::write(
+            temp.path().join("aaa_scoped/deep/target.txt"),
+            "scope_stress_token common\n",
+        )
+        .unwrap();
+        fs::create_dir_all(temp.path().join("zzz_broad")).unwrap();
+        for index in 0..1100 {
+            fs::write(
+                temp.path().join(format!("zzz_broad/broad_{index:04}.txt")),
+                "scope_stress_token common\n",
+            )
+            .unwrap();
+        }
+
+        let result = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("scope_stress_token", "aaa_scoped", 2, 0),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap();
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.metadata["engine"], "fff");
+        assert_eq!(
+            result.content.lines().collect::<Vec<_>>(),
+            vec!["aaa_scoped/deep/target.txt:1:scope_stress_token common"]
+        );
+        assert_eq!(result.metadata["matches_returned"], 1);
+        assert!(
+            result.metadata["total_matches_seen"].as_u64().unwrap() <= 2,
+            "adapter scoped index must not scan broad root matches: {:?}",
+            result.metadata
+        );
+        assert_eq!(result.metadata["next_file_offset_nonzero"], false);
+        assert!(!result.content.contains("zzz_broad"));
+        assert!(
+            !result
+                .content
+                .contains(temp.path().to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn ffgrep_fff_default_dispatch_uses_fff_backend() {
+        let (temp, runtime) = runtime();
+        seed_ffgrep_fff_fixture(&temp);
+
+        let result = runtime.dispatch(
+            "ffgrep",
+            json!({"pattern": "needle_plain", "path": "src", "limit": 3}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.metadata["engine"], "fff");
+        assert!(result.content.lines().count() <= 3);
+        assert!(result.content.lines().count() > 0);
+        assert!(
+            !result
+                .content
+                .contains(temp.path().to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn ffgrep_fff_output_respects_byte_cap_for_huge_lines() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        let huge_line = format!("needle_cap {}", "x".repeat(512));
+        for index in 0..1000 {
+            fs::write(
+                temp.path().join(format!("src/huge_{index:03}.txt")),
+                format!("{huge_line}\n"),
+            )
+            .unwrap();
+        }
+
+        let result = runtime
+            .ffgrep_fff_adapter(
+                ffgrep_fff_args("needle_cap", "src", 1000, 0),
+                fff::FffContentSearchMode::PlainText,
+            )
+            .unwrap();
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.metadata["engine"], "fff");
+        assert!(
+            result.content.len() <= FFGREP_OUTPUT_MAX_BYTES,
+            "content bytes {} exceeded cap {}",
+            result.content.len(),
+            FFGREP_OUTPUT_MAX_BYTES
+        );
+        assert_eq!(result.metadata["truncated"], true);
+        assert_eq!(result.metadata["output_byte_truncated"], true);
+        assert_eq!(
+            result.metadata["output_byte_limit"],
+            FFGREP_OUTPUT_MAX_BYTES
+        );
+        assert_eq!(result.metadata["output_bytes"], result.content.len());
+        assert!(result.content.lines().count() <= 1000);
+        assert!(
+            !result
+                .content
+                .contains(temp.path().to_string_lossy().as_ref())
+        );
+    }
+
+    const FFGREP_FFF_ADAPTER_BENCH_PREFIX: &str = "ffgrep_fff_adapter_benchmark ";
+    const FFGREP_FFF_ADAPTER_BENCH_DEFAULT_REPETITIONS: usize = 10;
+
+    #[derive(Debug, Clone, Copy)]
+    enum FfgrepFffAdapterBenchEngine {
+        DirectRg,
+        FffAdapter(fff::FffContentSearchMode),
+    }
+
+    #[derive(Debug)]
+    struct FfgrepFffAdapterBenchObservation {
+        elapsed: Vec<Duration>,
+        successes: u64,
+        failures: u64,
+        engine_metadata: String,
+        matches_returned: u64,
+        content_lines: u64,
+        output_bytes: u64,
+        truncated: bool,
+        timed_out: bool,
+        exit_code: Option<i64>,
+        index_ready: Option<bool>,
+        files_searched: Option<u64>,
+        total_files: Option<u64>,
+        filtered_file_count: Option<u64>,
+        files_with_matches: Option<u64>,
+        regex_fallback_error_present: Option<bool>,
+        next_file_offset_nonzero: Option<bool>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct FfgrepFffAdapterBenchCase {
+        scenario: String,
+        pattern_label: String,
+        pattern: String,
+        mode_label: &'static str,
+        adapter_mode: fff::FffContentSearchMode,
+        path: String,
+        limit: usize,
+        context: usize,
+    }
+
+    fn ffgrep_fff_adapter_bench_env_list(name: &str) -> Option<Vec<String>> {
+        std::env::var(name).ok().map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>()
+        })
+    }
+
+    fn ffgrep_fff_adapter_bench_usize_list(
+        name: &str,
+        default: &[usize],
+        min: usize,
+    ) -> Vec<usize> {
+        let mut values = ffgrep_fff_adapter_bench_env_list(name)
+            .map(|values| {
+                values
+                    .into_iter()
+                    .filter_map(|value| value.parse::<usize>().ok())
+                    .filter(|value| *value >= min)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|values| !values.is_empty())
+            .unwrap_or_else(|| default.to_vec());
+        values.sort_unstable();
+        values.dedup();
+        values
+    }
+
+    fn sanitize_ffgrep_fff_adapter_bench_path(path: &str) -> anyhow::Result<String> {
+        let path = Path::new(path);
+        if path.is_absolute() {
+            anyhow::bail!("absolute paths are not allowed");
+        }
+        let mut parts = Vec::new();
+        for component in path.components() {
+            match component {
+                std::path::Component::Normal(part) => {
+                    let part = part
+                        .to_str()
+                        .ok_or_else(|| anyhow::anyhow!("non-utf8 paths are not allowed"))?;
+                    parts.push(part.to_string());
+                }
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    anyhow::bail!("parent-directory paths are not allowed");
+                }
+                std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                    anyhow::bail!("rooted paths are not allowed");
+                }
+            }
+        }
+        if parts.is_empty() {
+            anyhow::bail!("empty paths are not allowed");
+        }
+        Ok(parts.join("/"))
+    }
+
+    fn ffgrep_fff_adapter_bench_paths(root: &Path, defaults: &[&str]) -> Vec<String> {
+        ffgrep_fff_adapter_bench_env_list("FFF_FFGREP_ADAPTER_BENCH_PATHS")
+            .unwrap_or_else(|| defaults.iter().map(|value| (*value).to_string()).collect())
+            .into_iter()
+            .enumerate()
+            .map(|(index, path)| {
+                sanitize_ffgrep_fff_adapter_bench_path(&path).unwrap_or_else(|error| {
+                    panic!(
+                        "invalid FFF_FFGREP_ADAPTER_BENCH_PATHS entry {}: {error}",
+                        index + 1
+                    )
+                })
+            })
+            .filter(|path| {
+                let exists = root.join(path).exists();
+                if !exists {
+                    eprintln!(
+                        "ffgrep_fff_adapter_benchmark warning=missing_path path={path:?} action=skipped"
+                    );
+                }
+                exists
+            })
+            .collect()
+    }
+
+    fn ffgrep_fff_adapter_bench_patterns(
+        env_name: &str,
+        defaults: &[&str],
+    ) -> Vec<(String, String)> {
+        ffgrep_fff_adapter_bench_env_list(env_name)
+            .unwrap_or_else(|| defaults.iter().map(|value| (*value).to_string()).collect())
+            .into_iter()
+            .enumerate()
+            .map(|(index, pattern)| (format!("pattern_{:02}", index + 1), pattern))
+            .collect()
+    }
+
+    fn ffgrep_fff_adapter_bench_cases(
+        root: &Path,
+        external_root: bool,
+    ) -> Vec<FfgrepFffAdapterBenchCase> {
+        let default_paths = if external_root {
+            &["src"][..]
+        } else {
+            &["src"][..]
+        };
+        let plain_defaults = if external_root {
+            &["function", "const ", "class ", "import "][..]
+        } else {
+            &["needle_plain"][..]
+        };
+        let regex_defaults = if external_root {
+            &[
+                "fn [a-zA-Z0-9_]+",
+                "function [a-zA-Z0-9_]+",
+                "class [A-Za-z0-9_]+",
+            ][..]
+        } else {
+            &["fn sentinel_[a-z]+"]
+        };
+        let limits = ffgrep_fff_adapter_bench_usize_list(
+            "FFF_FFGREP_ADAPTER_BENCH_LIMITS",
+            if external_root { &[20] } else { &[1, 10] },
+            1,
+        );
+        let contexts = ffgrep_fff_adapter_bench_usize_list(
+            "FFF_FFGREP_ADAPTER_BENCH_CONTEXTS",
+            if external_root { &[0] } else { &[0, 2] },
+            0,
+        );
+        let paths = ffgrep_fff_adapter_bench_paths(root, default_paths);
+        let mut cases = Vec::new();
+
+        for (mode_label, adapter_mode, patterns) in [
+            (
+                "plain",
+                fff::FffContentSearchMode::PlainText,
+                ffgrep_fff_adapter_bench_patterns(
+                    "FFF_FFGREP_ADAPTER_BENCH_PATTERNS_PLAIN",
+                    plain_defaults,
+                ),
+            ),
+            (
+                "regex",
+                fff::FffContentSearchMode::Regex,
+                ffgrep_fff_adapter_bench_patterns(
+                    "FFF_FFGREP_ADAPTER_BENCH_PATTERNS_REGEX",
+                    regex_defaults,
+                ),
+            ),
+        ] {
+            for path in &paths {
+                for (pattern_label, pattern) in &patterns {
+                    for limit in &limits {
+                        for context in &contexts {
+                            cases.push(FfgrepFffAdapterBenchCase {
+                                scenario: format!(
+                                    "{}_{}_p{}_l{}_c{}",
+                                    if external_root { "target" } else { "synthetic" },
+                                    mode_label,
+                                    pattern_label.trim_start_matches("pattern_"),
+                                    limit,
+                                    context
+                                ),
+                                pattern_label: pattern_label.clone(),
+                                pattern: pattern.clone(),
+                                mode_label,
+                                adapter_mode,
+                                path: path.clone(),
+                                limit: *limit,
+                                context: *context,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        cases
+    }
+
+    fn ffgrep_fff_adapter_bench_repetitions() -> usize {
+        std::env::var("FFF_FFGREP_ADAPTER_BENCH_REPETITIONS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(FFGREP_FFF_ADAPTER_BENCH_DEFAULT_REPETITIONS)
+    }
+
+    fn ffgrep_fff_adapter_metadata_u64(metadata: &Value, key: &str) -> u64 {
+        metadata
+            .get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or_default()
+    }
+
+    fn ffgrep_fff_adapter_metadata_bool(metadata: &Value, key: &str) -> bool {
+        metadata.get(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn run_ffgrep_fff_adapter_bench_observation(
+        runtime: &ToolRuntime,
+        engine: FfgrepFffAdapterBenchEngine,
+        pattern: &str,
+        path: &str,
+        limit: usize,
+        context: usize,
+        iterations: usize,
+        absolute_root: &str,
+    ) -> FfgrepFffAdapterBenchObservation {
+        let mut elapsed = Vec::with_capacity(iterations);
+        let mut successes = 0;
+        let mut failures = 0;
+        let mut engine_metadata = String::new();
+        let mut matches_returned = 0;
+        let mut content_lines = 0;
+        let mut output_bytes = 0;
+        let mut truncated = false;
+        let mut timed_out = false;
+        let mut exit_code = None;
+        let mut index_ready = None;
+        let mut files_searched = None;
+        let mut total_files = None;
+        let mut filtered_file_count = None;
+        let mut files_with_matches = None;
+        let mut regex_fallback_error_present = None;
+        let mut next_file_offset_nonzero = None;
+
+        for _ in 0..iterations {
+            let started = Instant::now();
+            let result = match engine {
+                FfgrepFffAdapterBenchEngine::DirectRg => runtime
+                    .ffgrep_rg(
+                        pattern,
+                        &runtime.cwd_canonical.join(path),
+                        Some(limit),
+                        Some(context),
+                    )
+                    .expect("ffgrep fff adapter benchmark direct rg dispatch")
+                    .expect("ffgrep fff adapter benchmark rg should spawn"),
+                FfgrepFffAdapterBenchEngine::FffAdapter(mode) => runtime
+                    .ffgrep_fff_adapter(ffgrep_fff_args(pattern, path, limit, context), mode)
+                    .expect("ffgrep fff adapter benchmark dispatch"),
+            };
+            elapsed.push(started.elapsed());
+
+            if matches!(engine, FfgrepFffAdapterBenchEngine::FffAdapter(_)) {
+                assert!(
+                    !result.content.contains(absolute_root),
+                    "fff adapter benchmark observed absolute root in adapter content"
+                );
+            }
+            let current_lines = result.content.lines().count() as u64;
+            assert!(
+                current_lines <= limit as u64,
+                "ffgrep adapter benchmark visible limit exceeded"
+            );
+            assert_eq!(
+                result.metadata["matches_returned"]
+                    .as_u64()
+                    .unwrap_or_default(),
+                current_lines,
+                "ffgrep adapter benchmark matches_returned/content line mismatch"
+            );
+
+            if result.success {
+                successes += 1;
+            } else {
+                failures += 1;
+            }
+            engine_metadata = result
+                .metadata
+                .get("engine")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string();
+            matches_returned =
+                ffgrep_fff_adapter_metadata_u64(&result.metadata, "matches_returned");
+            content_lines = current_lines;
+            output_bytes = result.content.len() as u64;
+            truncated |= ffgrep_fff_adapter_metadata_bool(&result.metadata, "truncated");
+            timed_out |= ffgrep_fff_adapter_metadata_bool(&result.metadata, "timed_out");
+            exit_code = result.metadata.get("exit_code").and_then(Value::as_i64);
+            index_ready = result.metadata.get("index_ready").and_then(Value::as_bool);
+            files_searched = result
+                .metadata
+                .get("files_searched")
+                .and_then(Value::as_u64);
+            total_files = result.metadata.get("total_files").and_then(Value::as_u64);
+            filtered_file_count = result
+                .metadata
+                .get("filtered_file_count")
+                .and_then(Value::as_u64);
+            files_with_matches = result
+                .metadata
+                .get("files_with_matches")
+                .and_then(Value::as_u64);
+            regex_fallback_error_present = result
+                .metadata
+                .get("regex_fallback_error_present")
+                .and_then(Value::as_bool);
+            next_file_offset_nonzero = result
+                .metadata
+                .get("next_file_offset_nonzero")
+                .and_then(Value::as_bool);
+        }
+
+        FfgrepFffAdapterBenchObservation {
+            elapsed,
+            successes,
+            failures,
+            engine_metadata,
+            matches_returned,
+            content_lines,
+            output_bytes,
+            truncated,
+            timed_out,
+            exit_code,
+            index_ready,
+            files_searched,
+            total_files,
+            filtered_file_count,
+            files_with_matches,
+            regex_fallback_error_present,
+            next_file_offset_nonzero,
+        }
+    }
+
+    fn ffgrep_fff_adapter_bench_duration_stats(durations: &[Duration]) -> Value {
+        let mut millis = durations
+            .iter()
+            .map(|duration| duration.as_secs_f64() * 1000.0)
+            .collect::<Vec<_>>();
+        millis.sort_by(f64::total_cmp);
+        json!({
+            "min": round_ffgrep_fff_adapter_bench_millis(millis.first().copied().unwrap_or_default()),
+            "p50": round_ffgrep_fff_adapter_bench_millis(ffgrep_fff_adapter_bench_percentile(&millis, 0.50)),
+            "p95": round_ffgrep_fff_adapter_bench_millis(ffgrep_fff_adapter_bench_percentile(&millis, 0.95)),
+            "max": round_ffgrep_fff_adapter_bench_millis(millis.last().copied().unwrap_or_default()),
+        })
+    }
+
+    fn ffgrep_fff_adapter_bench_percentile(sorted: &[f64], percentile: f64) -> f64 {
+        if sorted.is_empty() {
+            return 0.0;
+        }
+        let rank = (percentile * sorted.len() as f64).ceil() as usize;
+        sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
+    }
+
+    fn ffgrep_fff_adapter_bench_p95(durations: &[Duration]) -> f64 {
+        let mut millis = durations
+            .iter()
+            .map(|duration| duration.as_secs_f64() * 1000.0)
+            .collect::<Vec<_>>();
+        millis.sort_by(f64::total_cmp);
+        ffgrep_fff_adapter_bench_percentile(&millis, 0.95)
+    }
+
+    fn round_ffgrep_fff_adapter_bench_millis(value: f64) -> f64 {
+        (value * 1000.0).round() / 1000.0
+    }
+
+    fn hash_ffgrep_fff_adapter_bench_value(value: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(value.as_bytes());
+        format!("{:x}", hasher.finalize())[..16].to_string()
+    }
+
+    fn ffgrep_fff_adapter_benchmark_line(
+        scenario: &str,
+        root_label: &str,
+        root_hash: &str,
+        pattern_label: &str,
+        pattern: &str,
+        path_label: &str,
+        mode: &str,
+        engine: &str,
+        limit: usize,
+        context: usize,
+        observation: &FfgrepFffAdapterBenchObservation,
+    ) -> Value {
+        json!({
+            "schema": 1,
+            "scenario": scenario,
+            "root_label": root_label,
+            "root_hash": root_hash,
+            "pattern_label": pattern_label,
+            "pattern_hash": hash_ffgrep_fff_adapter_bench_value(pattern),
+            "path_label": path_label,
+            "mode": mode,
+            "engine": engine,
+            "engine_metadata": observation.engine_metadata,
+            "iterations": observation.elapsed.len(),
+            "limit": limit,
+            "context": context,
+            "elapsed_ms": ffgrep_fff_adapter_bench_duration_stats(&observation.elapsed),
+            "successes": observation.successes,
+            "failures": observation.failures,
+            "matches_returned": observation.matches_returned,
+            "content_lines": observation.content_lines,
+            "output_bytes": observation.output_bytes,
+            "truncated": observation.truncated,
+            "timed_out": observation.timed_out,
+            "exit_code": observation.exit_code,
+            "index_ready": observation.index_ready,
+            "files_searched": observation.files_searched,
+            "total_files": observation.total_files,
+            "filtered_file_count": observation.filtered_file_count,
+            "files_with_matches": observation.files_with_matches,
+            "regex_fallback_error_present": observation.regex_fallback_error_present,
+            "next_file_offset_nonzero": observation.next_file_offset_nonzero,
+        })
+    }
+
+    fn print_ffgrep_fff_adapter_benchmark_line(value: Value, forbidden_absolute_root: &str) {
+        let line = format!("{FFGREP_FFF_ADAPTER_BENCH_PREFIX}{value}");
+        let json_part = line
+            .strip_prefix(FFGREP_FFF_ADAPTER_BENCH_PREFIX)
+            .expect("ffgrep fff adapter benchmark prefix");
+        let parsed: Value = serde_json::from_str(json_part).expect("parse benchmark JSON line");
+        assert!(parsed.is_object(), "benchmark output must be a JSON object");
+        assert!(
+            !line.contains(forbidden_absolute_root),
+            "benchmark output leaked absolute root"
+        );
+        assert!(
+            !line.contains("sentinel_alpha")
+                && !line.contains("sentinel_beta")
+                && !line.contains("needle_plain")
+                && !line.contains("hidden_binary")
+                && !line.contains("hidden_unreadable"),
+            "benchmark output leaked matched content or raw pattern text"
+        );
+        assert!(
+            !line.contains("Bearer ")
+                && !line.contains("refresh_token")
+                && !line.contains("access_token"),
+            "benchmark output leaked credential-shaped text"
+        );
+        println!("{line}");
+    }
+
+    #[test]
+    #[ignore = "diagnostic-only ffgrep adapter benchmark; run explicitly with --ignored --nocapture"]
+    fn ffgrep_fff_adapter_benchmark() {
+        if !rg_available() {
+            eprintln!("skipping ffgrep_fff_adapter_benchmark: rg unavailable");
+            return;
+        }
+
+        let synthetic = TempDir::new().unwrap();
+        let (root, external_root) = std::env::var("FFF_FFGREP_ADAPTER_BENCH_ROOT")
+            .ok()
+            .map(|root| {
+                PathBuf::from(root)
+                    .canonicalize()
+                    .map(|root| (root, true))
+                    .expect("canonical FFF_FFGREP_ADAPTER_BENCH_ROOT")
+            })
+            .unwrap_or_else(|| {
+                seed_ffgrep_fff_fixture(&synthetic);
+                (
+                    synthetic
+                        .path()
+                        .canonicalize()
+                        .unwrap_or_else(|_| synthetic.path().to_path_buf()),
+                    false,
+                )
+            });
+        let runtime = ToolRuntime::new(&root).expect("ffgrep adapter benchmark runtime");
+        let absolute_root = root.to_string_lossy().replace('\\', "/");
+        let root_label = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(if external_root { "target" } else { "synthetic" })
+            .to_string();
+        let root_hash = hash_ffgrep_fff_adapter_bench_value(&absolute_root);
+        let repetitions = ffgrep_fff_adapter_bench_repetitions();
+        let cases = ffgrep_fff_adapter_bench_cases(&root, external_root);
+        assert!(
+            !cases.is_empty(),
+            "ffgrep fff adapter benchmark has no existing paths to run"
+        );
+
+        let mut scenario_count = 0usize;
+        let mut adapter_wins = 0usize;
+        let mut paired_ratios = Vec::new();
+
+        for case in cases {
+            let current_pattern = if case.mode_label == "plain" {
+                regex::escape(&case.pattern)
+            } else {
+                case.pattern.clone()
+            };
+
+            let _current_warmup = run_ffgrep_fff_adapter_bench_observation(
+                &runtime,
+                FfgrepFffAdapterBenchEngine::DirectRg,
+                &current_pattern,
+                &case.path,
+                case.limit,
+                case.context,
+                1,
+                &absolute_root,
+            );
+            let _adapter_warmup = run_ffgrep_fff_adapter_bench_observation(
+                &runtime,
+                FfgrepFffAdapterBenchEngine::FffAdapter(case.adapter_mode),
+                &case.pattern,
+                &case.path,
+                case.limit,
+                case.context,
+                1,
+                &absolute_root,
+            );
+
+            let (current, adapter) = if scenario_count % 2 == 0 {
+                let current = run_ffgrep_fff_adapter_bench_observation(
+                    &runtime,
+                    FfgrepFffAdapterBenchEngine::DirectRg,
+                    &current_pattern,
+                    &case.path,
+                    case.limit,
+                    case.context,
+                    repetitions,
+                    &absolute_root,
+                );
+                let adapter = run_ffgrep_fff_adapter_bench_observation(
+                    &runtime,
+                    FfgrepFffAdapterBenchEngine::FffAdapter(case.adapter_mode),
+                    &case.pattern,
+                    &case.path,
+                    case.limit,
+                    case.context,
+                    repetitions,
+                    &absolute_root,
+                );
+                (current, adapter)
+            } else {
+                let adapter = run_ffgrep_fff_adapter_bench_observation(
+                    &runtime,
+                    FfgrepFffAdapterBenchEngine::FffAdapter(case.adapter_mode),
+                    &case.pattern,
+                    &case.path,
+                    case.limit,
+                    case.context,
+                    repetitions,
+                    &absolute_root,
+                );
+                let current = run_ffgrep_fff_adapter_bench_observation(
+                    &runtime,
+                    FfgrepFffAdapterBenchEngine::DirectRg,
+                    &current_pattern,
+                    &case.path,
+                    case.limit,
+                    case.context,
+                    repetitions,
+                    &absolute_root,
+                );
+                (current, adapter)
+            };
+
+            assert_eq!(
+                current.engine_metadata, "rg",
+                "benchmark direct rg baseline must report rg engine"
+            );
+            let current_value = ffgrep_fff_adapter_benchmark_line(
+                &case.scenario,
+                &root_label,
+                &root_hash,
+                &case.pattern_label,
+                &case.pattern,
+                &case.path,
+                case.mode_label,
+                "direct_rg_baseline",
+                case.limit,
+                case.context,
+                &current,
+            );
+            print_ffgrep_fff_adapter_benchmark_line(current_value, &absolute_root);
+
+            assert_eq!(adapter.engine_metadata, "fff");
+            let adapter_value = ffgrep_fff_adapter_benchmark_line(
+                &case.scenario,
+                &root_label,
+                &root_hash,
+                &case.pattern_label,
+                &case.pattern,
+                &case.path,
+                case.mode_label,
+                "fff_adapter",
+                case.limit,
+                case.context,
+                &adapter,
+            );
+            print_ffgrep_fff_adapter_benchmark_line(adapter_value, &absolute_root);
+
+            let current_p95 = ffgrep_fff_adapter_bench_p95(&current.elapsed);
+            let adapter_p95 = ffgrep_fff_adapter_bench_p95(&adapter.elapsed);
+            if adapter_p95 < current_p95 {
+                adapter_wins += 1;
+            }
+            if adapter_p95 > 0.0 {
+                paired_ratios.push(current_p95 / adapter_p95);
+            }
+            scenario_count += 1;
+        }
+
+        paired_ratios.sort_by(f64::total_cmp);
+        let median_speedup = paired_ratios
+            .get(paired_ratios.len().saturating_sub(1) / 2)
+            .copied()
+            .map(round_ffgrep_fff_adapter_bench_millis);
+        let summary = json!({
+            "schema": 1,
+            "scenario": "summary",
+            "root_label": root_label,
+            "root_hash": root_hash,
+            "iterations": repetitions,
+            "excluded_warmup_iterations": 1,
+            "balanced_engine_order": true,
+            "plain_patterns_escaped_for_current_rg": true,
+            "scenario_pairs": scenario_count,
+            "adapter_p95_wins": adapter_wins,
+            "paired_p95_speedup_median": median_speedup,
+            "production_default_changed": true,
+            "gate": {
+                "benchmark_output_safe": true,
+                "direct_rg_baseline": true,
+                "production_default_fff": true
+            }
+        });
+        print_ffgrep_fff_adapter_benchmark_line(summary, &absolute_root);
+    }
+
+    #[test]
+    fn fffind_rejects_empty_query_and_invalid_limit() {
+        let (_temp, runtime) = runtime();
+        for args in [
+            json!({"query":""}),
+            json!({"query":"   "}),
+            json!({"query":"lib", "limit":0}),
+            json!({"query":"lib", "limit":crate::tools::args::FFFIND_MAX_LIMIT + 1}),
+            json!({"query":"lib", "unknown":true}),
+        ] {
+            let result = runtime.dispatch("fffind", args);
+            assert!(
+                !result.success,
+                "accepted invalid fffind args: {}",
+                result.content
+            );
+        }
+    }
+
+    #[test]
+    fn fffind_returns_fuzzy_relative_file_paths() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::create_dir_all(temp.path().join("docs")).unwrap();
+        fs::write(temp.path().join("src/lib.rs"), "").unwrap();
+        fs::write(temp.path().join("docs/readme.md"), "").unwrap();
+
+        let result = runtime.dispatch("fffind", json!({"query":"lib", "limit":10}));
+
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result.content.lines().any(|line| line == "src/lib.rs"),
+            "{}",
+            result.content
+        );
+        assert!(
+            !result
+                .content
+                .contains(temp.path().to_string_lossy().as_ref())
+        );
+        assert_eq!(result.metadata["engine"], "fff");
+        assert_eq!(
+            result.metadata["matches_returned"].as_u64().unwrap() as usize,
+            result.content.lines().count()
+        );
+    }
+
+    #[test]
+    fn fffind_directory_kind_returns_directory_paths_with_slash() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("src/components")).unwrap();
+        fs::write(temp.path().join("src/components/button.rs"), "").unwrap();
+
+        let result = runtime.dispatch(
+            "fffind",
+            json!({"query":"components", "kind":"directories", "limit":10}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result.content.lines().any(|line| line == "src/components/"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[test]
+    fn fffind_mixed_kind_returns_files_and_directories() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("src/widget")).unwrap();
+        fs::write(temp.path().join("src/widget.rs"), "").unwrap();
+        fs::write(temp.path().join("src/widget/mod.rs"), "").unwrap();
+
+        let result = runtime.dispatch(
+            "fffind",
+            json!({"query":"widget", "kind":"mixed", "limit":20}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result.content.lines().any(|line| line == "src/widget.rs"),
+            "{}",
+            result.content
+        );
+        assert!(
+            result.content.lines().any(|line| line == "src/widget/"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[test]
+    fn fffind_path_filter_scopes_results_to_directory() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::create_dir_all(temp.path().join("docs")).unwrap();
+        fs::write(temp.path().join("src/main.rs"), "").unwrap();
+        fs::write(temp.path().join("docs/main.md"), "").unwrap();
+
+        let result = runtime.dispatch("fffind", json!({"query":"main", "path":"src", "limit":20}));
+
+        assert!(result.success, "{}", result.content);
+        assert!(
+            result.content.lines().any(|line| line == "src/main.rs"),
+            "{}",
+            result.content
+        );
+        assert!(
+            !result.content.contains("docs/main.md"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[test]
+    fn fffind_path_filter_searches_filtered_universe_before_limit() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("scoped/deep/nested")).unwrap();
+        for index in 0..25 {
+            fs::write(temp.path().join(format!("needle_{index:02}.rs")), "").unwrap();
+        }
+        fs::write(temp.path().join("scoped/deep/nested/needle_target.rs"), "").unwrap();
+
+        let result = runtime.dispatch(
+            "fffind",
+            json!({"query":"needle", "path":"scoped", "limit":1}),
+        );
+
+        assert!(result.success, "{}", result.content);
+        assert_eq!(
+            result.content.lines().collect::<Vec<_>>(),
+            vec!["scoped/deep/nested/needle_target.rs"]
+        );
+        assert_eq!(result.metadata["matches_returned"], 1);
+        assert_eq!(result.metadata["total_matched"], 1);
+        assert_eq!(result.metadata["truncated"], false);
+    }
+
+    #[test]
+    fn fffind_path_filter_offset_pages_filtered_results() {
+        let (temp, runtime) = runtime();
+        fs::create_dir_all(temp.path().join("scoped")).unwrap();
+        for index in 0..25 {
+            fs::write(temp.path().join(format!("needle_{index:02}.rs")), "").unwrap();
+        }
+        for name in ["alpha", "beta", "gamma"] {
+            fs::write(temp.path().join(format!("scoped/needle-{name}.rs")), "").unwrap();
+        }
+
+        let first_page = runtime.dispatch(
+            "fffind",
+            json!({"query":"needle", "path":"scoped", "limit":3}),
+        );
+        assert!(first_page.success, "{}", first_page.content);
+        let first_page_paths = first_page.content.lines().collect::<Vec<_>>();
+        assert_eq!(first_page_paths.len(), 3, "{}", first_page.content);
+        assert_eq!(first_page.metadata["total_matched"], 3);
+
+        let offset_page = runtime.dispatch(
+            "fffind",
+            json!({"query":"needle", "path":"scoped", "limit":1, "offset":1}),
+        );
+
+        assert!(offset_page.success, "{}", offset_page.content);
+        assert_eq!(
+            offset_page.content.lines().collect::<Vec<_>>(),
+            vec![first_page_paths[1]]
+        );
+        assert_eq!(offset_page.metadata["matches_returned"], 1);
+        assert_eq!(offset_page.metadata["total_matched"], 3);
+        assert_eq!(offset_page.metadata["truncated"], true);
+    }
+
+    #[test]
+    fn fffind_rejects_file_path_and_outside_absolute_path_when_disabled() {
+        let (temp, _runtime) = runtime();
+        fs::write(temp.path().join("file.txt"), "").unwrap();
+        let outside = TempDir::new().unwrap();
+        fs::write(outside.path().join("outside.txt"), "").unwrap();
+        let restricted = ToolRuntime::new_with_settings(
+            temp.path(),
+            ToolSettings {
+                fffind: FffindToolSettings {
+                    absolute_paths: false,
+                },
+                ..ToolSettings::default()
+            },
+        )
+        .unwrap();
+
+        let file_result = restricted.dispatch("fffind", json!({"query":"file", "path":"file.txt"}));
+        assert!(!file_result.success);
+        assert!(
+            file_result
+                .content
+                .contains("fffind path must be a directory")
+        );
+
+        let outside_result =
+            restricted.dispatch("fffind", json!({"query":"outside", "path": outside.path()}));
+        assert!(!outside_result.success);
+        assert!(
+            outside_result.content.contains("escapes cwd"),
+            "{}",
+            outside_result.content
+        );
+    }
+
+    #[test]
+    fn cloned_runtimes_share_fff_index_service() {
+        let (temp, runtime) = runtime();
+        fs::write(temp.path().join("lib.rs"), "").unwrap();
+        let cloned = runtime
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+
+        let first = runtime.dispatch("fffind", json!({"query":"lib"}));
+        let second = cloned.dispatch("fffind", json!({"query":"lib"}));
+
+        assert!(first.success, "{}", first.content);
+        assert!(second.success, "{}", second.content);
+        assert!(Arc::ptr_eq(&runtime.fff_search, &cloned.fff_search));
     }
 
     #[test]

@@ -978,6 +978,7 @@ pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDispla
         Some(
             ToolCapability::Write
             | ToolCapability::Edit
+            | ToolCapability::Fffind
             | ToolCapability::WebSearch
             | ToolCapability::CodeSearch,
         ) => true,
@@ -1094,6 +1095,9 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Ffgrep) => string_arg(&call.arguments, arg_key::PATTERN)
             .map(|pattern| format!("{} {pattern}", call.name))
             .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::Fffind) => string_arg(&call.arguments, arg_key::QUERY)
+            .map(|query| format!("{} {query}", call.name))
+            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::NAME)
             .map(|name| format!("{} {name}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -1154,6 +1158,14 @@ fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
             }
         }
         Some(ToolCapability::CodeSearch) => {}
+        Some(ToolCapability::Fffind) => {
+            if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
+                metadata.push((summary_label::PATH.to_string(), path));
+            }
+            if let Some(limit) = scalar_value(call.arguments.get(arg_key::LIMIT)) {
+                metadata.push((summary_label::LIMIT.to_string(), limit));
+            }
+        }
         _ => {}
     }
     metadata
@@ -1266,6 +1278,32 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 summary_label::EXIT_CODE,
                 &result.metadata,
                 meta::EXIT_CODE,
+            );
+            metadata.push((
+                summary_label::OUTPUT_LINES.to_string(),
+                line_count(&result.content).to_string(),
+            ));
+        }
+        Some(ToolCapability::Fffind) => {
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::PATH,
+                &call.arguments,
+                &result.metadata,
+                meta::PATH,
+            );
+            push_arg_or_meta(
+                &mut metadata,
+                summary_label::LIMIT,
+                &call.arguments,
+                &result.metadata,
+                meta::LIMIT,
+            );
+            push_meta(
+                &mut metadata,
+                summary_label::MATCHES_RETURNED,
+                &result.metadata,
+                meta::MATCHES_RETURNED,
             );
             metadata.push((
                 summary_label::OUTPUT_LINES.to_string(),
@@ -1909,6 +1947,29 @@ mod tests {
         assert_eq!(grep.label, "ffgrep TODO");
         assert_eq!(
             grep.metadata,
+            vec![
+                ("path".to_string(), "src".to_string()),
+                ("limit".to_string(), "5".to_string()),
+                ("matches_returned".to_string(), "1".to_string()),
+                ("output_lines".to_string(), "1".to_string()),
+            ]
+        );
+
+        let find = tool_display_summary(
+            &call(
+                "fffind",
+                json!({"query":"sk-testSecret123456","path":"src","limit":5}),
+            ),
+            &result(
+                "fffind",
+                true,
+                "src/lib.rs\n",
+                json!({"matches_returned":1}),
+            ),
+        );
+        assert_eq!(find.label, "fffind <redacted>");
+        assert_eq!(
+            find.metadata,
             vec![
                 ("path".to_string(), "src".to_string()),
                 ("limit".to_string(), "5".to_string()),

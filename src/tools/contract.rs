@@ -11,6 +11,7 @@ pub(crate) mod arg_key {
     pub(crate) const CONTENT: &str = "content";
     pub(crate) const PATTERN: &str = "pattern";
     pub(crate) const CONTEXT: &str = "context";
+    pub(crate) const KIND: &str = "kind";
     pub(crate) const NAME: &str = "name";
     pub(crate) const REFERENCE: &str = "reference";
     pub(crate) const TASKS: &str = "tasks";
@@ -41,6 +42,9 @@ pub(crate) mod display_label {
     pub(crate) const PATTERN: &str = "PATTERN";
     pub(crate) const CONTEXT: &str = "CONTEXT";
     pub(crate) const ENGINE: &str = "ENGINE";
+    pub(crate) const KIND: &str = "KIND";
+    pub(crate) const TOTAL_MATCHED: &str = "TOTAL_MATCHED";
+    pub(crate) const INDEX_READY: &str = "INDEX_READY";
     pub(crate) const SKILL: &str = "SKILL";
     pub(crate) const REFERENCE: &str = "REFERENCE";
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
@@ -77,6 +81,8 @@ pub(crate) mod metadata_key {
     pub(crate) const CLEANUP_WARNING: &str = "cleanup_warning";
     pub(crate) const ENGINE: &str = "engine";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
+    pub(crate) const TOTAL_MATCHED: &str = "total_matched";
+    pub(crate) const INDEX_READY: &str = "index_ready";
     pub(crate) const FILES_SCANNED: &str = "files_scanned";
     pub(crate) const BYTES_SCANNED: &str = "bytes_scanned";
     pub(crate) const LIMIT_REASON: &str = "limit_reason";
@@ -125,6 +131,7 @@ pub(crate) mod tool_name {
     pub(crate) const EDIT: &str = "edit";
     pub(crate) const WRITE: &str = "write";
     pub(crate) const FFGREP: &str = "ffgrep";
+    pub(crate) const FFFIND: &str = "fffind";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
     pub(crate) const WEB_SEARCH: &str = "web_search";

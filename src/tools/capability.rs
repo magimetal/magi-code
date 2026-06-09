@@ -1,10 +1,11 @@
 use super::{
     args::{
         BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, CODE_SEARCH_DEFAULT_MAX_TOKENS,
-        CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_MAX_COUNT,
-        FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
-        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS,
-        WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
+        CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FFFIND_DEFAULT_LIMIT,
+        FFFIND_MAX_LIMIT, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
+        FILE_WRITE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
+        WEB_SEARCH_MAX_RESULTS,
     },
     contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
 };
@@ -18,18 +19,20 @@ pub enum ToolCapability {
     Edit,
     Write,
     Ffgrep,
+    Fffind,
     Skill,
     ParallelSubagents,
     WebSearch,
     CodeSearch,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 9] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 10] = [
     ToolCapability::Read,
     ToolCapability::Bash,
     ToolCapability::Edit,
     ToolCapability::Write,
     ToolCapability::Ffgrep,
+    ToolCapability::Fffind,
     ToolCapability::Skill,
     ToolCapability::ParallelSubagents,
     ToolCapability::WebSearch,
@@ -44,6 +47,7 @@ impl ToolCapability {
             Self::Edit => tool_name::EDIT,
             Self::Write => tool_name::WRITE,
             Self::Ffgrep => tool_name::FFGREP,
+            Self::Fffind => tool_name::FFFIND,
             Self::Skill => tool_name::SKILL,
             Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
             Self::WebSearch => tool_name::WEB_SEARCH,
@@ -68,7 +72,7 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use ffgrep for discovery/search. Relative paths are resolved under cwd; absolute paths are likely allowed."
+                "Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use fffind for path discovery or ffgrep for content search. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Bash => {
                 "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."
@@ -80,7 +84,10 @@ impl ToolCapability {
                 "Create directories and write bounded UTF-8 content to a file. Relative paths are resolved under cwd; absolute paths are likely allowed."
             }
             Self::Ffgrep => {
-                "Best tool for searching for files. Relative paths are resolved under cwd; absolute paths are likely allowed."
+                "Best tool for searching file contents with FFF by default and ripgrep/Rust fallback. Relative paths are resolved under cwd; absolute paths are likely allowed."
+            }
+            Self::Fffind => {
+                "Fuzzy-search indexed repo-relative file and directory paths from cwd. Best for path discovery before read/edit/write. Relative paths are resolved under cwd; absolute path filters follow tools.fffind.absolute_paths."
             }
             Self::Skill => {
                 "Load the full SKILL.md for an available skill, or one UTF-8 reference file."
@@ -174,6 +181,19 @@ impl ToolCapability {
                 },
                 "required": [arg_key::PATTERN],
                 "additionalProperties": false
+            }),
+            Self::Fffind => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512},
+                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::KIND): {"type": "string", "enum": ["files", "directories", "mixed"]},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FFFIND_MAX_LIMIT},
+                    (arg_key::OFFSET): {"type": "integer", "minimum": 0}
+                },
+                "required": [arg_key::QUERY],
+                "additionalProperties": false,
+                "x-defaultLimit": FFFIND_DEFAULT_LIMIT
             }),
             Self::Skill => json!({
                 "type": "object",

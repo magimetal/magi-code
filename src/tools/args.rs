@@ -12,6 +12,7 @@ pub(crate) const CODE_SEARCH_MAX_MAX_TOKENS: u64 = 10_000;
 
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
+pub(crate) const FFGREP_OUTPUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_READ_MAX_LINES: usize = 2_000;
 pub(crate) const FILE_READ_MAX_FILES: usize = 8;
@@ -19,6 +20,9 @@ pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
 pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
+pub(crate) const FFFIND_DEFAULT_LIMIT: usize = 50;
+pub(crate) const FFFIND_MAX_LIMIT: usize = 200;
+pub(crate) const FFFIND_DEFAULT_WAIT_MS: u64 = 1000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -145,6 +149,43 @@ impl FfgrepArgs {
         }
         Ok(self)
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FffindArgs {
+    pub(crate) query: String,
+    pub(crate) path: Option<String>,
+    pub(crate) kind: Option<FffindKindArg>,
+    pub(crate) limit: Option<usize>,
+    pub(crate) offset: Option<usize>,
+}
+
+impl FffindArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.query = self.query.trim().to_string();
+        if self.query.is_empty() {
+            anyhow::bail!("query must not be empty");
+        }
+        if self.query.len() > 512 {
+            anyhow::bail!("query must be at most 512 characters");
+        }
+        if self.limit == Some(0) {
+            anyhow::bail!("limit must be at least 1");
+        }
+        if self.limit.is_some_and(|limit| limit > FFFIND_MAX_LIMIT) {
+            anyhow::bail!("limit must be at most {FFFIND_MAX_LIMIT}");
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FffindKindArg {
+    Files,
+    Directories,
+    Mixed,
 }
 
 #[derive(Debug, Clone, Deserialize)]

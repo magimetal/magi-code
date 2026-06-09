@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added configurable nested `parallel_subagents` depth with default depth 2, settings-bounded depth 1–4, provider schema hiding at the configured limit, runtime recursion rejection, and Mission Control depth metadata.
 
+### Changed
+
+- Switched production `ffgrep` to FFF-first content search with fallback to existing `rg`/Rust behavior, preserving schema, cwd-relative `path:line:content`, hard visible limits, safe metadata, and documented deterministic ordering/context differences (ADR-0034).
+
 ## [0.28.4] - 2026-06-08
 
 ### Fixed

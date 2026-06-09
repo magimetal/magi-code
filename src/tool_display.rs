@@ -203,6 +203,45 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::ENGINE, &result.metadata, meta::ENGINE);
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
         }
+        Some(ToolCapability::Fffind) => {
+            push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_arg_or_meta_usize(
+                lines,
+                label::LIMIT,
+                &call.arguments,
+                &result.metadata,
+                meta::LIMIT,
+            );
+            push_arg_or_meta_usize(
+                lines,
+                label::OFFSET,
+                &call.arguments,
+                &result.metadata,
+                meta::OFFSET,
+            );
+            push_arg_or_meta_string(
+                lines,
+                label::KIND,
+                &call.arguments,
+                &result.metadata,
+                meta::KIND,
+            );
+            push_meta_value(lines, label::ENGINE, &result.metadata, meta::ENGINE);
+            push_meta_value(
+                lines,
+                label::TOTAL_MATCHED,
+                &result.metadata,
+                meta::TOTAL_MATCHED,
+            );
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+            push_meta_value(
+                lines,
+                label::INDEX_READY,
+                &result.metadata,
+                meta::INDEX_READY,
+            );
+        }
         Some(ToolCapability::Skill) => {
             push_arg_string(lines, label::SKILL, &call.arguments, arg_key::NAME);
             push_arg_string(lines, label::REFERENCE, &call.arguments, arg_key::REFERENCE);
@@ -320,6 +359,20 @@ fn push_arg_or_meta_u64(
     key: &str,
 ) {
     push_arg_or_meta_usize(lines, label, args, meta, key);
+}
+
+fn push_arg_or_meta_string(
+    lines: &mut Vec<String>,
+    label: &str,
+    args: &Value,
+    meta: &Value,
+    key: &str,
+) {
+    if let Some(value) = args.get(key).and_then(Value::as_str) {
+        lines.push(format!("{label}: {}", redact_sensitive_text(value)));
+    } else {
+        push_meta_value(lines, label, meta, key);
+    }
 }
 
 fn push_meta_value(lines: &mut Vec<String>, label: &str, meta: &Value, key: &str) {
@@ -715,6 +768,27 @@ mod tests {
         assert!(grep.contains("PATTERN: fn main"));
         assert!(grep.contains("CONTEXT: 2"));
         assert!(grep.contains("ENGINE: rg"));
+        let find = format_tool_block(
+            &call(
+                "fffind",
+                json!({"query":"lib","path":"src","kind":"mixed","limit":5,"offset":1}),
+            ),
+            &result(
+                "fffind",
+                true,
+                "src/lib.rs",
+                json!({"engine":"fff","total_matched":7,"truncated":true,"index_ready":true}),
+            ),
+        );
+        assert!(find.contains("QUERY: lib"));
+        assert!(find.contains("PATH: src"));
+        assert!(find.contains("KIND: mixed"));
+        assert!(find.contains("LIMIT: 5"));
+        assert!(find.contains("OFFSET: 1"));
+        assert!(find.contains("ENGINE: fff"));
+        assert!(find.contains("TOTAL_MATCHED: 7"));
+        assert!(find.contains("TRUNCATED: true"));
+        assert!(find.contains("INDEX_READY: true"));
         let skill = format_tool_block(
             &call(
                 "skill",
