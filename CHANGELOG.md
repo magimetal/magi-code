@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Changed dynamic `AGENTS.md` instruction context delimiters to use explicit `<Additional-Context-Files>` and `<Context File=...>` wrappers in provider-visible prompt construction.
+
 ### Added
 
 - Added opt-in provider-visible tool output compression for recognized `bash` commands (`git status`, `git diff`, `cargo check`, and `cargo test`) while preserving raw local and session tool results.

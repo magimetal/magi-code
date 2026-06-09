@@ -1,5 +1,5 @@
 use crate::{
-    instructions::{InstructionFile, InstructionSourceKind},
+    instructions::InstructionFile,
     skills::SkillDiscovery,
     tools::{MVP_TOOL_CAPABILITIES, process::terminate_child_tree_and_wait},
 };
@@ -208,18 +208,18 @@ fn render_dynamic_instructions(instructions: &[InstructionFile]) -> String {
     if instructions.is_empty() {
         prompt.push_str("No AGENTS.md instruction files were discovered.\n");
     } else {
-        prompt.push_str("Discovered instruction files, in precedence order:\n");
+        prompt.push_str("<Additional-Context-Files>\n");
+        prompt.push_str(
+            "  These files are automatically injected and MUST ALWAYS be remembered and considered in every action, do NOT read these files again:\n",
+        );
         for instruction in instructions {
-            let label = match instruction.kind {
-                InstructionSourceKind::User => "user",
-                InstructionSourceKind::Repository => "repository",
-            };
             prompt.push_str(&format!(
-                "\n--- {label}: {} ---\n{}\n",
+                "  <Context File={}>\n{}\n  </Context>\n",
                 instruction.path.display(),
                 instruction.content
             ));
         }
+        prompt.push_str("</Additional-Context-Files>\n");
     }
     prompt
 }
@@ -432,7 +432,10 @@ impl TemplateValues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::{Skill, filter_enabled_skills};
+    use crate::{
+        instructions::InstructionSourceKind,
+        skills::{Skill, filter_enabled_skills},
+    };
     use serde_json::Value;
     use std::{
         collections::{BTreeMap, BTreeSet},
@@ -534,7 +537,7 @@ mod tests {
         let tools_index = prompt.find("TOOLS").unwrap();
         let subagents_index = prompt.find("SUBAGENTS").unwrap();
         let skills_index = prompt.find("SKILLS").unwrap();
-        let agents_index = prompt.find("Discovered instruction files").unwrap();
+        let agents_index = prompt.find("<Additional-Context-Files>").unwrap();
         assert!(system_index < tools_index);
         assert!(tools_index < subagents_index);
         assert!(subagents_index < skills_index);
@@ -544,6 +547,48 @@ mod tests {
         assert!(prompt.contains("- review"));
         assert!(prompt.contains("- `bash`: Run a non-interactive shell command"));
         assert!(prompt.contains("- `skill`: Load the full SKILL.md"));
+    }
+
+    #[test]
+    fn dynamic_instructions_use_additional_context_file_wrapper() {
+        let instructions = vec![
+            InstructionFile {
+                kind: InstructionSourceKind::User,
+                path: PathBuf::from("/home/user/.mc/AGENTS.md"),
+                content: "user rules".to_string(),
+            },
+            InstructionFile {
+                kind: InstructionSourceKind::Repository,
+                path: PathBuf::from("./AGENTS.md"),
+                content: "repo rules".to_string(),
+            },
+        ];
+
+        let prompt = render_dynamic_instructions(&instructions);
+
+        assert!(
+            prompt.starts_with("<Additional-Context-Files>\n"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("These files are automatically injected and MUST ALWAYS be remembered and considered in every action, do NOT read these files again:"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("  <Context File=/home/user/.mc/AGENTS.md>\nuser rules\n  </Context>"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("  <Context File=./AGENTS.md>\nrepo rules\n  </Context>"),
+            "{prompt}"
+        );
+        assert!(
+            prompt.ends_with("</Additional-Context-Files>\n"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Discovered instruction files"), "{prompt}");
+        assert!(!prompt.contains("--- user:"), "{prompt}");
+        assert!(!prompt.contains("--- repository:"), "{prompt}");
     }
 
     #[test]
