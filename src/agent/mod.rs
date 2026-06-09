@@ -562,15 +562,20 @@ impl AgentSession {
                         text: turn_state.assistant_segment().to_string(),
                     })?;
                 }
-                session_persistence.try_record(
-                    SessionEventKind::AssistantOutput,
-                    json!({"text": output.text, "usage": output.usage}),
-                    &mut run.output_sink,
-                )?;
+                if !output.text.is_empty() && output.text.trim().is_empty() {
+                    output.text.clear();
+                } else {
+                    session_persistence.try_record(
+                        SessionEventKind::AssistantOutput,
+                        json!({"text": output.text, "usage": output.usage}),
+                        &mut run.output_sink,
+                    )?;
+                }
                 break;
             }
 
-            let tool_turn_assistant_complete = if !turn_state.assistant_segment().is_empty() {
+            let tool_turn_assistant_complete = if !turn_state.assistant_segment().trim().is_empty()
+            {
                 turn_state.prepare_tool_turn();
                 if let Err(error) = assistant_chunk_batch.flush() {
                     session_persistence.warn_once(&mut run.output_sink, &error)?;

@@ -2368,6 +2368,83 @@ fn agent_streaming_batches_assistant_chunk_persistence() {
 }
 
 #[test]
+fn agent_skips_whitespace_only_assistant_persistence() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("\n\n".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "blank",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "");
+    assert!(
+        sink.outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::AssistantDelta { text } if text == "\n\n"))
+    );
+    assert!(
+        sink.outputs.iter().any(
+            |event| matches!(event, OutputEvent::AssistantComplete { text } if text == "\n\n")
+        )
+    );
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec!["user_input"]
+    );
+}
+
+#[test]
+fn agent_preserves_assistant_text_when_batch_contains_visible_content() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("\n\n".to_string()),
+        ProviderEvent::TextDelta("visible".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "blank prefix",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "\n\nvisible");
+    let events = session.read_events().unwrap();
+    assert_eq!(assistant_chunk_text(&events), "\n\nvisible");
+    let assistant_output = events
+        .iter()
+        .find(|event| event.event_type == "assistant_output")
+        .unwrap();
+    assert_eq!(assistant_output.payload["text"], "\n\nvisible");
+}
+
+#[test]
 fn text_then_tool_flushes_assistant_chunk_before_tool_call() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "hello").unwrap();

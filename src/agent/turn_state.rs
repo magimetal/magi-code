@@ -39,7 +39,7 @@ impl AgentTurnState {
     }
 
     pub(super) fn prepare_tool_turn(&mut self) {
-        if !self.current_assistant_segment.is_empty() {
+        if !self.current_assistant_segment.trim().is_empty() {
             self.flush_pending_assistant_replay();
         }
     }
@@ -83,7 +83,8 @@ impl AgentTurnState {
     }
 
     fn flush_pending_assistant_replay(&mut self) {
-        if self.current_assistant_replay_pending.is_empty() {
+        if self.current_assistant_replay_pending.trim().is_empty() {
+            self.current_assistant_replay_pending.clear();
             return;
         }
         let text = std::mem::take(&mut self.current_assistant_replay_pending);

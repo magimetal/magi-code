@@ -516,8 +516,10 @@ impl ConversationReplayBuilder {
         match event.kind() {
             Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                    self.pending_assistant.push_str(text);
-                    self.assistant_chunks_in_current_response = true;
+                    if !text.trim().is_empty() {
+                        self.pending_assistant.push_str(text);
+                        self.assistant_chunks_in_current_response = true;
+                    }
                 } else {
                     self.push_legacy_note(event);
                 }
@@ -529,7 +531,9 @@ impl ConversationReplayBuilder {
                     if let Some(turn) = self.active_turn.as_mut() {
                         turn.saw_completed_assistant = true;
                     }
-                    self.push_message(ChatMessage::assistant(text));
+                    if !text.trim().is_empty() {
+                        self.push_message(ChatMessage::assistant(text));
+                    }
                 } else {
                     self.push_legacy_note(event);
                 }
@@ -708,7 +712,8 @@ impl ConversationReplayBuilder {
     }
 
     fn flush_assistant_chunks(&mut self) {
-        if self.pending_assistant.is_empty() {
+        if self.pending_assistant.trim().is_empty() {
+            self.pending_assistant.clear();
             return;
         }
         let text = std::mem::take(&mut self.pending_assistant);
@@ -1718,6 +1723,49 @@ mod tests {
             &replay.items[1],
             ProviderConversationItem::Message(message)
                 if message.role == crate::providers::MessageRole::Assistant && message.content == "hi there"
+        ));
+    }
+
+    #[test]
+    fn conversation_replay_skips_whitespace_only_assistant_messages() {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (event_type, payload) in [
+            ("user_input", json!({"text":"hello"})),
+            ("assistant_chunk", json!({"text":"\n\n"})),
+            ("assistant_output", json!({"text":"\n\n"})),
+            ("user_input", json!({"text":"next"})),
+            ("assistant_output", json!({"text":"\nvisible\n"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    event_type,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    payload,
+                ))
+                .unwrap();
+        }
+
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+
+        assert_eq!(replay.legacy_lossy_events, Vec::<String>::new());
+        assert_eq!(replay.items.len(), 3);
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "hello"
+        ));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "next"
+        ));
+        assert!(matches!(
+            &replay.items[2],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::Assistant && message.content == "\nvisible\n"
         ));
     }
 

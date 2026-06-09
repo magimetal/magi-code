@@ -1899,6 +1899,26 @@ mod tests {
     }
 
     #[test]
+    fn transcript_skips_whitespace_only_assistant_output() {
+        let mut state = MissionControlState::default();
+
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "\n\n".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "\n\n".to_string(),
+        });
+
+        assert!(state.transcript.is_empty());
+
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "\nvisible\n".to_string(),
+        });
+
+        assert_eq!(state.transcript, vec!["assistant: \nvisible\n"]);
+    }
+
+    #[test]
     fn layout_mode_defaults_and_switches_without_touching_display_state() {
         let mut state = MissionControlState {
             input: "draft".to_string(),

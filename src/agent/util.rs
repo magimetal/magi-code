@@ -63,7 +63,8 @@ impl<'a> AssistantChunkBatch<'a> {
     }
 
     pub(super) fn flush(&mut self) -> anyhow::Result<()> {
-        if self.text.is_empty() {
+        if self.text.trim().is_empty() {
+            self.text.clear();
             return Ok(());
         }
         let text = std::mem::take(&mut self.text);

@@ -58,7 +58,7 @@ fn compact_error_message(message: &str) -> String {
 
 pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str) -> usize {
     let text = sanitize_preview(text);
-    if text.is_empty() {
+    if text.trim().is_empty() {
         return 0;
     }
     let final_line = format!("assistant: {text}");
