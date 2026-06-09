@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added provider-visible subagent identity lists to delegated subagents when `parallel_subagents` remains enabled, so child agents can select available identities without parent prompts repeating them.
+
+### Fixed
+
+- Fixed depth-limited nested subagents so runs at the configured `parallel_subagents` limit do not inherit available identity lists after the tool schema is hidden.
+
 ## [0.29.0] - 2026-06-09
 
 ### Changed

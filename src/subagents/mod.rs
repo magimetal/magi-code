@@ -163,6 +163,7 @@ pub struct SubagentRunConfig {
     pub parent_cwd: PathBuf,
     pub cancellation: AgentCancellation,
     pub profiles: BTreeMap<String, profiles::SubagentProfile>,
+    pub subagent_profiles_prompt: Option<String>,
     pub sessions_root: Option<PathBuf>,
     pub depth: usize,
     pub parent_activity_id: Option<ActivityId>,
@@ -819,6 +820,15 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             });
         }
     };
+    let request_agent = if tools.parallel_subagents_schema_enabled()
+        && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
+    {
+        child_run
+            .agent
+            .with_appended_system_prompt(subagent_profiles_prompt)
+    } else {
+        child_run.agent.clone()
+    };
     let child_config = SubagentRunConfig {
         parent_agent: child_run.agent.clone(),
         provider: Arc::clone(&child_run.provider),
@@ -827,6 +837,11 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         parent_cwd: cwd.clone(),
         cancellation: cancellation.clone(),
         profiles: config.profiles.clone(),
+        subagent_profiles_prompt: if tools.parallel_subagents_schema_enabled() {
+            config.subagent_profiles_prompt.clone()
+        } else {
+            None
+        },
         sessions_root: config.sessions_root.clone(),
         depth: config.depth + 1,
         parent_activity_id: Some(task_activity_id.clone()),
@@ -867,26 +882,22 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
         cancellation: cancellation.clone(),
     };
-    let run_result = child_run
-        .agent
-        .run_print_with_tools_streaming_output_cancellable(
-            child_run.provider.as_ref(),
-            AgentRunRequest {
-                prompt: &prompt,
-                tools: Some(&tools),
-                hooks: child_hooks.as_ref(),
-                session: session.as_ref(),
-                cwd: &cwd,
-                output_sink: Some(&mut child_sink),
-                cancellation,
-                session_title_job: None,
-                semantic_progress_timeout: Some(
-                    SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
-                ),
-                invocation_mode: crate::output::InvocationMode::Subagent,
-                agent_id: task.identity.clone().or_else(|| task.agent.clone()),
-            },
-        );
+    let run_result = request_agent.run_print_with_tools_streaming_output_cancellable(
+        child_run.provider.as_ref(),
+        AgentRunRequest {
+            prompt: &prompt,
+            tools: Some(&tools),
+            hooks: child_hooks.as_ref(),
+            session: session.as_ref(),
+            cwd: &cwd,
+            output_sink: Some(&mut child_sink),
+            cancellation,
+            session_title_job: None,
+            semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
+            invocation_mode: crate::output::InvocationMode::Subagent,
+            agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+        },
+    );
     match run_result {
         Ok(output) => {
             child_sink.finish_assistant(ActivityStatus::Success);
@@ -1524,6 +1535,7 @@ mod tests {
             parent_cwd: cwd.to_path_buf(),
             cancellation: AgentCancellation::default(),
             profiles: BTreeMap::new(),
+            subagent_profiles_prompt: None,
             sessions_root: None,
             depth: 0,
             parent_activity_id: None,
@@ -2150,6 +2162,7 @@ mod tests {
             parent_cwd: temp.path().to_path_buf(),
             cancellation: AgentCancellation::default(),
             profiles: BTreeMap::new(),
+            subagent_profiles_prompt: None,
             sessions_root: None,
             depth: 0,
             parent_activity_id: None,
@@ -2188,6 +2201,128 @@ mod tests {
                 .content
                 .contains("Agent label/persona: label")
         );
+    }
+
+    #[test]
+    fn subagent_with_parallel_tool_receives_available_identity_list() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "PROFILE BODY MUST NOT LEAK IN LIST"),
+        );
+        cfg.subagent_profiles_prompt = Some(
+            "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
+        );
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "inspect available identities".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0].messages()[0].content;
+        assert!(system.contains("<Subagent-Identities>"), "{system}");
+        assert!(system.contains("`frontend-dev` — UI work"), "{system}");
+        assert!(
+            !system.contains("PROFILE BODY MUST NOT LEAK IN LIST"),
+            "{system}"
+        );
+    }
+
+    #[test]
+    fn subagent_at_parallel_tool_depth_limit_does_not_receive_identity_list() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.parent_tools = ToolRuntime::new_with_settings(
+            temp.path(),
+            crate::tools::ToolSettings {
+                parallel_subagents: crate::tools::ParallelSubagentsToolSettings {
+                    max_depth: 2,
+                    ..crate::tools::ParallelSubagentsToolSettings::default()
+                },
+                ..crate::tools::ToolSettings::default()
+            },
+        )
+        .unwrap();
+        cfg.depth = 1;
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "PROFILE BODY"),
+        );
+        cfg.subagent_profiles_prompt = Some(
+            "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
+        );
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "at max depth".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0].messages()[0].content;
+        assert!(!system.contains("<Subagent-Identities>"), "{system}");
+        assert!(!requests[0].parallel_subagents_tool_enabled());
+    }
+
+    #[test]
+    fn selected_identity_receives_profile_prompt_and_available_identity_list() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(CountingProvider::new("never"));
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.profiles.insert(
+            "frontend-dev".to_string(),
+            profile("frontend-dev", "PROFILE BODY ONLY FOR FRONTEND"),
+        );
+        cfg.subagent_profiles_prompt = Some(
+            "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
+        );
+
+        run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "inspect ui".into(),
+                    agent: None,
+                    identity: Some("frontend-dev".into()),
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0].messages()[0].content;
+        assert!(
+            system.contains("PROFILE BODY ONLY FOR FRONTEND"),
+            "{system}"
+        );
+        assert!(system.contains("<Subagent-Identities>"), "{system}");
+        assert!(system.contains("`frontend-dev` — UI work"), "{system}");
     }
 
     #[test]
@@ -3198,6 +3333,58 @@ mod tests {
                 && result.success
                 && result.output.contains("schema hidden")
         }));
+    }
+
+    #[test]
+    fn nested_child_at_parallel_tool_depth_limit_does_not_inherit_identity_list() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(NestedSubagentsProvider::new());
+        let mut cfg = config(provider.clone(), temp.path());
+        cfg.subagent_profiles_prompt = Some(
+            "<Subagent-Identities>\n- `frontend-dev` — UI work\n</Subagent-Identities>".to_string(),
+        );
+
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "launch nested".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.completed, 1);
+        let requests = provider.requests.lock().unwrap();
+        let enabled_systems = requests
+            .iter()
+            .filter(|request| request.parallel_subagents_tool_enabled())
+            .map(|request| request.messages()[0].content.clone())
+            .collect::<Vec<_>>();
+        assert!(!enabled_systems.is_empty());
+        assert!(
+            enabled_systems
+                .iter()
+                .all(|system| system.contains("<Subagent-Identities>")),
+            "{enabled_systems:?}"
+        );
+        let disabled_systems = requests
+            .iter()
+            .filter(|request| !request.parallel_subagents_tool_enabled())
+            .map(|request| request.messages()[0].content.clone())
+            .collect::<Vec<_>>();
+        assert!(!disabled_systems.is_empty());
+        assert!(
+            disabled_systems
+                .iter()
+                .all(|system| !system.contains("<Subagent-Identities>")),
+            "{disabled_systems:?}"
+        );
     }
 
     #[test]

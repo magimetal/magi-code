@@ -93,7 +93,7 @@ impl ToolCapability {
                 "Load the full SKILL.md for an available skill, or one UTF-8 reference file."
             }
             Self::ParallelSubagents => {
-                "Run up to 10 isolated first-class subagent tasks in parallel with full functionality. May optionally assign a subagent identity to a task. Task cwd values may be absolute by default. Results are returned in input order with stable ids g1..gN."
+                "Run up to 10 isolated first-class subagent tasks in parallel with full functionality. May optionally assign an identity id already listed in the system prompt. Parent context does not need to repeat available identities. Task cwd values may be absolute by default. Results are returned in input order with stable ids g1..gN."
             }
             Self::WebSearch => {
                 "Search current public web information through EXA. Use query for one search or queries for up to 5 batched searches; identical duplicate single query/query+queries input is normalized, divergent input is rejected. Supports optional result count, recency/domain filters, and bounded inline content."
@@ -217,7 +217,7 @@ impl ToolCapability {
                             "properties": {
                                 "intent": {"type": "string"},
                                 "agent": {"type": "string", "description": "Optional label/name for the subagent; not the same as identity"},
-                                (arg_key::IDENTITY): {"type": "string", "description": "Optionally assign an available subagent identity id to specific capabilities"},
+                                (arg_key::IDENTITY): {"type": "string", "description": "Optional identity id from the system prompt's available subagent list"},
                                 "context": {"type": "string"},
                                 "cwd": {"type": "string"}
                             },

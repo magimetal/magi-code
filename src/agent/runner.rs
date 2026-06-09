@@ -35,12 +35,28 @@ pub(crate) fn new_parent_agent_with_subagent_profiles(
 ) -> Result<AgentSession> {
     let subagents_section =
         crate::subagents::profiles::render_subagent_profiles_prompt(prompt_dir, discovery)?;
-    AgentSession::new_with_prompt_dir_and_subagents(
+    new_parent_agent_with_rendered_subagent_profiles(
         model,
         prompt_dir,
         instructions,
         skills,
         subagents_section.as_deref(),
+    )
+}
+
+fn new_parent_agent_with_rendered_subagent_profiles(
+    model: impl Into<String>,
+    prompt_dir: Option<&Path>,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    subagents_section: Option<&str>,
+) -> Result<AgentSession> {
+    AgentSession::new_with_prompt_dir_and_subagents(
+        model,
+        prompt_dir,
+        instructions,
+        skills,
+        subagents_section,
     )
 }
 
@@ -221,6 +237,10 @@ pub(crate) fn run_provider_once_streaming(
     );
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
+    let subagent_profiles_prompt = crate::subagents::profiles::render_subagent_profiles_prompt(
+        Some(&config.paths.prompts),
+        &subagent_profile_discovery,
+    )?;
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
         .with_thinking_level(thinking_level)
         .with_explicit_reasoning_support(reasoning_supported)
@@ -233,12 +253,12 @@ pub(crate) fn run_provider_once_streaming(
         skills,
     )?
     .with_config(agent_config.clone());
-    let parent_agent_for_provider = new_parent_agent_with_subagent_profiles(
+    let parent_agent_for_provider = new_parent_agent_with_rendered_subagent_profiles(
         model.clone(),
         Some(&config.paths.prompts),
         instructions,
         skills,
-        &subagent_profile_discovery,
+        subagent_profiles_prompt.as_deref(),
     )?
     .with_config(agent_config);
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
@@ -333,6 +353,7 @@ pub(crate) fn run_provider_once_streaming(
         parent_cwd: options.cwd.to_path_buf(),
         cancellation: cancellation.clone(),
         profiles: subagent_profile_discovery.profiles,
+        subagent_profiles_prompt: subagent_profiles_prompt.clone(),
         sessions_root: options
             .session
             .and_then(|active| active.path().parent().map(std::path::Path::to_path_buf)),
