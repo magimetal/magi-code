@@ -14,6 +14,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Fixed Mission Control transcript header context percentage and thinking-token values to use fixed-width fields, reducing horizontal jitter and stale glyph fragments during volatile updates.
 
+### Documentation
+
+- Regenerated repository agent guidance docs with root, docs, source, provider, tool, agent, and Mission Control knowledge bases.
+
 ## [0.28.4] - 2026-06-08
 
 ### Fixed

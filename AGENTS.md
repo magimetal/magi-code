@@ -1,56 +1,73 @@
+<!--THIS IS A GENERATED FILE - DO NOT MODIFY DIRECTLY, FOR MANUAL ADJUSTMENTS UPDATE `AGENTS_CUSTOM.MD`-->
 # ALWAYS READ THESE FILE(S)
 - @AGENTS_CUSTOM.MD (if present)
 
-# PROJECT GUIDANCE
+# PROJECT KNOWLEDGE BASE
 
-## Overview
-Rust 2024 local CLI coding-agent crate. Ships one Cargo binary, `magi-code`; library `magi_code` exposes `run_from_env()` plus compatibility modules while provider/tool/TUI/subagent internals stay crate-private.
+**Generated:** 2026-06-09T01:21:05Z
+**Commit:** e71a79a7
+**Branch:** main
 
-Root `AGENTS.md` and `AGENTS_CUSTOM.MD` are the only repository guidance files. Do not add or rely on nested `AGENTS.md` or `AGENTS_CUSTOM.MD`; older `docs/plans/**` references to nested guidance are historical execution notes.
+## OVERVIEW
+Rust 2024 local CLI coding-agent crate. Ships one Cargo binary, `magi-code`, plus library entry `magi_code::run_from_env()`.
 
-## Where to look
+Runtime is blocking/synchronous: `reqwest::blocking`, threads, bounded channels. Provider/tool/TUI/subagent internals stay crate-private unless tests prove public surface need.
+
+## STRUCTURE
+```text
+magi-code/
+├── src/          # runtime, CLI, providers, tools, TUI; read child doc before source edits
+├── prompts/      # provider-visible prompt templates
+├── docs/         # PRD/ADR/RFC/features/release; read child doc before governance edits
+├── tests/        # integration/public API checks
+├── scripts/      # profiling/cache-audit helpers and fixtures
+├── config/       # default/user-facing config artifacts
+└── Cargo.toml    # single bin + library crate metadata
+```
+
+## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
 | Entrypoint | `src/lib.rs`, `src/bin/magi-code.rs` | Binary enters through `run_from_env()`. No in-repo short alias bin. |
-| CLI modes/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings/auth/session routing; keep provider/tool semantics outside CLI. |
-| Agent turn | `src/agent/mod.rs`, `src/agent/runner.rs`, `src/agent/` | Prompt assembly, provider stream, tool continuation, cancellation. |
-| Providers | `src/providers/` | Codex OAuth and custom OpenAI-compatible transports, request bodies, SSE, retries, redaction. |
-| Tools/skills/subagents | `src/tools/`, `src/skills/`, `src/subagents/`, `src/tool_display.rs` | Built-in tool dispatch, cwd/root safety, skills, bounded subagents, display metadata. |
-| Mission Control TUI | `src/tui/` | Optional ratatui UI; display/input/events only, provider work stays in shared runtime. |
-| Rendering | `src/rendering/`, `src/tui/render/` | Markdown/code/diff/plain projection; presentation-only. |
-| Sessions/context/cache | `src/sessions/`, `src/context/`, `src/persistence.rs`, `src/sessions/titles.rs` | JSONL, structured replay, cache keys, atomic writes. |
+| CLI/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings/auth/session routing; provider semantics stay outside CLI. |
+| Agent turn | `src/agent/`, `src/agent/mod.rs` | Prompt assembly, provider stream, tool continuation, cancellation, session persistence. |
+| Providers | `src/providers/` | Codex OAuth vs custom OpenAI-compatible transports, request bodies, SSE, retries, redaction. |
+| Tools/skills/subagents | `src/tools/`, `src/skills/`, `src/subagents/`, `src/tool_display.rs` | Built-in dispatch, cwd/root safety, skills, bounded child runs, display metadata. |
+| Mission Control TUI | `src/tui/` | Ratatui display/input/events only; provider work stays in shared runtime. |
+| Rendering/output | `src/rendering/`, `src/output.rs`, `src/tui/render/` | Markdown/code/diff/plain projection and redacted presentation. |
+| Sessions/context/cache | `src/sessions/`, `src/context/`, `src/persistence.rs` | JSONL, structured replay, cache keys, atomic writes. |
 | Prompt/profile docs | `prompts/`, `src/instructions/`, `src/primary_agents.rs`, `src/subagents/profiles.rs` | Runtime prompt fragments and profile discovery. |
-| Governance | `docs/prd/`, `docs/adr/`, `docs/rfc/`, `docs/release.md` | PRD/ADR status/indexes are shipped governance; `docs/plans/**` is sequencing history. |
+| Governance | `docs/prd/`, `docs/adr/`, `docs/rfc/`, `docs/release.md` | Shipped decisions and product scope; `docs/plans/**` is historical sequencing. |
 
-## Core constraints
-- Runtime is blocking/synchronous: `reqwest::blocking`, threads, bounded channels. Do not add async casually.
-- User-visible flags, slash commands, auth, output, session semantics, prompt behavior, skills, rendering, or limits need README plus focused tests.
+## CODE MAP
+| Symbol | Type | Location | Role |
+|--------|------|----------|------|
+| `run_from_env` | fn | `src/lib.rs` | Public binary entry. |
+| `CliArgs` / `run` | struct/fn | `src/cli/mod.rs` | Mode routing and CLI flags. |
+| `AgentSession` | struct | `src/agent/mod.rs` | Main turn/session boundary. |
+| `ToolRuntime` | struct | `src/tools/mod.rs` | Built-in tool dispatch and safety settings. |
+| `OpenAiCodexProvider` / `OpenAiCompatibleProvider` | structs | `src/providers/openai.rs` | Provider transports. |
+| `SessionManager` | struct | `src/sessions/mod.rs` | JSONL session lifecycle. |
+| `Settings` | struct | `src/config/settings.rs` | Non-secret config model. |
+| `ThinkingLevel` | enum | `src/thinking.rs` | Public reasoning-effort config type. |
+
+## CONVENTIONS
+- User-visible flags, slash commands, auth, output, session semantics, prompts, skills, rendering, limits: update README plus focused tests.
 - Durable writes go through `persistence::atomic_write*`; auth material stays provider-keyed and private.
-- Public crate exports in `src/lib.rs` are intentional compatibility surface; new exports need integration-test or external-use evidence.
+- Public exports in `src/lib.rs` are intentional compatibility surface; new exports need integration-test or external-use evidence.
 - Prefer focused module tests plus `tests/foundation.rs`; avoid new test topology for one regression.
-- Prompt templates in `prompts/*.md` are runtime inputs. Treat them like provider-visible code.
+- Prompt templates in `prompts/*.md` are runtime inputs. Treat like provider-visible code.
+- `MC_HOME` selection happens before settings reads. `settings.json` is non-secret; `auth.json` is protected.
 
-## Subsystem guardrails
-- CLI stays orchestration glue. Preserve script-safe print output, `CommandRegistry` parity, and standalone `--update` behavior.
-- Config keeps `MC_HOME` selection before settings reads; `settings.json` is non-secret; `auth.json` is provider-keyed and protected.
-- Providers keep Codex OAuth transport separate from custom providers. Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`.
-- Agent flow preserves assistant delta flush, provider response item ordering, duplicate tool-call suppression, tool lifecycle events, and continuation semantics.
-- Tools scope filesystem operations to runtime cwd/root before disk access; keep mutation locks, exact edit semantics, shell timeouts, process-tree termination, bounded output, and `ffgrep` limits.
-- Hooks are local wrappers; provider-visible tool results must not include hook diagnostics or raw hook payloads.
-- Rendering is deterministic and presentation-only. Redact before text becomes metadata, transcript output, rendered content, or previews.
-- TUI `MissionControlState` is display-only; do not serialize focus/layout/modal/scroll/toast/render state into sessions or provider payloads. Critical events must not be lossy; preview deltas may drop.
-- Parallel subagent dispatch remains bounded and explicit; do not bypass `ToolDispatchContext` or child cwd safety.
-- Governance status changes require document body and README index agreement, with PRD/ADR cross-links when both exist.
-
-## Anti-patterns
+## ANTI-PATTERNS (THIS PROJECT)
 - Do not log, fixture, snapshot, or document real API keys, OAuth tokens, refresh tokens, account ids, bearer headers, auth codes, or credential bodies.
-- Do not widen cwd/root access, child cwd handling, shell execution, subagent limits, skill access, provider loops, hook payloads, event channels, or TUI drain loops without focused safety coverage.
+- Do not widen cwd/root access, child cwd handling, shell execution, subagent limits, skill access, provider loops, hook payloads, event channels, or TUI drain loops without safety coverage.
+- Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`.
 - Do not serialize TUI focus/layout/render state into JSONL sessions or provider payloads.
-- Do not treat `docs/plans` as shipped truth when source, README, PRD/ADR indexes, or tests disagree.
 - Do not add another Cargo binary target; users may define shell aliases externally.
-- Do not create compatibility shim nested AGENTS files.
+- Do not treat `docs/plans` as shipped truth when source, README, PRD/ADR indexes, or tests disagree.
 
-## Commands
+## COMMANDS
 ```bash
 cargo fmt --check
 cargo check
@@ -59,6 +76,7 @@ cargo clippy -- -D warnings
 cargo run --bin magi-code -- --help
 ```
 
-## Notes
+## NOTES
 - Live OAuth/provider/model-catalog smoke tests need credentials and network; default verification stays credential-free.
 - `rg` is optional at runtime but expected for fastest `ffgrep` validation path.
+- Nested generated docs exist because `$generate-agent-docs --create-new` explicitly requested hierarchy.
