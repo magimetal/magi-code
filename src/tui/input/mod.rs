@@ -1233,16 +1233,16 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_p_focuses_prompt_clears_help_and_then_accepts_typing() {
+    fn alt_p_focuses_prompt_clears_help_and_then_accepts_typing() {
         let mut state = MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
             show_help: true,
             prompt_cursor_visible: false,
             ..Default::default()
         };
-        let ctrl_p = modified_key(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        let alt_p = modified_key(KeyCode::Char('p'), KeyModifiers::ALT);
 
-        assert_eq!(handle_key(ctrl_p, &mut state), InputAction::None);
+        assert_eq!(handle_key(alt_p, &mut state), InputAction::None);
 
         assert!(state.is_prompt_focused());
         assert!(!state.show_help);
@@ -1254,6 +1254,24 @@ mod tests {
             InputAction::None
         );
         assert_eq!(state.input, "x");
+    }
+
+    #[test]
+    fn ctrl_p_does_not_focus_prompt() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+            show_help: true,
+            prompt_cursor_visible: false,
+            ..Default::default()
+        };
+        let ctrl_p = modified_key(KeyCode::Char('p'), KeyModifiers::CONTROL);
+
+        assert_eq!(handle_key(ctrl_p, &mut state), InputAction::None);
+
+        assert!(state.is_activity_tree_focused());
+        assert!(state.show_help);
+        assert!(!state.prompt_cursor_visible);
+        assert!(state.last_standalone_ctrl.is_none());
     }
 
     #[test]

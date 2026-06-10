@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Changed Mission Control Prompt focus shortcut from `Ctrl-P` to `Alt-P`; `Esc` remains the prompt-focus alias.
+
 ## [0.29.4] - 2026-06-10
 
 ### Added
