@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.31.2`
+
+`v0.31.2` is a patch release because it ships internal runtime/module refactors, Mission Control display-label polish, and README documentation slimming without changing CLI/config/session contracts.
+
+Before tagging `v0.31.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.31.2"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.31.2] - YYYY-MM-DD` section.
+3. Confirm the `v0.31.2` changelog calls out:
+   - Internal command execution, tool dispatch/result handling, context cache/token logic, OpenAI stream transport, output display metadata, and Mission Control viewport state refactors preserve runtime behavior.
+   - Mission Control display labels no longer duplicate thinking-token and Activity/Git pane border counts while right-tab counts remain visible.
+   - Root README is slimmer while retaining detailed feature-documentation links.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.31.2`.
+8. Publish a GitHub Release for `v0.31.2` using the changelog notes.
+
+Do not tag `v0.31.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.31.1`, or from a dirty working tree.
+
 ## Release `v0.31.1`
 
 `v0.31.1` is a patch release because it ships a focused Mission Control Bash Mode transcript rendering fix without changing CLI/config/session contracts.
