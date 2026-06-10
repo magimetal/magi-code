@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added live subagent context usage display for `parallel_subagents` transcript cards in Mission Control, showing child context pressure as subagent tasks run.
+
 ## [0.29.4] - 2026-06-10
 
 ### Added

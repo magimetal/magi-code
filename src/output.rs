@@ -259,6 +259,14 @@ pub(crate) enum ActivityEvent {
         id: ActivityId,
         preview: String,
     },
+    UsageUpdate {
+        id: ActivityId,
+        current_tokens: usize,
+        max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
+    },
     FinalPreview {
         id: ActivityId,
         preview: String,

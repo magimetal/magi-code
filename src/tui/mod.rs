@@ -678,7 +678,7 @@ fn activity_movement_trigger_for_event(
             (non_terminal_transition || selected_refresh)
                 .then(|| state::ActivityMovementTrigger::new(id.clone()))
         }
-        ActivityEvent::Delta { .. } => None,
+        ActivityEvent::Delta { .. } | ActivityEvent::UsageUpdate { .. } => None,
     }
 }
 
