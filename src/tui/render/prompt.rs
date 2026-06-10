@@ -172,7 +172,7 @@ fn prompt_agent_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'
     Line::from(vec![
         Span::styled(" ", title_style),
         Span::styled(prompt_label, title_style),
-        hotkey_span("[Ctrl-P]"),
+        hotkey_span("[Alt-P]"),
         Span::styled(PADDED_INLINE_SEPARATOR, accent_style),
         hotkey_span("[Shift-Tab]"),
         Span::styled(

@@ -50,6 +50,21 @@ pub(super) fn namespace_activity_event(
             id: namespace_activity_id(id, activity_namespace),
             preview,
         },
+        ActivityEvent::UsageUpdate {
+            id,
+            current_tokens,
+            max_tokens,
+            reasoning_tokens,
+            source,
+            request_sequence,
+        } => ActivityEvent::UsageUpdate {
+            id: namespace_activity_id(id, activity_namespace),
+            current_tokens,
+            max_tokens,
+            reasoning_tokens,
+            source,
+            request_sequence,
+        },
         ActivityEvent::FinalPreview {
             id,
             preview,
@@ -180,6 +195,33 @@ mod tests {
         assert!(
             matches!(second, ActivityEvent::Started { ref id, .. } if id.as_str() == "run-2/turn-0/tool-0-read")
         );
+    }
+
+    #[test]
+    fn usage_update_activity_id_is_namespaced() {
+        let namespaced = namespace_activity_event(
+            ActivityEvent::UsageUpdate {
+                id: ActivityId::new("call_subagents/g1"),
+                current_tokens: 12,
+                max_tokens: 128,
+                reasoning_tokens: Some(3),
+                source: crate::output::ContextUsageSource::ProviderExact,
+                request_sequence: 1,
+            },
+            "run-9/",
+        );
+
+        assert!(matches!(
+            namespaced,
+            ActivityEvent::UsageUpdate {
+                ref id,
+                current_tokens: 12,
+                max_tokens: 128,
+                reasoning_tokens: Some(3),
+                source: crate::output::ContextUsageSource::ProviderExact,
+                request_sequence: 1,
+            } if id.as_str() == "run-9/call_subagents/g1"
+        ));
     }
 
     #[test]

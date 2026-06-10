@@ -136,6 +136,9 @@ pub(crate) enum OutputEvent {
     UserPrompt {
         text: String,
     },
+    BashCommand {
+        command: String,
+    },
     ContextUsage {
         current_tokens: usize,
         max_tokens: usize,
@@ -258,6 +261,14 @@ pub(crate) enum ActivityEvent {
     Delta {
         id: ActivityId,
         preview: String,
+    },
+    UsageUpdate {
+        id: ActivityId,
+        current_tokens: usize,
+        max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
     },
     FinalPreview {
         id: ActivityId,
@@ -581,6 +592,7 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
         match event {
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. } => Ok(()),
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
@@ -902,6 +914,10 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::UserPrompt { text } => {
                 self.begin_section(RichSection::User, "You")?;
                 self.render_indented_block(&redact_sensitive_text(text))
+            }
+            OutputEvent::BashCommand { command } => {
+                self.begin_section(RichSection::Tool, "Bash")?;
+                self.render_indented_block(&format!("$ {}", redact_sensitive_text(command)))
             }
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),

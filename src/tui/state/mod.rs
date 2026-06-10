@@ -62,7 +62,9 @@ pub(crate) use prompt_state::RunningPromptStatus;
 pub(crate) use transcript_state::ContextUsageState;
 #[cfg(test)]
 use transcript_state::transcript_tool_metadata_part;
-use transcript_state::{is_transient_status_error, transcript_tool_metadata, transcript_tool_row};
+use transcript_state::{
+    is_transient_status_error, merge_context_usage, transcript_tool_metadata, transcript_tool_row,
+};
 
 pub(crate) const MAX_AUTOCOMPLETE_VISIBLE_ROWS: usize = 6;
 #[cfg(test)]
@@ -1317,6 +1319,15 @@ impl MissionControlState {
                 self.context_usage = None;
                 self.push_transcript(format!("you: {text}"));
             }
+            OutputEvent::BashCommand { command } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
+                self.assistant_streaming = false;
+                self.assistant_reveal_transcript_baseline = None;
+                self.assistant_reveal_final_answer_seen = false;
+                self.context_usage = None;
+                self.push_transcript(format!("bash: {command}"));
+            }
             OutputEvent::ContextUsage {
                 current_tokens,
                 max_tokens,
@@ -1472,42 +1483,7 @@ impl MissionControlState {
             source,
             request_sequence,
         };
-        let Some(previous) = self.context_usage else {
-            self.context_usage = Some(incoming);
-            return;
-        };
-
-        let mut merged = previous;
-        if request_sequence > previous.request_sequence {
-            let accepts_new_sequence = current_tokens > 0
-                || matches!(
-                    source,
-                    ContextUsageSource::ProviderExact | ContextUsageSource::ProviderPartial
-                );
-            if accepts_new_sequence {
-                merged = incoming;
-            }
-        } else if request_sequence == previous.request_sequence {
-            if source == ContextUsageSource::ProviderPartial {
-                merged.max_tokens = max_tokens;
-                merged.reasoning_tokens = reasoning_tokens;
-            } else if context_usage_source_strength(source)
-                >= context_usage_source_strength(previous.source)
-                && !(current_tokens == 0
-                    && source != ContextUsageSource::ProviderExact
-                    && previous.current_tokens > 0)
-            {
-                merged = incoming;
-            }
-        }
-
-        if !matches!(
-            source,
-            ContextUsageSource::ProviderExact | ContextUsageSource::ProviderPartial
-        ) {
-            merged.reasoning_tokens = previous.reasoning_tokens;
-        }
-        self.context_usage = Some(merged);
+        self.context_usage = Some(merge_context_usage(self.context_usage, incoming));
     }
 
     fn push_transcript(&mut self, line: String) {
@@ -1820,15 +1796,6 @@ impl MissionControlState {
                 self.collect_visible(child, depth + 1, out);
             }
         }
-    }
-}
-
-fn context_usage_source_strength(source: ContextUsageSource) -> u8 {
-    match source {
-        ContextUsageSource::ProviderExact => 4,
-        ContextUsageSource::TokenizerEstimate | ContextUsageSource::TokenizerProjection => 3,
-        ContextUsageSource::FallbackEstimate | ContextUsageSource::FallbackProjection => 2,
-        ContextUsageSource::ProviderPartial => 1,
     }
 }
 
@@ -3228,6 +3195,47 @@ mod tests {
         assert!(entry.contains("tool: ⟳ parallel_subagents • 2 tasks • starting"));
         assert!(entry.contains("├─ g1 • identity frontend-dev • queued"));
         assert!(entry.contains("└─ g2 • agent reviewer • queued"));
+    }
+
+    #[test]
+    fn parallel_subagents_transcript_usage_update_renders_live_task_context() {
+        let mut state = MissionControlState::default();
+        apply_tool_started(
+            &mut state,
+            parallel_subagents_call(),
+            "parallel_subagents • 2 tasks",
+        );
+        let task = ActivityId::new("call_subagents/g1");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: task.clone(),
+            parent_id: Some(ActivityId::new("call_subagents")),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 inspect"),
+        });
+
+        state.apply_activity_event(ActivityEvent::UsageUpdate {
+            id: task.clone(),
+            current_tokens: 13_000,
+            max_tokens: 128_000,
+            reasoning_tokens: Some(99),
+            source: ContextUsageSource::ProviderExact,
+            request_sequence: 1,
+        });
+        state.apply_activity_event(ActivityEvent::UsageUpdate {
+            id: task,
+            current_tokens: 10,
+            max_tokens: 128_000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackProjection,
+            request_sequence: 1,
+        });
+
+        let entry = &state.transcript[0];
+        assert!(
+            entry.contains("g1 • identity frontend-dev • running • ctx 10%/128k • thinking 99")
+        );
+        assert!(entry.contains("g2 • agent reviewer • queued"));
     }
 
     #[test]

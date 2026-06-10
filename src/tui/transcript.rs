@@ -112,6 +112,8 @@ fn strip_control_sequences(text: &str) -> String {
 pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'static str, &str)> {
     if let Some(body) = entry.strip_prefix("you: ") {
         Some(("◇ You", "you", body))
+    } else if let Some(body) = entry.strip_prefix("bash: ") {
+        Some(("⌘ Bash", "bash", body))
     } else if let Some(body) = entry.strip_prefix("assistant: ") {
         Some(("✦ Assistant", "assistant", body))
     } else if let Some(body) = entry.strip_prefix("thinking: ") {

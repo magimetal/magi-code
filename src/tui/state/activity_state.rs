@@ -1,5 +1,7 @@
-use super::transcript_state::transcript_metadata_fields;
-use crate::output::{ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus};
+use super::transcript_state::{ContextUsageState, merge_context_usage, transcript_metadata_fields};
+use crate::output::{
+    ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource,
+};
 use crate::tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators, transcript};
 use std::collections::VecDeque;
 
@@ -21,6 +23,7 @@ pub(super) struct ActiveSubagentTask {
     pub(super) id: ActivityId,
     pub(super) label: String,
     pub(super) status: ActivityStatus,
+    usage: Option<ContextUsageState>,
     recent: VecDeque<String>,
 }
 
@@ -41,10 +44,16 @@ impl ActiveToolTranscript {
                 } else {
                     "├─"
                 };
+                let mut parts = vec![
+                    task.label.clone(),
+                    activity_status_text(task.status).to_string(),
+                ];
+                if let Some(usage) = task.usage {
+                    parts.push(compact_context_usage(usage));
+                }
                 line.push_str(&format!(
-                    "\n  {branch} {}{PADDED_INLINE_SEPARATOR}{}",
-                    task.label,
-                    activity_status_text(task.status)
+                    "\n  {branch} {}",
+                    parts.join(PADDED_INLINE_SEPARATOR)
                 ));
                 for recent in &task.recent {
                     line.push_str(&format!("\n  │  • {recent}"));
@@ -70,6 +79,7 @@ impl ActiveSubagentTranscript {
                             id: ActivityId::new(format!("{}/{task_key}", parent_id.as_str())),
                             label: task_label(&task_key, task),
                             status: ActivityStatus::Queued,
+                            usage: None,
                             recent: VecDeque::new(),
                         }
                     })
@@ -127,6 +137,7 @@ impl ActiveSubagentTranscript {
             id: task_id,
             label: bounded_transcript_label(task_key, 80),
             status: ActivityStatus::Queued,
+            usage: None,
             recent: VecDeque::new(),
         });
     }
@@ -143,6 +154,47 @@ impl ActiveSubagentTask {
             self.recent.pop_front();
         }
     }
+
+    pub(super) fn update_usage(
+        &mut self,
+        current_tokens: usize,
+        max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
+    ) {
+        let incoming = ContextUsageState {
+            current_tokens,
+            max_tokens,
+            reasoning_tokens,
+            source,
+            request_sequence,
+        };
+        self.usage = Some(merge_context_usage(self.usage, incoming));
+    }
+}
+
+fn compact_context_usage(usage: ContextUsageState) -> String {
+    let percent = usage
+        .current_tokens
+        .saturating_mul(100)
+        .checked_div(usage.max_tokens)
+        .map_or("--".to_string(), |percent| percent.to_string());
+    let mut parts = vec![format!(
+        "ctx {percent}%/{}",
+        compact_token_limit(usage.max_tokens)
+    )];
+    if let Some(reasoning_tokens) = usage.reasoning_tokens {
+        parts.push(format!("thinking {reasoning_tokens}"));
+    }
+    parts.join(PADDED_INLINE_SEPARATOR)
+}
+
+fn compact_token_limit(tokens: usize) -> String {
+    if tokens < 1_000 {
+        return tokens.to_string();
+    }
+    format!("{}k", tokens.saturating_add(500) / 1_000)
 }
 
 fn task_label(task_key: &str, task: &serde_json::Value) -> String {
@@ -329,6 +381,23 @@ impl MissionControlState {
                 if let Some(node) = self.nodes.get_mut(&id) {
                     activity::append_preview(node, &preview);
                 }
+            }
+            ActivityEvent::UsageUpdate {
+                id,
+                current_tokens,
+                max_tokens,
+                reasoning_tokens,
+                source,
+                request_sequence,
+            } => {
+                self.update_subagent_transcript_usage(
+                    &id,
+                    current_tokens,
+                    max_tokens,
+                    reasoning_tokens,
+                    source,
+                    request_sequence,
+                );
             }
             ActivityEvent::FinalPreview {
                 id,
@@ -570,6 +639,26 @@ impl MissionControlState {
                     bounded_transcript_label(label, 80)
                 ));
             }
+        });
+    }
+
+    fn update_subagent_transcript_usage(
+        &mut self,
+        id: &ActivityId,
+        current_tokens: usize,
+        max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
+    ) {
+        self.update_subagent_transcript(id, |task, _| {
+            task.update_usage(
+                current_tokens,
+                max_tokens,
+                reasoning_tokens,
+                source,
+                request_sequence,
+            );
         });
     }
 

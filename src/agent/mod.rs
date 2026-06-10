@@ -78,6 +78,7 @@ pub trait AgentOutputSink {
             OutputEvent::ToolResult { call, result, .. } => self.tool_result(&call, &result),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
