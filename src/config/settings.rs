@@ -37,6 +37,8 @@ pub struct Settings {
     pub skills: SkillsSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "HerdrSettings::is_default")]
+    pub herdr: HerdrSettings,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
     pub tui: TuiSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +63,7 @@ impl Default for Settings {
             hooks: HookSettings::default(),
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
+            herdr: HerdrSettings::default(),
             tui: TuiSettings::default(),
             thinking_level: None,
             selected_primary_agent: None,
@@ -75,6 +78,20 @@ fn default_file_autocomplete_respects_gitignore() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HerdrSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl HerdrSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
@@ -371,6 +388,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let compaction = serde_json::to_value(&settings.compaction)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
     let skills = serde_json::to_value(&settings.skills)?;
+    let herdr = serde_json::to_value(&settings.herdr)?;
     let tui = serde_json::to_value(&settings.tui)?;
     let thinking_level = serde_json::to_value(settings.thinking_level)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
@@ -400,6 +418,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("skills");
     } else {
         object.insert("skills".to_string(), skills);
+    }
+    if settings.herdr.is_default() {
+        object.remove("herdr");
+    } else {
+        object.insert("herdr".to_string(), herdr);
     }
     if settings.tui.is_default() {
         object.remove("tui");
@@ -466,5 +489,22 @@ mod tests {
                 PathBuf::from("/Users/test/skills")
             ]
         );
+    }
+
+    #[test]
+    fn herdr_settings_default_enabled_and_unknown_fields() {
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert!(absent.herdr.is_default());
+        assert!(!absent.herdr.enabled);
+
+        let enabled: Settings =
+            serde_json::from_str(r#"{"herdr":{"enabled":true,"future":"kept"}}"#).unwrap();
+        assert!(enabled.herdr.enabled);
+        let value = serde_json::to_value(&enabled).unwrap();
+        assert_eq!(value["herdr"]["enabled"], true);
+        assert_eq!(value["herdr"]["future"], "kept");
+
+        let default_value = serde_json::to_value(Settings::default()).unwrap();
+        assert!(default_value.get("herdr").is_none());
     }
 }

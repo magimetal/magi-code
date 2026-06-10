@@ -6,6 +6,9 @@
   "tui": {
     "effects": "standard"
   },
+  "herdr": {
+    "enabled": false
+  },
   "selected_primary_agent": null,
   "session_titles": {
     "enabled": false,

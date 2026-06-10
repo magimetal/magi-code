@@ -907,6 +907,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
             invocation_mode: crate::output::InvocationMode::Subagent,
             agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+            herdr_reporter: None,
         },
     );
     match run_result {

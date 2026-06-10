@@ -23,9 +23,9 @@ pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub(crate) use settings::{CompactionConfig, SessionTitleConfig};
 pub use settings::{
-    CompactionSettings, SessionTitleSettings, Settings, SkillsSettings, TuiEffectMode, TuiSettings,
-    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
-    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    CompactionSettings, HerdrSettings, SessionTitleSettings, Settings, SkillsSettings,
+    TuiEffectMode, TuiSettings, disabled_skill_names, read_settings, remove_custom_provider,
+    selected_primary_agent, set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
@@ -603,6 +603,26 @@ mod tests {
         assert_eq!(value["hooks"]["enabled"], false);
         assert_eq!(value["hooks"]["show_in_tui"], true);
         assert_eq!(value["hooks"]["before_tool"][0]["label"], "audit");
+        assert_eq!(value["selected_primary_agent"], "tars_1");
+    }
+
+    #[test]
+    fn herdr_settings_preserve_unknown_fields_on_settings_update() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":true,"herdr":{"enabled":true,"future":"keep"}}"#,
+        )
+        .unwrap();
+
+        set_selected_primary_agent(&paths, Some("tars_1")).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["herdr"]["enabled"], true);
+        assert_eq!(value["herdr"]["future"], "keep");
         assert_eq!(value["selected_primary_agent"], "tars_1");
     }
 

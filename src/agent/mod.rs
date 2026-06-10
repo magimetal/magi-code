@@ -28,6 +28,7 @@ use crate::{
         ContextBudget, ContextCache, ContextCacheEntry, build_conversation_replay,
         conversation_cache_material, project_provider_request_input_tokens,
     },
+    herdr::{HerdrReporter, HerdrTurnReporter},
     hooks::HookRuntime,
     instructions::InstructionFile,
     output::{
@@ -101,6 +102,7 @@ pub(crate) struct AgentRunRequest<'a, 'sink> {
     pub(crate) semantic_progress_timeout: Option<Duration>,
     pub(crate) invocation_mode: InvocationMode,
     pub(crate) agent_id: Option<String>,
+    pub(crate) herdr_reporter: Option<HerdrReporter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -427,6 +429,7 @@ impl AgentSession {
                 semantic_progress_timeout: None,
                 invocation_mode: InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
     }
@@ -494,6 +497,11 @@ impl AgentSession {
             &initial_conversation.session_read_diagnostics,
         )?;
 
+        let mut herdr_turn = HerdrTurnReporter::start(
+            (!matches!(run.invocation_mode, InvocationMode::Subagent))
+                .then(|| run.herdr_reporter.clone())
+                .flatten(),
+        );
         let mut output = AgentRunOutput::default();
         let hook_context = HookContextMetadata {
             session_id: run.session.map(|session| session.id().to_string()),
@@ -571,6 +579,7 @@ impl AgentSession {
                         &mut run.output_sink,
                     )?;
                 }
+                herdr_turn.done();
                 break;
             }
 
@@ -589,6 +598,7 @@ impl AgentSession {
                 tool_calls,
                 tools: run.tools,
                 hooks: run.hooks,
+                herdr_reporter: herdr_turn.reporter(),
                 output_sink: &mut run.output_sink,
                 cancellation: &cancellation,
                 turn_state: &mut turn_state,

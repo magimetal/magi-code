@@ -466,6 +466,116 @@ fn read_call(id: &str) -> ProviderEvent {
     })
 }
 
+fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String, String)> {
+    lines
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                value["params"]["state"].as_str().unwrap().to_string(),
+                value["params"]["custom_status"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+                value["params"]["message"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn herdr_primary_lifecycle_reports_thinking_tool_done_in_order() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("herdr_read"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let (reporter, lines) = crate::herdr::HerdrReporter::new_for_test();
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: Some(reporter),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        herdr_statuses(&lines),
+        vec![
+            (
+                "working".to_string(),
+                "thinking".to_string(),
+                "magi-code: thinking".to_string(),
+            ),
+            (
+                "working".to_string(),
+                "tool".to_string(),
+                "magi-code: running read".to_string(),
+            ),
+            (
+                "idle".to_string(),
+                "done".to_string(),
+                "magi-code: done".to_string(),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn herdr_subagent_invocation_reports_nothing_even_with_parent_reporter() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("child done".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let (reporter, lines) = crate::herdr::HerdrReporter::new_for_test();
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "child task",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Subagent,
+                agent_id: None,
+                herdr_reporter: Some(reporter),
+            },
+        )
+        .unwrap();
+
+    assert!(lines.lock().unwrap().is_empty());
+}
+
 fn expected_prompt_cache_key_for_session_id(session_id: &str) -> String {
     use sha2::{Digest, Sha256};
 
@@ -996,6 +1106,7 @@ fn agent_run_request_invocation_mode_reaches_hook_payload() {
                     semantic_progress_timeout: None,
                     invocation_mode: mode,
                     agent_id: Some("agent-main".to_string()),
+                    herdr_reporter: None,
                 },
             )
             .unwrap();
@@ -1051,6 +1162,7 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1095,6 +1207,7 @@ fn subagent_invocation_does_not_expand_hash_context_tags() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Subagent,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1136,6 +1249,7 @@ fn context_budget_checks_effective_injected_prompt() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Shell,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err()
@@ -1306,6 +1420,7 @@ fn tool_output_compression_changes_provider_output_only() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1350,6 +1465,7 @@ fn cancellation_before_start_skips_provider_request() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err();
@@ -1383,6 +1499,7 @@ fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err();
@@ -1416,6 +1533,7 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err();
@@ -1451,6 +1569,7 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err();
@@ -1512,6 +1631,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1571,6 +1691,7 @@ fn before_hook_block_prevents_target_tool_dispatch() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1661,6 +1782,7 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1729,6 +1851,7 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap();
@@ -1821,6 +1944,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err()
@@ -1946,6 +2070,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err()
@@ -2001,6 +2126,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
                 semantic_progress_timeout: None,
                 invocation_mode: crate::output::InvocationMode::Print,
                 agent_id: None,
+                herdr_reporter: None,
             },
         )
         .unwrap_err()

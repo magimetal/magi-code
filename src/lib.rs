@@ -4,6 +4,7 @@ pub mod commands;
 mod compaction;
 pub mod config;
 pub mod context;
+mod herdr;
 mod hooks;
 pub mod instructions;
 mod login;

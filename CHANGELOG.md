@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added opt-in Herdr agent-state reporting for active parent turns, including `herdr.enabled` settings, environment/socket discovery, tool/thinking/done/stopped status updates, and documentation.
 - Added CI Rust checks for formatting, build, tests, clippy warnings, and pull-request public API SemVer compatibility validation.
 
 ### Changed

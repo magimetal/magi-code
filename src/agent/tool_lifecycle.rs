@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     agent::cancellation::AgentCancellation,
+    herdr::HerdrReporter,
     hooks::{HookAction, HookDiagnostic, HookLifecycleRecord, HookPolicyError, HookRuntime},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
@@ -262,6 +263,7 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
     pub(super) tool_calls: Vec<ToolCall>,
     pub(super) tools: Option<&'run ToolRuntime>,
     pub(super) hooks: Option<&'run HookRuntime>,
+    pub(super) herdr_reporter: Option<&'run HerdrReporter>,
     pub(super) output_sink: &'a mut Option<&'sink mut dyn AgentOutputSink>,
     pub(super) cancellation: &'a AgentCancellation,
     pub(super) turn_state: &'a mut AgentTurnState,
@@ -286,6 +288,9 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
             tool_index,
             &call,
         )?;
+        if let Some(reporter) = run.herdr_reporter {
+            reporter.report_tool(&call.name);
+        }
         let turn_id = format!("turn-{}", run.turn_state.iteration());
         let message_id = format!("tool-{}", activity.activity_id.as_str());
         let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
