@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added a first-class `browser` tool backed by the external `dev-browser` CLI, including headless/headed/connect transports, strict command grammar, bounded output, display metadata, and documentation.
+
 ## [0.29.4] - 2026-06-10
 
 ### Added

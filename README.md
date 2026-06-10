@@ -40,7 +40,7 @@
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode for scripts, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | `openai-codex` and configured OpenAI-compatible custom providers. Codex reasoning-capable models request provider-authored reasoning summaries by default, show those summaries live in CLI and Mission Control, surface subagent reasoning summary lines in the Mission Control activity tree, replay readable summaries from sessions, and parse reported reasoning-token usage without displaying hidden chain-of-thought or `encrypted_content`. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Uses `~/.mc` by default, with `MC_HOME` for isolated profiles or tests. | [Configuration](docs/features/configuration.md) |
-| Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, fuzzy path discovery, guarded shell execution, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
+| Safe-by-default tool contracts | Bounded file reads/writes/edits/searches, fuzzy path discovery, guarded shell execution, dev-browser-backed browser control, explicit tool output, pending `write` status, and session-recorded tool effects. | [Tools and safety model](docs/features/tools-and-safety.md) |
 | Sessions and context | JSONL sessions under `~/.mc/sessions`, full structured history replay, token-aware budget checks, manual `/compact` replay checkpoints, opt-in `/prune-sessions` cleanup, local-only hook lifecycle history, and local cache entries. Mission Control context usage is live/projected during streaming: OpenAI Codex-supported models use tokenizer-backed projection, unsupported providers/models use estimates, and provider-reported usage wins when available. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility points | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles with optional provider/model/reasoning overrides, and local tool-call hooks. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
@@ -81,6 +81,30 @@ Built-in `edit` keeps broad replacements explicit. Omitted or `false` `allow_mul
 ```
 
 `bash` / `shell` runs through the host shell with bounded output and configurable preflight. `tools.bash.shell_expansion` defaults to `true` for normal `$VAR`, `~`, command-substitution, and brace expansion; set it to `false` in `~/.mc/settings.json` to reject those expansion characters before execution.
+
+Built-in `browser` controls a browser through external `dev-browser` CLI. Install prerequisite yourself:
+
+```sh
+npm install -g dev-browser
+dev-browser install
+```
+
+Typical workflow:
+
+```text
+browser({"command":"open https://example.com"})
+browser({"command":"snapshot -i"})
+browser({"command":"click @e12"})
+browser({"command":"screenshot --full"})
+browser({"command":"close"})
+```
+
+`screenshot` returns saved image path text, not inline image data. Transport supports `mode: "headless" | "headed" | "connect"`, optional `connectUrl` for connect mode, and `ignoreHttpsErrors` for managed headless/headed modes.
+
+```text
+browser({"command":"open https://localhost:3000", "mode":"headed", "ignoreHttpsErrors":true})
+browser({"command":"snapshot -i", "mode":"connect", "connectUrl":"http://localhost:9222"})
+```
 
 Provider-visible curated tool output compression is opt-in and disabled by default. Set `tools.output_compression.enabled` to `true` to send compact deterministic summaries for recognized `bash` commands (`git status`, `git diff`, `cargo check`, `cargo test`) while preserving raw local/session tool results where magi-code already stores or displays them. Unrecognized commands and all non-`bash` tools pass through unchanged.
 

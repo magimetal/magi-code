@@ -13,6 +13,7 @@ use std::{
 
 mod args;
 mod bash;
+mod browser;
 mod capability;
 pub(crate) mod contract;
 mod exa;
@@ -23,8 +24,8 @@ pub(crate) mod process;
 mod skill;
 
 use args::{
-    CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs, SkillArgs,
-    WebSearchArgs,
+    BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs,
+    SkillArgs, WebSearchArgs,
 };
 pub use capability::ToolCapability;
 #[allow(unused_imports)]
@@ -170,6 +171,7 @@ pub struct ToolRuntime {
     fff_search: Arc<fff::FffSearchService>,
     skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
+    browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -198,6 +200,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("fff_index_count", &self.fff_search.index_count())
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
+            .field("browser_state", &self.browser_state)
             .finish_non_exhaustive()
     }
 }
@@ -238,6 +241,7 @@ impl ToolRuntime {
             fff_search: Arc::new(fff::FffSearchService::default()),
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
+            browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
         })
     }
 
@@ -278,6 +282,7 @@ impl ToolRuntime {
             fff_search: Arc::clone(&self.fff_search),
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
+            browser_state: Arc::clone(&self.browser_state),
         })
     }
 
@@ -339,6 +344,10 @@ impl ToolRuntime {
             ToolCapability::Bash => {
                 self.bash(serde_json::from_value(arguments)?, &context.cancellation)
             }
+            ToolCapability::Browser => self.browser(
+                serde_json::from_value::<BrowserArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
             ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
             ToolCapability::Ffgrep => self.ffgrep(
@@ -1418,6 +1427,7 @@ mod tests {
             vec![
                 "read",
                 "bash",
+                "browser",
                 "edit",
                 "write",
                 "ffgrep",
@@ -1435,7 +1445,7 @@ mod tests {
         assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
         let definitions = mvp_tool_definitions_json();
         let definitions = definitions.as_array().unwrap();
-        assert_eq!(definitions.len(), 10);
+        assert_eq!(definitions.len(), 11);
         assert!(
             !definitions
                 .iter()
@@ -1538,6 +1548,7 @@ mod tests {
             vec![
                 contract::tool_name::READ,
                 contract::tool_name::BASH,
+                contract::tool_name::BROWSER,
                 contract::tool_name::EDIT,
                 contract::tool_name::WRITE,
                 contract::tool_name::FFGREP,

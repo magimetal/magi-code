@@ -998,7 +998,8 @@ pub(crate) fn pending_tool_display_summary(call: &ToolCall) -> Option<ToolDispla
             | ToolCapability::Edit
             | ToolCapability::Fffind
             | ToolCapability::WebSearch
-            | ToolCapability::CodeSearch,
+            | ToolCapability::CodeSearch
+            | ToolCapability::Browser,
         ) => true,
         Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::REFERENCE).is_some(),
         _ => false,
@@ -1096,6 +1097,9 @@ fn tool_label(call: &ToolCall) -> String {
             .or_else(|| string_arg(&call.arguments, arg_key::CMD))
             .map(|command| format!("{} {command}", call.name))
             .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::Browser) => string_arg(&call.arguments, arg_key::COMMAND)
+            .map(|command| format!("browser {command}"))
+            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Edit | ToolCapability::Write) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))
@@ -1176,6 +1180,11 @@ fn pending_tool_metadata(call: &ToolCall) -> Vec<(String, String)> {
             }
         }
         Some(ToolCapability::CodeSearch) => {}
+        Some(ToolCapability::Browser) => {
+            if let Some(mode) = string_arg(&call.arguments, arg_key::MODE) {
+                metadata.push((meta::MODE.to_string(), mode));
+            }
+        }
         Some(ToolCapability::Fffind) => {
             if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
                 metadata.push((summary_label::PATH.to_string(), path));
@@ -1396,6 +1405,28 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 meta::TIMEOUT,
                 &result.metadata,
                 meta::TIMEOUT,
+            );
+        }
+        Some(ToolCapability::Browser) => {
+            push_meta(&mut metadata, meta::ACTION, &result.metadata, meta::ACTION);
+            push_meta(&mut metadata, meta::MODE, &result.metadata, meta::MODE);
+            push_meta(
+                &mut metadata,
+                summary_label::EXIT_CODE,
+                &result.metadata,
+                meta::EXIT_CODE,
+            );
+            push_meta(
+                &mut metadata,
+                summary_label::TIMED_OUT,
+                &result.metadata,
+                meta::TIMED_OUT,
+            );
+            push_meta(
+                &mut metadata,
+                meta::TRUNCATED,
+                &result.metadata,
+                meta::TRUNCATED,
             );
         }
         None => {}
@@ -2737,6 +2768,47 @@ mod tests {
         assert!(edit_success < after);
         assert!(!text.contains("alpha"));
         assert!(!text.contains("beta"));
+    }
+
+    #[test]
+    fn browser_summary_and_pending_display_redact_connect_url() {
+        let call = call(
+            "browser",
+            json!({"command":"snapshot -i","mode":"connect","connectUrl":"http://user:secret@localhost:9222?token=sk-liveSecret123456"}),
+        );
+        let pending = pending_tool_display_summary(&call).unwrap();
+        assert_eq!(pending.label, "browser snapshot -i");
+        assert_eq!(pending.status, ToolStatus::Running);
+        assert!(
+            pending
+                .metadata
+                .iter()
+                .any(|(key, value)| key == "mode" && value == "connect")
+        );
+
+        let summary = tool_display_summary(
+            &call,
+            &result(
+                "browser",
+                false,
+                "failed",
+                json!({"action":"snapshot","mode":"connect","connect_url":"http://<redacted>@localhost:9222?<redacted>","exit_code":7,"timed_out":false,"truncated":false}),
+            ),
+        );
+        assert_eq!(summary.label, "browser snapshot -i");
+        assert!(
+            summary
+                .metadata
+                .iter()
+                .any(|(key, value)| key == "action" && value == "snapshot")
+        );
+        assert!(
+            summary
+                .metadata
+                .iter()
+                .any(|(key, value)| key == "exit_code" && value == "7")
+        );
+        assert!(!format!("{summary:?}").contains("sk-liveSecret"));
     }
 
     #[test]
