@@ -14,6 +14,7 @@ const SOURCE: &str = "custom:magi-code";
 const AGENT: &str = "magi-code";
 const DEFAULT_SOCKET_RELATIVE: &str = ".config/herdr/herdr.sock";
 static NEXT_REPORT_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,7 +27,6 @@ pub(crate) enum HerdrAgentState {
 pub(crate) struct HerdrReporter {
     pane_id: String,
     socket_path: PathBuf,
-    seq: Arc<AtomicU64>,
     transport: Arc<dyn HerdrTransport>,
 }
 
@@ -83,7 +83,6 @@ impl HerdrReporter {
         Self {
             pane_id,
             socket_path,
-            seq: Arc::new(AtomicU64::new(1)),
             transport,
         }
     }
@@ -105,7 +104,7 @@ impl HerdrReporter {
     }
 
     pub(crate) fn report(&self, state: HerdrAgentState, custom_status: &str, message: &str) {
-        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+        let seq = NEXT_REPORT_SEQ.fetch_add(1, Ordering::Relaxed);
         if let Ok(line) = report_agent_line(&self.pane_id, state, custom_status, message, seq) {
             self.transport.write_line(&self.socket_path, &line);
         }
@@ -305,6 +304,64 @@ mod tests {
         fn write_line(&self, _socket_path: &Path, line: &str) {
             self.lines.lock().unwrap().push(line.to_string());
         }
+    }
+
+    fn report_params(line: &str) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(line).unwrap()["params"].clone()
+    }
+
+    #[test]
+    fn herdr_sequence_is_process_monotonic_across_reporters_for_same_source() {
+        let first_transport = Arc::new(RecordingTransport::default());
+        let first_reporter = HerdrReporter::new_with_transport(
+            "pane-1".to_string(),
+            PathBuf::from("/tmp/herdr.sock"),
+            first_transport.clone(),
+        );
+        let second_transport = Arc::new(RecordingTransport::default());
+        let second_reporter = HerdrReporter::new_with_transport(
+            "pane-1".to_string(),
+            PathBuf::from("/tmp/herdr.sock"),
+            second_transport.clone(),
+        );
+
+        first_reporter.report_thinking();
+        second_reporter.report_thinking();
+
+        let first_lines = first_transport.lines.lock().unwrap();
+        let second_lines = second_transport.lines.lock().unwrap();
+        let first_params = report_params(&first_lines[0]);
+        let second_params = report_params(&second_lines[0]);
+        let first_seq = first_params["seq"].as_u64().unwrap();
+        let second_seq = second_params["seq"].as_u64().unwrap();
+
+        assert_eq!(first_params["source"], SOURCE);
+        assert_eq!(second_params["source"], SOURCE);
+        assert!(
+            second_seq > first_seq,
+            "second reporter seq {second_seq} must be greater than first reporter seq {first_seq}"
+        );
+    }
+
+    #[test]
+    fn herdr_sequence_stays_monotonic_within_reporter() {
+        let transport = Arc::new(RecordingTransport::default());
+        let reporter = HerdrReporter::new_with_transport(
+            "pane-1".to_string(),
+            PathBuf::from("/tmp/herdr.sock"),
+            transport.clone(),
+        );
+
+        reporter.report_thinking();
+        reporter.report_done();
+
+        let lines = transport.lines.lock().unwrap();
+        let first_seq = report_params(&lines[0])["seq"].as_u64().unwrap();
+        let second_seq = report_params(&lines[1])["seq"].as_u64().unwrap();
+        assert!(
+            second_seq > first_seq,
+            "same reporter seq must increase from {first_seq} to {second_seq}"
+        );
     }
 
     #[test]
