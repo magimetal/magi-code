@@ -18,6 +18,7 @@ use crate::rendering::{DisplayLine, RenderInputKind, render};
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
 use crate::update_check::UpdateCheckResult;
+#[cfg(test)]
 use ratatui::text::Line;
 use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -143,13 +144,13 @@ pub(crate) struct MissionControlState {
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) prompt_cursor_visible: bool,
     pub(crate) prompt_cursor: usize,
-    pub(crate) prompt_scroll: u16,
+    pub(crate) prompt_scroll: usize,
     pub(crate) prompt_target_column: Option<usize>,
-    pub(crate) transcript_scroll: u16,
-    pub(crate) activity_scroll: u16,
+    pub(crate) transcript_scroll: usize,
+    pub(crate) activity_scroll: usize,
     pub(crate) activity_follow_tail: bool,
-    pub(crate) detail_scroll: u16,
-    pub(crate) help_scroll: u16,
+    pub(crate) detail_scroll: usize,
+    pub(crate) help_scroll: usize,
     pub(crate) status: String,
     pub(crate) update_notice: Option<String>,
     pub(crate) footer_session: String,
@@ -267,28 +268,12 @@ impl MissionControlState {
         self.git_pane.click_visible_row(row, visible_rows)
     }
 
-    pub(crate) fn scroll_git_files_mouse_up(&mut self, visible_rows: u16) -> bool {
-        self.git_pane
-            .scroll_files_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
+    pub(crate) fn scroll_git_files_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
+        self.git_pane.scroll_files_up_by(rows, visible_rows)
     }
 
-    pub(crate) fn scroll_git_files_mouse_down(&mut self, visible_rows: u16) -> bool {
-        self.git_pane
-            .scroll_files_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
-    }
-
-    pub(crate) fn scroll_git_diff_mouse_up(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
-        self.git_pane
-            .scroll_diff_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
-    }
-
-    pub(crate) fn scroll_git_diff_mouse_down(
-        &mut self,
-        visible_rows: u16,
-        wrap_width: u16,
-    ) -> bool {
-        self.git_pane
-            .scroll_diff_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
+    pub(crate) fn scroll_git_files_down_by(&mut self, rows: u16, visible_rows: u16) -> bool {
+        self.git_pane.scroll_files_down_by(rows, visible_rows)
     }
 
     pub(crate) fn scroll_git_diff_up_by(
@@ -349,6 +334,43 @@ impl MissionControlState {
         self.transcript_cache.borrow_mut().clear();
     }
 
+    fn invalidate_transcript_visual_projection_cache(&self) {
+        self.transcript_cache.borrow_mut().clear_visual_projection();
+    }
+
+    fn invalidate_transcript_entry_cache(&self, entry_index: usize) {
+        self.transcript_cache.borrow_mut().evict_card(entry_index);
+    }
+
+    fn invalidate_transcript_entries_cache(&self, entry_indices: impl IntoIterator<Item = usize>) {
+        self.transcript_cache
+            .borrow_mut()
+            .evict_cards(entry_indices);
+    }
+
+    fn invalidate_transcript_append_cache(&self, drained: usize) {
+        if drained > 0 {
+            self.invalidate_transcript_cache();
+        } else {
+            self.invalidate_transcript_visual_projection_cache();
+        }
+    }
+
+    fn invalidate_transcript_changed_entry_cache(
+        &self,
+        drained: usize,
+        entry_index: Option<usize>,
+    ) {
+        if drained > 0 {
+            self.invalidate_transcript_cache();
+        } else if let Some(entry_index) = entry_index {
+            self.invalidate_transcript_entry_cache(entry_index);
+        } else {
+            self.invalidate_transcript_visual_projection_cache();
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn cached_transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
         let selection_active = self
             .selection
@@ -357,19 +379,35 @@ impl MissionControlState {
         if selection_active {
             return super::render::transcript::uncached_transcript_lines(self, width);
         }
-        {
-            let cache = self.transcript_cache.borrow();
-            if cache.rendered_lines_width == Some(width)
-                && let Some(lines) = cache.rendered_lines.clone()
-            {
-                return lines;
+        super::transcript_cards::cached_visual_lines_ref(self, width)
+            .iter()
+            .map(|line| line.line.clone())
+            .collect()
+    }
+
+    pub(crate) fn visible_transcript_lines(
+        &self,
+        width: u16,
+        visible_rows: u16,
+    ) -> super::transcript_cards::VisibleTranscriptLines {
+        let selection_active = self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.pane == TuiPane::Transcript);
+        if !selection_active {
+            if self.transcript_scroll == 0 {
+                return super::transcript_cards::visible_tail_lines(self, width, visible_rows);
             }
+            return super::transcript_cards::visible_scrollback_lines(
+                self,
+                width,
+                visible_rows,
+                self.transcript_scroll,
+            );
         }
-        let lines = super::render::transcript::cached_transcript_lines(self, width);
-        let mut cache = self.transcript_cache.borrow_mut();
-        cache.rendered_lines = Some(lines.clone());
-        cache.rendered_lines_width = Some(width);
-        lines
+
+        let render_scroll = self.transcript_render_scroll(visible_rows, width);
+        super::transcript_cards::visible_uncached_lines(self, width, render_scroll, visible_rows)
     }
 
     pub(crate) fn update_context_window(&mut self, max_tokens: usize) {
@@ -503,7 +541,7 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> Option<TextPosition> {
-        let render_scroll = usize::from(self.transcript_render_scroll(visible_rows, wrap_width));
+        let render_scroll = self.transcript_render_scroll(visible_rows, wrap_width);
         super::transcript_cards::text_position_for_visual_cell(
             self,
             render_scroll.saturating_add(usize::from(row)),
@@ -519,7 +557,7 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
     ) -> Option<ActivityId> {
-        let render_scroll = usize::from(self.transcript_render_scroll(visible_rows, wrap_width));
+        let render_scroll = self.transcript_render_scroll(visible_rows, wrap_width);
         super::transcript_cards::activity_button_for_visual_cell(
             self,
             render_scroll.saturating_add(usize::from(row)),
@@ -547,16 +585,13 @@ impl MissionControlState {
             self.invalidate_activity_render_cache();
         }
 
-        let Some(index) = self
-            .visible_nodes()
-            .iter()
-            .position(|(_, visible_id)| visible_id == id)
-        else {
+        let Some(index) = self.visible_node_index(id) else {
             return expanded_changed;
         };
+        let visible_len = self.visible_node_count();
         let selected_changed = self.selected != index;
         self.selected = index;
-        self.activity_follow_tail = index >= self.visible_nodes().len().saturating_sub(1);
+        self.activity_follow_tail = index >= visible_len.saturating_sub(1);
         if selected_changed || previous_selection.as_ref() != Some(id) {
             self.reset_detail_scroll();
         }
@@ -603,6 +638,7 @@ impl MissionControlState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn scroll_transcript_mouse_up(
         &mut self,
         visible_rows: u16,
@@ -611,6 +647,7 @@ impl MissionControlState {
         self.scroll_transcript_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
     }
 
+    #[cfg(test)]
     pub(crate) fn scroll_transcript_mouse_down(
         &mut self,
         visible_rows: u16,
@@ -627,7 +664,10 @@ impl MissionControlState {
     ) -> bool {
         let before = self.transcript_render_scroll(visible_rows, wrap_width);
         let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
-        self.transcript_scroll = self.transcript_scroll.saturating_add(rows).min(overflow);
+        self.transcript_scroll = self
+            .transcript_scroll
+            .saturating_add(usize::from(rows))
+            .min(overflow);
         self.transcript_render_scroll(visible_rows, wrap_width) != before
     }
 
@@ -639,20 +679,21 @@ impl MissionControlState {
     ) -> bool {
         let before = self.transcript_render_scroll(visible_rows, wrap_width);
         let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
-        self.transcript_scroll = self.transcript_scroll.saturating_sub(rows).min(overflow);
+        self.transcript_scroll = self
+            .transcript_scroll
+            .saturating_sub(usize::from(rows))
+            .min(overflow);
         self.transcript_render_scroll(visible_rows, wrap_width) != before
     }
 
-    pub(crate) fn transcript_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+    pub(crate) fn transcript_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> usize {
         let overflow = self.transcript_scroll_overflow(visible_rows, wrap_width);
         overflow.saturating_sub(self.transcript_scroll.min(overflow))
     }
 
-    pub(crate) fn transcript_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        transcript::usize_to_u16_saturating(
-            self.transcript_visual_rows(wrap_width)
-                .saturating_sub(visible_rows as usize),
-        )
+    pub(crate) fn transcript_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
+        self.transcript_visual_rows(wrap_width)
+            .saturating_sub(visible_rows as usize)
     }
 
     pub(crate) fn transcript_visual_rows(&self, wrap_width: u16) -> usize {
@@ -666,7 +707,13 @@ impl MissionControlState {
         {
             return rows;
         }
-        let rows = super::transcript_cards::visual_rows(self, wrap_width);
+        let rows = {
+            let lines = super::transcript_cards::cached_visual_lines_ref(self, wrap_width);
+            lines
+                .iter()
+                .map(|line| super::transcript_cards::visual_line_rows(line, wrap_width))
+                .sum()
+        };
         self.transcript_cache
             .borrow_mut()
             .visual_rows
@@ -691,46 +738,41 @@ impl MissionControlState {
         if !self.assistant_streaming {
             return None;
         }
+        self.latest_transcript_index_for_kind("assistant")
+    }
+
+    fn latest_transcript_index_for_kind(&self, target_kind: &str) -> Option<usize> {
         self.transcript.iter().rposition(|entry| {
-            transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "assistant")
+            transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == target_kind)
         })
-    }
-
-    pub(crate) fn scroll_activity_tree_mouse_up(&mut self, visible_rows: u16) -> bool {
-        self.scroll_activity_tree_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
-    }
-
-    pub(crate) fn scroll_activity_tree_mouse_down(&mut self, visible_rows: u16) -> bool {
-        self.scroll_activity_tree_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows)
     }
 
     pub(crate) fn scroll_activity_tree_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll = before.saturating_sub(rows).min(overflow);
+        self.activity_scroll = before.saturating_sub(usize::from(rows)).min(overflow);
         self.activity_follow_tail = false;
-        self.keep_activity_selection_in_scroll_window(visible_rows);
         self.activity_tree_render_scroll(visible_rows) != before
     }
 
     pub(crate) fn scroll_activity_tree_down_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.activity_tree_render_scroll(visible_rows);
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
-        self.activity_scroll = before.saturating_add(rows).min(overflow);
+        self.activity_scroll = before.saturating_add(usize::from(rows)).min(overflow);
         self.activity_follow_tail = self.activity_scroll >= overflow;
-        self.keep_activity_selection_in_scroll_window(visible_rows);
         self.activity_tree_render_scroll(visible_rows) != before
     }
 
     pub(crate) fn click_activity_tree_row(&mut self, row: u16, visible_rows: u16) -> bool {
-        let visible = self.visible_nodes();
-        if visible.is_empty() {
+        let visible_len = self.visible_node_count();
+        if visible_len == 0 {
             return false;
         }
 
-        let index = usize::from(self.activity_tree_render_scroll(visible_rows))
+        let index = self
+            .activity_tree_render_scroll(visible_rows)
             .saturating_add(usize::from(row));
-        let Some((_, id)) = visible.get(index).cloned() else {
+        let Some(id) = self.visible_node_id_at(index) else {
             return false;
         };
 
@@ -750,58 +792,45 @@ impl MissionControlState {
         }
 
         self.selected = index;
-        self.activity_follow_tail = self.selected >= visible.len().saturating_sub(1);
+        self.activity_follow_tail = self.selected >= visible_len.saturating_sub(1);
         self.reset_detail_scroll();
         true
     }
 
-    pub(crate) fn activity_tree_render_scroll(&self, visible_rows: u16) -> u16 {
+    pub(crate) fn activity_tree_render_scroll(&self, visible_rows: u16) -> usize {
         let overflow = self.activity_tree_scroll_overflow(visible_rows);
+        self.activity_scroll.min(overflow)
+    }
+
+    pub(crate) fn activity_tree_scroll_overflow(&self, visible_rows: u16) -> usize {
+        self.visible_node_count()
+            .saturating_sub(visible_rows as usize)
+    }
+
+    pub(crate) fn ensure_activity_selection_visible(&mut self, visible_rows: u16) {
+        let visible_len = self.visible_node_count();
+        if visible_len == 0 {
+            self.selected = 0;
+            self.activity_scroll = 0;
+            return;
+        }
+        self.selected = self.selected.min(visible_len - 1);
+        let visible_rows = usize::from(visible_rows.max(1));
+        let overflow = self.activity_tree_scroll_overflow(visible_rows as u16);
         let scroll = self.activity_scroll.min(overflow);
-        let visible_rows = visible_rows.max(1);
-        let selected = transcript::usize_to_u16_saturating(self.selected);
-        if selected < scroll {
-            selected
-        } else if selected >= scroll.saturating_add(visible_rows) {
-            selected
-                .saturating_sub(visible_rows.saturating_sub(1))
+        self.activity_scroll = if self.selected < scroll {
+            self.selected
+        } else if self.selected >= scroll.saturating_add(visible_rows) {
+            self.selected
+                .saturating_add(1)
+                .saturating_sub(visible_rows)
                 .min(overflow)
         } else {
             scroll
-        }
+        };
     }
 
-    pub(crate) fn activity_tree_scroll_overflow(&self, visible_rows: u16) -> u16 {
-        transcript::usize_to_u16_saturating(
-            self.visible_nodes()
-                .len()
-                .saturating_sub(visible_rows as usize),
-        )
-    }
-
-    fn keep_activity_selection_in_scroll_window(&mut self, visible_rows: u16) {
-        let visible_len = self.visible_nodes().len();
-        if visible_len == 0 {
-            self.selected = 0;
-            return;
-        }
-        let visible_rows = usize::from(visible_rows.max(1));
-        let scroll = usize::from(self.activity_scroll);
-        let first = scroll.min(visible_len.saturating_sub(1));
-        let last = first
-            .saturating_add(visible_rows.saturating_sub(1))
-            .min(visible_len.saturating_sub(1));
-        let previous = self.selected;
-        self.selected = self.selected.clamp(first, last);
-        if self.selected != previous {
-            self.reset_detail_scroll();
-        }
-    }
-
-    pub(crate) fn scroll_detail_mouse_up(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
-        self.scroll_detail_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
-    }
-
+    #[cfg(test)]
     pub(crate) fn scroll_detail_mouse_down(&mut self, visible_rows: u16, wrap_width: u16) -> bool {
         self.scroll_detail_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width)
     }
@@ -814,7 +843,10 @@ impl MissionControlState {
     ) -> bool {
         let before = self.detail_render_scroll(visible_rows, wrap_width);
         let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
-        self.detail_scroll = self.detail_scroll.saturating_sub(rows).min(overflow);
+        self.detail_scroll = self
+            .detail_scroll
+            .saturating_sub(usize::from(rows))
+            .min(overflow);
         self.detail_render_scroll(visible_rows, wrap_width) != before
     }
 
@@ -826,7 +858,10 @@ impl MissionControlState {
     ) -> bool {
         let before = self.detail_render_scroll(visible_rows, wrap_width);
         let overflow = self.detail_scroll_overflow(visible_rows, wrap_width);
-        self.detail_scroll = self.detail_scroll.saturating_add(rows).min(overflow);
+        self.detail_scroll = self
+            .detail_scroll
+            .saturating_add(usize::from(rows))
+            .min(overflow);
         self.detail_render_scroll(visible_rows, wrap_width) != before
     }
 
@@ -834,26 +869,24 @@ impl MissionControlState {
     pub(crate) fn scroll_detail_up(&mut self) {
         self.detail_scroll = self
             .detail_scroll
-            .saturating_sub(KEYBOARD_DETAIL_SCROLL_ROWS);
+            .saturating_sub(usize::from(KEYBOARD_DETAIL_SCROLL_ROWS));
     }
 
     #[cfg(test)]
     pub(crate) fn scroll_detail_down(&mut self) {
         self.detail_scroll = self
             .detail_scroll
-            .saturating_add(KEYBOARD_DETAIL_SCROLL_ROWS);
+            .saturating_add(usize::from(KEYBOARD_DETAIL_SCROLL_ROWS));
     }
 
-    pub(crate) fn detail_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+    pub(crate) fn detail_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> usize {
         self.detail_scroll
             .min(self.detail_scroll_overflow(visible_rows, wrap_width))
     }
 
-    pub(crate) fn detail_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        transcript::usize_to_u16_saturating(
-            self.detail_visual_rows(wrap_width)
-                .saturating_sub(visible_rows as usize),
-        )
+    pub(crate) fn detail_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
+        self.detail_visual_rows(wrap_width)
+            .saturating_sub(visible_rows as usize)
     }
 
     pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
@@ -887,24 +920,6 @@ impl MissionControlState {
         rows
     }
 
-    pub(crate) fn scroll_help_mouse_up(
-        &mut self,
-        visible_rows: u16,
-        wrap_width: u16,
-        help_text: &str,
-    ) -> bool {
-        self.scroll_help_up_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width, help_text)
-    }
-
-    pub(crate) fn scroll_help_mouse_down(
-        &mut self,
-        visible_rows: u16,
-        wrap_width: u16,
-        help_text: &str,
-    ) -> bool {
-        self.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, visible_rows, wrap_width, help_text)
-    }
-
     pub(crate) fn scroll_help_up_by(
         &mut self,
         rows: u16,
@@ -914,7 +929,10 @@ impl MissionControlState {
     ) -> bool {
         let before = self.help_render_scroll(visible_rows, wrap_width, help_text);
         let overflow = self.help_scroll_overflow(visible_rows, wrap_width, help_text);
-        self.help_scroll = self.help_scroll.saturating_sub(rows).min(overflow);
+        self.help_scroll = self
+            .help_scroll
+            .saturating_sub(usize::from(rows))
+            .min(overflow);
         self.help_render_scroll(visible_rows, wrap_width, help_text) != before
     }
 
@@ -927,7 +945,10 @@ impl MissionControlState {
     ) -> bool {
         let before = self.help_render_scroll(visible_rows, wrap_width, help_text);
         let overflow = self.help_scroll_overflow(visible_rows, wrap_width, help_text);
-        self.help_scroll = self.help_scroll.saturating_add(rows).min(overflow);
+        self.help_scroll = self
+            .help_scroll
+            .saturating_add(usize::from(rows))
+            .min(overflow);
         self.help_render_scroll(visible_rows, wrap_width, help_text) != before
     }
 
@@ -936,7 +957,7 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
         help_text: &str,
-    ) -> u16 {
+    ) -> usize {
         self.help_scroll
             .min(self.help_scroll_overflow(visible_rows, wrap_width, help_text))
     }
@@ -946,11 +967,9 @@ impl MissionControlState {
         visible_rows: u16,
         wrap_width: u16,
         help_text: &str,
-    ) -> u16 {
-        transcript::usize_to_u16_saturating(
-            transcript::ratatui_wrapped_visual_rows(help_text, wrap_width)
-                .saturating_sub(visible_rows as usize),
-        )
+    ) -> usize {
+        transcript::ratatui_wrapped_visual_rows(help_text, wrap_width)
+            .saturating_sub(visible_rows as usize)
     }
 
     pub(crate) fn prompt_text(&self) -> String {
@@ -1280,18 +1299,19 @@ impl MissionControlState {
         &mut self,
         previous_selection: Option<ActivityId>,
     ) {
-        let visible = self.visible_nodes();
-        if visible.is_empty() {
+        let visible_len = self.visible_node_count();
+        if visible_len == 0 {
             if previous_selection.is_some() || self.selected != 0 {
                 self.reset_detail_scroll();
             }
             self.selected = 0;
+            self.activity_scroll = 0;
             return;
         }
 
         let previous_index = self.selected;
-        self.selected = self.selected.min(visible.len().saturating_sub(1));
-        let current_selection = visible.get(self.selected).map(|(_, id)| id.clone());
+        self.selected = self.selected.min(visible_len.saturating_sub(1));
+        let current_selection = self.visible_node_id_at(self.selected);
         if previous_index != self.selected || previous_selection != current_selection {
             self.reset_detail_scroll();
         }
@@ -1436,9 +1456,10 @@ impl MissionControlState {
 
     pub(crate) fn finish_assistant_streaming(&mut self) {
         if self.assistant_streaming {
+            let changed_index = self.latest_transcript_index_for_kind("assistant");
             self.finish_assistant_live_redaction();
             self.assistant_streaming = false;
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_changed_entry_cache(0, changed_index);
         }
     }
 
@@ -1451,7 +1472,7 @@ impl MissionControlState {
         let drained = transcript::push_error_transcript(&mut self.transcript, message);
         self.normalize_transcript_indices_after_drain(drained);
         if self.transcript.len() != before || self.transcript.last() != last.as_ref() {
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_append_cache(drained);
         }
     }
 
@@ -1491,7 +1512,7 @@ impl MissionControlState {
         let drained = transcript::push_transcript(&mut self.transcript, line);
         self.normalize_transcript_indices_after_drain(drained);
         self.retain_valid_active_tool_transcripts();
-        self.invalidate_transcript_cache();
+        self.invalidate_transcript_append_cache(drained);
     }
 
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
@@ -1537,7 +1558,7 @@ impl MissionControlState {
             },
         );
         self.active_tool_transcripts.insert(id, active);
-        self.invalidate_transcript_cache();
+        self.invalidate_transcript_append_cache(drained);
     }
 
     fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
@@ -1550,7 +1571,7 @@ impl MissionControlState {
         let line = active.render_line();
         if let Some(transcript_line) = self.transcript.get_mut(index) {
             *transcript_line = line;
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_entry_cache(index);
         }
     }
     fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
@@ -1562,7 +1583,7 @@ impl MissionControlState {
             *line = normalize_inline_separators(&transcript::sanitize_preview(&format!(
                 "tool: {final_row}"
             )));
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_entry_cache(active.index);
             return;
         }
         let index = self.transcript.len();
@@ -1576,7 +1597,7 @@ impl MissionControlState {
                     tool_name,
                 },
             );
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_visual_projection_cache();
         }
     }
 
@@ -1633,15 +1654,30 @@ impl MissionControlState {
             self.active_assistant_text.as_str(),
         );
         self.normalize_transcript_indices_after_drain(drained);
-        self.invalidate_transcript_cache();
+        self.invalidate_transcript_changed_entry_cache(
+            drained,
+            self.latest_transcript_index_for_kind("assistant"),
+        );
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            self.active_assistant_text.clear();
+            self.active_thinking_transcript_index = None;
+            self.invalidate_transcript_changed_entry_cache(
+                0,
+                self.latest_transcript_index_for_kind("assistant"),
+            );
+            return;
+        }
         self.active_assistant_text.clear();
         self.active_thinking_transcript_index = None;
         let drained = transcript::reconcile_assistant_text(&mut self.transcript, text);
         self.normalize_transcript_indices_after_drain(drained);
-        self.invalidate_transcript_cache();
+        self.invalidate_transcript_changed_entry_cache(
+            drained,
+            self.latest_transcript_index_for_kind("assistant"),
+        );
     }
 
     fn append_thinking_delta(&mut self, text: &str) {
@@ -1663,7 +1699,7 @@ impl MissionControlState {
             && transcript_line.starts_with("thinking: ")
         {
             *transcript_line = line;
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_entry_cache(index);
             return;
         }
         let index = self.transcript.len();
@@ -1675,7 +1711,7 @@ impl MissionControlState {
                 .min(self.transcript.len().saturating_sub(1)),
         );
         self.retain_valid_active_tool_transcripts();
-        self.invalidate_transcript_cache();
+        self.invalidate_transcript_append_cache(drained);
     }
 
     fn reconcile_thinking_summary(&mut self, text: &str) {
@@ -1692,7 +1728,7 @@ impl MissionControlState {
         {
             *line = final_line;
             self.active_thinking_transcript_index = None;
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_entry_cache(index);
             return;
         }
         if self
@@ -1770,8 +1806,32 @@ impl MissionControlState {
         self.invalidate_activity_render_cache();
     }
 
+    #[cfg(test)]
     pub(crate) fn visible_nodes(&self) -> Vec<(usize, ActivityId)> {
         self.cached_visible_nodes().clone()
+    }
+
+    pub(crate) fn visible_node_count(&self) -> usize {
+        self.cached_visible_nodes().len()
+    }
+
+    pub(crate) fn visible_node_id_at(&self, index: usize) -> Option<ActivityId> {
+        self.cached_visible_nodes()
+            .get(index)
+            .map(|(_, id)| id.clone())
+    }
+
+    pub(crate) fn visible_node_index(&self, target: &ActivityId) -> Option<usize> {
+        self.cached_visible_nodes()
+            .iter()
+            .position(|(_, id)| id == target)
+    }
+
+    pub(crate) fn visible_activity_ids(&self) -> Vec<ActivityId> {
+        self.cached_visible_nodes()
+            .iter()
+            .map(|(_, id)| id.clone())
+            .collect()
     }
 
     pub(crate) fn cached_visible_nodes(&self) -> Ref<'_, Vec<(usize, ActivityId)>> {
@@ -1838,6 +1898,9 @@ fn short_session_id(session_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::transcript_cards::{
+        project_entry_count_for_test, projected_card_status, reset_project_entry_count_for_test,
+    };
 
     fn cached_render_line_text(lines: &[Line<'static>]) -> String {
         lines
@@ -2157,7 +2220,13 @@ mod tests {
         });
         let _ = state.cached_transcript_lines(80);
         let _ = state.transcript_visual_rows(8);
-        assert!(state.transcript_cache.borrow().rendered_lines.is_some());
+        assert!(
+            state
+                .transcript_cache
+                .borrow()
+                .visual_lines
+                .contains_key(&80)
+        );
         assert!(state.transcript_cache.borrow().visual_rows.contains_key(&8));
 
         apply_tool_started(
@@ -2169,7 +2238,7 @@ mod tests {
             ),
             "write file.txt",
         );
-        assert!(state.transcript_cache.borrow().rendered_lines.is_none());
+        assert!(state.transcript_cache.borrow().visual_lines.is_empty());
 
         let _ = state.transcript_visual_text();
         state.record_error_transcript("boom");
@@ -2629,9 +2698,12 @@ mod tests {
             text: "one".to_string(),
         });
         let first = state.cached_transcript_lines(80);
-        assert_eq!(
-            state.transcript_cache.borrow().rendered_lines_width,
-            Some(80)
+        assert!(
+            state
+                .transcript_cache
+                .borrow()
+                .visual_lines
+                .contains_key(&80)
         );
 
         let second = state.cached_transcript_lines(80);
@@ -2641,9 +2713,12 @@ mod tests {
         );
 
         let narrow = state.cached_transcript_lines(20);
-        assert_eq!(
-            state.transcript_cache.borrow().rendered_lines_width,
-            Some(20)
+        assert!(
+            state
+                .transcript_cache
+                .borrow()
+                .visual_lines
+                .contains_key(&20)
         );
         assert_ne!(
             cached_render_line_text(&second),
@@ -2651,6 +2726,158 @@ mod tests {
         );
         assert!(cached_render_line_text(&second).contains('╭'));
         assert!(!cached_render_line_text(&narrow).contains('╭'));
+    }
+
+    #[test]
+    fn activity_events_reproject_only_affected_linked_transcript_card() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "first".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "historical answer".to_string(),
+        });
+        let call = test_tool_call(
+            "call_read",
+            "read",
+            serde_json::json!({"path":"src/lib.rs"}),
+        );
+        let id = ActivityId::new(call.id.clone());
+        apply_tool_started(&mut state, call, "read src/lib.rs");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("read src/lib.rs"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: id.clone(),
+            preview: "initial preview".to_string(),
+        });
+        let _ = state.cached_transcript_lines(80);
+
+        reset_project_entry_count_for_test();
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: id.clone(),
+            preview: "\nfresh preview".to_string(),
+        });
+        let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+        assert_eq!(project_entry_count_for_test(), 1);
+        assert!(rendered.contains("historical answer"), "{rendered}");
+        assert!(rendered.contains("fresh preview"), "{rendered}");
+
+        reset_project_entry_count_for_test();
+        state.apply_activity_event(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Success,
+            metadata: None,
+        });
+        let _ = state.cached_transcript_lines(80);
+
+        assert_eq!(project_entry_count_for_test(), 1);
+        assert_eq!(
+            projected_card_status(&state, 2),
+            Some(super::super::transcript_cards::TranscriptCardStatus::Success)
+        );
+
+        reset_project_entry_count_for_test();
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("unrelated"),
+            preview: "noise".to_string(),
+        });
+        let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+        assert_eq!(project_entry_count_for_test(), 0);
+        assert!(rendered.contains("historical answer"), "{rendered}");
+        assert!(rendered.contains("fresh preview"), "{rendered}");
+    }
+
+    #[test]
+    fn descendant_activity_event_reprojects_only_parent_linked_transcript_card() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "historical answer".to_string(),
+        });
+        let call = parallel_subagents_call();
+        let parent = ActivityId::new(call.id.clone());
+        let child = ActivityId::new("call_subagents/g1");
+        apply_tool_started(&mut state, call, "parallel_subagents • 2 tasks");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("parallel_subagents • 2 tasks"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child.clone(),
+            parent_id: Some(parent),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("g1 inspect"),
+        });
+        let _ = state.cached_transcript_lines(80);
+
+        reset_project_entry_count_for_test();
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: child,
+            preview: "child preview".to_string(),
+        });
+        let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+        assert_eq!(project_entry_count_for_test(), 1);
+        assert!(rendered.contains("historical answer"), "{rendered}");
+        assert!(rendered.contains("child preview"), "{rendered}");
+    }
+
+    #[test]
+    fn cached_transcript_lines_reprojects_only_changed_transcript_card() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "first".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "historical answer".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: "second".to_string(),
+        });
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: "draft".to_string(),
+        });
+        let _ = state.cached_transcript_lines(80);
+
+        reset_project_entry_count_for_test();
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: " update".to_string(),
+        });
+        let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+        assert_eq!(project_entry_count_for_test(), 1);
+        assert!(rendered.contains("historical answer"));
+        assert!(rendered.contains("draft update"));
+
+        let call = test_tool_call(
+            "call_read",
+            "read",
+            serde_json::json!({"path":"src/lib.rs"}),
+        );
+        apply_tool_started(&mut state, call.clone(), "read src/lib.rs");
+        let _ = state.cached_transcript_lines(80);
+
+        reset_project_entry_count_for_test();
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result("read", true, "done", serde_json::json!({"bytes":4})),
+        );
+        let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+        assert_eq!(project_entry_count_for_test(), 1);
+        assert!(rendered.contains("historical answer"));
+        assert!(rendered.contains("read"));
     }
 
     #[test]
@@ -2749,7 +2976,7 @@ mod tests {
         });
 
         assert_eq!(state.selected, 4);
-        assert_eq!(state.activity_scroll, u16::MAX);
+        assert_eq!(state.activity_scroll, usize::MAX);
         assert_eq!(state.activity_tree_render_scroll(3), 2);
     }
 
@@ -2768,12 +2995,13 @@ mod tests {
         assert_eq!(state.activity_tree_render_scroll(3), 7);
 
         assert!(state.scroll_activity_tree_up_by(5, 3));
-        assert_eq!(state.selected, 4);
+        assert_eq!(state.activity_tree_render_scroll(3), 2);
+        assert_eq!(state.selected, 9);
         assert!(!state.activity_follow_tail);
 
         assert!(state.scroll_activity_tree_down_by(5, 3));
         assert_eq!(state.activity_tree_render_scroll(3), 7);
-        assert_eq!(state.selected, 7);
+        assert_eq!(state.selected, 9);
         assert!(state.activity_follow_tail);
 
         state.apply_activity_event(ActivityEvent::Started {
@@ -2786,6 +3014,25 @@ mod tests {
 
         assert_eq!(state.selected, 10);
         assert_eq!(state.activity_tree_render_scroll(3), 8);
+    }
+
+    #[test]
+    fn activity_tree_render_scroll_keeps_viewport_when_selection_is_offscreen() {
+        let mut state = MissionControlState::default();
+        for index in 0..10 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        state.selected = 0;
+        state.activity_scroll = 5;
+
+        assert_eq!(state.activity_tree_render_scroll(3), 5);
+        assert_eq!(state.selected_activity_id().unwrap().as_str(), "tool-0");
     }
 
     #[test]
@@ -4885,16 +5132,18 @@ mod tests {
             state.push_transcript(format!("line {line}"));
         }
 
-        let expected_overflow =
-            transcript::usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
+        let expected_overflow = state.transcript_visual_rows(80).saturating_sub(4);
 
         assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
 
         assert!(state.scroll_transcript_mouse_up(4, 80));
-        assert_eq!(state.transcript_scroll, MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(
+            state.transcript_scroll,
+            usize::from(MOUSE_WHEEL_SCROLL_ROWS)
+        );
         assert_eq!(
             state.transcript_render_scroll(4, 80),
-            expected_overflow.saturating_sub(MOUSE_WHEEL_SCROLL_ROWS)
+            expected_overflow.saturating_sub(usize::from(MOUSE_WHEEL_SCROLL_ROWS))
         );
 
         assert!(state.scroll_transcript_mouse_down(4, 80));
@@ -4930,12 +5179,24 @@ mod tests {
 
         let raw_rows = prompt::visual_rows(&state.transcript.join("\n"), 18);
         let display_rows = state.transcript_visual_rows(18);
-        let expected_overflow = transcript::usize_to_u16_saturating(display_rows.saturating_sub(3));
+        let expected_overflow = display_rows.saturating_sub(3);
 
         assert_eq!(raw_rows, 4);
         assert!(display_rows > raw_rows);
         assert_eq!(state.transcript_scroll_overflow(3, 18), expected_overflow);
         assert_eq!(state.transcript_render_scroll(3, 18), expected_overflow);
+    }
+
+    #[test]
+    fn transcript_render_scroll_keeps_usize_offsets_above_u16_max() {
+        let state = MissionControlState {
+            transcript: vec![format!("error: {}", "x".repeat(70_000))],
+            ..Default::default()
+        };
+
+        let scroll = state.transcript_render_scroll(1, 1);
+
+        assert!(scroll > usize::from(u16::MAX), "scroll was {scroll}");
     }
 
     #[test]
@@ -4986,8 +5247,7 @@ mod tests {
             state.push_transcript(format!("line {line}"));
         }
 
-        let expected_overflow =
-            transcript::usize_to_u16_saturating(state.transcript_visual_rows(80).saturating_sub(4));
+        let expected_overflow = state.transcript_visual_rows(80).saturating_sub(4);
         assert_eq!(state.transcript_scroll_overflow(4, 80), expected_overflow);
 
         while state.scroll_transcript_mouse_up(4, 80) {}
@@ -5016,14 +5276,14 @@ mod tests {
         });
 
         let overflow = state.detail_scroll_overflow(3, 10);
-        assert!(overflow >= MOUSE_WHEEL_SCROLL_ROWS);
+        assert!(overflow >= usize::from(MOUSE_WHEEL_SCROLL_ROWS));
         assert!(state.scroll_detail_mouse_down(3, 10));
-        assert_eq!(state.detail_scroll, MOUSE_WHEEL_SCROLL_ROWS);
+        assert_eq!(state.detail_scroll, usize::from(MOUSE_WHEEL_SCROLL_ROWS));
         while state.scroll_detail_mouse_down(3, 10) {}
         assert_eq!(state.detail_scroll, overflow);
         assert!(!state.scroll_detail_mouse_down(3, 10));
         assert_eq!(state.detail_render_scroll(3, 10), overflow);
-        assert!(state.scroll_detail_mouse_up(3, 10));
+        assert!(state.scroll_detail_up_by(MOUSE_WHEEL_SCROLL_ROWS, 3, 10));
     }
 
     #[test]
@@ -5034,22 +5294,22 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let overflow = state.help_scroll_overflow(4, 80, &help_text);
-        assert!(overflow >= MOUSE_WHEEL_SCROLL_ROWS);
+        assert!(overflow >= usize::from(MOUSE_WHEEL_SCROLL_ROWS));
 
         assert_eq!(state.help_render_scroll(4, 80, &help_text), 0);
-        assert!(state.scroll_help_mouse_down(4, 80, &help_text));
-        assert_eq!(state.help_scroll, MOUSE_WHEEL_SCROLL_ROWS);
+        assert!(state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text));
+        assert_eq!(state.help_scroll, usize::from(MOUSE_WHEEL_SCROLL_ROWS));
         assert_eq!(
             state.help_render_scroll(4, 80, &help_text),
-            MOUSE_WHEEL_SCROLL_ROWS
+            usize::from(MOUSE_WHEEL_SCROLL_ROWS)
         );
-        while state.scroll_help_mouse_down(4, 80, &help_text) {}
+        while state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text) {}
         assert_eq!(state.help_scroll, overflow);
-        assert!(!state.scroll_help_mouse_down(4, 80, &help_text));
-        assert!(state.scroll_help_mouse_up(4, 80, &help_text));
+        assert!(!state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text));
+        assert!(state.scroll_help_up_by(MOUSE_WHEEL_SCROLL_ROWS, 4, 80, &help_text));
         assert_eq!(
             state.help_scroll,
-            overflow.saturating_sub(MOUSE_WHEEL_SCROLL_ROWS)
+            overflow.saturating_sub(usize::from(MOUSE_WHEEL_SCROLL_ROWS))
         );
     }
 
@@ -5059,7 +5319,7 @@ mod tests {
         let help_text = "short help";
 
         assert_eq!(state.help_scroll_overflow(10, 80, help_text), 0);
-        assert!(!state.scroll_help_mouse_down(10, 80, help_text));
+        assert!(!state.scroll_help_down_by(MOUSE_WHEEL_SCROLL_ROWS, 10, 80, help_text));
         assert_eq!(state.help_scroll, 0);
         assert_eq!(state.help_render_scroll(10, 80, help_text), 0);
     }
@@ -5076,7 +5336,10 @@ mod tests {
         });
 
         state.scroll_detail_down();
-        assert_eq!(state.detail_scroll, KEYBOARD_DETAIL_SCROLL_ROWS);
+        assert_eq!(
+            state.detail_scroll,
+            usize::from(KEYBOARD_DETAIL_SCROLL_ROWS)
+        );
         assert_eq!(state.detail_render_scroll(20, 80), 0);
         state.scroll_detail_up();
         assert_eq!(state.detail_scroll, 0);

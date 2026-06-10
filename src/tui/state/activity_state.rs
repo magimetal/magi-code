@@ -298,20 +298,33 @@ fn is_non_terminal_activity_status(status: ActivityStatus) -> bool {
     )
 }
 
+fn activity_id_has_path_ancestor(id: &ActivityId, ancestor: &ActivityId) -> bool {
+    id.as_str()
+        .strip_prefix(ancestor.as_str())
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 impl MissionControlState {
     pub(crate) fn apply_activity_event(
         &mut self,
         event: ActivityEvent,
     ) -> Option<ActivityCompletionTrigger> {
-        let previous_visible_len = self.visible_nodes().len();
+        let previous_visible_len = self.visible_node_count();
         let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0
             || self.selected >= previous_visible_len.saturating_sub(1)
-            || (self.activity_follow_tail && self.activity_scroll != u16::MAX);
+            || (self.activity_follow_tail && self.activity_scroll != usize::MAX);
 
         let mut completion_trigger = None;
         let mut invalidate_visible_nodes = false;
         let mut invalidate_selected_detail = false;
+        let activity_event_id = match &event {
+            ActivityEvent::Started { id, .. }
+            | ActivityEvent::Delta { id, .. }
+            | ActivityEvent::UsageUpdate { id, .. }
+            | ActivityEvent::FinalPreview { id, .. }
+            | ActivityEvent::Finished { id, .. } => id.clone(),
+        };
 
         match event {
             ActivityEvent::Started {
@@ -483,9 +496,7 @@ impl MissionControlState {
         if invalidate_selected_detail {
             self.invalidate_selected_activity_detail_cache();
         }
-        if !self.transcript_activity_links.is_empty() {
-            self.invalidate_transcript_cache();
-        }
+        self.invalidate_transcript_activity_caches_for_event(&activity_event_id);
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
         completion_trigger
     }
@@ -515,6 +526,33 @@ impl MissionControlState {
         false
     }
 
+    fn invalidate_transcript_activity_caches_for_event(&self, id: &ActivityId) {
+        if self.transcript_activity_links.is_empty() {
+            return;
+        }
+        let affected_entries = self
+            .transcript_activity_links
+            .iter()
+            .filter_map(|(index, link)| {
+                self.activity_event_affects_transcript_link(id, &link.activity_id)
+                    .then_some(*index)
+            })
+            .collect::<Vec<_>>();
+        self.invalidate_transcript_entries_cache(affected_entries);
+    }
+
+    fn activity_event_affects_transcript_link(
+        &self,
+        event_id: &ActivityId,
+        linked_id: &ActivityId,
+    ) -> bool {
+        event_id == linked_id
+            || self.activity_is_descendant_of(event_id, linked_id)
+            || self.activity_is_descendant_of(linked_id, event_id)
+            || activity_id_has_path_ancestor(event_id, linked_id)
+            || activity_id_has_path_ancestor(linked_id, event_id)
+    }
+
     fn follow_activity_tail_after_append(
         &mut self,
         previous_visible_len: usize,
@@ -523,14 +561,14 @@ impl MissionControlState {
         if !was_following_activity_tail {
             return;
         }
-        let visible_len = self.visible_nodes().len();
+        let visible_len = self.visible_node_count();
         if visible_len <= previous_visible_len {
             return;
         }
         let previous = self.selected;
         self.selected = visible_len.saturating_sub(1);
         if previous_visible_len > 0 {
-            self.activity_scroll = u16::MAX;
+            self.activity_scroll = usize::MAX;
         }
         self.activity_follow_tail = true;
         if self.selected != previous {
@@ -694,7 +732,7 @@ impl MissionControlState {
             && let Some(transcript_line) = self.transcript.get_mut(index)
         {
             *transcript_line = line;
-            self.invalidate_transcript_cache();
+            self.invalidate_transcript_entry_cache(index);
         }
     }
 

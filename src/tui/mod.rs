@@ -27,7 +27,10 @@ use self::{
             refresh_skill_autocomplete_candidates, tui_autocomplete_candidates,
             tui_file_autocomplete_candidates, tui_skill_autocomplete_candidates,
         },
-        mouse::{apply_copy_request, handle_mouse_event},
+        mouse::{
+            apply_copy_request, handle_mouse_event, handle_mouse_event_with_scroll_rows,
+            mouse_scroll_batch,
+        },
         submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
     },
     screens::primary_agent_startup::{
@@ -192,6 +195,7 @@ struct PollTimeoutContext {
     toast_active: bool,
     prompt_cursor_blink_due: bool,
     running_status_animation_active: bool,
+    pending_throttled_redraw: bool,
 }
 
 impl PollTimeoutContext {
@@ -204,6 +208,7 @@ impl PollTimeoutContext {
             || self.toast_active
             || self.prompt_cursor_blink_due
             || self.running_status_animation_active
+            || self.pending_throttled_redraw
     }
 }
 
@@ -221,12 +226,78 @@ fn prompt_cursor_blink_due(state: &state::MissionControlState, last_blink: Insta
         && last_blink.elapsed() >= PROMPT_CURSOR_BLINK_INTERVAL
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum RedrawIntent {
+    #[default]
+    None,
+    ScrollOnly,
+    Immediate,
+}
+
+impl RedrawIntent {
+    fn request_immediate(&mut self) {
+        *self = Self::Immediate;
+    }
+
+    fn request_scroll(&mut self) {
+        if *self == Self::None {
+            *self = Self::ScrollOnly;
+        }
+    }
+
+    fn is_throttled(self) -> bool {
+        matches!(self, Self::ScrollOnly)
+    }
+
+    fn clear(&mut self) {
+        *self = Self::None;
+    }
+}
+
 fn should_draw_frame(
-    needs_redraw: bool,
+    intent: RedrawIntent,
     effects_need_redraw: bool,
     last_effect_draw: Instant,
 ) -> bool {
-    needs_redraw || (effects_need_redraw && last_effect_draw.elapsed() >= EFFECT_FRAME_INTERVAL)
+    match intent {
+        RedrawIntent::Immediate => true,
+        RedrawIntent::ScrollOnly => last_effect_draw.elapsed() >= EFFECT_FRAME_INTERVAL,
+        RedrawIntent::None => {
+            effects_need_redraw && last_effect_draw.elapsed() >= EFFECT_FRAME_INTERVAL
+        }
+    }
+}
+
+fn coalesce_mouse_scroll_event(
+    first: crossterm::event::MouseEvent,
+    terminal_area: ratatui::layout::Rect,
+    state: &state::MissionControlState,
+    pending_events: &mut VecDeque<crossterm::event::Event>,
+) -> anyhow::Result<(crossterm::event::MouseEvent, u16)> {
+    let Some(first_batch) = mouse_scroll_batch(first, terminal_area, state) else {
+        return Ok((first, state::MOUSE_WHEEL_SCROLL_ROWS));
+    };
+    let mut notches = 1u16;
+    while crossterm::event::poll(Duration::ZERO)? {
+        let event = crossterm::event::read()?;
+        let crossterm::event::Event::Mouse(mouse) = event else {
+            pending_events.push_back(event);
+            break;
+        };
+        let Some(next_batch) = mouse_scroll_batch(mouse, terminal_area, state) else {
+            pending_events.push_back(crossterm::event::Event::Mouse(mouse));
+            break;
+        };
+        if !first_batch.coalesces_with(next_batch) {
+            pending_events.push_back(crossterm::event::Event::Mouse(mouse));
+            break;
+        }
+        notches = notches.saturating_add(1);
+    }
+    Ok((
+        first,
+        notches.saturating_mul(state::MOUSE_WHEEL_SCROLL_ROWS),
+    ))
 }
 
 #[derive(Debug, Default)]
@@ -325,9 +396,9 @@ impl VisualPacer {
         result: &mut DrainResult,
     ) {
         while let Some(event) = self.pending_activity.pop_front() {
-            let visible_before = state.visible_nodes().len();
+            let visible_before = state.visible_node_count();
             apply_activity_event_to_state(state, event, result);
-            if state.visible_nodes().len() > visible_before {
+            if state.visible_node_count() > visible_before {
                 break;
             }
         }
@@ -966,7 +1037,8 @@ impl MissionControlApp {
             self.events.clone(),
             crate::update_check::check_github_for_update,
         );
-        let mut needs_redraw = true;
+        let mut redraw_intent = RedrawIntent::Immediate;
+        let mut pending_input_events = VecDeque::new();
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
         let mut last_effect_draw = Instant::now() - EFFECT_FRAME_INTERVAL;
@@ -976,7 +1048,7 @@ impl MissionControlApp {
         loop {
             let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
             if self.handle_drain_git_refresh(&mut state, &drain_result) {
-                needs_redraw = true;
+                redraw_intent.request_immediate();
             }
             let mut assistant_reveal_from_worker_fallback = false;
             if drain_result.run_finished {
@@ -995,10 +1067,10 @@ impl MissionControlApp {
                 assistant_reveal_from_worker_fallback |= worker_finished
                     && state.status == "run complete"
                     && has_current_run_completed_assistant_entry(&state);
-                needs_redraw = true;
+                redraw_intent.request_immediate();
             }
             if drain_result.changed {
-                needs_redraw = true;
+                redraw_intent.request_immediate();
             }
             if drain_result.model_catalog_finished {
                 self.model_catalog_loading = false;
@@ -1020,17 +1092,17 @@ impl MissionControlApp {
                 effects.trigger_assistant_reveal(last_area, &state);
             }
             if state.expire_toast(Instant::now()) {
-                needs_redraw = true;
+                redraw_intent.request_immediate();
             }
             if prompt_cursor_blink_due(&state, last_prompt_cursor_blink) {
                 state.toggle_prompt_cursor();
                 last_prompt_cursor_blink = Instant::now();
-                needs_redraw = true;
+                redraw_intent.request_immediate();
             }
             effects.sync_running_prompt(state.running_prompt.is_some(), last_area, &state);
             effects.update_timers();
             let effects_need_redraw = effects.needs_redraw();
-            if should_draw_frame(needs_redraw, effects_need_redraw, last_effect_draw) {
+            if should_draw_frame(redraw_intent, effects_need_redraw, last_effect_draw) {
                 let effect_elapsed = effects.begin_frame();
                 let effect_frame = effects.frame();
                 terminal.draw(|frame| {
@@ -1039,7 +1111,7 @@ impl MissionControlApp {
                     effects.process_after_draw(effect_elapsed, frame, &state);
                 })?;
                 last_effect_draw = Instant::now();
-                needs_redraw = false;
+                redraw_intent.clear();
             }
             let poll_interval = event_poll_interval(PollTimeoutContext {
                 active_run: self.active_run,
@@ -1050,11 +1122,17 @@ impl MissionControlApp {
                 toast_active: state.toast.is_some(),
                 prompt_cursor_blink_due: prompt_cursor_blink_due(&state, last_prompt_cursor_blink),
                 running_status_animation_active: effects.running_prompt_animating(),
+                pending_throttled_redraw: redraw_intent.is_throttled(),
             });
-            if !crossterm::event::poll(poll_interval)? {
-                continue;
-            }
-            match crossterm::event::read()? {
+            let input_event = if let Some(event) = pending_input_events.pop_front() {
+                event
+            } else {
+                if !crossterm::event::poll(poll_interval)? {
+                    continue;
+                }
+                crossterm::event::read()?
+            };
+            match input_event {
                 crossterm::event::Event::Key(key) => {
                     let focus_before = state.focus_pane;
                     let layout = render::layout_for(last_area, &state);
@@ -1075,6 +1153,16 @@ impl MissionControlApp {
                             input::TranscriptViewport {
                                 visible_rows: text_area.height.max(1),
                                 wrap_width: text_area.width.max(1),
+                            }
+                        });
+                    let activity_tree_viewport =
+                        layout.pane_area(render::TuiPane::ActivityTree).map(|area| {
+                            let text_area = render::content_text_area_for_pane(
+                                render::TuiPane::ActivityTree,
+                                area,
+                            );
+                            input::ActivityTreeViewport {
+                                visible_rows: text_area.height.max(1),
                             }
                         });
                     let detail_viewport = layout.pane_area(render::TuiPane::Detail).map(|area| {
@@ -1115,6 +1203,7 @@ impl MissionControlApp {
                         input::KeyViewports {
                             prompt: prompt_viewport,
                             transcript: transcript_viewport,
+                            activity_tree: activity_tree_viewport,
                             detail: detail_viewport,
                             system_prompt: system_prompt_viewport,
                             login_picker: login_picker_viewport,
@@ -1261,7 +1350,7 @@ impl MissionControlApp {
                     if state.focus_pane != focus_before {
                         effects.trigger_focus_border(last_area, &state);
                     }
-                    needs_redraw = true;
+                    redraw_intent.request_immediate();
                 }
                 crossterm::event::Event::Paste(text) => {
                     let layout = render::layout_for(last_area, &state);
@@ -1282,31 +1371,52 @@ impl MissionControlApp {
                         },
                         &autocomplete_candidates,
                     );
-                    needs_redraw = true;
+                    redraw_intent.request_immediate();
                 }
                 crossterm::event::Event::Mouse(mouse) => {
                     let focus_before = state.focus_pane;
-                    let result = handle_mouse_event(mouse, last_area, &mut state);
+                    let (mouse, scroll_rows) = coalesce_mouse_scroll_event(
+                        mouse,
+                        last_area,
+                        &state,
+                        &mut pending_input_events,
+                    )?;
+                    let scroll_only = mouse_scroll_batch(mouse, last_area, &state).is_some();
+                    let result = if scroll_only {
+                        handle_mouse_event_with_scroll_rows(
+                            mouse,
+                            last_area,
+                            &mut state,
+                            scroll_rows,
+                        )
+                    } else {
+                        handle_mouse_event(mouse, last_area, &mut state)
+                    };
                     if let Some(text) = result.copy {
-                        needs_redraw |=
-                            apply_copy_request(&text, &mut state, &mut clipboard, Instant::now());
+                        if apply_copy_request(&text, &mut state, &mut clipboard, Instant::now()) {
+                            redraw_intent.request_immediate();
+                        }
                     } else if result.changed {
-                        needs_redraw = true;
+                        if scroll_only {
+                            redraw_intent.request_scroll();
+                        } else {
+                            redraw_intent.request_immediate();
+                        }
                     }
                     if state.session_picker_visible()
                         && self.refresh_selected_session_preview(&mut state)
                     {
-                        needs_redraw = true;
+                        redraw_intent.request_immediate();
                     }
                     if let Some(reason) = result.git_refresh {
                         self.refresh_git_pane(&mut state, reason);
-                        needs_redraw = true;
+                        redraw_intent.request_immediate();
                     }
                     if state.focus_pane != focus_before {
                         effects.trigger_focus_border(last_area, &state);
                     }
                 }
-                crossterm::event::Event::Resize(_, _) => needs_redraw = true,
+                crossterm::event::Event::Resize(_, _) => redraw_intent.request_immediate(),
                 _ => {}
             }
         }
@@ -3175,6 +3285,13 @@ mod tests {
             }),
             LOW_LATENCY_EVENT_POLL_INTERVAL
         );
+        assert_eq!(
+            event_poll_interval(PollTimeoutContext {
+                pending_throttled_redraw: true,
+                ..Default::default()
+            }),
+            LOW_LATENCY_EVENT_POLL_INTERVAL
+        );
     }
 
     #[test]
@@ -3195,12 +3312,18 @@ mod tests {
     }
 
     #[test]
-    fn effect_redraw_cap_allows_state_redraw_and_paces_effect_only_frames() {
+    fn redraw_intent_paces_scroll_only_and_effect_only_frames() {
         let recent = Instant::now();
-        assert!(should_draw_frame(true, true, recent));
-        assert!(!should_draw_frame(false, true, recent));
+        assert!(should_draw_frame(RedrawIntent::Immediate, true, recent));
+        assert!(!should_draw_frame(RedrawIntent::ScrollOnly, true, recent));
         assert!(should_draw_frame(
-            false,
+            RedrawIntent::ScrollOnly,
+            true,
+            Instant::now() - EFFECT_FRAME_INTERVAL
+        ));
+        assert!(!should_draw_frame(RedrawIntent::None, true, recent));
+        assert!(should_draw_frame(
+            RedrawIntent::None,
             true,
             Instant::now() - EFFECT_FRAME_INTERVAL
         ));

@@ -13,6 +13,8 @@
 ## Subagent token usage
 
 - Child agent `OutputEvent::ContextUsage` is converted in `src/subagents/mod.rs::SubagentActivitySink` to `ActivityEvent::UsageUpdate` on task activity id; TUI merges it through `src/tui/state/transcript_state.rs::merge_context_usage` and renders compact `ctx %/limit` on `parallel_subagents` live transcript rows.
+- Transcript card projection cache tests can use `src/tui/transcript_cards.rs::{reset_project_entry_count_for_test, project_entry_count_for_test}` to prove a cache invalidation reprojects only changed cards.
+- Activity-event transcript cache invalidation is targeted in `src/tui/state/activity_state.rs`: linked transcript cards evict only when event id matches linked activity id or related ancestor/descendant id; unrelated activity events must preserve cached transcript cards.
 - Completed child agent exact provider usage is summed in `src/agent/provider_stream.rs` into `AgentRunOutput.total_tokens`; `src/subagents/mod.rs` copies it into each `SubagentTaskResult.total_tokens` and aggregate `summary.total_tokens`; final display uses safe summary metadata only, not raw child output.
 
 ## Model catalog tests
@@ -35,6 +37,10 @@
 
 - Herdr hook report ordering is keyed by `params.source`. Herdr ignores reports with `seq <= last_seq`, so magi-code Herdr `seq` values must stay process-monotonic across reporter instances that share `custom:magi-code`.
 
+## Mission Control scroll/input
+
+- Activity-tree keyboard selection visibility is driven through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse-wheel activity scrolling uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
+- In this harness, full `cargo test` can hit broken-pipe output capture while listing many tests; `cargo test --quiet` preserves full-suite verification without truncation failure.
 ## Primary reasoning Activity tree
 
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.
