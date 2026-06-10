@@ -32,6 +32,7 @@ pub(crate) struct TranscriptCardId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TranscriptCardRole {
     UserPrompt,
+    Bash,
     Reasoning,
     Tool,
     SubagentBatch,
@@ -303,6 +304,7 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
     if let Some((_, kind, body)) = transcript::transcript_entry_parts(entry) {
         return match kind {
             "you" => basic_card(id, TranscriptCardRole::UserPrompt, "👤You", body),
+            "bash" => basic_card(id, TranscriptCardRole::Bash, "⌘ Bash", body),
             "thinking" => basic_card(
                 id,
                 TranscriptCardRole::Reasoning,
@@ -1213,6 +1215,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
     match role {
         TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_label(),
         TranscriptCardRole::Session
+        | TranscriptCardRole::Bash
         | TranscriptCardRole::Diagnostic
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
@@ -1227,7 +1230,9 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
 
 fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
     match role {
-        TranscriptCardRole::UserPrompt => MATRIX_GREEN.transcript_user_body(),
+        TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => {
+            MATRIX_GREEN.transcript_user_body()
+        }
         TranscriptCardRole::Tool | TranscriptCardRole::SubagentBatch => {
             MATRIX_GREEN.transcript_tool_body()
         }
@@ -1278,6 +1283,7 @@ fn display_status_mark(card: &TranscriptCard) -> &'static str {
     match card.role {
         TranscriptCardRole::Assistant
         | TranscriptCardRole::UserPrompt
+        | TranscriptCardRole::Bash
         | TranscriptCardRole::Reasoning => "",
         _ => status_mark(card.status),
     }
@@ -1430,6 +1436,20 @@ mod tests {
         assert_eq!(cards[0].title, "👤You");
         assert_eq!(cards[1].title, "🧠Reasoning Summary");
         assert_eq!(cards[2].title, "🤖Assistant");
+    }
+
+    #[test]
+    fn projects_bash_command_as_bash_card_not_user_turn() {
+        let mut state = MissionControlState::default();
+        state.apply_output_event(&OutputEvent::BashCommand {
+            command: "printf hi".into(),
+        });
+
+        let cards = project_cards(&state);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].role, TranscriptCardRole::Bash);
+        assert_eq!(cards[0].title, "⌘ Bash");
+        assert_eq!(cards[0].body, "printf hi");
     }
 
     #[test]

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed bang-prefixed bash mode so shell and Mission Control `!` commands run without provider auth, render as bash command transcript entries, and keep command/tool/hook diagnostics out of session history.
+
 ## [0.29.4] - 2026-06-10
 
 ### Added

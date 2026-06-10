@@ -85,7 +85,8 @@ impl InteractivePromptContext<'_> {
         config.model = Some(state.model.clone());
         let mut sink = super::CliOutputSink::with_mode(writer, self.mode)
             .suppress_session_header(self.rich_header_rendered);
-        let result = if crate::bash_mode::parse_bash_mode_prompt(prompt).is_some() {
+        let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(prompt).is_some();
+        let result = if is_bash_mode {
             crate::agent::runner::run_bash_mode_once(
                 &config,
                 self.skills,
@@ -138,11 +139,13 @@ impl InteractivePromptContext<'_> {
         match result {
             Ok(_) => Ok(String::new()),
             Err(error) => {
-                super::diagnostics::record_error(
-                    state.current_session.as_ref(),
-                    &state.cwd,
-                    &error.to_string(),
-                )?;
+                if !is_bash_mode {
+                    super::diagnostics::record_error(
+                        state.current_session.as_ref(),
+                        &state.cwd,
+                        &error.to_string(),
+                    )?;
+                }
                 Ok(error.to_string())
             }
         }
@@ -206,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn interactive_bash_mode_bypasses_missing_auth_and_persists_tool_result() {
+    fn interactive_bash_mode_bypasses_missing_auth_and_does_not_persist() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -247,13 +250,6 @@ mod tests {
         let rendered = String::from_utf8(output).unwrap();
         assert!(rendered.contains("hi"), "{rendered}");
         let events = session.read_events().unwrap();
-        let event_types: Vec<_> = events
-            .iter()
-            .map(|event| event.event_type.as_str())
-            .collect();
-        assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
-        assert_eq!(events[0].payload["text"], "!printf hi");
-        assert_eq!(events[1].payload["name"], "bash");
-        assert_eq!(events[2].payload["result"]["metadata"]["stdout"], "hi");
+        assert!(events.is_empty(), "events: {events:?}");
     }
 }

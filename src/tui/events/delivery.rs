@@ -19,6 +19,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         }
         OutputEvent::SessionHeader { .. }
         | OutputEvent::UserPrompt { .. }
+        | OutputEvent::BashCommand { .. }
         | OutputEvent::ContextUsage { .. }
         | OutputEvent::ThinkingSummaryComplete { .. }
         | OutputEvent::AssistantComplete { .. }

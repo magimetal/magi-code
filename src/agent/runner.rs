@@ -9,7 +9,7 @@ use crate::{
         CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider,
         Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
     },
-    sessions::{Session, SessionEventKind},
+    sessions::Session,
 };
 use anyhow::Result;
 use serde_json::json;
@@ -218,18 +218,10 @@ pub(crate) fn run_bash_mode_once(
         })?;
     }
     let mut session_persistence =
-        crate::agent::session_persistence::SessionPersistence::new(options.session, options.cwd);
-    session_persistence
-        .record_required(
-            SessionEventKind::UserInput,
-            json!({"text": bash_prompt.original}),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("failed to persist user input before bash-mode run: {error}")
-        })?;
+        crate::agent::session_persistence::SessionPersistence::new(None, options.cwd);
     if let Some(sink) = options.output_sink.as_deref_mut() {
-        sink.output_event(OutputEvent::UserPrompt {
-            text: bash_prompt.original.to_string(),
+        sink.output_event(OutputEvent::BashCommand {
+            command: bash_prompt.command.to_string(),
         })?;
     }
 
@@ -247,11 +239,6 @@ pub(crate) fn run_bash_mode_once(
         name: crate::tools::contract::tool_name::BASH.to_string(),
         arguments: json!({"command": bash_prompt.command}),
     };
-    session_persistence.try_record(
-        SessionEventKind::ToolCall,
-        json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
-        &mut options.output_sink,
-    )?;
     let activity =
         crate::agent::tool_lifecycle::emit_tool_started(&mut options.output_sink, 0, 0, &call)?;
     let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(

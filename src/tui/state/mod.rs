@@ -1317,6 +1317,15 @@ impl MissionControlState {
                 self.context_usage = None;
                 self.push_transcript(format!("you: {text}"));
             }
+            OutputEvent::BashCommand { command } => {
+                self.finish_assistant_live_redaction();
+                self.finish_thinking_live_redaction();
+                self.assistant_streaming = false;
+                self.assistant_reveal_transcript_baseline = None;
+                self.assistant_reveal_final_answer_seen = false;
+                self.context_usage = None;
+                self.push_transcript(format!("bash: {command}"));
+            }
             OutputEvent::ContextUsage {
                 current_tokens,
                 max_tokens,
