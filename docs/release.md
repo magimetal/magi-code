@@ -44,6 +44,30 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.31.0`
+
+`v0.31.0` is a minor release because it adds user-visible subagent token totals and ships Mission Control performance, activity-tree, settings, model-catalog, and prompt/tool metadata updates.
+
+Before tagging `v0.31.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.31.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.31.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.31.0` changelog calls out:
+   - Completed `parallel_subagents` token totals in safe tool metadata, print output, and Mission Control transcripts without exposing raw child output.
+   - Mission Control scroll/render overhead reductions, scroll-only redraw throttling, viewport rendering virtualization, and transcript card projection caching.
+   - Mission Control activity-tree mouse-wheel scrolling now preserves selected activity and selected-detail scroll position.
+   - Durable `settings.json` key normalization for `selected_model`, `skills.disabled`, and `integrations.herdr` while preserving legacy reads.
+   - Custom provider model catalog cache invalidation for models.dev namespace changes.
+   - Primary reasoning summary line-items in the Mission Control Activity tree.
+   - Built-in tool capability descriptions moved into bundled `prompts/tools/*.md` sources while preserving provider schema output.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.31.0`.
+8. Publish a GitHub Release for `v0.31.0` using the changelog notes.
+
+Do not tag `v0.31.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.30.0`, or from a dirty working tree.
+
 ## Release `v0.30.0`
 
 `v0.30.0` is a minor release because it adds the first-class browser automation tool and live subagent context usage display, with Mission Control shortcut, CPU, and bash-mode reliability updates.

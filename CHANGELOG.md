@@ -6,31 +6,25 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-06-10
+
+### Added
+
+- Added completed `parallel_subagents` token totals to safe tool metadata, print output, and Mission Control transcripts without exposing raw child output.
+
 ### Changed
 
 - Reduced Mission Control scroll/render overhead by coalescing mouse-wheel bursts, throttling scroll-only redraws, virtualizing transcript viewport rendering, and caching transcript card projections.
 - Changed Mission Control activity-tree mouse-wheel scrolling to move only the viewport, preserving the selected activity and selected-detail scroll position.
+- Normalized durable `settings.json` keys around `selected_model`, `skills.disabled`, and `integrations.herdr` while preserving legacy flat-key reads.
+- Moved built-in tool capability descriptions into bundled `prompts/tools/*.md` sources while preserving provider schema and `{{TOOLS_LIST}}` output text.
 
 ### Fixed
 
 - Fixed large-pane scroll clamping by storing Mission Control scroll offsets as `usize` and converting to `u16` only at Ratatui/widget boundaries.
 - Reduced CPU overhead across request context projection, model catalog enrichment, session metadata reads, skill discovery/tool loading, scoped FFF searches, and subagent scheduling by reusing cached or bounded work.
-
-### Fixed
-
 - Fixed custom provider model catalog cache invalidation so models.dev namespace changes do not reuse stale enriched metadata.
-### Added
-
-- Added completed `parallel_subagents` token totals to safe tool metadata, print output, and Mission Control transcripts without exposing raw child output.
-### Changed
-
-- Normalized durable `settings.json` keys around `selected_model`, `skills.disabled`, and `integrations.herdr` while preserving legacy flat-key reads.
-### Fixed
-
 - Fixed Mission Control Activity tree to show primary reasoning summary line-items alongside transcript reasoning summaries, matching subagent reasoning visibility.
-### Changed
-
-- Moved built-in tool capability descriptions into bundled `prompts/tools/*.md` sources while preserving provider schema and `{{TOOLS_LIST}}` output text.
 
 ## [0.30.0] - 2026-06-10
 
