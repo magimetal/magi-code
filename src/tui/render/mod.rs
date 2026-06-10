@@ -1555,10 +1555,9 @@ mod tests {
         let layout = layout_for(Rect::new(0, 0, 160, 20), &state);
         let rendered_transcript = rendered_text_in_area(buffer, layout.transcript);
         let transcript = find_text(buffer, "Session:").unwrap();
-        let usage = find_text(buffer, "Context   5%/272k • 🧠 Thinking:      0 • latest")
-            .unwrap_or_else(|| {
-                panic!("usage label missing from transcript: {rendered_transcript}")
-            });
+        let usage = find_text(buffer, "Context   5%/272k • latest").unwrap_or_else(|| {
+            panic!("usage label missing from transcript: {rendered_transcript}")
+        });
 
         let latest = find_text(buffer, "latest").unwrap();
 
@@ -1566,6 +1565,7 @@ mod tests {
         assert_eq!(usage.1, layout.transcript.y);
         assert_eq!(latest.1, layout.transcript.y);
         assert!(latest.0 > layout.transcript.x + layout.transcript.width / 2);
+        assert!(!rendered_transcript.contains("Thinking"));
     }
 
     #[test]
@@ -2585,7 +2585,7 @@ mod tests {
         assert!(
             rendered_text_in_area(buffer, layout.activity_tree).contains(" Activity Tree [Alt-1] ")
         );
-        assert!(rendered_text_in_area(buffer, layout.activity_tree).contains(" 0 Activities "));
+        assert!(!rendered_text_in_area(buffer, layout.activity_tree).contains(" 0 Activities "));
         assert!(
             rendered_text_in_area(buffer, layout.detail)
                 .contains(" Selected Activity Detail [Alt-2] ")

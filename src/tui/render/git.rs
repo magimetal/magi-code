@@ -5,25 +5,17 @@ use crate::tui::{
 };
 use ratatui::{
     Frame,
-    layout::{Alignment, Rect},
+    layout::Rect,
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 
 pub(super) fn draw_file_list(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let active = state.is_activity_tree_focused();
-    let block = themed_block("", active)
-        .title(hotkey_line(
-            " Git Changes [Alt-1] ",
-            MATRIX_GREEN.title(active),
-        ))
-        .title(
-            super::padded_title_text(
-                format!("{} Files", state.git_changed_count()),
-                MATRIX_GREEN.title(active),
-            )
-            .alignment(Alignment::Right),
-        );
+    let block = themed_block("", active).title(hotkey_line(
+        " Git Changes [Alt-1] ",
+        MATRIX_GREEN.title(active),
+    ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
@@ -157,6 +149,8 @@ mod tests {
         let rendered = rendered(&state);
         assert!(rendered.contains("Git Changes [Alt-1]"), "{rendered}");
         assert!(rendered.contains("Git Diff [Alt-2]"), "{rendered}");
+        assert!(rendered.contains("[Tab] Git 1"), "{rendered}");
+        assert!(!rendered.contains("1 Files"), "{rendered}");
         assert!(rendered.contains("src/lib.rs"), "{rendered}");
         assert!(rendered.contains("+new"), "{rendered}");
     }

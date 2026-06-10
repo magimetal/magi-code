@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Simplified Mission Control display labels by removing thinking-token amounts from the transcript context header and duplicate Activity/Git pane border counts while preserving right-tab counts.
+
 ## [0.31.1] - 2026-06-10
 
 ### Fixed

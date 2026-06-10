@@ -56,7 +56,6 @@ pub(super) fn draw_transcript(
             right_labels.push(context_usage_title(
                 context_usage.current_tokens,
                 context_usage.max_tokens,
-                context_usage.reasoning_tokens,
             ));
         }
         if let Some(scroll_label) = transcript_scroll_label(state, wrap_width, &visible) {
@@ -112,23 +111,13 @@ fn transcript_scroll_label(
     }
 }
 
-fn context_usage_title(
-    current_tokens: usize,
-    max_tokens: usize,
-    reasoning_tokens: Option<usize>,
-) -> String {
+fn context_usage_title(current_tokens: usize, max_tokens: usize) -> String {
     let percent = current_tokens
         .saturating_mul(100)
         .checked_div(max_tokens)
         .map_or("--".to_string(), |percent| percent.to_string());
     let percent = format!("{percent:>3}%");
-    let mut title = format!("🗄️Context {percent}/{}", compact_context_limit(max_tokens));
-    if let Some(reasoning_tokens) = reasoning_tokens {
-        title.push_str(&format!(
-            "{PADDED_INLINE_SEPARATOR}🧠Thinking: {reasoning_tokens:>6}"
-        ));
-    }
-    title
+    format!("🗄️Context {percent}/{}", compact_context_limit(max_tokens))
 }
 
 fn compact_context_limit(tokens: usize) -> String {
@@ -805,28 +794,19 @@ mod tests {
 
     #[test]
     fn context_usage_title_uses_icon_labels_and_compact_limit() {
-        let title = context_usage_title(16274, 272000, Some(0));
+        let title = context_usage_title(16274, 272000);
 
-        assert_eq!(title, "🗄️Context   5%/272k • 🧠Thinking:      0");
+        assert_eq!(title, "🗄️Context   5%/272k");
         assert!(!title.contains("16274"));
     }
 
     #[test]
     fn context_usage_title_uses_fixed_width_volatile_fields() {
-        assert_eq!(
-            context_usage_title(3000, 100000, None),
-            "🗄️Context   3%/100k"
-        );
-        assert_eq!(
-            context_usage_title(30000, 100000, None),
-            "🗄️Context  30%/100k"
-        );
-        assert_eq!(
-            context_usage_title(100000, 100000, None),
-            "🗄️Context 100%/100k"
-        );
-        assert_eq!(context_usage_title(0, 0, None), "🗄️Context  --%/0");
-        assert!(context_usage_title(16274, 272000, Some(42)).contains("🧠Thinking:     42"));
+        assert_eq!(context_usage_title(3000, 100000), "🗄️Context   3%/100k");
+        assert_eq!(context_usage_title(30000, 100000), "🗄️Context  30%/100k");
+        assert_eq!(context_usage_title(100000, 100000), "🗄️Context 100%/100k");
+        assert_eq!(context_usage_title(0, 0), "🗄️Context  --%/0");
+        assert!(!context_usage_title(16274, 272000).contains("Thinking"));
     }
 
     #[test]
@@ -876,21 +856,15 @@ mod tests {
 
     #[test]
     fn context_usage_title_joins_with_scroll_label_using_approved_separator() {
-        let title = [
-            context_usage_title(16274, 272000, Some(0)),
-            "latest".to_string(),
-        ]
-        .join(PADDED_INLINE_SEPARATOR);
+        let title = [context_usage_title(16274, 272000), "latest".to_string()]
+            .join(PADDED_INLINE_SEPARATOR);
 
-        assert_eq!(title, "🗄️Context   5%/272k • 🧠Thinking:      0 • latest");
+        assert_eq!(title, "🗄️Context   5%/272k • latest");
     }
 
     #[test]
     fn context_usage_title_rounds_non_even_thousand_limits() {
-        assert_eq!(
-            context_usage_title(5000, 272600, None),
-            "🗄️Context   1%/273k"
-        );
+        assert_eq!(context_usage_title(5000, 272600), "🗄️Context   1%/273k");
     }
 
     #[test]

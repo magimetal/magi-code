@@ -10,7 +10,7 @@ use crate::{
 };
 use ratatui::{
     Frame,
-    layout::{Alignment, Rect},
+    layout::Rect,
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
@@ -55,14 +55,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
         .title(hotkey_line(
             " Activity Tree [Alt-1] ",
             MATRIX_GREEN.title(activity_focused),
-        ))
-        .title(
-            super::padded_title_text(
-                format!("{} Activities", state.nodes.len()),
-                MATRIX_GREEN.title(activity_focused),
-            )
-            .alignment(Alignment::Right),
-        );
+        ));
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
@@ -232,19 +225,16 @@ mod tests {
     }
 
     #[test]
-    fn activity_tree_header_uses_split_count_and_dim_hotkey() {
+    fn activity_tree_header_omits_border_count_and_dims_hotkey() {
         let state = state_with_activity(2);
         let buffer = rendered_tree_buffer(&state);
         let title = find_text(&buffer, "Activity Tree [Alt-1]").expect("left title");
-        let count = find_text(&buffer, "2 Activities").expect("right title");
         let hotkey = find_text(&buffer, "[Alt-1]").expect("hotkey");
 
         assert_eq!(title.1, 0);
-        assert_eq!(count.1, 0);
-        assert!(count.0 > title.0);
+        assert!(find_text(&buffer, "2 Activities").is_none());
         assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
-        assert_eq!(buffer[count].fg, MATRIX_GREEN.green_muted);
     }
 
     #[test]
