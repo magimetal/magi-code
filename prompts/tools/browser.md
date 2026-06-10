@@ -1,0 +1,1 @@
+Control a browser through the external dev-browser CLI. Supports open, snapshot, click, fill, type, select, press, scroll, get, wait, screenshot, and close commands with headless/headed/connect modes.

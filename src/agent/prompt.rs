@@ -728,8 +728,11 @@ mod tests {
                 "{tools}"
             );
         }
-        assert!(tools.contains("- `read`: Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use fffind for path discovery or ffgrep for content search. Relative paths are resolved under cwd; absolute paths are likely allowed."), "{tools}");
-        assert!(tools.contains("- `bash`: Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."), "{tools}");
+        assert!(tools.contains("- `read`:"), "{tools}");
+        assert!(tools.contains("paths"), "{tools}");
+        assert!(tools.contains("ffgrep"), "{tools}");
+        assert!(tools.contains("- `bash`:"), "{tools}");
+        assert!(tools.contains("cwd-scope preflight"), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");
     }
 

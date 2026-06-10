@@ -377,9 +377,11 @@ mod tests {
 
     #[test]
     fn prompt_bash_mode_border_turns_yellow_for_bang_input() {
-        let mut state = MissionControlState::default();
-        state.input = "!git status".to_string();
-        state.provider_ready = true;
+        let state = MissionControlState {
+            input: "!git status".to_string(),
+            provider_ready: true,
+            ..MissionControlState::default()
+        };
 
         let buffer = rendered_prompt_buffer(&state);
 
@@ -389,9 +391,11 @@ mod tests {
 
     #[test]
     fn prompt_normal_border_stays_green_without_bang_input() {
-        let mut state = MissionControlState::default();
-        state.input = "git status".to_string();
-        state.provider_ready = true;
+        let state = MissionControlState {
+            input: "git status".to_string(),
+            provider_ready: true,
+            ..MissionControlState::default()
+        };
 
         let buffer = rendered_prompt_buffer(&state);
 
