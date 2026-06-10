@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-06-10
+
 ### Fixed
 
 - Fixed Bash Mode inline response cards in Mission Control to show the full local command output while preserving compact previews for assistant-initiated bash tool calls.
