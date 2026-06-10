@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Configure local runtime state, settings precedence, non-secret options, provider/model defaults, compaction model overrides, context limits, autocomplete, session titles, skill discovery roots, and auth-record boundaries.
+Configure local runtime state, settings precedence, non-secret options, selected-model defaults, compaction model overrides, context limits, autocomplete, session titles, skill discovery roots, and auth-record boundaries.
 
 ## Details
 
@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, compaction, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
@@ -41,16 +41,20 @@ Configuration precedence:
 
 ```json
 {
-  "provider": "openai-codex",
-  "model": "gpt-5.5",
-  "thinking_level": "default",
+  "selected_model": {
+    "provider": "openai-codex",
+    "model": "gpt-5.5",
+    "thinking_level": "default"
+  },
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
   "tui": {
     "effects": "standard"
   },
-  "herdr": {
-    "enabled": false
+  "integrations": {
+    "herdr": {
+      "enabled": false
+    }
   },
   "session_titles": {
     "enabled": false,
@@ -100,7 +104,8 @@ Configuration precedence:
     ]
   },
   "skills": {
-    "additional_paths": ["/Users/example/Dev/magi-skills/skills"]
+    "additional_paths": ["/Users/example/Dev/magi-skills/skills"],
+    "disabled": ["example-skill-name"]
   },
   "custom_providers": {
     "local-provider": {
@@ -115,15 +120,15 @@ Configuration precedence:
       "use_responses_endpoint": true
     }
   },
-  "disabled_skills": ["example-skill-name"],
   "selected_primary_agent": "tars"
 }
 ```
 
 Notes:
 
+- Legacy flat settings keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read for existing files. Canonical writes use `selected_model`, `integrations.herdr`, and `skills.disabled` and do not re-emit those legacy flat keys.
 - `skills.additional_paths` is optional and non-secret. Each entry must be an absolute directory path containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. Relative entries are skipped and reported as skill-discovery diagnostics. Configured roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured roots override earlier configured roots for same-name skills. Skill discovery does not recurse beyond one grouping folder.
-- `thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. Explicit reasoning effort is sent for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`) and for custom providers only when cached catalog metadata from an exact `models.dev` namespace match explicitly marks reasoning effort as supported. For custom providers, that namespace comes from explicit `models_dev_provider`, or from the custom provider id (`custom_providers.<id>`) when `models_dev_provider` is omitted. Unsupported or unknown providers/models safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
+- `selected_model.thinking_level` is optional and non-secret. Supported values are `default`, `low`, `medium`, and `high`; `default` sends no explicit provider reasoning-effort parameter. Explicit reasoning effort is sent for reasoning-capable `openai-codex` models (`gpt-5*` and `o*`) and for custom providers only when cached catalog metadata from an exact `models.dev` namespace match explicitly marks reasoning effort as supported. For custom providers, that namespace comes from explicit `models_dev_provider`, or from the custom provider id (`custom_providers.<id>`) when `models_dev_provider` is omitted. Unsupported or unknown providers/models safely omit reasoning fields and use provider defaults. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
 - `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires an exact namespace and exact model id match in `models.dev`; magi-code does not infer namespaces from labels, hosts, model prefixes, or base URLs. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
 - `custom_providers.<id>.use_responses_endpoint` is optional, non-secret, provider-local endpoint metadata. Omitted or `false` sends runtime requests to `{base_url}/chat/completions`; `true` sends runtime requests to `{base_url}/responses`. Model discovery still uses `{base_url}/models`. `base_url` remains the API root ending in `/v1`, not an endpoint URL. `/login custom-provider` does not prompt for this field; edit `settings.json` to opt in. `openai-codex` is separate and unaffected.
 - `session_titles` is disabled by default. AI-generated friendly titles run only when `enabled: true` and both `provider` and `model` are explicit, non-blank strings; there is no fallback to the active assistant provider/model, CLI flags, or environment defaults. Disabled settings may retain provider/model for later reuse.
@@ -131,7 +136,7 @@ Notes:
 - When enabled for a new persisted session, title generation starts best-effort in the background after the first durable user message. Titles are sanitized, capped at 50 characters, stored as append-only session metadata, and do not rename session IDs/files. This may incur separate provider network/cost.
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
-- `herdr.enabled` is disabled by default. Set `"herdr": { "enabled": true }` to opt in to best-effort local agent-state reporting when magi-code is already running inside Herdr. Runtime env must also provide `HERDR_ENV=1` and `HERDR_PANE_ID`; optional `HERDR_SOCKET_PATH` overrides the Unix socket path, otherwise magi-code uses `~/.config/herdr/herdr.sock`. The integration sends only coarse lifecycle status (`thinking`, tool running, done, stopped) through Herdr-valid agent states, never launches Herdr, never changes stdout/stderr, and never writes Herdr data into provider requests, prompts, tool payloads, or session replay. Socket/reporting failures are ignored and never fail agent execution.
+- `integrations.herdr.enabled` is disabled by default. Set `"integrations": { "herdr": { "enabled": true } }` to opt in to best-effort local agent-state reporting when magi-code is already running inside Herdr. Runtime env must also provide `HERDR_ENV=1` and `HERDR_PANE_ID`; optional `HERDR_SOCKET_PATH` overrides the Unix socket path, otherwise magi-code uses `~/.config/herdr/herdr.sock`. The integration sends only coarse lifecycle status (`thinking`, tool running, done, stopped) through Herdr-valid agent states, never launches Herdr, never changes stdout/stderr, and never writes Herdr data into provider requests, prompts, tool payloads, or session replay. Socket/reporting failures are ignored and never fail agent execution.
 - `tui.effects` controls display-only TachyonFX behavior for Mission Control and defaults to `standard`. Implemented effects: running prompt indicator in the prompt lower-left border, focus border flash, prompt submit pulse, activity completion row flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal after run completion. Valid values are `off`, `reduced`, `standard`, and `full`:
   - `off`: disables TachyonFX effect creation, ticking, processing, and animation.
   - `reduced`: keeps a static running indicator in the prompt lower-left border while a prompt is active, plus finite focus border, prompt submit, and activity completion color flashes. It does not run activity shimmer/sparkle motion or assistant reveal.
@@ -145,7 +150,7 @@ Notes:
 - `tools.bash.shell_expansion` defaults to `true`, so the `bash` / `shell` tool permits normal shell expansion such as `$VAR`, `~`, command substitution, and brace expansion. Set it to `false` to restore the stricter cwd preflight that rejects `$`, `~`, backticks, `{`, and `}` before execution.
 - `bash` / `shell` still runs through the host shell with configurable preflight and is not an OS sandbox; `tools.bash.absolute_paths` and `tools.bash.shell_expansion` only control pre-execution checks, not OS-level isolation.
 - `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hooks: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`.
-- `disabled_skills` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
+- `skills.disabled` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
 
@@ -153,8 +158,8 @@ Notes:
 
 | Environment variable | `settings.json` field | `auth.json` field/source | Classification |
 | --- | --- | --- | --- |
-| `MC_PROVIDER` | `provider` | None | Non-secret runtime option. |
-| `MC_MODEL` | `model` | None | Non-secret runtime option. |
+| `MC_PROVIDER` | `selected_model.provider` | None | Non-secret runtime option. |
+| `MC_MODEL` | `selected_model.model` | None | Non-secret runtime option. |
 | `NO_COLOR` | `no_color` | None | Non-secret styling option; env presence overrides settings. |
 | `MC_HOME` | None | None | Bootstrap path selector for config/state location. |
 | `MC_API_KEY` | None | Provider-keyed credential records where applicable. | Secret process credential; never store in settings. Not used for `openai-codex`. |
@@ -164,10 +169,11 @@ Notes:
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
 | Compaction provider/model | `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Optional non-secret ids for `/compact`; absent settings inherit the active assistant provider/model, while partial or blank overrides fail locally. |
-| Thinking level selected in settings or Mission Control | `thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
-| Herdr agent-state reporting | `herdr.enabled` | None | Optional local integration. Requires `HERDR_ENV=1` and `HERDR_PANE_ID`; `HERDR_SOCKET_PATH` optionally selects Unix socket. Disabled by default and best-effort only. |
+| Thinking level selected in settings or Mission Control | `selected_model.thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
+| Herdr agent-state reporting | `integrations.herdr.enabled` | None | Optional local integration. Requires `HERDR_ENV=1` and `HERDR_PANE_ID`; `HERDR_SOCKET_PATH` optionally selects Unix socket. Disabled by default and best-effort only. |
 | TUI effects mode | `tui.effects` | None | Optional non-secret Mission Control display setting: `off`, `reduced`, `standard`, or `full`. Defaults to `standard`; `standard` includes activity completion flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal; `full` currently matches `standard` for shipped effects. |
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |
+| Disabled skill names | `skills.disabled` | None | Optional non-secret skill-name list maintained by `/skills`; skill files are not edited or deleted. |
 | Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Parallel subagent max depth | `tools.parallel_subagents.max_depth` | None | Optional non-secret tool limit. Defaults `2`, bounded `1`–`4`; set `1` for top-level-only subagents. |
 | Tool output compression | `tools.output_compression.enabled` | None | Optional non-secret provider-visible compression flag. Defaults off; when true, recognized `bash` commands send curated summaries to provider while raw local/session tool results stay preserved. |

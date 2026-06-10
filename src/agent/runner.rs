@@ -337,7 +337,7 @@ pub(crate) fn run_provider_once_streaming(
         .take()
         .map(Ok)
         .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
-    let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.herdr);
+    let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.integrations.herdr);
     let mut context_budget = settings.context.clone().unwrap_or_default();
     apply_cached_context_window_if_eligible(
         &mut context_budget,

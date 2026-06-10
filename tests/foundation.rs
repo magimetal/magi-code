@@ -1,7 +1,10 @@
 use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
     commands::{BuiltInCommand, CommandRegistry},
-    config::{CliConfigOverrides, McPaths, Settings, SkillsSettings, TuiEffectMode, TuiSettings},
+    config::{
+        CliConfigOverrides, McPaths, SelectedModelSettings, Settings, SkillsSettings,
+        TuiEffectMode, TuiSettings,
+    },
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
     instructions::{InstructionSourceKind, discover_agents},
     sessions::{SessionManager, validate_session_id},
@@ -34,14 +37,19 @@ fn documented_public_modules_remain_importable_for_compatibility() {
 
     let mut tui = TuiSettings::default();
     tui.effects = TuiEffectMode::Reduced;
+    let mut selected_model = SelectedModelSettings::default();
+    selected_model.thinking_level = Some(ThinkingLevel::Low);
     let settings = Settings {
         context: Some(ContextBudget::default()),
-        thinking_level: Some(ThinkingLevel::Low),
+        selected_model,
         tui,
         ..Settings::default()
     };
     assert!(settings.context.unwrap().enabled);
-    assert_eq!(settings.thinking_level, Some(ThinkingLevel::Low));
+    assert_eq!(
+        settings.selected_model.thinking_level,
+        Some(ThinkingLevel::Low)
+    );
     assert_eq!(settings.tui.effects, TuiEffectMode::Reduced);
     let _skills_settings = SkillsSettings::default();
 

@@ -172,6 +172,7 @@ impl AgentSessionConfig {
 pub struct AgentRunOutput {
     pub text: String,
     pub usage: Option<Usage>,
+    pub total_tokens: Option<u64>,
     pub tool_results: Vec<ToolResult>,
 }
 

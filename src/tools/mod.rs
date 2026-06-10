@@ -16,6 +16,7 @@ mod bash;
 mod browser;
 mod capability;
 pub(crate) mod contract;
+mod descriptions;
 mod exa;
 mod fff;
 mod fs;

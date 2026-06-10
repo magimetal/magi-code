@@ -168,7 +168,7 @@ def seed_mc_home(mc_home: Path) -> None:
     (mc_home / "sessions").mkdir(parents=True, exist_ok=True)
     (mc_home / "skills/local-profile").mkdir(parents=True, exist_ok=True)
     (mc_home / "settings.json").write_text(
-        json.dumps({"provider": "openai-codex", "model": "codex-local"}),
+        json.dumps({"selected_model": {"provider": "openai-codex", "model": "codex-local"}}),
         encoding="utf-8",
     )
     (mc_home / "skills/local-profile/SKILL.md").write_text(

@@ -11,10 +11,10 @@ use super::{
     custom_provider_config::validate_custom_provider_id,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Settings {
-    pub provider: Option<String>,
-    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
+    pub selected_model: SelectedModelSettings,
     pub no_color: Option<bool>,
     #[serde(
         default = "default_file_autocomplete_respects_gitignore",
@@ -37,23 +37,18 @@ pub struct Settings {
     pub skills: SkillsSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
-    #[serde(default, skip_serializing_if = "HerdrSettings::is_default")]
-    pub herdr: HerdrSettings,
+    #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
+    pub integrations: IntegrationsSettings,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
     pub tui: TuiSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking_level: Option<ThinkingLevel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_primary_agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub disabled_skills: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            provider: None,
-            model: None,
+            selected_model: SelectedModelSettings::default(),
             no_color: None,
             file_autocomplete_respects_gitignore: true,
             context: None,
@@ -63,11 +58,9 @@ impl Default for Settings {
             hooks: HookSettings::default(),
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
-            herdr: HerdrSettings::default(),
+            integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
-            thinking_level: None,
             selected_primary_agent: None,
-            disabled_skills: Vec::new(),
         }
     }
 }
@@ -81,11 +74,139 @@ fn is_true(value: &bool) -> bool {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SelectedModelSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default, flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl SelectedModelSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IntegrationsSettings {
+    #[serde(default, skip_serializing_if = "HerdrSettings::is_default")]
+    pub herdr: HerdrSettings,
+    #[serde(default, flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl IntegrationsSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SettingsWire {
+    #[serde(default)]
+    selected_model: SelectedModelSettings,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    no_color: Option<bool>,
+    #[serde(default = "default_file_autocomplete_respects_gitignore")]
+    file_autocomplete_respects_gitignore: bool,
+    #[serde(default)]
+    context: Option<crate::context::ContextBudget>,
+    #[serde(default)]
+    session_titles: SessionTitleSettings,
+    #[serde(default)]
+    compaction: CompactionSettings,
+    #[serde(default)]
+    tools: crate::tools::ToolSettings,
+    #[serde(default)]
+    hooks: HookSettings,
+    #[serde(default)]
+    skills: SkillsSettings,
+    #[serde(default)]
+    custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default)]
+    integrations: IntegrationsSettings,
+    #[serde(default)]
+    herdr: HerdrSettings,
+    #[serde(default)]
+    tui: TuiSettings,
+    #[serde(default)]
+    thinking_level: Option<ThinkingLevel>,
+    #[serde(default)]
+    selected_primary_agent: Option<String>,
+    #[serde(default)]
+    disabled_skills: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut wire: SettingsWire =
+            serde_json::from_value(value.clone()).map_err(de::Error::custom)?;
+        let root = value.as_object();
+        if !has_path(root, &["selected_model", "provider"]) {
+            wire.selected_model.provider = wire.provider;
+        }
+        if !has_path(root, &["selected_model", "model"]) {
+            wire.selected_model.model = wire.model;
+        }
+        if !has_path(root, &["selected_model", "thinking_level"]) {
+            wire.selected_model.thinking_level = wire.thinking_level;
+        }
+        if !has_path(root, &["integrations", "herdr"]) && wire.integrations.herdr.is_default() {
+            wire.integrations.herdr = wire.herdr;
+        }
+        if !has_path(root, &["skills", "disabled"]) && wire.skills.disabled.is_empty() {
+            wire.skills.disabled = wire.disabled_skills;
+        }
+
+        Ok(Self {
+            selected_model: wire.selected_model,
+            no_color: wire.no_color,
+            file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
+            context: wire.context,
+            session_titles: wire.session_titles,
+            compaction: wire.compaction,
+            tools: wire.tools,
+            hooks: wire.hooks,
+            skills: wire.skills,
+            custom_providers: wire.custom_providers,
+            integrations: wire.integrations,
+            tui: wire.tui,
+            selected_primary_agent: wire.selected_primary_agent,
+        })
+    }
+}
+
+fn has_path(root: Option<&serde_json::Map<String, serde_json::Value>>, path: &[&str]) -> bool {
+    let Some(mut current) = root.and_then(|object| object.get(path[0])) else {
+        return false;
+    };
+    for key in &path[1..] {
+        let Some(next) = current.as_object().and_then(|object| object.get(*key)) else {
+            return false;
+        };
+        current = next;
+    }
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HerdrSettings {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default, flatten)]
-    extra: BTreeMap<String, serde_json::Value>,
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl HerdrSettings {
@@ -128,7 +249,7 @@ pub struct TuiSettings {
     #[serde(default, skip_serializing_if = "is_standard_tui_effect_mode")]
     pub effects: TuiEffectMode,
     #[serde(default, flatten)]
-    extra: BTreeMap<String, serde_json::Value>,
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for TuiSettings {
@@ -154,8 +275,10 @@ fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
 pub struct SkillsSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_paths: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
     #[serde(default, flatten)]
-    extra: BTreeMap<String, serde_json::Value>,
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl SkillsSettings {
@@ -283,7 +406,8 @@ pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool>
 
 pub(crate) fn disabled_skill_names_from_settings(settings: &Settings) -> BTreeSet<String> {
     settings
-        .disabled_skills
+        .skills
+        .disabled
         .iter()
         .map(|name| name.trim())
         .filter(|name| !name.is_empty())
@@ -310,7 +434,7 @@ pub(crate) fn load_config_with_settings(
 
 pub fn set_thinking_level(paths: &McPaths, level: ThinkingLevel) -> anyhow::Result<ThinkingLevel> {
     update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        settings.thinking_level = Some(level);
+        settings.selected_model.thinking_level = Some(level);
     })?;
     Ok(level)
 }
@@ -345,7 +469,7 @@ pub fn set_skill_disabled(
         } else {
             effective.remove(skill_name);
         }
-        settings.disabled_skills = effective.iter().cloned().collect();
+        settings.skills.disabled = effective.iter().cloned().collect();
     })?;
     Ok(effective)
 }
@@ -355,20 +479,10 @@ pub(crate) fn set_selected_model(
     provider: &str,
     model: &str,
 ) -> anyhow::Result<()> {
-    fs::create_dir_all(&paths.root)?;
-    let original = fs::read_to_string(&paths.settings_file).unwrap_or_else(|_| "{}".to_string());
-    let mut raw: serde_json::Value = serde_json::from_str(&original)?;
-    serde_json::from_value::<Settings>(raw.clone())?;
-    let object = raw
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("settings.json must contain a JSON object"))?;
-    object.insert("provider".to_string(), serde_json::json!(provider));
-    object.insert("model".to_string(), serde_json::json!(model));
-    atomic_write(
-        &paths.settings_file,
-        serde_json::to_string_pretty(&raw)?.as_bytes(),
-    )?;
-    Ok(())
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        settings.selected_model.provider = Some(provider.to_string());
+        settings.selected_model.model = Some(model.to_string());
+    })
 }
 
 pub fn update_settings_preserving_unknown_top_level_fields(
@@ -383,17 +497,30 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     }
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
+    let selected_model = serde_json::to_value(&settings.selected_model)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
     let skills = serde_json::to_value(&settings.skills)?;
-    let herdr = serde_json::to_value(&settings.herdr)?;
+    let integrations = serde_json::to_value(&settings.integrations)?;
     let tui = serde_json::to_value(&settings.tui)?;
-    let thinking_level = serde_json::to_value(settings.thinking_level)?;
     let selected_primary_agent = serde_json::to_value(&settings.selected_primary_agent)?;
-    let disabled_skills = serde_json::to_value(&settings.disabled_skills)?;
     let object = raw.as_object_mut().expect("settings raw object");
+    for legacy_key in [
+        "provider",
+        "model",
+        "thinking_level",
+        "herdr",
+        "disabled_skills",
+    ] {
+        object.remove(legacy_key);
+    }
+    if settings.selected_model.is_default() {
+        object.remove("selected_model");
+    } else {
+        object.insert("selected_model".to_string(), selected_model);
+    }
     if settings.custom_providers.is_empty() {
         object.remove("custom_providers");
     } else {
@@ -419,28 +546,18 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     } else {
         object.insert("skills".to_string(), skills);
     }
-    if settings.herdr.is_default() {
-        object.remove("herdr");
+    if settings.integrations.is_default() {
+        object.remove("integrations");
     } else {
-        object.insert("herdr".to_string(), herdr);
+        object.insert("integrations".to_string(), integrations);
     }
     if settings.tui.is_default() {
         object.remove("tui");
     } else {
         object.insert("tui".to_string(), tui);
     }
-    if settings.thinking_level.is_some() {
-        object.insert("thinking_level".to_string(), thinking_level);
-    } else {
-        object.remove("thinking_level");
-    }
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
-    }
-    if settings.disabled_skills.is_empty() {
-        object.remove("disabled_skills");
-    } else {
-        object.insert("disabled_skills".to_string(), disabled_skills);
     }
     atomic_write(
         &paths.settings_file,
@@ -492,19 +609,154 @@ mod tests {
     }
 
     #[test]
+    fn normalized_settings_read_canonical_legacy_and_conflicts() {
+        let canonical: Settings = serde_json::from_str(
+            r#"{
+                "selected_model":{"provider":"canonical-provider","model":"canonical-model","thinking_level":"high"},
+                "skills":{"disabled":["review"]},
+                "integrations":{"herdr":{"enabled":true}}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            canonical.selected_model.provider.as_deref(),
+            Some("canonical-provider")
+        );
+        assert_eq!(
+            canonical.selected_model.model.as_deref(),
+            Some("canonical-model")
+        );
+        assert_eq!(
+            canonical.selected_model.thinking_level,
+            Some(ThinkingLevel::High)
+        );
+        assert_eq!(canonical.skills.disabled, vec!["review"]);
+        assert!(canonical.integrations.herdr.enabled);
+
+        let legacy: Settings = serde_json::from_str(
+            r#"{
+                "provider":"legacy-provider",
+                "model":"legacy-model",
+                "thinking_level":"medium",
+                "disabled_skills":["plan"],
+                "herdr":{"enabled":true}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.selected_model.provider.as_deref(),
+            Some("legacy-provider")
+        );
+        assert_eq!(legacy.selected_model.model.as_deref(), Some("legacy-model"));
+        assert_eq!(
+            legacy.selected_model.thinking_level,
+            Some(ThinkingLevel::Medium)
+        );
+        assert_eq!(legacy.skills.disabled, vec!["plan"]);
+        assert!(legacy.integrations.herdr.enabled);
+
+        let conflict: Settings = serde_json::from_str(
+            r#"{
+                "selected_model":{"provider":"canonical-provider","model":"canonical-model","thinking_level":"low"},
+                "provider":"legacy-provider",
+                "model":"legacy-model",
+                "thinking_level":"high",
+                "skills":{"disabled":[]},
+                "disabled_skills":["legacy-skill"],
+                "integrations":{"herdr":{"enabled":false}},
+                "herdr":{"enabled":true}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            conflict.selected_model.provider.as_deref(),
+            Some("canonical-provider")
+        );
+        assert_eq!(
+            conflict.selected_model.model.as_deref(),
+            Some("canonical-model")
+        );
+        assert_eq!(
+            conflict.selected_model.thinking_level,
+            Some(ThinkingLevel::Low)
+        );
+        assert!(conflict.skills.disabled.is_empty());
+        assert!(!conflict.integrations.herdr.enabled);
+    }
+
+    #[test]
+    fn normalized_settings_default_serialization_omits_empty_groups() {
+        let value = serde_json::to_value(Settings::default()).unwrap();
+        assert!(value.get("selected_model").is_none());
+        assert!(value.get("integrations").is_none());
+        assert!(value.get("skills").is_none());
+    }
+
+    #[test]
+    fn normalized_settings_update_preserves_nested_unknowns_and_removes_legacy_keys() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{
+                "future_setting":true,
+                "provider":"legacy-provider",
+                "model":"legacy-model",
+                "thinking_level":"high",
+                "disabled_skills":["legacy-skill"],
+                "herdr":{"enabled":true,"legacy_future":"keep"},
+                "selected_model":{"provider":"canonical-provider","future":"keep"},
+                "skills":{"additional_paths":["/opt/skills"],"future":"keep"},
+                "integrations":{"future":"keep","herdr":{"enabled":false,"future":"keep"}},
+                "tui":{"effects":"full","future":"keep"}
+            }"#,
+        )
+        .unwrap();
+
+        set_selected_model(&paths, "new-provider", "new-model").unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["selected_model"]["provider"], "new-provider");
+        assert_eq!(value["selected_model"]["model"], "new-model");
+        assert_eq!(value["selected_model"]["thinking_level"], "high");
+        assert_eq!(value["selected_model"]["future"], "keep");
+        assert_eq!(value["skills"]["disabled"][0], "legacy-skill");
+        assert_eq!(value["skills"]["future"], "keep");
+        assert_eq!(value["integrations"]["future"], "keep");
+        assert_eq!(value["integrations"]["herdr"]["enabled"], false);
+        assert_eq!(value["integrations"]["herdr"]["future"], "keep");
+        assert_eq!(value["tui"]["future"], "keep");
+        for legacy_key in [
+            "provider",
+            "model",
+            "thinking_level",
+            "disabled_skills",
+            "herdr",
+        ] {
+            assert!(
+                value.get(legacy_key).is_none(),
+                "legacy key survived: {legacy_key}"
+            );
+        }
+    }
+
+    #[test]
     fn herdr_settings_default_enabled_and_unknown_fields() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
-        assert!(absent.herdr.is_default());
-        assert!(!absent.herdr.enabled);
+        assert!(absent.integrations.herdr.is_default());
+        assert!(!absent.integrations.herdr.enabled);
 
         let enabled: Settings =
-            serde_json::from_str(r#"{"herdr":{"enabled":true,"future":"kept"}}"#).unwrap();
-        assert!(enabled.herdr.enabled);
+            serde_json::from_str(r#"{"integrations":{"herdr":{"enabled":true,"future":"kept"}}}"#)
+                .unwrap();
+        assert!(enabled.integrations.herdr.enabled);
         let value = serde_json::to_value(&enabled).unwrap();
-        assert_eq!(value["herdr"]["enabled"], true);
-        assert_eq!(value["herdr"]["future"], "kept");
+        assert_eq!(value["integrations"]["herdr"]["enabled"], true);
+        assert_eq!(value["integrations"]["herdr"]["future"], "kept");
 
         let default_value = serde_json::to_value(Settings::default()).unwrap();
-        assert!(default_value.get("herdr").is_none());
+        assert!(default_value.get("integrations").is_none());
     }
 }

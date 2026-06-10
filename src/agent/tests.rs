@@ -2557,6 +2557,45 @@ fn streaming_preserves_usage_accounting() {
 
     assert_eq!(streamed, "hello");
     assert_eq!(output.usage.unwrap().total, 10);
+    assert_eq!(output.total_tokens, Some(10));
+}
+
+#[test]
+fn streaming_aggregates_exact_usage_total_tokens_only() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::UsagePartial(Usage {
+            input: 99,
+            output: 1,
+            cache_read: 0,
+            cache_write: 0,
+            total: 100,
+            reasoning_tokens: None,
+        }),
+        ProviderEvent::Usage(Usage {
+            input: 4,
+            output: 6,
+            cache_read: 0,
+            cache_write: 0,
+            total: 0,
+            reasoning_tokens: None,
+        }),
+        ProviderEvent::Usage(Usage {
+            input: 1,
+            output: 2,
+            cache_read: 0,
+            cache_write: 0,
+            total: 50,
+            reasoning_tokens: None,
+        }),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming(&provider, "count", None, None, Path::new("."), None)
+        .unwrap();
+
+    assert_eq!(output.total_tokens, Some(60));
 }
 
 #[test]

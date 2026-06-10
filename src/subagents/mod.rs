@@ -111,6 +111,8 @@ pub struct SubagentTaskResult {
     pub cwd: PathBuf,
     pub session_id: Option<String>,
     pub session_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
     pub changed_files: Vec<PathBuf>,
     pub output: String,
     pub output_truncated: bool,
@@ -129,6 +131,8 @@ pub struct ParallelSubagentsSummary {
     pub total: usize,
     pub completed: usize,
     pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -739,11 +743,18 @@ fn output_from_results(results: Vec<SubagentTaskResult>) -> ParallelSubagentsOut
         .iter()
         .filter(|result| result.status == SubagentStatus::Failed)
         .count();
+    let total_tokens = results
+        .iter()
+        .map(|result| result.total_tokens)
+        .try_fold(0_u64, |total, tokens| {
+            tokens.map(|tokens| total.saturating_add(tokens))
+        });
     ParallelSubagentsOutput {
         summary: ParallelSubagentsSummary {
             total: results.len(),
             completed,
             failed,
+            total_tokens,
         },
         results,
     }
@@ -955,6 +966,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
                 cwd,
                 session_id: session.as_ref().map(|session| session.id().to_string()),
                 session_path: session.as_ref().map(|session| session.path().to_path_buf()),
+                total_tokens: output.total_tokens,
                 changed_files: changed_files_from_tool_results(&output.tool_results),
                 output: output.text,
                 output_truncated: false,
@@ -1297,6 +1309,7 @@ fn failed_result_with_session(
         cwd,
         session_id,
         session_path,
+        total_tokens: None,
         changed_files: Vec::new(),
         output: String::new(),
         output_truncated: false,
@@ -1357,7 +1370,7 @@ mod tests {
     use crate::{
         config::{HookDefinition, HookFailurePolicy, HookSettings},
         instructions::{InstructionFile, InstructionSourceKind},
-        providers::{ProviderEvent, ProviderRequest, ToolCall},
+        providers::{ProviderEvent, ProviderRequest, ToolCall, Usage},
         skills::{Skill, SkillDiscovery, filter_enabled_skills},
     };
     use serde_json::json;
@@ -1623,6 +1636,28 @@ mod tests {
         }
     }
 
+    struct TokenUsageProvider;
+
+    impl Provider for TokenUsageProvider {
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_event(ProviderEvent::Usage(Usage {
+                input: 40,
+                output: 2,
+                cache_read: 0,
+                cache_write: 0,
+                total: 123,
+                reasoning_tokens: None,
+            }))?;
+            on_event(ProviderEvent::TextDelta("done".to_string()))?;
+            on_event(ProviderEvent::Done)?;
+            Ok(())
+        }
+    }
+
     fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
         SubagentRunConfig {
             parent_agent: AgentSession::new(
@@ -1642,6 +1677,23 @@ mod tests {
             parent_activity_id: None,
             activity_sender: None,
             inherited_hooks: None,
+        }
+    }
+
+    fn completed_result(id: &str, total_tokens: Option<u64>) -> SubagentTaskResult {
+        SubagentTaskResult {
+            id: id.to_string(),
+            status: SubagentStatus::Completed,
+            intent: format!("intent {id}"),
+            agent: None,
+            identity: None,
+            cwd: PathBuf::from("."),
+            session_id: None,
+            session_path: None,
+            total_tokens,
+            changed_files: Vec::new(),
+            output: "done".to_string(),
+            error: None,
         }
     }
 
@@ -2094,6 +2146,66 @@ mod tests {
         assert_eq!(output.results[2].id, "g3");
         assert_eq!(output.results[1].status, SubagentStatus::Failed);
         assert!(provider.max_active.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[test]
+    fn parallel_subagents_summary_omits_total_tokens_when_any_result_usage_unknown() {
+        let output = output_from_results(vec![
+            completed_result("g1", Some(100)),
+            completed_result("g2", None),
+        ]);
+
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.failed, 0);
+        assert_eq!(output.summary.total_tokens, None);
+        assert_eq!(output.results[0].total_tokens, Some(100));
+        assert_eq!(output.results[1].total_tokens, None);
+    }
+
+    #[test]
+    fn parallel_subagents_summary_sums_total_tokens_when_all_results_known() {
+        let output = output_from_results(vec![
+            completed_result("g1", Some(100)),
+            completed_result("g2", Some(23)),
+        ]);
+
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.failed, 0);
+        assert_eq!(output.summary.total_tokens, Some(123));
+    }
+
+    #[test]
+    fn parallel_subagents_output_includes_total_tokens_when_provider_reports_usage() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(TokenUsageProvider);
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(2),
+                tasks: vec![
+                    SubagentTask {
+                        intent: "first".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                    SubagentTask {
+                        intent: "second".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                ],
+            },
+            config(provider, temp.path()),
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.total_tokens, Some(246));
+        assert_eq!(output.results[0].total_tokens, Some(123));
+        assert_eq!(output.results[1].total_tokens, Some(123));
     }
 
     #[test]

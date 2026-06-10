@@ -1,0 +1,1 @@
+Apply up to 64 exact text replacements to one bounded-size UTF-8 file. Ambiguous multiple matches fail by default; set allow_multiple_matches=true to replace every non-overlapping occurrence. Relative paths are resolved under cwd; absolute paths are likely allowed.
