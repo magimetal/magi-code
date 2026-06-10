@@ -7,7 +7,7 @@ use crate::{
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[derive(Default)]
@@ -194,6 +194,37 @@ impl Provider for ScriptedProvider {
         }
         Ok(())
     }
+}
+
+#[test]
+fn request_token_projection_cache_reuses_only_identical_provider_request() {
+    let request = ProviderRequest::from_conversation(
+        "gpt-5.5",
+        vec![ProviderConversationItem::Message(ChatMessage::user(
+            "hello",
+        ))],
+    );
+    let mut different_request = request.clone();
+    different_request = different_request.with_parallel_subagents_tool_enabled(false);
+    let mut cache = RequestTokenProjectionCache::default();
+    let calls = AtomicUsize::new(0);
+    let project = |_: &ProviderRequest| {
+        let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
+        ContextTokenCount {
+            tokens: call * 10,
+            source: crate::output::ContextUsageSource::FallbackEstimate,
+        }
+    };
+
+    assert_eq!(cache.project_with(&request, project).tokens, 10);
+    assert_eq!(cache.project_with(&request, project).tokens, 10);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    assert_eq!(cache.project_with(&different_request, project).tokens, 20);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    assert_eq!(cache.project_with(&request, project).tokens, 30);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
 
 struct CancelingProvider {

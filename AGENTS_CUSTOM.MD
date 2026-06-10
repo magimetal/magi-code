@@ -9,6 +9,10 @@
 
 - Child agent `OutputEvent::ContextUsage` is converted in `src/subagents/mod.rs::SubagentActivitySink` to `ActivityEvent::UsageUpdate` on task activity id; TUI merges it through `src/tui/state/transcript_state.rs::merge_context_usage` and renders compact `ctx %/limit` on `parallel_subagents` live transcript rows.
 
+## Model catalog tests
+
+- Custom provider model-catalog tests must use `base_url` ending in `/v1`; `OpenAiCompatibleProvider::custom` appends `/models` to that API root and settings validation rejects roots without `/v1`.
+
 ## Browser Tool Planning
 
 - Browser tool reference implementation lives at `/Users/magimetal/Dev/pi/pi-dev-browser`; key files: `extensions/dev-browser-core.ts` for grammar/script generation, `extensions/dev-browser.ts` for tool schema/runtime, `docs/commands.md` for command contract.

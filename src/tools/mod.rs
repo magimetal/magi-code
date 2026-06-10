@@ -246,7 +246,13 @@ impl ToolRuntime {
     }
 
     pub fn with_skills(mut self, skills: &SkillDiscovery) -> Self {
-        self.skills = Arc::new(skills.skills.clone());
+        self.skills = Arc::new(
+            skills
+                .skills
+                .iter()
+                .map(|(name, skill)| (name.clone(), skill.metadata_only()))
+                .collect(),
+        );
         self
     }
 

@@ -15,6 +15,17 @@ pub struct Skill {
     pub body: String,
 }
 
+impl Skill {
+    pub(crate) fn metadata_only(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            path: self.path.clone(),
+            frontmatter: self.frontmatter.clone(),
+            body: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDiagnostic {
     pub path: PathBuf,
@@ -175,7 +186,7 @@ pub fn filter_enabled_skills(
         .skills
         .iter()
         .filter(|(name, _)| !disabled.contains(*name))
-        .map(|(name, skill)| (name.clone(), skill.clone()))
+        .map(|(name, skill)| (name.clone(), skill.metadata_only()))
         .collect();
     SkillDiscovery {
         skills,
@@ -526,5 +537,34 @@ mod tests {
         assert!(enabled.skills.contains_key("plan"));
         assert_eq!(enabled.diagnostics, discovery.diagnostics);
         assert!(discovery.skills.contains_key("review"));
+    }
+
+    #[test]
+    fn filter_enabled_skills_strips_bodies_but_preserves_prompt_metadata() {
+        let mut discovery = SkillDiscovery::default();
+        let mut frontmatter = BTreeMap::new();
+        frontmatter.insert(
+            "description".to_string(),
+            Value::String("Prompt visible".to_string()),
+        );
+        discovery.skills.insert(
+            "enabled".to_string(),
+            Skill {
+                name: "enabled".to_string(),
+                path: PathBuf::from("/skills/enabled/SKILL.md"),
+                frontmatter: frontmatter.clone(),
+                body: "large skill body".to_string(),
+            },
+        );
+
+        let enabled = filter_enabled_skills(&discovery, &BTreeSet::new());
+
+        assert_eq!(enabled.skills["enabled"].frontmatter, frontmatter);
+        assert_eq!(
+            enabled.skills["enabled"].path,
+            PathBuf::from("/skills/enabled/SKILL.md")
+        );
+        assert!(enabled.skills["enabled"].body.is_empty());
+        assert_eq!(discovery.skills["enabled"].body, "large skill body");
     }
 }

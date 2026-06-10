@@ -3,8 +3,8 @@ use crate::{
     config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
     providers::{ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection},
     sessions::{
-        Session, SessionEventKind, first_session_user_input_text, latest_session_title,
-        record_session_title, session_user_input_count, try_record_session_event,
+        Session, SessionEventKind, record_session_title, session_title_metadata,
+        try_record_session_event,
     },
 };
 use std::{path::PathBuf, sync::Arc, thread};
@@ -31,9 +31,17 @@ pub(crate) struct SessionTitleJob {
     pub(crate) notifier: Option<SessionTitleNotifier>,
 }
 
+#[cfg(test)]
 pub(crate) fn should_start_title_generation(session: &Session) -> bool {
-    latest_session_title(session).ok().flatten().is_none()
-        && session_user_input_count(session).unwrap_or(0) == 1
+    should_start_title_generation_metadata(session)
+        .map(|metadata| metadata.latest_title.is_none() && metadata.user_input_count == 1)
+        .unwrap_or(false)
+}
+
+pub(crate) fn should_start_title_generation_metadata(
+    session: &Session,
+) -> anyhow::Result<crate::sessions::SessionTitleMetadata> {
+    session_title_metadata(session)
 }
 
 pub(crate) fn spawn_background(job: SessionTitleJob) -> thread::JoinHandle<()> {
@@ -90,10 +98,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
 }
 
 fn title_context(job: &SessionTitleJob) -> String {
-    first_session_user_input_text(&job.session)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| job.first_prompt.clone())
+    job.first_prompt.clone()
 }
 
 fn record_title_generation_diagnostic(job: &SessionTitleJob, reason: &str, message: &str) {
@@ -269,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn title_context_prefers_first_persisted_user_input() {
+    fn title_context_uses_job_prompt_prefilled_by_caller() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -282,7 +287,7 @@ mod tests {
         .unwrap();
         let job = test_job(session, temp.path(), "fallback prompt");
 
-        assert_eq!(title_context(&job), "persisted prompt");
+        assert_eq!(title_context(&job), "fallback prompt");
     }
 
     #[test]
