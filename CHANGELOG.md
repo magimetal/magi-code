@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Herdr follow-up turn status reporting so fresh reporter instances keep process-monotonic sequence values and Herdr accepts working/idle transitions after the first turn.
+- Fixed session title generation so first user prompts reliably create one title per session, background title jobs flush in print mode without blocking interactive modes, and Mission Control session lists/footer show generated titles.
 
 ## [0.29.3] - 2026-06-10
 
