@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.29.2] - 2026-06-10
+
 ### Added
 
 - Added opt-in Herdr agent-state reporting for active parent turns, including `herdr.enabled` settings, environment/socket discovery, tool/thinking/done/stopped status updates, and documentation.
