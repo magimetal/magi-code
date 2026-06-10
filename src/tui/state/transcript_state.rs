@@ -24,6 +24,56 @@ impl Default for ContextUsageState {
     }
 }
 
+pub(super) fn merge_context_usage(
+    previous: Option<ContextUsageState>,
+    incoming: ContextUsageState,
+) -> ContextUsageState {
+    let Some(previous) = previous else {
+        return incoming;
+    };
+
+    let mut merged = previous;
+    if incoming.request_sequence > previous.request_sequence {
+        let accepts_new_sequence = incoming.current_tokens > 0
+            || matches!(
+                incoming.source,
+                ContextUsageSource::ProviderExact | ContextUsageSource::ProviderPartial
+            );
+        if accepts_new_sequence {
+            merged = incoming;
+        }
+    } else if incoming.request_sequence == previous.request_sequence {
+        if incoming.source == ContextUsageSource::ProviderPartial {
+            merged.max_tokens = incoming.max_tokens;
+            merged.reasoning_tokens = incoming.reasoning_tokens;
+        } else if context_usage_source_strength(incoming.source)
+            >= context_usage_source_strength(previous.source)
+            && !(incoming.current_tokens == 0
+                && incoming.source != ContextUsageSource::ProviderExact
+                && previous.current_tokens > 0)
+        {
+            merged = incoming;
+        }
+    }
+
+    if !matches!(
+        incoming.source,
+        ContextUsageSource::ProviderExact | ContextUsageSource::ProviderPartial
+    ) {
+        merged.reasoning_tokens = previous.reasoning_tokens;
+    }
+    merged
+}
+
+fn context_usage_source_strength(source: ContextUsageSource) -> u8 {
+    match source {
+        ContextUsageSource::ProviderExact => 4,
+        ContextUsageSource::TokenizerEstimate | ContextUsageSource::TokenizerProjection => 3,
+        ContextUsageSource::FallbackEstimate | ContextUsageSource::FallbackProjection => 2,
+        ContextUsageSource::ProviderPartial => 1,
+    }
+}
+
 pub(super) fn transcript_tool_row(
     call: &crate::providers::ToolCall,
     summary: &crate::output::ToolDisplaySummary,

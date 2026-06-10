@@ -36,6 +36,7 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
         // previews are required to reconcile activity tree state.
         ActivityEvent::Delta { .. } => EventDelivery::BestEffort,
         ActivityEvent::Started { .. }
+        | ActivityEvent::UsageUpdate { .. }
         | ActivityEvent::FinalPreview { .. }
         | ActivityEvent::Finished { .. } => EventDelivery::Critical,
     }

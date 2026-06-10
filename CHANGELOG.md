@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added live subagent context usage display for `parallel_subagents` transcript cards in Mission Control, showing child context pressure as subagent tasks run.
 ### Fixed
 
 - Fixed bang-prefixed bash mode so shell and Mission Control `!` commands run without provider auth, render as bash command transcript entries, and keep command/tool/hook diagnostics out of session history.

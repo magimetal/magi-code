@@ -5,6 +5,10 @@
 - Focused coverage for this feature includes parser tests (`cargo test bash_mode`), shell auth-bypass tests (`cargo test cli::interactive`), TUI prompt render tests (`cargo test tui::render::prompt`), and TUI submit auth-bypass test `bang_prompt_submit_starts_bash_worker_without_provider_auth`.
 - Primary-agent prompt title render tests live in `src/tui/render/mod.rs` under `primary_agent_render_tests`; run them by bare test names (`cargo test render_prompt_shows_agent_none_by_default`, `cargo test render_prompt_shows_selected_primary_agent_name`) because `tui::render::tests::...` filters zero tests.
 
+## Subagent token usage
+
+- Child agent `OutputEvent::ContextUsage` is converted in `src/subagents/mod.rs::SubagentActivitySink` to `ActivityEvent::UsageUpdate` on task activity id; TUI merges it through `src/tui/state/transcript_state.rs::merge_context_usage` and renders compact `ctx %/limit` on `parallel_subagents` live transcript rows.
+
 ## Herdr
 
 - Herdr hook report ordering is keyed by `params.source`. Herdr ignores reports with `seq <= last_seq`, so magi-code Herdr `seq` values must stay process-monotonic across reporter instances that share `custom:magi-code`.

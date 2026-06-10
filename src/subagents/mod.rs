@@ -1141,6 +1141,20 @@ impl AgentOutputSink for SubagentActivitySink {
             OutputEvent::ThinkingSummaryComplete { text } => {
                 self.emit_reasoning_summary_lines(&text)
             }
+            OutputEvent::ContextUsage {
+                current_tokens,
+                max_tokens,
+                reasoning_tokens,
+                source,
+                request_sequence,
+            } => self.activity_event(ActivityEvent::UsageUpdate {
+                id: self.parent_id.clone(),
+                current_tokens,
+                max_tokens,
+                reasoning_tokens,
+                source,
+                request_sequence,
+            }),
             OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::BashCommand { .. }
@@ -1319,6 +1333,47 @@ mod tests {
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         time::Duration,
     };
+
+    #[test]
+    fn subagent_activity_sink_emits_context_usage_for_task() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = events.clone();
+        let sender: ActivitySender = Arc::new(move |event| {
+            captured.lock().unwrap().push(event);
+        });
+        let mut sink = SubagentActivitySink {
+            parent_id: ActivityId::new("task-g1"),
+            activity_sender: Some(sender),
+            assistant_id: ActivityId::new("task-g1/assistant"),
+            assistant_started: false,
+            reasoning_summary_count: 0,
+            progress_reporter: None,
+            cancellation: AgentCancellation::default(),
+        };
+
+        sink.output_event(OutputEvent::ContextUsage {
+            current_tokens: 12_345,
+            max_tokens: 128_000,
+            reasoning_tokens: Some(99),
+            source: crate::output::ContextUsageSource::ProviderExact,
+            request_sequence: 7,
+        })
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            ActivityEvent::UsageUpdate {
+                id,
+                current_tokens: 12_345,
+                max_tokens: 128_000,
+                reasoning_tokens: Some(99),
+                source: crate::output::ContextUsageSource::ProviderExact,
+                request_sequence: 7,
+            } if id.as_str() == "task-g1"
+        ));
+    }
 
     #[test]
     fn subagent_activity_sink_emits_reasoning_summary_lines() {
