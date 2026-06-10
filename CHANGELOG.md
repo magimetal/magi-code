@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Simplified Mission Control display labels by removing thinking-token amounts from the transcript context header and duplicate Activity/Git pane border counts while preserving right-tab counts.
 
+### Documentation
+
+- Slimmed the root README into a concise overview, quick-start path, and feature-doc gateway while preserving links to detailed tool, configuration, command, security, and project documentation.
+
 ## [0.31.1] - 2026-06-10
 
 ### Fixed
