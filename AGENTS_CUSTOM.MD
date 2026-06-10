@@ -41,6 +41,11 @@
 
 - Activity-tree keyboard selection visibility is driven through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse-wheel activity scrolling uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - In this harness, full `cargo test` can hit broken-pipe output capture while listing many tests; `cargo test --quiet` preserves full-suite verification without truncation failure.
+
+## Release verification
+
+- Subagent tests construct `SubagentTaskResult`/`ParallelSubagentsSummary` directly; when adding fields, update test fixtures and keep `WorkerEvent::TaskFinished` boxed if `cargo clippy -- -D warnings` reports `large_enum_variant` from enlarged result payloads.
+
 ## Primary reasoning Activity tree
 
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.

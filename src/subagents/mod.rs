@@ -347,7 +347,7 @@ enum WorkerEvent {
     },
     TaskFinished {
         index: usize,
-        result: SubagentTaskResult,
+        result: Box<SubagentTaskResult>,
     },
     WorkerFailed(String),
 }
@@ -551,7 +551,10 @@ impl SubagentScheduler {
                 reporter: Some(reporter),
                 finisher: finishers[index].clone(),
             });
-            let _ = sender.send(WorkerEvent::TaskFinished { index, result });
+            let _ = sender.send(WorkerEvent::TaskFinished {
+                index,
+                result: Box::new(result),
+            });
             config.cancellation.check()?;
         }
         Ok(())
@@ -585,7 +588,7 @@ impl SubagentScheduler {
                 let state = self.state_mut(index)?;
                 if !state.completed {
                     state.completed = true;
-                    results[index] = Some(result);
+                    results[index] = Some(*result);
                     *remaining = remaining.saturating_sub(1);
                 }
             }
@@ -1693,6 +1696,7 @@ mod tests {
             total_tokens,
             changed_files: Vec::new(),
             output: "done".to_string(),
+            output_truncated: false,
             error: None,
         }
     }
@@ -2867,6 +2871,7 @@ mod tests {
                 total: 2,
                 completed: 1,
                 failed: 1,
+                total_tokens: None,
             },
             results: vec![
                 SubagentTaskResult {
@@ -2878,6 +2883,7 @@ mod tests {
                     cwd: PathBuf::from("/tmp"),
                     session_id: Some("child-session-1".to_string()),
                     session_path: Some(PathBuf::from("/tmp/subagents/child-session-1.jsonl")),
+                    total_tokens: None,
                     changed_files: vec![PathBuf::from("src/lib.rs")],
                     output: "x".repeat(SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT + 100),
                     output_truncated: false,
@@ -2892,6 +2898,7 @@ mod tests {
                     cwd: PathBuf::from("/tmp"),
                     session_id: Some("child-session-2".to_string()),
                     session_path: Some(PathBuf::from("/tmp/subagents/child-session-2.jsonl")),
+                    total_tokens: None,
                     changed_files: vec![PathBuf::from("src/main.rs")],
                     output: String::new(),
                     output_truncated: false,
