@@ -366,8 +366,10 @@ mod tests {
 
     #[test]
     fn herdr_reporter_resolver_requires_enabled_env_and_pane() {
-        let mut enabled = HerdrSettings::default();
-        enabled.enabled = true;
+        let enabled = HerdrSettings {
+            enabled: true,
+            ..Default::default()
+        };
         assert!(
             HerdrReporter::from_env_map(&HerdrSettings::default(), MapEnv::default()).is_none()
         );

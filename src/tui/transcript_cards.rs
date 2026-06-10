@@ -20,6 +20,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 const TOOL_PREVIEW_LINES: usize = 4;
 const CHILD_PREVIEW_LINES: usize = 2;
+const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
 const ACTIVITY_BUTTON_LABEL: &str = "[view-activity]";
 const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES: usize = 24 * 1024;
 const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES: usize = 240;
@@ -839,12 +840,17 @@ fn tool_card(
     } else {
         TranscriptCardRole::Tool
     };
-    let title = tool_title(
-        link.as_ref().map(|link| link.tool_name.as_str()),
-        activity.map(|(_, node)| node.metadata.label.as_str()),
-        role,
-        body,
-    );
+    let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, link.as_ref());
+    let title = if bash_mode_response {
+        BASH_MODE_RESPONSE_TITLE.to_string()
+    } else {
+        tool_title(
+            link.as_ref().map(|link| link.tool_name.as_str()),
+            activity.map(|(_, node)| node.metadata.label.as_str()),
+            role,
+            body,
+        )
+    };
     let mut status = status_from_tool_body(body);
     let mut metadata = Vec::new();
     let mut preview = String::new();
@@ -856,7 +862,11 @@ fn tool_card(
                 metadata.push(compact);
             }
         }
-        preview = bounded_lines(&node.preview, TOOL_PREVIEW_LINES);
+        preview = if bash_mode_response {
+            full_activity_preview(&node.preview)
+        } else {
+            bounded_lines(&node.preview, TOOL_PREVIEW_LINES)
+        };
     }
     let body =
         normalize_inline_separators(&transcript::sanitize_preview(body.trim_end_matches('\n')));
@@ -878,6 +888,23 @@ fn tool_card(
         assistant_lines: Vec::new(),
         children,
     }
+}
+
+fn is_bash_mode_response_card(
+    state: &MissionControlState,
+    entry_index: usize,
+    link: Option<&TranscriptActivityLink>,
+) -> bool {
+    link.is_some_and(|link| matches!(link.tool_name.as_str(), "bash" | "shell"))
+        && entry_index
+            .checked_sub(1)
+            .and_then(|index| state.transcript.get(index))
+            .and_then(|entry| transcript::transcript_entry_parts(entry))
+            .is_some_and(|(_, kind, _)| kind == "bash")
+}
+
+fn full_activity_preview(text: &str) -> String {
+    redact_sensitive_text(text.trim_end_matches('\n'))
 }
 
 fn tool_title(
@@ -1887,6 +1914,77 @@ mod tests {
         assert_eq!(cards[0].role, TranscriptCardRole::Bash);
         assert_eq!(cards[0].title, "⌘ Bash");
         assert_eq!(cards[0].body, "printf hi");
+    }
+
+    #[test]
+    fn bash_mode_tool_card_uses_full_activity_preview_inline() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("bash_mode_1");
+        state.apply_output_event(&OutputEvent::BashCommand {
+            command: "printf 'one\\ntwo\\nthree\\nfour\\nfive\\n'".into(),
+        });
+        state.transcript.push("tool: ✓ bash • exit 0".to_string());
+        state.transcript_activity_links.insert(
+            1,
+            TranscriptActivityLink {
+                activity_id: id.clone(),
+                tool_name: "bash".to_string(),
+            },
+        );
+        state.apply_activity_event(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new("bash"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id,
+            preview: "STATUS: success\nCOMMAND: printf\nEXIT_CODE: 0\nOUTPUT:\none\ntwo\nthree\nfour\nfive\n".to_string(),
+        });
+
+        let cards = project_cards(&state);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].role, TranscriptCardRole::Bash);
+        assert_eq!(cards[1].role, TranscriptCardRole::Tool);
+        assert_eq!(cards[1].title, BASH_MODE_RESPONSE_TITLE);
+        assert!(cards[1].body.contains("OUTPUT:"), "{}", cards[1].body);
+        assert!(cards[1].body.contains("five"), "{}", cards[1].body);
+        assert!(cards[1].body.lines().count() > TOOL_PREVIEW_LINES);
+
+        let visual = state.transcript_visual_text();
+        assert!(visual.contains("⌘ Bash\n  printf"), "{visual}");
+        assert!(
+            visual.contains("🔧Tool: Bash Mode Response\n  STATUS: success"),
+            "{visual}"
+        );
+        assert!(visual.contains("OUTPUT:\n  one"), "{visual}");
+        assert!(visual.contains("five"), "{visual}");
+    }
+
+    #[test]
+    fn normal_bash_tool_card_keeps_compact_preview() {
+        let state = linked_tool_state(
+            "call_bash",
+            "bash",
+            "bash printf",
+            ActivityStatus::Success,
+            Vec::new(),
+            "STATUS: success\nCOMMAND: printf\nEXIT_CODE: 0\nOUTPUT:\none\ntwo\nthree\nfour\nfive\n",
+        );
+
+        let cards = project_cards(&state);
+        assert_eq!(cards[0].title, "bash");
+        assert_eq!(cards[0].body.lines().count(), TOOL_PREVIEW_LINES);
+        assert!(cards[0].body.contains("OUTPUT:"), "{}", cards[0].body);
+        assert!(!cards[0].body.contains("one"), "{}", cards[0].body);
+
+        let visual = state.transcript_visual_text();
+        assert!(
+            visual.contains("🔧Tool: bash\n  STATUS: success"),
+            "{visual}"
+        );
+        assert!(!visual.contains("five"), "{visual}");
     }
 
     #[test]
