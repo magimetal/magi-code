@@ -1,0 +1,1 @@
+Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use fffind for path discovery or ffgrep for content search. Relative paths are resolved under cwd; absolute paths are likely allowed.

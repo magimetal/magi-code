@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Mission Control Activity tree to show primary reasoning summary line-items alongside transcript reasoning summaries, matching subagent reasoning visibility.
+### Changed
+
+- Moved built-in tool capability descriptions into bundled `prompts/tools/*.md` sources while preserving provider schema and `{{TOOLS_LIST}}` output text.
 
 ## [0.30.0] - 2026-06-10
 
