@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.29.4`
+
+`v0.29.4` is a minor release because it adds bang-prefixed local bash mode for shell and Mission Control prompts, plus focused Herdr follow-up status and session-title reliability fixes.
+
+Before tagging `v0.29.4`:
+
+1. Confirm `Cargo.toml` has `version = "0.29.4"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.29.4] - YYYY-MM-DD` section.
+3. Confirm the `v0.29.4` changelog calls out:
+   - Bang-prefixed bash mode runs prompts beginning with `!` through the local bash tool without provider authentication.
+   - Herdr follow-up turn status reporting keeps process-monotonic sequence values across reporter instances.
+   - Session title generation reliably creates one title per session and flushes background title jobs in print mode without blocking interactive modes.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.29.4`.
+8. Publish a GitHub Release for `v0.29.4` using the changelog notes.
+
+Do not tag `v0.29.4` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.29.3`, or from a dirty working tree.
+
 ## Release `v0.29.3`
 
 `v0.29.3` is a patch release because it ships focused Mission Control prompt-focus polish: `Ctrl-P` is now the reliable global Prompt focus shortcut while `Esc` remains the compatibility alias.
