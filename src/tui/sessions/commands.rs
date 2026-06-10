@@ -2,7 +2,8 @@ use super::history;
 use crate::{
     commands::BuiltInCommand,
     sessions::{
-        Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
+        Session, SessionEvent, SessionEventKind, SessionManager, latest_session_title,
+        parse_prune_sessions_days,
     },
     shell::{ShellState, handle_builtin},
     tui::{PADDED_INLINE_SEPARATOR, TuiEvent, state},
@@ -354,39 +355,10 @@ pub(crate) fn apply_footer_context(
 }
 
 fn session_title_label(session: &Session) -> String {
-    match latest_session_title_for_picker(session) {
+    match latest_session_title(session).ok().flatten() {
         Some(title) => format!("{}  [{}]", title, short_session_id(session.id())),
         None => short_session_id(session.id()),
     }
-}
-
-fn latest_session_title_for_picker(session: &Session) -> Option<String> {
-    let mut file = fs::File::open(session.path()).ok()?;
-    let len = file.metadata().ok()?.len();
-    let start = len.saturating_sub(SESSION_PREVIEW_MAX_SCAN_BYTES);
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut buffer = Vec::new();
-    file.take(SESSION_PREVIEW_MAX_SCAN_BYTES)
-        .read_to_end(&mut buffer)
-        .ok()?;
-    if start > 0 {
-        if let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
-            buffer.drain(..=newline);
-        } else {
-            buffer.clear();
-        }
-    }
-    let text = String::from_utf8_lossy(&buffer);
-    text.lines()
-        .rev()
-        .take(SESSION_PREVIEW_MAX_RECENT_EVENTS)
-        .filter_map(|line| serde_json::from_str::<SessionEvent>(line).ok())
-        .find_map(|event| {
-            (event.kind() == Some(SessionEventKind::SessionTitle))
-                .then(|| event.payload.get("title")?.as_str())
-                .flatten()
-                .and_then(crate::sessions::sanitize_session_title)
-        })
 }
 
 fn short_session_id(session_id: &str) -> String {
@@ -514,6 +486,37 @@ mod tests {
         );
         assert!(!rows[0].is_current);
         assert!(rows[1].is_current);
+    }
+
+    #[test]
+    fn session_picker_rows_use_full_session_title_lookup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("titled-session").unwrap();
+        session
+            .append(&crate::sessions::SessionEvent::new(
+                "session_title",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"title":"Old durable title"}),
+            ))
+            .unwrap();
+        for index in 0..140 {
+            session
+                .append(&crate::sessions::SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    serde_json::json!({"message": format!("{}-{index}", "x".repeat(2048))}),
+                ))
+                .unwrap();
+        }
+
+        let rows = session_picker_rows(&manager, None).unwrap();
+
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].label.contains("Old durable title"));
+        assert!(rows[0].label.contains("titl...sion"));
     }
 
     #[test]

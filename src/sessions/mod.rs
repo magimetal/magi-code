@@ -630,6 +630,20 @@ pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
         .count())
 }
 
+pub(crate) fn first_session_user_input_text(session: &Session) -> anyhow::Result<Option<String>> {
+    Ok(session
+        .read_events_tolerant()?
+        .events
+        .into_iter()
+        .find_map(|event| {
+            (event.kind() == Some(SessionEventKind::UserInput))
+                .then(|| event.payload.get("text")?.as_str())
+                .flatten()
+                .map(str::to_string)
+                .filter(|text| !text.trim().is_empty())
+        }))
+}
+
 pub fn validate_session_id(id: String) -> anyhow::Result<String> {
     if id.is_empty() {
         anyhow::bail!("session id must not be empty");
@@ -1230,6 +1244,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(session_user_input_count(&session).unwrap(), 2);
+    }
+
+    #[test]
+    fn first_session_user_input_text_uses_first_persisted_non_empty_text() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        record_session_event(
+            Some(&session),
+            temp.path(),
+            "diagnostic",
+            json!({"text":"ignore"}),
+        )
+        .unwrap();
+        record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            json!({"text":"   "}),
+        )
+        .unwrap();
+        record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            json!({"text":"first durable prompt"}),
+        )
+        .unwrap();
+        record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            json!({"text":"second prompt"}),
+        )
+        .unwrap();
+
+        assert_eq!(
+            first_session_user_input_text(&session).unwrap().as_deref(),
+            Some("first durable prompt")
+        );
     }
 
     #[test]
