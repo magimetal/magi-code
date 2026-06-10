@@ -1,0 +1,1 @@
+Search current public web information through EXA. Use query for one search or queries for up to 5 batched searches; identical duplicate single query/query+queries input is normalized, divergent input is rejected. Supports optional result count, recency/domain filters, and bounded inline content.
