@@ -4,12 +4,22 @@
 - Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.
 - Focused coverage for this feature includes parser tests (`cargo test bash_mode`), shell auth-bypass tests (`cargo test cli::interactive`), TUI prompt render tests (`cargo test tui::render::prompt`), and TUI submit auth-bypass test `bang_prompt_submit_starts_bash_worker_without_provider_auth`.
 - Primary-agent prompt title render tests live in `src/tui/render/mod.rs` under `primary_agent_render_tests`; run them by bare test names (`cargo test render_prompt_shows_agent_none_by_default`, `cargo test render_prompt_shows_selected_primary_agent_name`) because `tui::render::tests::...` filters zero tests.
+- `src/tui/render/prompt.rs` tests should initialize changed `MissionControlState` fields with struct update syntax; `cargo clippy --all-targets --all-features -- -D warnings` denies `field_reassign_with_default` in test code.
+
+## Documentation lifecycle
+
+- Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes; examples include `docs/plans/fff-ffgrep-backend-prototype-plan.md` and `docs/plans/tachyonfx-mission-control-effects-plan.md`.
 
 ## Subagent token usage
 
 - Child agent `OutputEvent::ContextUsage` is converted in `src/subagents/mod.rs::SubagentActivitySink` to `ActivityEvent::UsageUpdate` on task activity id; TUI merges it through `src/tui/state/transcript_state.rs::merge_context_usage` and renders compact `ctx %/limit` on `parallel_subagents` live transcript rows.
 - Transcript card projection cache tests can use `src/tui/transcript_cards.rs::{reset_project_entry_count_for_test, project_entry_count_for_test}` to prove a cache invalidation reprojects only changed cards.
 - Activity-event transcript cache invalidation is targeted in `src/tui/state/activity_state.rs`: linked transcript cards evict only when event id matches linked activity id or related ancestor/descendant id; unrelated activity events must preserve cached transcript cards.
+- Completed child agent exact provider usage is summed in `src/agent/provider_stream.rs` into `AgentRunOutput.total_tokens`; `src/subagents/mod.rs` copies it into each `SubagentTaskResult.total_tokens` and aggregate `summary.total_tokens`; final display uses safe summary metadata only, not raw child output.
+
+## Model catalog tests
+
+- Custom provider model-catalog tests must use `base_url` ending in `/v1`; `OpenAiCompatibleProvider::custom` appends `/models` to that API root and settings validation rejects roots without `/v1`.
 
 ## Browser Tool Planning
 
@@ -31,3 +41,6 @@
 
 - Activity-tree keyboard selection visibility is driven through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse-wheel activity scrolling uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - In this harness, full `cargo test` can hit broken-pipe output capture while listing many tests; `cargo test --quiet` preserves full-suite verification without truncation failure.
+## Primary reasoning Activity tree
+
+- Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.

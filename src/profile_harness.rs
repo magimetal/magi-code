@@ -2174,7 +2174,7 @@ fn seed_startup_fixture() -> anyhow::Result<(TempDir, McPaths, PathBuf)> {
     fs::create_dir_all(&paths.sessions)?;
     fs::write(
         &paths.settings_file,
-        r#"{"provider":"openai-codex","model":"codex-local","file_autocomplete_respects_gitignore":true}"#,
+        r#"{"selected_model":{"provider":"openai-codex","model":"codex-local"},"file_autocomplete_respects_gitignore":true}"#,
     )?;
     fs::write(&paths.user_agents, "User synthetic instruction.\n")?;
     fs::write(repo_root.join("AGENTS.md"), "Repo synthetic instruction.\n")?;
@@ -2215,13 +2215,16 @@ fn startup_discovery_once(paths: &McPaths, repo_root: &Path) -> anyhow::Result<u
     });
     let sessions = SessionManager::new(paths.sessions.clone()).list()?;
     let context = cached_model_context_window(paths, "openai-codex", "codex-local").unwrap_or(0);
-    Ok(
-        settings.provider.as_deref().unwrap_or_default().len() as u64
-            + instructions.len() as u64
-            + skills.skills.len() as u64
-            + sessions.len() as u64
-            + context as u64,
-    )
+    Ok(settings
+        .selected_model
+        .provider
+        .as_deref()
+        .unwrap_or_default()
+        .len() as u64
+        + instructions.len() as u64
+        + skills.skills.len() as u64
+        + sessions.len() as u64
+        + context as u64)
 }
 
 fn parse_sse_once() -> anyhow::Result<u64> {

@@ -7,7 +7,7 @@ use crate::{
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[derive(Default)]
@@ -194,6 +194,37 @@ impl Provider for ScriptedProvider {
         }
         Ok(())
     }
+}
+
+#[test]
+fn request_token_projection_cache_reuses_only_identical_provider_request() {
+    let request = ProviderRequest::from_conversation(
+        "gpt-5.5",
+        vec![ProviderConversationItem::Message(ChatMessage::user(
+            "hello",
+        ))],
+    );
+    let mut different_request = request.clone();
+    different_request = different_request.with_parallel_subagents_tool_enabled(false);
+    let mut cache = RequestTokenProjectionCache::default();
+    let calls = AtomicUsize::new(0);
+    let project = |_: &ProviderRequest| {
+        let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
+        ContextTokenCount {
+            tokens: call * 10,
+            source: crate::output::ContextUsageSource::FallbackEstimate,
+        }
+    };
+
+    assert_eq!(cache.project_with(&request, project).tokens, 10);
+    assert_eq!(cache.project_with(&request, project).tokens, 10);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    assert_eq!(cache.project_with(&different_request, project).tokens, 20);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    assert_eq!(cache.project_with(&request, project).tokens, 30);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
 
 struct CancelingProvider {
@@ -2526,6 +2557,45 @@ fn streaming_preserves_usage_accounting() {
 
     assert_eq!(streamed, "hello");
     assert_eq!(output.usage.unwrap().total, 10);
+    assert_eq!(output.total_tokens, Some(10));
+}
+
+#[test]
+fn streaming_aggregates_exact_usage_total_tokens_only() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::UsagePartial(Usage {
+            input: 99,
+            output: 1,
+            cache_read: 0,
+            cache_write: 0,
+            total: 100,
+            reasoning_tokens: None,
+        }),
+        ProviderEvent::Usage(Usage {
+            input: 4,
+            output: 6,
+            cache_read: 0,
+            cache_write: 0,
+            total: 0,
+            reasoning_tokens: None,
+        }),
+        ProviderEvent::Usage(Usage {
+            input: 1,
+            output: 2,
+            cache_read: 0,
+            cache_write: 0,
+            total: 50,
+            reasoning_tokens: None,
+        }),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming(&provider, "count", None, None, Path::new("."), None)
+        .unwrap();
+
+    assert_eq!(output.total_tokens, Some(60));
 }
 
 #[test]

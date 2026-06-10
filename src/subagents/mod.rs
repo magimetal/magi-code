@@ -42,6 +42,9 @@ const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration
 
 const DEFAULT_SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const DEFAULT_SCHEDULER_STALL_AFTER: Duration = Duration::from_secs(300);
+const SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
+const SUBAGENT_RESULT_ERROR_CHAR_LIMIT: usize = 8_000;
+const SUBAGENT_TRUNCATION_MARKER: &str = "\n[subagent result truncated: original_chars=";
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -108,8 +111,11 @@ pub struct SubagentTaskResult {
     pub cwd: PathBuf,
     pub session_id: Option<String>,
     pub session_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
     pub changed_files: Vec<PathBuf>,
     pub output: String,
+    pub output_truncated: bool,
     pub error: Option<String>,
 }
 
@@ -125,6 +131,8 @@ pub struct ParallelSubagentsSummary {
     pub total: usize,
     pub completed: usize,
     pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -176,13 +184,16 @@ pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) 
         .map_err(anyhow::Error::from)
         .and_then(|args| run_parallel_subagents(args, config))
     {
-        Ok(output) => ToolResult {
-            tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
-            success: output.summary.failed == 0,
-            content: serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string()),
-            metadata: json!({(meta::SUMMARY): output.summary}),
-            display: ToolResultDisplay::default(),
-        },
+        Ok(mut output) => {
+            truncate_parallel_subagents_output(&mut output);
+            ToolResult {
+                tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
+                success: output.summary.failed == 0,
+                content: serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string()),
+                metadata: json!({(meta::SUMMARY): output.summary}),
+                display: ToolResultDisplay::default(),
+            }
+        }
         Err(error) => ToolResult {
             tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
             success: false,
@@ -732,14 +743,46 @@ fn output_from_results(results: Vec<SubagentTaskResult>) -> ParallelSubagentsOut
         .iter()
         .filter(|result| result.status == SubagentStatus::Failed)
         .count();
+    let total_tokens = results
+        .iter()
+        .map(|result| result.total_tokens)
+        .try_fold(0_u64, |total, tokens| {
+            tokens.map(|tokens| total.saturating_add(tokens))
+        });
     ParallelSubagentsOutput {
         summary: ParallelSubagentsSummary {
             total: results.len(),
             completed,
             failed,
+            total_tokens,
         },
         results,
     }
+}
+
+fn truncate_parallel_subagents_output(output: &mut ParallelSubagentsOutput) {
+    for result in &mut output.results {
+        let output_was_truncated =
+            truncate_string_field(&mut result.output, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+        let error_was_truncated = result
+            .error
+            .as_mut()
+            .is_some_and(|error| truncate_string_field(error, SUBAGENT_RESULT_ERROR_CHAR_LIMIT));
+        result.output_truncated |= output_was_truncated || error_was_truncated;
+    }
+}
+
+fn truncate_string_field(value: &mut String, char_limit: usize) -> bool {
+    let char_count = value.chars().count();
+    if char_count <= char_limit {
+        return false;
+    }
+    let marker = format!("{SUBAGENT_TRUNCATION_MARKER}{char_count} limit={char_limit}]");
+    let keep = char_limit.saturating_sub(marker.chars().count());
+    let mut truncated = value.chars().take(keep).collect::<String>();
+    truncated.push_str(&marker);
+    *value = truncated;
+    true
 }
 
 struct SubagentRunInput<'a> {
@@ -923,8 +966,10 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
                 cwd,
                 session_id: session.as_ref().map(|session| session.id().to_string()),
                 session_path: session.as_ref().map(|session| session.path().to_path_buf()),
+                total_tokens: output.total_tokens,
                 changed_files: changed_files_from_tool_results(&output.tool_results),
                 output: output.text,
+                output_truncated: false,
                 error: None,
             }
         }
@@ -1264,8 +1309,10 @@ fn failed_result_with_session(
         cwd,
         session_id,
         session_path,
+        total_tokens: None,
         changed_files: Vec::new(),
         output: String::new(),
+        output_truncated: false,
         error: Some(error),
     }
 }
@@ -1323,7 +1370,7 @@ mod tests {
     use crate::{
         config::{HookDefinition, HookFailurePolicy, HookSettings},
         instructions::{InstructionFile, InstructionSourceKind},
-        providers::{ProviderEvent, ProviderRequest, ToolCall},
+        providers::{ProviderEvent, ProviderRequest, ToolCall, Usage},
         skills::{Skill, SkillDiscovery, filter_enabled_skills},
     };
     use serde_json::json;
@@ -1589,6 +1636,28 @@ mod tests {
         }
     }
 
+    struct TokenUsageProvider;
+
+    impl Provider for TokenUsageProvider {
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_event(ProviderEvent::Usage(Usage {
+                input: 40,
+                output: 2,
+                cache_read: 0,
+                cache_write: 0,
+                total: 123,
+                reasoning_tokens: None,
+            }))?;
+            on_event(ProviderEvent::TextDelta("done".to_string()))?;
+            on_event(ProviderEvent::Done)?;
+            Ok(())
+        }
+    }
+
     fn config(provider: Arc<dyn Provider>, cwd: &Path) -> SubagentRunConfig {
         SubagentRunConfig {
             parent_agent: AgentSession::new(
@@ -1608,6 +1677,23 @@ mod tests {
             parent_activity_id: None,
             activity_sender: None,
             inherited_hooks: None,
+        }
+    }
+
+    fn completed_result(id: &str, total_tokens: Option<u64>) -> SubagentTaskResult {
+        SubagentTaskResult {
+            id: id.to_string(),
+            status: SubagentStatus::Completed,
+            intent: format!("intent {id}"),
+            agent: None,
+            identity: None,
+            cwd: PathBuf::from("."),
+            session_id: None,
+            session_path: None,
+            total_tokens,
+            changed_files: Vec::new(),
+            output: "done".to_string(),
+            error: None,
         }
     }
 
@@ -2060,6 +2146,66 @@ mod tests {
         assert_eq!(output.results[2].id, "g3");
         assert_eq!(output.results[1].status, SubagentStatus::Failed);
         assert!(provider.max_active.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[test]
+    fn parallel_subagents_summary_omits_total_tokens_when_any_result_usage_unknown() {
+        let output = output_from_results(vec![
+            completed_result("g1", Some(100)),
+            completed_result("g2", None),
+        ]);
+
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.failed, 0);
+        assert_eq!(output.summary.total_tokens, None);
+        assert_eq!(output.results[0].total_tokens, Some(100));
+        assert_eq!(output.results[1].total_tokens, None);
+    }
+
+    #[test]
+    fn parallel_subagents_summary_sums_total_tokens_when_all_results_known() {
+        let output = output_from_results(vec![
+            completed_result("g1", Some(100)),
+            completed_result("g2", Some(23)),
+        ]);
+
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.failed, 0);
+        assert_eq!(output.summary.total_tokens, Some(123));
+    }
+
+    #[test]
+    fn parallel_subagents_output_includes_total_tokens_when_provider_reports_usage() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let provider = Arc::new(TokenUsageProvider);
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(2),
+                tasks: vec![
+                    SubagentTask {
+                        intent: "first".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                    SubagentTask {
+                        intent: "second".into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    },
+                ],
+            },
+            config(provider, temp.path()),
+        )
+        .unwrap();
+
+        assert_eq!(output.summary.completed, 2);
+        assert_eq!(output.summary.total_tokens, Some(246));
+        assert_eq!(output.results[0].total_tokens, Some(123));
+        assert_eq!(output.results[1].total_tokens, Some(123));
     }
 
     #[test]
@@ -2712,6 +2858,83 @@ mod tests {
         assert!(result.success, "{}", result.content);
         assert!(result.content.contains("\"id\": \"g1\""));
         assert!(result.content.contains("\"identity\": \"frontend-dev\""));
+    }
+
+    #[test]
+    fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
+        let mut output = ParallelSubagentsOutput {
+            summary: ParallelSubagentsSummary {
+                total: 2,
+                completed: 1,
+                failed: 1,
+            },
+            results: vec![
+                SubagentTaskResult {
+                    id: "g1".to_string(),
+                    status: SubagentStatus::Completed,
+                    intent: "large output".to_string(),
+                    agent: None,
+                    identity: None,
+                    cwd: PathBuf::from("/tmp"),
+                    session_id: Some("child-session-1".to_string()),
+                    session_path: Some(PathBuf::from("/tmp/subagents/child-session-1.jsonl")),
+                    changed_files: vec![PathBuf::from("src/lib.rs")],
+                    output: "x".repeat(SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT + 100),
+                    output_truncated: false,
+                    error: None,
+                },
+                SubagentTaskResult {
+                    id: "g2".to_string(),
+                    status: SubagentStatus::Failed,
+                    intent: "large error".to_string(),
+                    agent: None,
+                    identity: None,
+                    cwd: PathBuf::from("/tmp"),
+                    session_id: Some("child-session-2".to_string()),
+                    session_path: Some(PathBuf::from("/tmp/subagents/child-session-2.jsonl")),
+                    changed_files: vec![PathBuf::from("src/main.rs")],
+                    output: String::new(),
+                    output_truncated: false,
+                    error: Some("e".repeat(SUBAGENT_RESULT_ERROR_CHAR_LIMIT + 100)),
+                },
+            ],
+        };
+
+        truncate_parallel_subagents_output(&mut output);
+        let json = serde_json::to_string_pretty(&output).unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(value["summary"]["total"], 2);
+        assert_eq!(value["results"].as_array().unwrap().len(), 2);
+        assert_eq!(value["results"][0]["id"], "g1");
+        assert_eq!(value["results"][0]["status"], "completed");
+        assert_eq!(
+            value["results"][0]["session_path"],
+            "/tmp/subagents/child-session-1.jsonl"
+        );
+        assert_eq!(value["results"][0]["changed_files"][0], "src/lib.rs");
+        assert_eq!(value["results"][0]["output_truncated"], true);
+        assert!(value["results"][0]["error"].is_null());
+        assert!(
+            value["results"][0]["output"]
+                .as_str()
+                .unwrap()
+                .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
+        );
+        assert_eq!(value["results"][1]["id"], "g2");
+        assert_eq!(value["results"][1]["status"], "failed");
+        assert_eq!(
+            value["results"][1]["session_path"],
+            "/tmp/subagents/child-session-2.jsonl"
+        );
+        assert_eq!(value["results"][1]["changed_files"][0], "src/main.rs");
+        assert_eq!(value["results"][1]["output_truncated"], true);
+        assert!(
+            value["results"][1]["error"]
+                .as_str()
+                .unwrap()
+                .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
+        );
     }
 
     #[test]

@@ -23,9 +23,10 @@ pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub(crate) use settings::{CompactionConfig, SessionTitleConfig};
 pub use settings::{
-    CompactionSettings, HerdrSettings, SessionTitleSettings, Settings, SkillsSettings,
-    TuiEffectMode, TuiSettings, disabled_skill_names, read_settings, remove_custom_provider,
-    selected_primary_agent, set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    CompactionSettings, HerdrSettings, IntegrationsSettings, SelectedModelSettings,
+    SessionTitleSettings, Settings, SkillsSettings, TuiEffectMode, TuiSettings,
+    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
+    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
@@ -88,11 +89,11 @@ impl EffectiveConfig {
         let provider = cli
             .provider
             .or_else(|| env::var("MC_PROVIDER").ok())
-            .or(settings.provider);
+            .or(settings.selected_model.provider);
         let model = cli
             .model
             .or_else(|| env::var("MC_MODEL").ok())
-            .or(settings.model);
+            .or(settings.selected_model.model);
         let provider_id = provider
             .as_deref()
             .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER);
@@ -113,7 +114,7 @@ impl EffectiveConfig {
             no_color,
             file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
             custom_providers: settings.custom_providers,
-            thinking_level: settings.thinking_level.unwrap_or_default(),
+            thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
             api_key,
             auth,
             paths,
@@ -176,7 +177,7 @@ pub fn load_effective_provider_selection(
         no_color: resolve_no_color(&settings),
         file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
         custom_providers: settings.custom_providers,
-        thinking_level: settings.thinking_level.unwrap_or_default(),
+        thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
         api_key,
         auth,
         paths,
@@ -226,9 +227,11 @@ fn resolve_no_color(settings: &Settings) -> bool {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ConfigError {
-    #[error("missing provider; set --provider, MC_PROVIDER, or provider in ~/.mc/settings.json")]
+    #[error(
+        "missing provider; set --provider, MC_PROVIDER, or selected_model.provider in ~/.mc/settings.json"
+    )]
     MissingProvider,
-    #[error("missing model; set --model, MC_MODEL, or model in ~/.mc/settings.json")]
+    #[error("missing model; set --model, MC_MODEL, or selected_model.model in ~/.mc/settings.json")]
     MissingModel,
     #[error("{message}")]
     MissingAuth { provider: String, message: String },
@@ -471,8 +474,8 @@ mod tests {
         )
         .unwrap();
         update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
-            settings.provider = Some("assistant-provider".to_string());
-            settings.model = Some("assistant-model".to_string());
+            settings.selected_model.provider = Some("assistant-provider".to_string());
+            settings.selected_model.model = Some("assistant-model".to_string());
             settings.session_titles = SessionTitleSettings {
                 enabled: true,
                 provider: Some("title-provider".to_string()),
@@ -613,7 +616,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"herdr":{"enabled":true,"future":"keep"}}"#,
+            r#"{"future_setting":true,"integrations":{"herdr":{"enabled":true,"future":"keep"}}}"#,
         )
         .unwrap();
 
@@ -621,8 +624,8 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"], true);
-        assert_eq!(value["herdr"]["enabled"], true);
-        assert_eq!(value["herdr"]["future"], "keep");
+        assert_eq!(value["integrations"]["herdr"]["enabled"], true);
+        assert_eq!(value["integrations"]["herdr"]["future"], "keep");
         assert_eq!(value["selected_primary_agent"], "tars_1");
     }
 
@@ -648,19 +651,24 @@ mod tests {
     #[test]
     fn thinking_level_settings_default_valid_invalid_and_persistence() {
         let absent: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(absent.thinking_level, None);
+        assert_eq!(absent.selected_model.thinking_level, None);
 
-        let valid: Settings = serde_json::from_str(r#"{"thinking_level":"high"}"#).unwrap();
-        assert_eq!(valid.thinking_level, Some(ThinkingLevel::High));
+        let valid: Settings =
+            serde_json::from_str(r#"{"selected_model":{"thinking_level":"high"}}"#).unwrap();
+        assert_eq!(
+            valid.selected_model.thinking_level,
+            Some(ThinkingLevel::High)
+        );
         assert!(
             serde_json::to_string(&valid)
                 .unwrap()
                 .contains("thinking_level")
         );
 
-        let error = serde_json::from_str::<Settings>(r#"{"thinking_level":"maximum"}"#)
-            .unwrap_err()
-            .to_string();
+        let error =
+            serde_json::from_str::<Settings>(r#"{"selected_model":{"thinking_level":"maximum"}}"#)
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("expected one of"), "{error}");
 
         let temp = TempDir::new().unwrap();
@@ -675,7 +683,7 @@ mod tests {
         set_thinking_level(&paths, ThinkingLevel::Medium).unwrap();
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["thinking_level"], "medium");
+        assert_eq!(value["selected_model"]["thinking_level"], "medium");
         assert_eq!(value["future_setting"]["keep"], true);
         assert_eq!(value["auth"]["access"], "do-not-copy");
         assert!(!value.to_string().contains("sk-secret"));
@@ -708,7 +716,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"provider":"openai-codex","future_setting":{"keep":true},"auth":{"accountId":"do-not-copy"}}"#,
+            r#"{"selected_model":{"provider":"openai-codex"},"future_setting":{"keep":true},"auth":{"accountId":"do-not-copy"}}"#,
         )
         .unwrap();
 
@@ -716,7 +724,7 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"]["keep"], true);
-        assert_eq!(value["provider"], "openai-codex");
+        assert_eq!(value["selected_model"]["provider"], "openai-codex");
         assert_eq!(value["selected_primary_agent"], "tars_1");
         assert!(!value.to_string().contains("profile body"));
         assert!(!value.to_string().contains("sk-secret"));
@@ -1053,7 +1061,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"provider":"openai-codex","future_setting":{"keep":true}}"#,
+            r#"{"selected_model":{"provider":"openai-codex"},"future_setting":{"keep":true}}"#,
         )
         .unwrap();
         let cfg = make_custom_provider_config(
@@ -1066,7 +1074,7 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["future_setting"]["keep"], true);
-        assert_eq!(value["provider"], "openai-codex");
+        assert_eq!(value["selected_model"]["provider"], "openai-codex");
         assert_eq!(
             value["custom_providers"]["local-provider"]["label"],
             "Local"
@@ -1482,8 +1490,7 @@ mod tests {
         fs::write(
             &paths.settings_file,
             r#"{
-            "provider":"openai",
-            "model":"file-model",
+            "selected_model":{"provider":"openai","model":"file-model"},
             "api_key":"settings-should-not-win",
             "openai_api_key":"settings-should-not-win",
             "access":"settings-should-not-win",
@@ -1918,7 +1925,14 @@ mod tests {
         assert!(disabled.contains("review"));
 
         let raw = fs::read_to_string(&paths.settings_file).unwrap();
-        assert!(raw.contains("future_setting"));
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["selected_model"]["provider"], "openai");
+        assert_eq!(
+            value["skills"]["disabled"],
+            serde_json::json!(["lint", "review"])
+        );
+        assert!(value.get("disabled_skills").is_none());
         assert!(raw.contains("review"));
         assert!(raw.contains("lint"));
         assert!(!raw.contains("api_key"));
@@ -1936,5 +1950,6 @@ mod tests {
         set_skill_disabled(&paths, "review", false).unwrap();
         let raw = fs::read_to_string(&paths.settings_file).unwrap();
         assert!(!raw.contains("disabled_skills"));
+        assert!(!raw.contains("disabled"));
     }
 }

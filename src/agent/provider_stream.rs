@@ -96,6 +96,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         return Err(error);
                     }
+                    accumulate_total_tokens(collector.output, &usage);
                     collector.output.usage = Some(usage);
                 }
                 ProviderEvent::UsagePartial(usage) => {
@@ -282,4 +283,18 @@ fn event_current_tokens(event: &OutputEvent) -> usize {
         OutputEvent::ContextUsage { current_tokens, .. } => *current_tokens,
         _ => unreachable!("context projection tracker only emits context usage"),
     }
+}
+
+fn accumulate_total_tokens(output: &mut AgentRunOutput, usage: &crate::providers::Usage) {
+    let tokens = if usage.total > 0 {
+        usage.total
+    } else {
+        usage.input.saturating_add(usage.output)
+    };
+    output.total_tokens = Some(
+        output
+            .total_tokens
+            .unwrap_or_default()
+            .saturating_add(tokens),
+    );
 }

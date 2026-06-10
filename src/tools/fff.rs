@@ -32,8 +32,45 @@ impl FffSearchService {
         request: FffPathSearchRequest,
     ) -> anyhow::Result<FffPathSearchResult> {
         let cwd = request.cwd.canonicalize()?;
-        let index = self.index_for_cwd(&cwd)?;
-        index.path_search(&request)
+        let (index_root, output_prefix) = match request.path_filter.as_ref() {
+            Some(path_filter) => {
+                let resolved = cwd.join(path_filter).canonicalize()?;
+                if !resolved.starts_with(&cwd) {
+                    anyhow::bail!("fff path search path must be under cwd");
+                }
+                if !resolved.is_dir() {
+                    anyhow::bail!("fff path search path must be a directory");
+                }
+                (
+                    resolved.clone(),
+                    normalize_filter_prefix(resolved.strip_prefix(&cwd).unwrap_or(&resolved)),
+                )
+            }
+            None => (cwd.clone(), String::new()),
+        };
+        let index = self.index_for_cwd(&index_root)?;
+        let scoped_query = if output_prefix.is_empty() {
+            request.query.clone()
+        } else {
+            query_without_filter_prefix(&request.query, &output_prefix)
+                .unwrap_or_else(|| request.query.clone())
+        };
+        let scoped_request = FffPathSearchRequest {
+            cwd: index_root,
+            query: scoped_query,
+            path_filter: None,
+            kind: request.kind,
+            offset: request.offset,
+            limit: request.limit,
+            wait: request.wait,
+        };
+        let mut result = index.path_search(&scoped_request)?;
+        if !output_prefix.is_empty() {
+            for item in &mut result.items {
+                item.relative_path = join_relative_prefix(&output_prefix, &item.relative_path);
+            }
+        }
+        Ok(result)
     }
 
     pub(super) fn content_search(
@@ -631,6 +668,26 @@ fn path_matches_filter(relative_path: &str, prefix: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+fn query_without_filter_prefix(query: &str, prefix: &str) -> Option<String> {
+    let prefix = prefix.trim_matches('/');
+    if prefix.is_empty() {
+        return None;
+    }
+
+    let query = query.trim_start();
+    let rest = query.strip_prefix(prefix)?;
+    if rest.is_empty() {
+        return Some(String::new());
+    }
+    if let Some(rest) = rest.strip_prefix('/') {
+        return Some(rest.trim_start_matches('/').trim_start().to_string());
+    }
+    if rest.chars().next().is_some_and(char::is_whitespace) {
+        return Some(rest.trim_start().to_string());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,6 +713,116 @@ mod tests {
             .unwrap();
         service.path_search(request(temp.path().join("."))).unwrap();
 
+        assert_eq!(service.index_count(), 1);
+    }
+
+    #[test]
+    fn fffind_path_filter_uses_scoped_index_before_broad_root() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("aaa_scoped/deep")).unwrap();
+        fs::write(temp.path().join("aaa_scoped/deep/target.txt"), "").unwrap();
+        fs::create_dir_all(temp.path().join("zzz_broad")).unwrap();
+        for index in 0..1100 {
+            fs::write(
+                temp.path().join(format!("zzz_broad/target_{index:04}.txt")),
+                "",
+            )
+            .unwrap();
+        }
+        let service = FffSearchService::default();
+
+        let scoped = service
+            .path_search(FffPathSearchRequest {
+                cwd: temp.path().to_path_buf(),
+                query: "target".to_string(),
+                path_filter: Some(PathBuf::from("aaa_scoped")),
+                kind: FffFindKind::Files,
+                offset: 0,
+                limit: 2,
+                wait: Duration::from_secs(5),
+            })
+            .unwrap();
+
+        assert_eq!(
+            scoped.items,
+            vec![FffPathMatch {
+                relative_path: "aaa_scoped/deep/target.txt".to_string(),
+                kind: FffPathKind::File,
+            }]
+        );
+        assert_eq!(scoped.total_matched, 1);
+        assert_eq!(service.index_count(), 1);
+    }
+
+    #[test]
+    fn fffind_scoped_index_matches_filtered_root_output_and_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("src/target_dir")).unwrap();
+        fs::create_dir_all(temp.path().join("elsewhere")).unwrap();
+        fs::write(temp.path().join("src/target_file.txt"), "").unwrap();
+        fs::write(temp.path().join("src/target_dir/target_nested.txt"), "").unwrap();
+        fs::write(temp.path().join("elsewhere/target_outside.txt"), "").unwrap();
+        let service = FffSearchService::default();
+        let legacy_root_index = FffIndex::new(temp.path().to_path_buf(), false).unwrap();
+
+        for kind in [
+            FffFindKind::Files,
+            FffFindKind::Directories,
+            FffFindKind::Mixed,
+        ] {
+            let request = || FffPathSearchRequest {
+                cwd: temp.path().to_path_buf(),
+                query: "target".to_string(),
+                path_filter: Some(PathBuf::from("src")),
+                kind,
+                offset: 0,
+                limit: 10,
+                wait: Duration::from_secs(5),
+            };
+
+            let expected = legacy_root_index.path_search(&request()).unwrap();
+            let actual = service.path_search(request()).unwrap();
+
+            assert_eq!(actual, expected, "kind={kind:?}");
+        }
+    }
+
+    #[test]
+    fn fffind_scoped_index_matches_root_filter_when_query_contains_filter_prefix() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join("src/target_dir")).unwrap();
+        fs::create_dir_all(temp.path().join("elsewhere/src_target_decoy")).unwrap();
+        fs::write(temp.path().join("src/target_file.txt"), "").unwrap();
+        fs::write(temp.path().join("src/target_dir/target_nested.txt"), "").unwrap();
+        fs::write(
+            temp.path().join("elsewhere/src_target_decoy/outside.txt"),
+            "",
+        )
+        .unwrap();
+        let service = FffSearchService::default();
+        let legacy_root_index = FffIndex::new(temp.path().to_path_buf(), false).unwrap();
+
+        for (kind, query) in [
+            (FffFindKind::Files, "src target_file"),
+            (FffFindKind::Directories, "src target_dir"),
+            (FffFindKind::Mixed, "src target_file"),
+        ] {
+            let request = || FffPathSearchRequest {
+                cwd: temp.path().to_path_buf(),
+                query: query.to_string(),
+                path_filter: Some(PathBuf::from("src")),
+                kind,
+                offset: 0,
+                limit: 10,
+                wait: Duration::from_secs(5),
+            };
+
+            let expected = legacy_root_index.path_search(&request()).unwrap();
+            assert!(!expected.items.is_empty(), "kind={kind:?} query={query}");
+            let actual = service.path_search(request()).unwrap();
+
+            assert_eq!(actual, expected, "kind={kind:?} query={query}");
+        }
         assert_eq!(service.index_count(), 1);
     }
 

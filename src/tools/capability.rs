@@ -9,6 +9,7 @@ use super::{
         WEB_SEARCH_MAX_RESULTS,
     },
     contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
+    descriptions,
 };
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -74,41 +75,7 @@ impl ToolCapability {
     }
 
     pub(crate) fn description(self) -> &'static str {
-        match self {
-            Self::Read => {
-                "Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use fffind for path discovery or ffgrep for content search. Relative paths are resolved under cwd; absolute paths are likely allowed."
-            }
-            Self::Bash => {
-                "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."
-            }
-            Self::Browser => {
-                "Control a browser through the external dev-browser CLI. Supports open, snapshot, click, fill, type, select, press, scroll, get, wait, screenshot, and close commands with headless/headed/connect modes."
-            }
-            Self::Edit => {
-                "Apply up to 64 exact text replacements to one bounded-size UTF-8 file. Ambiguous multiple matches fail by default; set allow_multiple_matches=true to replace every non-overlapping occurrence. Relative paths are resolved under cwd; absolute paths are likely allowed."
-            }
-            Self::Write => {
-                "Create directories and write bounded UTF-8 content to a file. Relative paths are resolved under cwd; absolute paths are likely allowed."
-            }
-            Self::Ffgrep => {
-                "Best tool for searching file contents with FFF by default and ripgrep/Rust fallback. Relative paths are resolved under cwd; absolute paths are likely allowed."
-            }
-            Self::Fffind => {
-                "Fuzzy-search indexed repo-relative file and directory paths from cwd. Best for path discovery before read/edit/write. Relative paths are resolved under cwd; absolute path filters follow tools.fffind.absolute_paths."
-            }
-            Self::Skill => {
-                "Load the full SKILL.md for an available skill, or one UTF-8 reference file."
-            }
-            Self::ParallelSubagents => {
-                "Run up to 10 isolated first-class subagent tasks in parallel with full functionality. May optionally assign an identity id already listed in the system prompt. Parent context does not need to repeat available identities. Task cwd values may be absolute by default. Results are returned in input order with stable ids g1..gN."
-            }
-            Self::WebSearch => {
-                "Search current public web information through EXA. Use query for one search or queries for up to 5 batched searches; identical duplicate single query/query+queries input is normalized, divergent input is rejected. Supports optional result count, recency/domain filters, and bounded inline content."
-            }
-            Self::CodeSearch => {
-                "Search programming/API documentation, examples, GitHub discussions, and code-oriented sources through EXA. Returns bounded source/context output."
-            }
-        }
+        descriptions::get(self)
     }
 
     fn parameters_json(self) -> Value {
@@ -332,6 +299,31 @@ pub(crate) fn mvp_tool_definitions_json_with_parallel_subagents(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expected_markdown_description(tool: ToolCapability) -> &'static str {
+        match tool {
+            ToolCapability::Read => include_str!("../../prompts/tools/read.md").trim(),
+            ToolCapability::Bash => include_str!("../../prompts/tools/bash.md").trim(),
+            ToolCapability::Browser => include_str!("../../prompts/tools/browser.md").trim(),
+            ToolCapability::Edit => include_str!("../../prompts/tools/edit.md").trim(),
+            ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
+            ToolCapability::Ffgrep => include_str!("../../prompts/tools/ffgrep.md").trim(),
+            ToolCapability::Fffind => include_str!("../../prompts/tools/fffind.md").trim(),
+            ToolCapability::Skill => include_str!("../../prompts/tools/skill.md").trim(),
+            ToolCapability::ParallelSubagents => {
+                include_str!("../../prompts/tools/parallel_subagents.md").trim()
+            }
+            ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
+            ToolCapability::CodeSearch => include_str!("../../prompts/tools/code_search.md").trim(),
+        }
+    }
+
+    #[test]
+    fn descriptions_match_bundled_markdown_sources() {
+        for tool in MVP_TOOL_CAPABILITIES {
+            assert_eq!(tool.description(), expected_markdown_description(tool));
+        }
+    }
 
     #[test]
     fn cached_provider_definitions_match_uncached_builder_and_preserve_order() {

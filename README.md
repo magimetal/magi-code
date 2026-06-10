@@ -229,7 +229,7 @@ Important local paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret provider, model, output, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret selected-model, output, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including strict `{{...}}` variables documented in [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), plus `compact.md` for `/compact` summaries. |
@@ -253,6 +253,7 @@ Precedence, highest to lowest:
 
 Additional configuration notes:
 
+- Active assistant selection lives in `selected_model.provider`, `selected_model.model`, and optional `selected_model.thinking_level`. Legacy flat keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read from existing files, but settings writes use normalized `selected_model`, `integrations.herdr`, and `skills.disabled` keys.
 - `openai-codex` requests `reasoning.summary = "auto"` by default for reasoning-capable Codex models. Classic CLI and Mission Control render provider-authored thinking summaries live, Mission Control shows child subagent reasoning summary lines as activity-tree rows under the subagent task, and session replay restores readable summary entries. Hidden chain-of-thought and `reasoning.encrypted_content` remain provider continuation data only and are not displayed. When the provider reports `output_tokens_details.reasoning_tokens`, magi-code carries it with normal usage state and Mission Control shows the optional thinking-token count.
 - `skills.additional_paths` accepts absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. These roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured paths override earlier configured paths for same-name skills, while active-repository skills still override all user/configured roots. Skill discovery does not recurse beyond one grouping folder.
 - `/compact` uses the active provider/model by default. To use a separate summary model, set both non-secret `compaction.provider` and `compaction.model`.
@@ -264,7 +265,7 @@ Additional configuration notes:
 - Hook stdin uses a versioned `magi-code.tool_hook` schema with context metadata, best-effort `affected_paths`, and safe large full-payload `payload_ref`/`omitted_too_large` handling while preserving legacy `request`/`result` summaries.
 - Hook lifecycle start/success/failure records persist as local-only session history when hooks run and sessions are enabled. Inherited subagent hook records stay in child session JSONL and out of parent provider replay/results.
 - CPU hotspot profiling defaults to a credential-free, offline maintainer workflow using synthetic fixtures and an isolated `MC_HOME`; see [CPU hotspot profiling](docs/features/cpu-hotspot-profiling.md).
-- `herdr.enabled` is disabled by default. Set `"herdr": { "enabled": true }` to opt in to best-effort local state reporting when magi-code is already running inside Herdr. Runtime env must also include `HERDR_ENV=1` and `HERDR_PANE_ID`; `HERDR_SOCKET_PATH` optionally selects the Unix socket. magi-code reports coarse lifecycle status through Herdr-valid agent states, never launches Herdr, and Herdr failures never affect agent execution.
+- `integrations.herdr.enabled` is disabled by default. Set `"integrations": { "herdr": { "enabled": true } }` to opt in to best-effort local state reporting when magi-code is already running inside Herdr. Runtime env must also include `HERDR_ENV=1` and `HERDR_PANE_ID`; `HERDR_SOCKET_PATH` optionally selects the Unix socket. magi-code reports coarse lifecycle status through Herdr-valid agent states, never launches Herdr, and Herdr failures never affect agent execution.
 - Mission Control effects are configured with non-secret `tui.effects: "off"|"reduced"|"standard"|"full"` and default to `standard`:
   - `off`: disables TachyonFX effect creation, processing, and animation.
   - `reduced`: keeps a static running indicator plus finite focus, submit, and visible-row activity completion color flashes with no activity motion or assistant reveal.

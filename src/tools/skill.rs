@@ -335,6 +335,7 @@ mod tests {
                 skills,
                 diagnostics: Vec::new(),
             });
+        assert_eq!(runtime.skills["test"].body, "");
         let result = runtime.dispatch("skill", json!({"name":"test"}));
         assert!(!result.success);
         assert!(result.content.contains("skill read limit"));

@@ -162,6 +162,29 @@ pub enum CachePreference {
     AllowStale,
 }
 
+#[derive(Debug, Default)]
+struct ModelsDevLookup {
+    attempted: bool,
+    value: Option<serde_json::Value>,
+}
+
+impl ModelsDevLookup {
+    fn get(&mut self) -> Option<&serde_json::Value> {
+        self.get_or_fetch(fetch_models_dev_catalog)
+    }
+
+    fn get_or_fetch(
+        &mut self,
+        fetch: impl FnOnce() -> anyhow::Result<serde_json::Value>,
+    ) -> Option<&serde_json::Value> {
+        if !self.attempted {
+            self.attempted = true;
+            self.value = fetch().ok();
+        }
+        self.value.as_ref()
+    }
+}
+
 pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String> {
     let provider = auth_state.provider();
     if provider != providers::OPENAI_CODEX_PROVIDER {
@@ -182,6 +205,15 @@ pub struct AggregatedCatalogForUi {
 pub fn load_aggregated_catalog(
     paths: &McPaths,
     preference: CachePreference,
+) -> AggregatedCatalogForUi {
+    let mut models_dev = ModelsDevLookup::default();
+    load_aggregated_catalog_with_models_dev(paths, preference, &mut models_dev)
+}
+
+fn load_aggregated_catalog_with_models_dev(
+    paths: &McPaths,
+    preference: CachePreference,
+    models_dev: &mut ModelsDevLookup,
 ) -> AggregatedCatalogForUi {
     let mut entries = Vec::new();
     let mut notices = Vec::new();
@@ -212,7 +244,7 @@ pub fn load_aggregated_catalog(
     .ok()
     .flatten();
     let state = AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
-    match load_openai_codex_catalog(paths, &state, preference) {
+    match load_openai_codex_catalog_with_models_dev(paths, &state, preference, Some(models_dev)) {
         Ok(result) => {
             entries.extend(result.entries);
             if let CatalogSource::StaleCache { diagnostic } = result.source {
@@ -252,7 +284,12 @@ pub fn load_aggregated_catalog(
             crate::providers::ReqwestHttpTransport,
         )
         .discover_model_catalog()
-        .map(|items| enrich_custom_provider_catalog(items, &provider, &custom))
+        .map(|items| match models_dev.get() {
+            Some(value) => enrich_custom_provider_catalog_with_models_dev_value(
+                items, &provider, &custom, value,
+            ),
+            None => items,
+        })
         .and_then(|items| {
             write_custom_provider_catalog_cache(paths, &provider, &custom, &items)?;
             Ok(items)
@@ -353,6 +390,15 @@ pub fn load_openai_codex_catalog(
     auth_state: &AuthState,
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
+    load_openai_codex_catalog_with_models_dev(paths, auth_state, preference, None)
+}
+
+fn load_openai_codex_catalog_with_models_dev(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    preference: CachePreference,
+    models_dev: Option<&mut ModelsDevLookup>,
+) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
     if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
         && cached.expires_at > Utc::now()
@@ -365,7 +411,9 @@ pub fn load_openai_codex_catalog(
 
     let live_result = crate::login::refreshed_auth_state(paths, auth_state)
         .map_err(|error| format!("credential refresh failed: {error}"))
-        .and_then(|refreshed_auth_state| fetch_live_openai_codex_catalog(&refreshed_auth_state))
+        .and_then(|refreshed_auth_state| {
+            fetch_live_openai_codex_catalog_with_models_dev(&refreshed_auth_state, models_dev)
+        })
         .and_then(|entries| {
             write_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER, &entries).map_err(
                 |error| format!("openai-codex model catalog cache write failed: {error}"),
@@ -399,8 +447,9 @@ pub fn load_openai_codex_catalog(
     }
 }
 
-fn fetch_live_openai_codex_catalog(
+fn fetch_live_openai_codex_catalog_with_models_dev(
     auth_state: &AuthState,
+    models_dev: Option<&mut ModelsDevLookup>,
 ) -> Result<Vec<ModelCatalogEntry>, String> {
     let AuthState::Ready {
         provider,
@@ -429,7 +478,13 @@ fn fetch_live_openai_codex_catalog(
     provider
         .discover_model_catalog()
         .map_err(|error| error.to_string())
-        .map(enrich_with_models_dev)
+        .map(|entries| match models_dev {
+            Some(lookup) => match lookup.get() {
+                Some(value) => enrich_with_models_dev_namespace(entries, value, "openai"),
+                None => entries,
+            },
+            None => enrich_with_models_dev(entries),
+        })
 }
 
 fn fetch_models_dev_catalog() -> anyhow::Result<serde_json::Value> {
@@ -855,6 +910,115 @@ mod tests {
     }
 
     #[test]
+    fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let (provider_a_url, provider_a_handle) = spawn_model_catalog_server("shared-model");
+        let (provider_b_url, provider_b_handle) = spawn_model_catalog_server("shared-model");
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([
+                    (
+                        "provider-a".to_string(),
+                        CustomProviderConfig {
+                            label: "Provider A".to_string(),
+                            base_url: provider_a_url,
+                            api_key_env_var: None,
+                            models_dev_provider: Some("provider-a-meta".to_string()),
+                            use_responses_endpoint: false,
+                        },
+                    ),
+                    (
+                        "provider-b".to_string(),
+                        CustomProviderConfig {
+                            label: "Provider B".to_string(),
+                            base_url: provider_b_url,
+                            api_key_env_var: None,
+                            models_dev_provider: Some("provider-b-meta".to_string()),
+                            use_responses_endpoint: false,
+                        },
+                    ),
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut models_dev = ModelsDevLookup {
+            attempted: true,
+            value: Some(serde_json::json!({
+                "provider-a-meta": {"models": {"shared-model": {"description": "provider a metadata", "limit": {"context": 111_u64}}}},
+                "provider-b-meta": {"models": {"shared-model": {"description": "provider b metadata", "limit": {"context": 222_u64}}}}
+            })),
+        };
+
+        let catalog = load_aggregated_catalog_with_models_dev(
+            &paths,
+            CachePreference::AllowStale,
+            &mut models_dev,
+        );
+        provider_a_handle.join().unwrap();
+        provider_b_handle.join().unwrap();
+
+        assert_eq!(catalog.entries.len(), 2, "notices={:?}", catalog.notices);
+        let provider_a = catalog
+            .entries
+            .iter()
+            .find(|entry| entry.provider == "provider-a")
+            .unwrap();
+        let provider_b = catalog
+            .entries
+            .iter()
+            .find(|entry| entry.provider == "provider-b")
+            .unwrap();
+        assert_eq!(
+            provider_a.description.as_deref(),
+            Some("provider a metadata")
+        );
+        assert_eq!(provider_a.context_window, Some(111));
+        assert_eq!(
+            provider_b.description.as_deref(),
+            Some("provider b metadata")
+        );
+        assert_eq!(provider_b.context_window, Some(222));
+    }
+
+    fn spawn_model_catalog_server(model: &str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let model = model.to_string();
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+
+            listener.set_nonblocking(true).unwrap();
+            let started = std::time::Instant::now();
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(accepted) => break accepted,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if started.elapsed() > std::time::Duration::from_secs(5) {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("model catalog server accept failed: {error}"),
+                }
+            };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let body = serde_json::json!({"data": [{"id": model}]}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        (format!("http://{address}/v1"), handle)
+    }
+
+    #[test]
     fn models_dev_fetch_uses_observable_request_timeout() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -874,6 +1038,43 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
         assert!(error.contains("sending request"), "{error}");
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn models_dev_lookup_fetches_at_most_once_per_instance() {
+        let calls = std::cell::Cell::new(0);
+        let mut lookup = ModelsDevLookup::default();
+
+        let first = lookup
+            .get_or_fetch(|| {
+                calls.set(calls.get() + 1);
+                Ok(serde_json::json!({"openai": {"models": {}}}))
+            })
+            .is_some();
+        let second = lookup
+            .get_or_fetch(|| panic!("models.dev fetch repeated after success"))
+            .is_some();
+
+        assert!(first);
+        assert!(second);
+        assert_eq!(calls.get(), 1);
+
+        let failed_calls = std::cell::Cell::new(0);
+        let mut failed_lookup = ModelsDevLookup::default();
+        assert!(
+            failed_lookup
+                .get_or_fetch(|| {
+                    failed_calls.set(failed_calls.get() + 1);
+                    anyhow::bail!("offline")
+                })
+                .is_none()
+        );
+        assert!(
+            failed_lookup
+                .get_or_fetch(|| panic!("models.dev fetch repeated after failure"))
+                .is_none()
+        );
+        assert_eq!(failed_calls.get(), 1);
     }
 
     #[test]
@@ -1519,7 +1720,10 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         let settings = crate::config::Settings {
-            provider: Some(providers::OPENAI_CODEX_PROVIDER.to_string()),
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some(providers::OPENAI_CODEX_PROVIDER.to_string()),
+                ..Default::default()
+            },
             no_color: Some(true),
             ..Default::default()
         };
@@ -1538,10 +1742,10 @@ mod tests {
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(
-            saved.provider.as_deref(),
+            saved.selected_model.provider.as_deref(),
             Some(providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
         assert_eq!(saved.no_color, Some(true));
     }
 
@@ -1571,8 +1775,11 @@ mod tests {
         assert!(notice.is_none());
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["provider"], providers::OPENAI_CODEX_PROVIDER);
-        assert_eq!(value["model"], "gpt-next");
+        assert_eq!(
+            value["selected_model"]["provider"],
+            providers::OPENAI_CODEX_PROVIDER
+        );
+        assert_eq!(value["selected_model"]["model"], "gpt-next");
         assert_eq!(value["future_setting"]["keep"], true);
     }
 
@@ -1581,8 +1788,11 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         let settings = crate::config::Settings {
-            provider: Some("openai".to_string()),
-            model: Some("gpt-4o".to_string()),
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some("openai".to_string()),
+                model: Some("gpt-4o".to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         crate::config::write_settings(&paths, &settings).unwrap();
@@ -1602,10 +1812,10 @@ mod tests {
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(
-            saved.provider.as_deref(),
+            saved.selected_model.provider.as_deref(),
             Some(providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
     }
 
     #[test]
@@ -1617,7 +1827,13 @@ mod tests {
         };
         let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
         assert!(error.contains("openai-codex model discovery unavailable"));
-        assert_eq!(crate::config::read_settings(&paths).unwrap().model, None);
+        assert_eq!(
+            crate::config::read_settings(&paths)
+                .unwrap()
+                .selected_model
+                .model,
+            None
+        );
     }
 
     #[test]
@@ -1671,8 +1887,8 @@ mod tests {
         assert_eq!(model, "cached-model");
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
-        assert_eq!(saved.provider.as_deref(), Some("local-ai"));
-        assert_eq!(saved.model.as_deref(), Some("cached-model"));
+        assert_eq!(saved.selected_model.provider.as_deref(), Some("local-ai"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("cached-model"));
     }
 
     #[test]
@@ -1751,7 +1967,7 @@ mod tests {
         assert!(error.contains("configured but not ready"));
         assert!(error.contains(env_var));
         let saved = crate::config::read_settings(&paths).unwrap();
-        assert!(saved.provider.is_none());
-        assert!(saved.model.is_none());
+        assert!(saved.selected_model.provider.is_none());
+        assert!(saved.selected_model.model.is_none());
     }
 }
