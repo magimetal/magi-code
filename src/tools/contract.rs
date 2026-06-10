@@ -53,6 +53,7 @@ pub(crate) mod display_label {
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
     pub(crate) const TASK_IDS: &str = "TASK_IDS";
     pub(crate) const IDENTITIES: &str = "IDENTITIES";
+    pub(crate) const TOTAL_TOKENS: &str = "TOTAL_TOKENS";
     pub(crate) const CONCURRENCY: &str = "CONCURRENCY";
     pub(crate) const QUERY: &str = "QUERY";
     pub(crate) const QUERY_COUNT: &str = "QUERY_COUNT";
@@ -101,6 +102,7 @@ pub(crate) mod metadata_key {
     pub(crate) const TOTAL: &str = "total";
     pub(crate) const COMPLETED: &str = "completed";
     pub(crate) const FAILED: &str = "failed";
+    pub(crate) const TOTAL_TOKENS: &str = "total_tokens";
     pub(crate) const FILES: &str = "files";
     pub(crate) const SUCCEEDED: &str = "succeeded";
     pub(crate) const CONCURRENCY: &str = "concurrency";
@@ -135,6 +137,7 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const PATH: &str = "path";
     pub(crate) const REFERENCE: &str = "reference";
     pub(crate) const TASKS: &str = "tasks";
+    pub(crate) const TOTAL_TOKENS: &str = "total_tokens";
     pub(crate) const TIMED_OUT: &str = "timed_out";
     pub(crate) const TIMEOUT: &str = "timeout";
 }

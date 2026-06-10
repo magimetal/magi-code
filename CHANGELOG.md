@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added completed `parallel_subagents` token totals to safe tool metadata, print output, and Mission Control transcripts without exposing raw child output.
 ### Changed
 
 - Normalized durable `settings.json` keys around `selected_model`, `skills.disabled`, and `integrations.herdr` while preserving legacy flat-key reads.

@@ -146,6 +146,7 @@ pub(super) fn transcript_tool_metadata_part(key: &str, value: &str) -> Option<St
         "edit_count" => Some(transcript_count_label(value, "edit", "edits")),
         "matches_returned" => Some(transcript_count_label(value, "match", "matches")),
         "bytes" => Some(format!("{value} bytes")),
+        "total_tokens" => Some(format!("{value} tokens")),
         "tasks" => Some(transcript_count_label(value, "task", "tasks")),
         "completed" => Some(format!("{value} completed")),
         "failed" => Some(format!("{value} failed")),

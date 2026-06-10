@@ -3239,6 +3239,27 @@ mod tests {
     }
 
     #[test]
+    fn parallel_subagents_result_transcript_includes_total_tokens() {
+        let mut state = MissionControlState::default();
+        let call = parallel_subagents_call();
+        apply_tool_started(&mut state, call.clone(), "parallel_subagents • 2 tasks");
+        apply_tool_result(
+            &mut state,
+            call,
+            test_tool_result(
+                "parallel_subagents",
+                true,
+                "child output sk-childSecret123456",
+                serde_json::json!({"summary":{"total":2,"completed":2,"failed":0,"total_tokens":12345}}),
+            ),
+        );
+
+        let entry = &state.transcript[0];
+        assert!(entry.contains("12345 tokens"), "{entry}");
+        assert!(!entry.contains("sk-childSecret123456"), "{entry}");
+    }
+
+    #[test]
     fn parallel_subagents_transcript_read_start_stays_single_line() {
         let mut state = MissionControlState::default();
 
