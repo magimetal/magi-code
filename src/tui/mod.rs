@@ -232,6 +232,7 @@ fn should_draw_frame(
 #[derive(Debug, Default)]
 struct VisualPacer {
     pending_assistant: String,
+    pending_assistant_offset: usize,
     pending_activity: VecDeque<ActivityEvent>,
 }
 
@@ -262,18 +263,25 @@ impl VisualPacer {
     }
 
     fn has_pending(&self) -> bool {
-        !self.pending_assistant.is_empty() || !self.pending_activity.is_empty()
+        self.has_pending_assistant() || !self.pending_activity.is_empty()
+    }
+
+    fn has_pending_assistant(&self) -> bool {
+        self.pending_assistant_offset < self.pending_assistant.len()
     }
 
     fn clear(&mut self) {
         self.pending_assistant.clear();
+        self.pending_assistant_offset = 0;
         self.pending_activity.clear();
     }
 
     fn flush_pending(&mut self, state: &mut state::MissionControlState) -> DrainResult {
         let mut result = DrainResult::default();
-        if !self.pending_assistant.is_empty() {
-            let text = std::mem::take(&mut self.pending_assistant);
+        if self.has_pending_assistant() {
+            let text = self.pending_assistant[self.pending_assistant_offset..].to_string();
+            self.pending_assistant.clear();
+            self.pending_assistant_offset = 0;
             state.apply_output_event(&OutputEvent::AssistantDelta { text });
             result.changed = true;
         }
@@ -285,7 +293,7 @@ impl VisualPacer {
 
     fn apply_next_step(&mut self, state: &mut state::MissionControlState) -> DrainResult {
         let mut result = DrainResult::default();
-        if !self.pending_assistant.is_empty() {
+        if self.has_pending_assistant() {
             let chunk = self.take_assistant_chunk();
             state.apply_output_event(&OutputEvent::AssistantDelta { text: chunk });
             result.changed = true;
@@ -295,13 +303,20 @@ impl VisualPacer {
     }
 
     fn take_assistant_chunk(&mut self) -> String {
-        let end = self
-            .pending_assistant
+        let remaining = &self.pending_assistant[self.pending_assistant_offset..];
+        let relative_end = remaining
             .char_indices()
             .nth(ASSISTANT_VISUAL_PACE_CHARS)
             .map(|(index, _)| index)
-            .unwrap_or(self.pending_assistant.len());
-        self.pending_assistant.drain(..end).collect()
+            .unwrap_or(remaining.len());
+        let end = self.pending_assistant_offset + relative_end;
+        let chunk = self.pending_assistant[self.pending_assistant_offset..end].to_string();
+        self.pending_assistant_offset = end;
+        if !self.has_pending_assistant() {
+            self.pending_assistant.clear();
+            self.pending_assistant_offset = 0;
+        }
+        chunk
     }
 
     fn apply_next_activity_step(

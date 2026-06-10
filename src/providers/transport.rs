@@ -233,6 +233,10 @@ pub(crate) fn dispatch_utf8_bytes(
     bytes: &[u8],
     on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    if pending.is_empty() {
+        return dispatch_utf8_bytes_without_pending(pending, bytes, on_chunk);
+    }
+
     pending.extend_from_slice(bytes);
     match std::str::from_utf8(pending) {
         Ok(chunk) => {
@@ -250,6 +254,28 @@ pub(crate) fn dispatch_utf8_bytes(
             if error.error_len().is_some() {
                 anyhow::bail!("provider stream contained invalid UTF-8");
             }
+            Ok(())
+        }
+    }
+}
+
+fn dispatch_utf8_bytes_without_pending(
+    pending: &mut Vec<u8>,
+    bytes: &[u8],
+    on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    match std::str::from_utf8(bytes) {
+        Ok(chunk) => on_chunk(chunk),
+        Err(error) => {
+            let valid_up_to = error.valid_up_to();
+            if valid_up_to > 0 {
+                let valid = std::str::from_utf8(&bytes[..valid_up_to])?;
+                on_chunk(valid)?;
+            }
+            if error.error_len().is_some() {
+                anyhow::bail!("provider stream contained invalid UTF-8");
+            }
+            pending.extend_from_slice(&bytes[valid_up_to..]);
             Ok(())
         }
     }

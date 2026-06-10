@@ -1,7 +1,10 @@
 use crate::providers::error::ProviderError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
@@ -73,17 +76,25 @@ impl StreamParser {
 
     pub(crate) fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {
         self.event_buffer.push_str(chunk);
+        let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();
         let mut semantic_progress = false;
-        while let Some((boundary, boundary_len)) = next_sse_event_boundary(&self.event_buffer) {
-            let raw_event = self.event_buffer[..boundary].to_string();
-            self.event_buffer.drain(..boundary + boundary_len);
-            if let Some(data) = sse_data(&raw_event) {
-                let parsed = self.parse_data_event(&data)?;
+        while let Some((boundary, boundary_len)) = next_sse_event_boundary(&buffer) {
+            let parsed = sse_data(&buffer[..boundary]).map(|data| self.parse_data_event(&data));
+            buffer.drain(..boundary + boundary_len);
+            if let Some(parsed) = parsed {
+                let parsed = match parsed {
+                    Ok(parsed) => parsed,
+                    Err(error) => {
+                        self.event_buffer = buffer;
+                        return Err(error);
+                    }
+                };
                 semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
                 events.extend(parsed.events);
             }
         }
+        self.event_buffer = buffer;
         self.ensure_event_buffer_within_limit()?;
         Ok(StreamParseOutcome {
             events,
@@ -726,12 +737,24 @@ fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
         .min_by_key(|(index, _)| *index)
 }
 
-fn sse_data(raw_event: &str) -> Option<String> {
-    let data = raw_event
+fn sse_data(raw_event: &str) -> Option<Cow<'_, str>> {
+    let mut lines = raw_event
         .lines()
-        .filter_map(|line| line.strip_prefix("data:").map(str::trim))
-        .collect::<Vec<_>>();
-    (!data.is_empty()).then(|| data.join("\n"))
+        .filter_map(|line| line.strip_prefix("data:").map(str::trim));
+    let first = lines.next()?;
+    let Some(second) = lines.next() else {
+        return Some(Cow::Borrowed(first));
+    };
+
+    let mut data = String::with_capacity(first.len() + 1 + second.len());
+    data.push_str(first);
+    data.push('\n');
+    data.push_str(second);
+    for line in lines {
+        data.push('\n');
+        data.push_str(line);
+    }
+    Some(Cow::Owned(data))
 }
 
 fn response_item_key(item: &Value) -> Option<String> {

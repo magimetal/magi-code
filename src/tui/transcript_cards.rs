@@ -1310,22 +1310,29 @@ fn bounded_lines(text: &str, max_lines: usize) -> String {
 fn streaming_assistant_render_body(body: &str, streaming: bool) -> std::borrow::Cow<'_, str> {
     if !streaming
         || (body.len() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES
-            && body.lines().count() <= STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES)
+            && !exceeds_line_limit(body, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES))
     {
         return std::borrow::Cow::Borrowed(body);
     }
 
     let suffix = utf8_suffix(body, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES);
-    let recent = suffix
-        .lines()
-        .rev()
-        .take(STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n");
+    let recent = recent_lines_suffix(suffix, STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES);
     std::borrow::Cow::Owned(format!("{STREAMING_ASSISTANT_PREVIEW_MARKER}\n{recent}"))
+}
+
+fn exceeds_line_limit(text: &str, max_lines: usize) -> bool {
+    text.lines().nth(max_lines).is_some()
+}
+
+fn recent_lines_suffix(text: &str, max_lines: usize) -> &str {
+    if max_lines == 0 {
+        return "";
+    }
+    text.match_indices('\n')
+        .rev()
+        .nth(max_lines - 1)
+        .map(|(index, _)| &text[index + 1..])
+        .unwrap_or(text)
 }
 
 fn utf8_suffix(text: &str, max_bytes: usize) -> &str {
