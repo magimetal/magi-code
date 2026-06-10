@@ -2591,7 +2591,7 @@ mod tests {
                 .contains(" Selected Activity Detail [Alt-2] ")
         );
         let prompt = rendered_text_in_area(buffer, layout.prompt);
-        assert!(prompt.contains(" Prompt [Ctrl-P] • [Shift-Tab] Agent: None "));
+        assert!(prompt.contains(" Prompt [Alt-P] • [Shift-Tab] Agent: None "));
         assert!(!prompt.contains(" [Enter] Submit • [Shift-Enter] Newline "));
         let agent_help = find_text_in_area(buffer, layout.prompt, "[Shift-Tab]")
             .expect("prompt agent title rendered");
@@ -2937,7 +2937,7 @@ mod primary_agent_render_tests {
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        assert!(rendered(&state).contains("Prompt [Ctrl-P] • [Shift-Tab] Agent: None"));
+        assert!(rendered(&state).contains("Prompt [Alt-P] • [Shift-Tab] Agent: None"));
     }
 
     #[test]
@@ -2953,7 +2953,7 @@ mod primary_agent_render_tests {
             prompt: String::new(),
         }]);
         state.cycle_primary_agent();
-        assert!(rendered(&state).contains("Prompt [Ctrl-P] • [Shift-Tab] Agent: TARS"));
+        assert!(rendered(&state).contains("Prompt [Alt-P] • [Shift-Tab] Agent: TARS"));
     }
 
     #[test]
