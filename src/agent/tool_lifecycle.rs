@@ -20,13 +20,13 @@ use crate::{
 };
 use serde_json::json;
 
-pub(super) struct StartedToolActivity {
-    pub(super) activity_id: ActivityId,
-    pub(super) activity_sender: Option<ActivitySender>,
-    pub(super) display_call: ToolCall,
+pub(crate) struct StartedToolActivity {
+    pub(crate) activity_id: ActivityId,
+    pub(crate) activity_sender: Option<ActivitySender>,
+    pub(crate) display_call: ToolCall,
 }
 
-pub(super) fn emit_tool_started(
+pub(crate) fn emit_tool_started(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     iteration: usize,
     tool_index: usize,
@@ -64,7 +64,7 @@ pub(super) fn emit_tool_started(
     })
 }
 
-pub(super) fn emit_tool_finished(
+pub(crate) fn emit_tool_finished(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     activity_id: ActivityId,
     call: &ToolCall,
@@ -84,7 +84,7 @@ pub(super) fn emit_tool_finished(
     Ok(())
 }
 
-pub(super) enum ToolExecutionOutcome {
+pub(crate) enum ToolExecutionOutcome {
     Dispatched {
         provider_result: ProviderToolResult,
         tool_result: ToolResult,
@@ -95,7 +95,7 @@ pub(super) enum ToolExecutionOutcome {
     },
 }
 
-pub(super) fn before_hook_failure_activity_result(
+pub(crate) fn before_hook_failure_activity_result(
     call: &ToolCall,
     diagnostic: &HookDiagnostic,
 ) -> ToolResult {
@@ -112,7 +112,7 @@ pub(super) fn before_hook_failure_activity_result(
     }
 }
 
-pub(super) fn execute_tool_call(
+pub(crate) fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
     session_persistence: &mut SessionPersistence<'_>,

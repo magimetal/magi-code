@@ -3,15 +3,16 @@ use crate::{
     agent::{AgentSession, AgentSessionConfig},
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
-    output::{InvocationMode, OutputEvent},
+    output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
         CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider,
-        Provider, ProviderSelection, ReqwestHttpTransport,
+        Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
     },
-    sessions::Session,
+    sessions::{Session, SessionEventKind},
 };
 use anyhow::Result;
+use serde_json::json;
 use std::{path::Path, sync::Arc};
 
 pub(crate) struct ProviderRunOptions<'a, 'sink> {
@@ -185,6 +186,140 @@ pub(crate) fn provider_from_selection(
             "provider '{provider_id}' requires custom-provider auth mode, not OAuth token"
         ),
     }
+}
+
+pub(crate) fn run_bash_mode_once(
+    config: &EffectiveConfig,
+    skills: &crate::skills::SkillDiscovery,
+    mut options: ProviderRunOptions<'_, '_>,
+) -> Result<crate::agent::AgentRunOutput> {
+    let Some(bash_prompt) = crate::bash_mode::parse_bash_mode_prompt(options.prompt) else {
+        anyhow::bail!("bash-mode prompt must start with '!'");
+    };
+    let cancellation = options
+        .cancellation
+        .take()
+        .map(AgentCancellation::new)
+        .unwrap_or_default();
+    cancellation.check()?;
+    let settings = options
+        .settings
+        .take()
+        .map(Ok)
+        .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
+    if let Some(sink) = options.output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::SessionHeader {
+            session_id: options.session.map(|session| session.id().to_string()),
+            model: config
+                .model
+                .clone()
+                .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+            cwd: options.cwd.to_path_buf(),
+        })?;
+    }
+    let mut session_persistence =
+        crate::agent::session_persistence::SessionPersistence::new(options.session, options.cwd);
+    session_persistence
+        .record_required(
+            SessionEventKind::UserInput,
+            json!({"text": bash_prompt.original}),
+        )
+        .map_err(|error| {
+            anyhow::anyhow!("failed to persist user input before bash-mode run: {error}")
+        })?;
+    if let Some(sink) = options.output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::UserPrompt {
+            text: bash_prompt.original.to_string(),
+        })?;
+    }
+
+    let hook_settings = settings.hooks.clone();
+    let tool_settings = settings.tools.clone();
+    let tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings.clone())?
+        .with_skills(skills);
+    let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
+        options.cwd,
+        hook_settings,
+        &tool_settings,
+    )?;
+    let call = ToolCall {
+        id: "bash_mode_1".to_string(),
+        name: crate::tools::contract::tool_name::BASH.to_string(),
+        arguments: json!({"command": bash_prompt.command}),
+    };
+    session_persistence.try_record(
+        SessionEventKind::ToolCall,
+        json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+        &mut options.output_sink,
+    )?;
+    let activity =
+        crate::agent::tool_lifecycle::emit_tool_started(&mut options.output_sink, 0, 0, &call)?;
+    let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
+        Some(activity.activity_id.clone()),
+        activity.activity_sender.clone(),
+        HookContextMetadata {
+            session_id: options.session.map(|session| session.id().to_string()),
+            session_path: options.session.map(|session| session.path().to_path_buf()),
+            provider_id: None,
+            model_id: None,
+            agent_id: None,
+            invocation_mode: options.invocation_mode,
+            turn_id: Some("turn-0".to_string()),
+            message_id: Some(format!("tool-{}", activity.activity_id.as_str())),
+            subagent: false,
+        },
+        cancellation.clone(),
+    );
+    let outcome = crate::agent::tool_lifecycle::execute_tool_call(
+        Some(&tools),
+        Some(&hooks),
+        &mut session_persistence,
+        &mut options.output_sink,
+        call.clone(),
+        dispatch_context,
+    )?;
+    let mut output = crate::agent::AgentRunOutput::default();
+    match outcome {
+        crate::agent::tool_lifecycle::ToolExecutionOutcome::Dispatched {
+            tool_result,
+            after_hook_failure,
+            ..
+        } => {
+            let summary = crate::output::tool_display_summary(&call, &tool_result);
+            crate::agent::tool_lifecycle::emit_tool_finished(
+                &mut options.output_sink,
+                activity.activity_id,
+                &call,
+                &tool_result,
+            )?;
+            output.tool_results.push(tool_result.clone());
+            if let Some(sink) = options.output_sink.as_deref_mut() {
+                sink.output_event(OutputEvent::ToolResult {
+                    summary: Box::new(summary),
+                    call: Box::new(activity.display_call),
+                    result: Box::new(tool_result),
+                })?;
+            }
+            if let Some(diagnostic) = after_hook_failure {
+                return Err(crate::hooks::HookPolicyError::new(diagnostic).into());
+            }
+        }
+        crate::agent::tool_lifecycle::ToolExecutionOutcome::BeforeHookFailed { diagnostic } => {
+            let local_result = crate::agent::tool_lifecycle::before_hook_failure_activity_result(
+                &call,
+                &diagnostic,
+            );
+            crate::agent::tool_lifecycle::emit_tool_finished(
+                &mut options.output_sink,
+                activity.activity_id,
+                &call,
+                &local_result,
+            )?;
+            return Err(crate::hooks::HookPolicyError::new(diagnostic).into());
+        }
+    }
+    cancellation.check()?;
+    Ok(output)
 }
 
 pub(crate) fn run_provider_once_streaming(
