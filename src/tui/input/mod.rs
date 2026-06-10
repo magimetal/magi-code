@@ -481,9 +481,9 @@ fn refresh_autocomplete_after_key(
 
 fn is_standalone_alt_key(key: KeyEvent) -> bool {
     match key.code {
-        KeyCode::Null => key.modifiers == KeyModifiers::ALT,
+        KeyCode::Null | KeyCode::Esc => key.modifiers == KeyModifiers::ALT,
         KeyCode::Modifier(ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt) => {
-            key.modifiers == KeyModifiers::ALT
+            key.modifiers == KeyModifiers::ALT || key.modifiers == KeyModifiers::NONE
         }
         _ => false,
     }
@@ -1092,6 +1092,95 @@ mod tests {
                 KeyViewports::default(),
                 &[],
                 first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
+    fn double_alt_accepts_escape_with_alt_modifier() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let standalone_alt = modified_key(KeyCode::Esc, KeyModifiers::ALT);
+
+        assert_eq!(
+            handle_key_at(
+                standalone_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first
+            ),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_alt.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                standalone_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
+    fn double_alt_accepts_modifier_alt_keys_without_alt_modifier_flag() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let left_alt = key(KeyCode::Modifier(ModifierKeyCode::LeftAlt));
+        let right_alt = key(KeyCode::Modifier(ModifierKeyCode::RightAlt));
+
+        assert_eq!(
+            handle_key_at(left_alt, &mut state, KeyViewports::default(), &[], first),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_alt.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                right_alt,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_alt.is_none());
+    }
+
+    #[test]
+    fn plain_escape_does_not_arm_double_alt() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+
+        assert_eq!(
+            handle_key_at(
+                key(KeyCode::Esc),
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first,
             ),
             InputAction::None
         );

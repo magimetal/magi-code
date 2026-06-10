@@ -17,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Mission Control double Alt prompt focus so standalone `Esc`/NUL Alt-key events count as Alt presses instead of being ignored by terminal backends that do not emit modifier-key codes.
 - Fixed cancellation propagation through tool dispatch and hook execution so canceled runs can terminate hook subprocesses promptly.
 - Fixed whitespace-only assistant responses so they remain visible in live output but do not persist blank assistant transcript or replay messages.
 - Fixed Rust quality warnings across agent tests, tool search/bash paths, output handling, subagent handling, and profiling helpers.
