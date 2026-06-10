@@ -30,7 +30,7 @@ The update check is Mission Control-only, ignores prereleases and `main`, does n
 | `Ctrl-D` | Exit. |
 | `Alt-1` | Focus Activity Tree on Activity tab, or Git changed-file list on Git tab. Plain `Up` / `Down` move the active list selection. |
 | `Alt-2` | Focus Selected Activity Detail on Activity tab, or selected Git diff on Git tab. Plain `Up` / `Down` scroll the active detail/diff. |
-| `Ctrl-P` | Focus Prompt and close help. Subsequent typing edits the prompt. |
+| `Alt-P` | Focus Prompt and close help. Subsequent typing edits the prompt. |
 | `Esc` | Focus prompt, close help/modal, or cancel active modal action. |
 | `Tab` | Cycle the right column between Activity and Git when no autocomplete or modal is active. Accept autocomplete suggestions only when autocomplete is visible. In the `/sessions` modal, move focus between session list and preview. |
 | `Shift-Tab` | Cycle primary-agent selection normally. In the `/sessions` modal, move focus back to the session list when the terminal delivers `BackTab`; terminal-dependent. |

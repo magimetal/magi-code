@@ -9,6 +9,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed bang-prefixed bash mode so shell and Mission Control `!` commands run without provider auth, render as bash command transcript entries, and keep command/tool/hook diagnostics out of session history.
+### Changed
+
+- Changed Mission Control Prompt focus shortcut from `Ctrl-P` to `Alt-P`; `Esc` remains the prompt-focus alias.
 
 ## [0.29.4] - 2026-06-10
 
