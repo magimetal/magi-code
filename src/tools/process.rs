@@ -14,7 +14,7 @@ const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const PROCESS_TABLE_PROBE_INTERVAL: Duration = Duration::from_millis(100);
 const TERM_GRACE: Duration = Duration::from_millis(50);
 const KILL_GRACE: Duration = Duration::from_millis(1000);
-pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(100);
+pub(crate) const PIPE_READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub(crate) struct CleanupOutcome {

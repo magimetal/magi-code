@@ -44,6 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.30.0`
+
+`v0.30.0` is a minor release because it adds the first-class browser automation tool and live subagent context usage display, with Mission Control shortcut, CPU, and bash-mode reliability updates.
+
+Before tagging `v0.30.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.30.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.30.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.30.0` changelog calls out:
+   - First-class `browser` tool backed by the external `dev-browser` CLI with headless/headed/connect transports, bounded output, and display metadata.
+   - Live subagent context usage display for `parallel_subagents` transcript cards in Mission Control.
+   - Mission Control Prompt focus shortcut changed from `Ctrl-P` to `Alt-P`, while `Esc` remains the prompt-focus alias.
+   - Provider/TUI CPU churn reductions, bang-prefixed bash-mode persistence/auth fixes, and subprocess pipe-reader cleanup tolerance under load.
+   - CPU benchmark history documentation for issue #48 comparisons.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.30.0`.
+8. Publish a GitHub Release for `v0.30.0` using the changelog notes.
+
+Do not tag `v0.30.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.29.4`, or from a dirty working tree.
+
 ## Release `v0.29.4`
 
 `v0.29.4` is a minor release because it adds bang-prefixed local bash mode for shell and Mission Control prompts, plus focused Herdr follow-up status and session-title reliability fixes.

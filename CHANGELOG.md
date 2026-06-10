@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-06-10
+
 ### Added
 
 - Added a first-class `browser` tool backed by the external `dev-browser` CLI, including headless/headed/connect transports, strict command grammar, bounded output, display metadata, and documentation.
@@ -19,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed bang-prefixed bash mode so shell and Mission Control `!` commands run without provider auth, render as bash command transcript entries, and keep command/tool/hook diagnostics out of session history.
+- Fixed subprocess pipe-reader cleanup tolerance so completed browser/bash/hook child processes do not report spurious blocked-reader warnings under load.
 
 ### Documentation
 

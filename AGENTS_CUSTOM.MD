@@ -17,6 +17,10 @@
 
 - CPU benchmark history for issue #48 follow-up lives in `docs/features/cpu-benchmark-history.md`; default profiling artifacts stay under `target/profiling/issue-48/`.
 
+## Browser subprocess cleanup
+
+- Full-suite browser/runtime tests can expose pipe-reader scheduling lag; subprocess pipe-reader timeout lives in `src/tools/process.rs::PIPE_READER_JOIN_TIMEOUT` and affects browser, bash, and hook cleanup warning tolerance.
+
 ## Herdr
 
 - Herdr hook report ordering is keyed by `params.source`. Herdr ignores reports with `seq <= last_seq`, so magi-code Herdr `seq` values must stay process-monotonic across reporter instances that share `custom:magi-code`.
