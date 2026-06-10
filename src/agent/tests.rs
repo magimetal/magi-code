@@ -27,7 +27,8 @@ impl AgentOutputSink for CapturingOutputSink {
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
         match &event {
             OutputEvent::AssistantDelta { text } => self.text.push_str(text),
-            OutputEvent::AssistantComplete { .. }
+            OutputEvent::BashCommand { .. }
+            | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
@@ -4844,7 +4845,7 @@ fn extremely_small_context_budget_fails_before_provider() {
 }
 
 #[test]
-fn bash_mode_runner_emits_tool_events_and_session_without_auth() {
+fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persistence() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
     let config = crate::config::EffectiveConfig {
@@ -4889,19 +4890,120 @@ fn bash_mode_runner_emits_tool_events_and_session_without_auth() {
     assert_eq!(output.tool_results[0].metadata["stdout"], "hi");
     assert!(matches!(sink.outputs[0], OutputEvent::SessionHeader { .. }));
     assert!(
-        matches!(sink.outputs[1], OutputEvent::UserPrompt { ref text } if text == "!printf hi")
+        matches!(sink.outputs[1], OutputEvent::BashCommand { ref command } if command == "printf hi")
+    );
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::UserPrompt { .. }))
     );
     assert!(sink.outputs.iter().any(
         |event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.name == "bash")
     ));
     assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["stdout"] == "hi")));
     let events = session.read_events().unwrap();
-    let event_types: Vec<_> = events
-        .iter()
-        .map(|event| event.event_type.as_str())
-        .collect();
-    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
-    assert_eq!(events[0].payload["text"], "!printf hi");
-    assert_eq!(events[1].payload["name"], "bash");
-    assert_eq!(events[2].payload["result"]["metadata"]["stdout"], "hi");
+    assert!(events.is_empty(), "events: {events:?}");
+}
+
+#[test]
+fn bash_mode_runner_failure_stays_transient_to_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    crate::config::write_settings(&paths, &crate::config::Settings::default()).unwrap();
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths,
+    };
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let skills = SkillDiscovery::default();
+    let mut sink = CapturingOutputSink::default();
+
+    let output = runner::run_bash_mode_once(
+        &config,
+        &skills,
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf err >&2; exit 7",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            invocation_mode: crate::output::InvocationMode::Shell,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(!output.tool_results[0].success);
+    assert_eq!(output.tool_results[0].metadata["exit_code"], 7);
+    assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["exit_code"] == 7)));
+    let events = session.read_events().unwrap();
+    assert!(events.is_empty(), "events: {events:?}");
+}
+
+#[test]
+fn bash_mode_hook_diagnostic_stays_transient_to_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let settings = crate::config::Settings {
+        hooks: crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("warn-hook".to_string()),
+                command: "printf hookfail >&2; exit 2".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths,
+    };
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let skills = SkillDiscovery::default();
+    let mut sink = CapturingOutputSink::default();
+
+    runner::run_bash_mode_once(
+        &config,
+        &skills,
+        runner::ProviderRunOptions {
+            settings: Some(settings),
+            prompt: "!printf hi",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            invocation_mode: crate::output::InvocationMode::Shell,
+        },
+    )
+    .unwrap();
+
+    assert!(sink.outputs.iter().any(
+        |event| matches!(event, OutputEvent::HookDiagnostic { diagnostic } if diagnostic.label == "warn-hook")
+    ));
+    let events = session.read_events().unwrap();
+    assert!(events.is_empty(), "events: {events:?}");
 }

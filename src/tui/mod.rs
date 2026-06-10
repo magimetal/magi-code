@@ -413,6 +413,7 @@ fn output_event_flushes_pending(event: &OutputEvent) -> bool {
         event,
         OutputEvent::SessionHeader { .. }
             | OutputEvent::UserPrompt { .. }
+            | OutputEvent::BashCommand { .. }
             | OutputEvent::ThinkingSummaryDelta { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::AssistantComplete { .. }
@@ -445,6 +446,7 @@ fn apply_output_event_to_state(
     let triggers_transcript_card = matches!(
         event,
         OutputEvent::UserPrompt { .. }
+            | OutputEvent::BashCommand { .. }
             | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ToolStarted { .. }
@@ -1867,12 +1869,14 @@ impl MissionControlApp {
                     );
                 }
                 Err(error) => {
-                    let _ = record_session_event(
-                        session.as_ref(),
-                        &cwd,
-                        SessionEventKind::Diagnostic,
-                        serde_json::json!({"level":"error", "message": error.to_string()}),
-                    );
+                    if !is_bash_mode {
+                        let _ = record_session_event(
+                            session.as_ref(),
+                            &cwd,
+                            SessionEventKind::Diagnostic,
+                            serde_json::json!({"level":"error", "message": error.to_string()}),
+                        );
+                    }
                     send_completion(
                         &sender,
                         &worker_outcome,
@@ -5389,45 +5393,43 @@ mod tests {
         assert_eq!(ui_state.status, "bash-mode: running command…");
         assert!(app.active_run);
 
-        let mut saw_user_prompt = false;
-        let mut saw_tool_result = false;
-        let mut errors = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                !remaining.is_zero(),
-                "timed out waiting for bash-mode worker"
-            );
-            match receiver.recv_timeout(remaining).unwrap() {
-                TuiEvent::Output(OutputEvent::UserPrompt { text }) => {
-                    saw_user_prompt |= text == "!printf hi";
-                }
-                TuiEvent::Output(OutputEvent::ToolResult { call, result, .. }) => {
-                    saw_tool_result |= call.name == "bash" && result.metadata["stdout"] == "hi";
-                }
-                TuiEvent::Error(message) => errors.push(message),
-                TuiEvent::RunFinished => break,
-                _ => {}
-            }
-        }
         if let Some(worker) = app.worker.take() {
             worker.handle.join().unwrap();
         }
+        let result = drain_tui_events(&receiver, &mut ui_state);
 
-        assert!(saw_user_prompt);
-        assert!(saw_tool_result);
+        assert!(result.run_finished);
         assert!(
-            errors
+            !ui_state
+                .transcript
                 .iter()
-                .all(|message| !message.contains("provider not configured")),
-            "errors: {errors:?}"
+                .any(|line| line.starts_with("you: ")),
+            "transcript: {:?}",
+            ui_state.transcript
+        );
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line == "bash: printf hi"),
+            "transcript: {:?}",
+            ui_state.transcript
+        );
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line.starts_with("tool: ✓ bash")),
+            "transcript: {:?}",
+            ui_state.transcript
+        );
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .all(|line| !line.contains("provider not configured"))
         );
         let events = session.read_events().unwrap();
-        assert!(
-            events.iter().any(|event| event.event_type == "tool_result"
-                && event.payload["result"]["metadata"]["stdout"] == "hi"),
-            "events: {events:?}"
-        );
+        assert!(events.is_empty(), "events: {events:?}");
     }
 }
