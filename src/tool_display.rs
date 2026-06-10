@@ -107,7 +107,15 @@ fn parallel_subagents_safe_output(result: &ToolResult) -> String {
         .get(meta::FAILED)
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    format!("summary: total={total} completed={completed} failed={failed}")
+    let mut parts = vec![
+        format!("total={total}"),
+        format!("completed={completed}"),
+        format!("failed={failed}"),
+    ];
+    if let Some(total_tokens) = summary.get(meta::TOTAL_TOKENS).and_then(Value::as_u64) {
+        parts.push(format!("total_tokens={total_tokens}"));
+    }
+    format!("summary: {}", parts.join(" "))
 }
 
 fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &ToolResult) {
@@ -267,6 +275,9 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 &result.metadata,
                 meta::CONCURRENCY,
             );
+            if let Some(summary) = result.metadata.get(meta::SUMMARY) {
+                push_meta_value(lines, label::TOTAL_TOKENS, summary, meta::TOTAL_TOKENS);
+            }
         }
         Some(ToolCapability::WebSearch) => {
             push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
@@ -535,7 +546,7 @@ mod tests {
                 "parallel_subagents",
                 true,
                 "child output",
-                json!({"summary":{"total":1,"completed":1,"failed":0}}),
+                json!({"summary":{"total":1,"completed":1,"failed":0,"total_tokens":12345}}),
             ),
         );
 
@@ -550,10 +561,35 @@ mod tests {
         assert!(block.contains("STATUS: success"), "{block}");
         assert!(block.contains("TASK_COUNT: 1"), "{block}");
         assert!(block.contains("TASK_IDS: g1"), "{block}");
+        assert!(block.contains("TOTAL_TOKENS: 12345"), "{block}");
         assert!(
-            block.contains("summary: total=1 completed=1 failed=0"),
+            block.contains("summary: total=1 completed=1 failed=0 total_tokens=12345"),
             "{block}"
         );
+        assert!(!block.contains("child output"), "{block}");
+    }
+
+    #[test]
+    fn parallel_subagents_tool_block_omits_aggregate_tokens_when_summary_usage_unknown() {
+        let block = format_tool_block(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"known"},{"intent":"unknown"}],"concurrency":2}),
+            ),
+            &result(
+                "parallel_subagents",
+                true,
+                "child output",
+                json!({"summary":{"total":2,"completed":2,"failed":0}}),
+            ),
+        );
+
+        assert!(
+            block.contains("summary: total=2 completed=2 failed=0"),
+            "{block}"
+        );
+        assert!(!block.contains("TOTAL_TOKENS:"), "{block}");
+        assert!(!block.contains("total_tokens="), "{block}");
         assert!(!block.contains("child output"), "{block}");
     }
 

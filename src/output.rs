@@ -1361,6 +1361,9 @@ fn tool_metadata(call: &ToolCall, result: &ToolResult) -> Vec<(String, String)> 
                 }
             }
             if let Some(summary) = result.metadata.get(meta::SUMMARY) {
+                if let Some(value) = scalar_value(summary.get(meta::TOTAL_TOKENS)) {
+                    metadata.push((summary_label::TOTAL_TOKENS.to_string(), value));
+                }
                 for key in [meta::TOTAL, meta::COMPLETED, meta::FAILED] {
                     if let Some(value) = scalar_value(summary.get(key)) {
                         metadata.push((key.to_string(), value));
@@ -1458,6 +1461,7 @@ fn display_metadata_key(key: &str) -> String {
         summary_label::TIMED_OUT => "timed_out".to_string(),
         summary_label::MATCHES_RETURNED => "matches".to_string(),
         summary_label::IDENTITIES => "identities".to_string(),
+        summary_label::TOTAL_TOKENS => "tokens".to_string(),
         other => other.replace('_', " "),
     }
 }
@@ -2150,7 +2154,7 @@ mod tests {
                 "parallel_subagents",
                 true,
                 "{\"summary\":{}}",
-                json!({"summary":{"total":2,"completed":2,"failed":0}}),
+                json!({"summary":{"total":2,"completed":2,"failed":0,"total_tokens":12345}}),
             ),
         );
 
@@ -2159,6 +2163,7 @@ mod tests {
             summary.metadata,
             vec![
                 ("tasks".to_string(), "2".to_string()),
+                ("total_tokens".to_string(), "12345".to_string()),
                 ("total".to_string(), "2".to_string()),
                 ("completed".to_string(), "2".to_string()),
                 ("failed".to_string(), "0".to_string()),

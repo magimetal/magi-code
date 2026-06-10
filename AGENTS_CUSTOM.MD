@@ -8,6 +8,7 @@
 ## Subagent token usage
 
 - Child agent `OutputEvent::ContextUsage` is converted in `src/subagents/mod.rs::SubagentActivitySink` to `ActivityEvent::UsageUpdate` on task activity id; TUI merges it through `src/tui/state/transcript_state.rs::merge_context_usage` and renders compact `ctx %/limit` on `parallel_subagents` live transcript rows.
+- Completed child agent exact provider usage is summed in `src/agent/provider_stream.rs` into `AgentRunOutput.total_tokens`; `src/subagents/mod.rs` copies it into each `SubagentTaskResult.total_tokens` and aggregate `summary.total_tokens`; final display uses safe summary metadata only, not raw child output.
 
 ## Browser Tool Planning
 

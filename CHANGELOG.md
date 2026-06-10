@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added completed `parallel_subagents` token totals to safe tool metadata, print output, and Mission Control transcripts without exposing raw child output.
+
 ## [0.30.0] - 2026-06-10
 
 ### Added
