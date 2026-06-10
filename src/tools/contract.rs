@@ -24,6 +24,9 @@ pub(crate) mod arg_key {
     pub(crate) const RECENCY_FILTER: &str = "recencyFilter";
     pub(crate) const DOMAIN_FILTER: &str = "domainFilter";
     pub(crate) const MAX_TOKENS: &str = "maxTokens";
+    pub(crate) const MODE: &str = "mode";
+    pub(crate) const CONNECT_URL: &str = "connectUrl";
+    pub(crate) const IGNORE_HTTPS_ERRORS: &str = "ignoreHttpsErrors";
 }
 
 pub(crate) mod display_label {
@@ -56,6 +59,11 @@ pub(crate) mod display_label {
     pub(crate) const RESULTS: &str = "RESULTS";
     pub(crate) const INCLUDE_CONTENT: &str = "INCLUDE_CONTENT";
     pub(crate) const TRUNCATED: &str = "TRUNCATED";
+    pub(crate) const MODE: &str = "MODE";
+    pub(crate) const ACTION: &str = "ACTION";
+    pub(crate) const CONNECT_URL: &str = "CONNECT_URL";
+    pub(crate) const IGNORE_HTTPS_ERRORS: &str = "IGNORE_HTTPS_ERRORS";
+    pub(crate) const SCREENSHOT_PATH: &str = "SCREENSHOT_PATH";
 }
 
 pub(crate) mod metadata_key {
@@ -106,6 +114,12 @@ pub(crate) mod metadata_key {
     pub(crate) const RATE_LIMITED: &str = "rate_limited";
     pub(crate) const MAX_TOKENS: &str = "max_tokens";
     pub(crate) const CHAR_BUDGET: &str = "char_budget";
+    pub(crate) const ACTION: &str = "action";
+    pub(crate) const COMMAND: &str = "command";
+    pub(crate) const MODE: &str = "mode";
+    pub(crate) const CONNECT_URL: &str = "connect_url";
+    pub(crate) const IGNORE_HTTPS_ERRORS: &str = "ignore_https_errors";
+    pub(crate) const SCREENSHOT_PATH: &str = "screenshot_path";
 }
 
 pub(crate) mod summary_metadata_label {
@@ -136,6 +150,7 @@ pub(crate) mod tool_name {
     pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
     pub(crate) const WEB_SEARCH: &str = "web_search";
     pub(crate) const CODE_SEARCH: &str = "code_search";
+    pub(crate) const BROWSER: &str = "browser";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];

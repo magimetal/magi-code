@@ -9,6 +9,10 @@
 
 - Child agent `OutputEvent::ContextUsage` is converted in `src/subagents/mod.rs::SubagentActivitySink` to `ActivityEvent::UsageUpdate` on task activity id; TUI merges it through `src/tui/state/transcript_state.rs::merge_context_usage` and renders compact `ctx %/limit` on `parallel_subagents` live transcript rows.
 
+## Browser Tool Planning
+
+- Browser tool reference implementation lives at `/Users/magimetal/Dev/pi/pi-dev-browser`; key files: `extensions/dev-browser-core.ts` for grammar/script generation, `extensions/dev-browser.ts` for tool schema/runtime, `docs/commands.md` for command contract.
+
 ## Herdr
 
 - Herdr hook report ordering is keyed by `params.source`. Herdr ignores reports with `seq <= last_seq`, so magi-code Herdr `seq` values must stay process-monotonic across reporter instances that share `custom:magi-code`.

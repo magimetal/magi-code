@@ -10,6 +10,10 @@ pub(crate) const CODE_SEARCH_DEFAULT_MAX_TOKENS: u64 = 5_000;
 pub(crate) const CODE_SEARCH_MIN_MAX_TOKENS: u64 = 1_000;
 pub(crate) const CODE_SEARCH_MAX_MAX_TOKENS: u64 = 10_000;
 
+pub(crate) const BROWSER_TIMEOUT_SECS: u64 = 60;
+pub(crate) const BROWSER_STDOUT_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const BROWSER_STDERR_MAX_BYTES: usize = 16 * 1024;
+
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const FFGREP_OUTPUT_MAX_BYTES: usize = 64 * 1024;
@@ -105,6 +109,47 @@ impl BashArgs {
             anyhow::bail!("timeout must be between 1 and 300 seconds");
         }
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum BrowserModeArg {
+    Headless,
+    Headed,
+    Connect,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BrowserArgs {
+    pub(crate) command: String,
+    pub(crate) mode: Option<BrowserModeArg>,
+    #[serde(rename = "connectUrl")]
+    pub(crate) connect_url: Option<String>,
+    #[serde(rename = "ignoreHttpsErrors")]
+    pub(crate) ignore_https_errors: Option<bool>,
+}
+
+impl BrowserArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.command = self.command.trim().to_string();
+        if self.command.is_empty() {
+            anyhow::bail!("command must not be empty");
+        }
+        if let Some(connect_url) = self.connect_url.take() {
+            let connect_url = connect_url.trim().to_string();
+            if !connect_url.is_empty() {
+                self.connect_url = Some(connect_url);
+            }
+        }
+        if self.connect_url.is_some() && self.mode != Some(BrowserModeArg::Connect) {
+            anyhow::bail!("connectUrl requires mode \"connect\"");
+        }
+        if self.mode == Some(BrowserModeArg::Connect) && self.ignore_https_errors.is_some() {
+            anyhow::bail!("ignoreHttpsErrors cannot be used with mode \"connect\"");
+        }
+        Ok(self)
     }
 }
 

@@ -290,6 +290,44 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::RESULTS, &result.metadata, meta::RESULTS);
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
+        Some(ToolCapability::Browser) => {
+            push_arg_string(lines, label::COMMAND, &call.arguments, arg_key::COMMAND);
+            push_arg_or_meta_string(
+                lines,
+                label::MODE,
+                &call.arguments,
+                &result.metadata,
+                meta::MODE,
+            );
+            push_meta_value(lines, label::ACTION, &result.metadata, meta::ACTION);
+            push_meta_value(
+                lines,
+                label::CONNECT_URL,
+                &result.metadata,
+                meta::CONNECT_URL,
+            );
+            push_meta_value(
+                lines,
+                label::IGNORE_HTTPS_ERRORS,
+                &result.metadata,
+                meta::IGNORE_HTTPS_ERRORS,
+            );
+            push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
+            push_meta_value(lines, label::TIMED_OUT, &result.metadata, meta::TIMED_OUT);
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+            push_meta_value(
+                lines,
+                label::SCREENSHOT_PATH,
+                &result.metadata,
+                meta::SCREENSHOT_PATH,
+            );
+            push_meta_value(
+                lines,
+                label::CLEANUP_WARNING,
+                &result.metadata,
+                meta::CLEANUP_WARNING,
+            );
+        }
         None => append_safe_scalar_arguments(lines, &call.arguments),
     }
 }
@@ -900,6 +938,43 @@ mod tests {
         assert!(code.contains("QUERY: reqwest timeout"));
         assert!(code.contains("RESULTS: 3"));
         assert!(code.contains("TRUNCATED: true"));
+    }
+
+    #[test]
+    fn browser_tool_block_shows_safe_metadata() {
+        let block = format_tool_block(
+            &call(
+                "browser",
+                json!({"command":"snapshot -i","mode":"connect","connectUrl":"http://user:secret@localhost:9222?token=sk-liveSecret123456"}),
+            ),
+            &result(
+                "browser",
+                false,
+                "dev-browser failed with token=sk-resultSecret123456",
+                json!({
+                    "action":"snapshot",
+                    "mode":"connect",
+                    "connect_url":"http://<redacted>@localhost:9222?<redacted>",
+                    "ignore_https_errors":false,
+                    "exit_code":7,
+                    "timed_out":false,
+                    "truncated":false,
+                    "screenshot_path":"/tmp/screen.png"
+                }),
+            ),
+        );
+
+        assert!(block.contains("COMMAND: snapshot -i"));
+        assert!(block.contains("MODE: connect"));
+        assert!(block.contains("ACTION: snapshot"));
+        assert!(block.contains("CONNECT_URL: http://<redacted>@localhost:9222?<redacted>"));
+        assert!(block.contains("EXIT_CODE: 7"));
+        assert!(block.contains("TIMED_OUT: false"));
+        assert!(block.contains("TRUNCATED: false"));
+        assert!(block.contains("SCREENSHOT_PATH: /tmp/screen.png"));
+        assert!(block.contains("<redacted>"));
+        assert!(!block.contains("sk-liveSecret"));
+        assert!(!block.contains("sk-resultSecret"));
     }
 
     #[test]

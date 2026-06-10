@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a first-class `browser` tool backed by the external `dev-browser` CLI, including headless/headed/connect transports, strict command grammar, bounded output, display metadata, and documentation.
 - Added live subagent context usage display for `parallel_subagents` transcript cards in Mission Control, showing child context pressure as subagent tasks run.
 ### Fixed
 

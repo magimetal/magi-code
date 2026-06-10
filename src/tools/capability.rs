@@ -1,6 +1,7 @@
 use super::{
     args::{
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, CODE_SEARCH_DEFAULT_MAX_TOKENS,
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES,
+        BROWSER_STDOUT_MAX_BYTES, BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS,
         CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FFFIND_DEFAULT_LIMIT,
         FFFIND_MAX_LIMIT, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
@@ -22,13 +23,15 @@ pub enum ToolCapability {
     Fffind,
     Skill,
     ParallelSubagents,
+    Browser,
     WebSearch,
     CodeSearch,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 10] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
     ToolCapability::Read,
     ToolCapability::Bash,
+    ToolCapability::Browser,
     ToolCapability::Edit,
     ToolCapability::Write,
     ToolCapability::Ffgrep,
@@ -44,6 +47,7 @@ impl ToolCapability {
         match self {
             Self::Read => tool_name::READ,
             Self::Bash => tool_name::BASH,
+            Self::Browser => tool_name::BROWSER,
             Self::Edit => tool_name::EDIT,
             Self::Write => tool_name::WRITE,
             Self::Ffgrep => tool_name::FFGREP,
@@ -76,6 +80,9 @@ impl ToolCapability {
             }
             Self::Bash => {
                 "Run a non-interactive shell command from cwd using the host shell (bash on Unix, PowerShell on Windows) with configurable cwd-scope preflight, timeout, and bounded stdout/stderr capture."
+            }
+            Self::Browser => {
+                "Control a browser through the external dev-browser CLI. Supports open, snapshot, click, fill, type, select, press, scroll, get, wait, screenshot, and close commands with headless/headed/connect modes."
             }
             Self::Edit => {
                 "Apply up to 64 exact text replacements to one bounded-size UTF-8 file. Ambiguous multiple matches fail by default; set allow_multiple_matches=true to replace every non-overlapping occurrence. Relative paths are resolved under cwd; absolute paths are likely allowed."
@@ -135,6 +142,20 @@ impl ToolCapability {
                 "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,
                 "x-notSandboxed": true
+            }),
+            Self::Browser => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::COMMAND): {"type": "string", "minLength": 1},
+                    (arg_key::MODE): {"type": "string", "enum": ["headless", "headed", "connect"]},
+                    (arg_key::CONNECT_URL): {"type": "string"},
+                    (arg_key::IGNORE_HTTPS_ERRORS): {"type": "boolean"}
+                },
+                "required": [arg_key::COMMAND],
+                "additionalProperties": false,
+                "x-timeoutSeconds": BROWSER_TIMEOUT_SECS,
+                "x-stdoutMaxBytes": BROWSER_STDOUT_MAX_BYTES,
+                "x-stderrMaxBytes": BROWSER_STDERR_MAX_BYTES
             }),
             Self::Edit => json!({
                 "type": "object",
@@ -354,6 +375,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn browser_dispatch_name_and_schema_are_registered() {
+        assert_eq!(
+            ToolCapability::from_dispatch_name("browser"),
+            Some(ToolCapability::Browser)
+        );
+        let definitions = mvp_tool_definitions_json();
+        let browser = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "browser")
+            .expect("browser definition");
+        let parameters = &browser["parameters"];
+        assert_eq!(parameters["required"], json!(["command"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(
+            parameters["properties"]["mode"]["enum"],
+            json!(["headless", "headed", "connect"])
+        );
+        assert!(parameters["properties"].get("connectUrl").is_some());
+        assert!(parameters["properties"].get("ignoreHttpsErrors").is_some());
     }
 
     #[test]
