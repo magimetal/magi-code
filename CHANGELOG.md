@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added bang-prefixed bash mode so shell and Mission Control prompts beginning with `!` run through the local bash tool without provider authentication.
+
 ## [0.29.3] - 2026-06-10
 
 ### Added

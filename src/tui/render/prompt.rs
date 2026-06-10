@@ -21,9 +21,10 @@ pub(super) fn draw_prompt(
     state: &MissionControlState,
     running_status: Option<&'static str>,
 ) {
-    let block = prompt_block(state.is_prompt_focused())
-        .title(prompt_agent_title(state))
-        .title_bottom(prompt_status_title(state, running_status))
+    let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&state.input).is_some();
+    let block = prompt_block(state.is_prompt_focused(), is_bash_mode)
+        .title(prompt_agent_title(state, is_bash_mode))
+        .title_bottom(prompt_status_title(state, running_status, is_bash_mode))
         .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -142,21 +143,37 @@ fn line_with_selection_and_cursor(
     Line::from(spans)
 }
 
-fn prompt_block(active: bool) -> Block<'static> {
+fn prompt_block(active: bool, is_bash_mode: bool) -> Block<'static> {
     bordered_block()
-        .border_style(MATRIX_GREEN.border(active))
+        .border_style(if is_bash_mode {
+            MATRIX_GREEN.bash_border(active)
+        } else {
+            MATRIX_GREEN.border(active)
+        })
         .style(MATRIX_GREEN.app())
 }
 
-fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
+fn prompt_agent_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'static> {
+    let title_style = if is_bash_mode {
+        MATRIX_GREEN.bash_title(state.is_prompt_focused())
+    } else {
+        MATRIX_GREEN.title(state.is_prompt_focused())
+    };
+    let accent_style = if is_bash_mode {
+        MATRIX_GREEN.bash_accent(state.is_prompt_focused())
+    } else {
+        MATRIX_GREEN.muted(state.is_prompt_focused())
+    };
+    let prompt_label = if is_bash_mode {
+        "Bash Mode "
+    } else {
+        "Prompt "
+    };
     Line::from(vec![
-        Span::styled(" ", MATRIX_GREEN.title(state.is_prompt_focused())),
-        Span::styled("Prompt ", MATRIX_GREEN.title(state.is_prompt_focused())),
+        Span::styled(" ", title_style),
+        Span::styled(prompt_label, title_style),
         hotkey_span("[Ctrl-P]"),
-        Span::styled(
-            PADDED_INLINE_SEPARATOR,
-            MATRIX_GREEN.muted(state.is_prompt_focused()),
-        ),
+        Span::styled(PADDED_INLINE_SEPARATOR, accent_style),
         hotkey_span("[Shift-Tab]"),
         Span::styled(
             format!(" Agent: {}", state.selected_primary_agent_name()),
@@ -169,19 +186,26 @@ fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
 fn prompt_status_title(
     state: &MissionControlState,
     running_status: Option<&'static str>,
+    is_bash_mode: bool,
 ) -> Line<'static> {
     if state.status.is_empty() && !state.running_prompt_cancelable() && running_status.is_none() {
         return Line::default();
     }
 
-    let title_style = MATRIX_GREEN.title(state.is_prompt_focused());
+    let title_style = if is_bash_mode {
+        MATRIX_GREEN.bash_title(state.is_prompt_focused())
+    } else {
+        MATRIX_GREEN.title(state.is_prompt_focused())
+    };
+    let accent_style = if is_bash_mode {
+        MATRIX_GREEN.bash_accent(state.is_prompt_focused())
+    } else {
+        MATRIX_GREEN.accent(state.is_prompt_focused())
+    };
     let mut spans = Vec::new();
     spans.push(Span::styled(" ", title_style));
     if let Some(running_status) = running_status {
-        spans.push(Span::styled(
-            format!("{running_status} "),
-            MATRIX_GREEN.accent(state.is_prompt_focused()),
-        ));
+        spans.push(Span::styled(format!("{running_status} "), accent_style));
     }
     if !state.status.is_empty() {
         spans.push(Span::styled(state.status.clone(), title_style));
@@ -326,4 +350,53 @@ pub(super) fn draw_autocomplete(
         Paragraph::new(lines).style(MATRIX_GREEN.panel_alt()),
         text_area,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn rendered_prompt_buffer(state: &MissionControlState) -> ratatui::buffer::Buffer {
+        let backend = TestBackend::new(80, 6);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw_prompt(frame, Rect::new(0, 0, 80, 6), state, None))
+            .unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    fn contains_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> bool {
+        (0..buffer.area.height).any(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .contains(needle)
+        })
+    }
+
+    #[test]
+    fn prompt_bash_mode_border_turns_yellow_for_bang_input() {
+        let mut state = MissionControlState::default();
+        state.input = "!git status".to_string();
+        state.provider_ready = true;
+
+        let buffer = rendered_prompt_buffer(&state);
+
+        assert_eq!(buffer[(0, 0)].fg, MATRIX_GREEN.bash_yellow);
+        assert!(contains_text(&buffer, "Bash Mode"));
+    }
+
+    #[test]
+    fn prompt_normal_border_stays_green_without_bang_input() {
+        let mut state = MissionControlState::default();
+        state.input = "git status".to_string();
+        state.provider_ready = true;
+
+        let buffer = rendered_prompt_buffer(&state);
+
+        assert_eq!(buffer[(0, 0)].fg, MATRIX_GREEN.green_bright);
+        assert!(contains_text(&buffer, "Prompt"));
+        assert!(!contains_text(&buffer, "Bash Mode"));
+    }
 }

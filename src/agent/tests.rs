@@ -4754,3 +4754,66 @@ fn extremely_small_context_budget_fails_before_provider() {
     assert!(error.contains("exceeding threshold"));
     assert!(provider.requests().is_empty());
 }
+
+#[test]
+fn bash_mode_runner_emits_tool_events_and_session_without_auth() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths,
+    };
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let skills = SkillDiscovery::default();
+    let mut sink = CapturingOutputSink::default();
+
+    let output = runner::run_bash_mode_once(
+        &config,
+        &skills,
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf hi",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            invocation_mode: crate::output::InvocationMode::Shell,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(
+        output.tool_results[0].success,
+        "{}",
+        output.tool_results[0].content
+    );
+    assert_eq!(output.tool_results[0].metadata["stdout"], "hi");
+    assert!(matches!(sink.outputs[0], OutputEvent::SessionHeader { .. }));
+    assert!(
+        matches!(sink.outputs[1], OutputEvent::UserPrompt { ref text } if text == "!printf hi")
+    );
+    assert!(sink.outputs.iter().any(
+        |event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.name == "bash")
+    ));
+    assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["stdout"] == "hi")));
+    let events = session.read_events().unwrap();
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect();
+    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
+    assert_eq!(events[0].payload["text"], "!printf hi");
+    assert_eq!(events[1].payload["name"], "bash");
+    assert_eq!(events[2].payload["result"]["metadata"]["stdout"], "hi");
+}

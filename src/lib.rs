@@ -1,4 +1,5 @@
 mod agent;
+mod bash_mode;
 mod cli;
 pub mod commands;
 mod compaction;

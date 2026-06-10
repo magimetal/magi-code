@@ -16,6 +16,8 @@ pub(crate) struct MissionControlTheme {
     pub(crate) green: Color,
     pub(crate) green_bright: Color,
     pub(crate) green_neon: Color,
+    pub(crate) bash_yellow: Color,
+    pub(crate) bash_yellow_dim: Color,
     pub(crate) mint: Color,
     pub(crate) text: Color,
     pub(crate) success_bg: Color,
@@ -36,6 +38,8 @@ pub(crate) const MATRIX_GREEN: MissionControlTheme = MissionControlTheme {
     green: Color::Rgb(0x00, 0xd1, 0x5f),
     green_bright: Color::Rgb(0x00, 0xff, 0x66),
     green_neon: Color::Rgb(0x66, 0xff, 0x99),
+    bash_yellow: Color::Rgb(0xff, 0xd7, 0x5f),
+    bash_yellow_dim: Color::Rgb(0xb8, 0x94, 0x3a),
     mint: Color::Rgb(0xb8, 0xff, 0xd0),
     text: Color::Rgb(0xd9, 0xff, 0xe5),
     success_bg: Color::Rgb(0x00, 0x26, 0x0f),
@@ -70,6 +74,31 @@ impl MissionControlTheme {
                 self.border_dark
             })
             .bg(self.background)
+    }
+
+    pub(crate) const fn bash_border(self, active: bool) -> Style {
+        Style::new()
+            .fg(if active {
+                self.bash_yellow
+            } else {
+                self.bash_yellow_dim
+            })
+            .bg(self.background)
+    }
+
+    pub(crate) const fn bash_title(self, active: bool) -> Style {
+        Style::new()
+            .fg(if active {
+                self.bash_yellow
+            } else {
+                self.bash_yellow_dim
+            })
+            .bg(self.background)
+            .add_modifier(Modifier::BOLD)
+    }
+
+    pub(crate) const fn bash_accent(self, _active: bool) -> Style {
+        Style::new().fg(self.bash_yellow).bg(self.background)
     }
 
     pub(crate) const fn border_alt(self) -> Style {

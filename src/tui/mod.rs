@@ -47,7 +47,7 @@ use crate::commands::BuiltInCommand;
 use crate::{
     agent::runner::{
         ProviderRunOptions, append_primary_agent_to_main_prompt,
-        new_parent_agent_with_subagent_profiles, run_provider_once_streaming,
+        new_parent_agent_with_subagent_profiles, run_bash_mode_once, run_provider_once_streaming,
     },
     commands::CommandRegistry,
     config::{EffectiveConfig, TuiEffectMode},
@@ -1735,7 +1735,10 @@ impl MissionControlApp {
             .unwrap_or_else(|| self.config.clone());
         run_config.model = Some(self.state.model.clone());
         run_config.thinking_level = ui_state.thinking_level;
-        let auth_state =
+        let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
+        let auth_state = if is_bash_mode {
+            self.state.auth_state.clone()
+        } else {
             match crate::login::refreshed_auth_state(&run_config.paths, &self.state.auth_state) {
                 Ok(auth_state) => auth_state,
                 Err(error) => {
@@ -1744,20 +1747,23 @@ impl MissionControlApp {
                     let _ = send_critical(&sender, TuiEvent::Error(message));
                     return false;
                 }
-            };
-        if auth_state.is_ready() {
-            self.state.auth_state = auth_state.clone();
-            ui_state.provider_ready = true;
-            run_config.auth = auth_state.credential().cloned();
-        } else {
-            ui_state.provider_ready = false;
+            }
+        };
+        if !is_bash_mode {
+            if auth_state.is_ready() {
+                self.state.auth_state = auth_state.clone();
+                ui_state.provider_ready = true;
+                run_config.auth = auth_state.credential().cloned();
+            } else {
+                ui_state.provider_ready = false;
+            }
         }
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
         let skills = self.skills.clone();
         let selected_primary_agent = ui_state.selected_primary_agent_profile();
-        if !auth_state.is_ready() {
+        if !is_bash_mode && !auth_state.is_ready() {
             let message = format!("provider not configured for '{}'", auth_state.provider());
             let _ = record_session_event(
                 session.as_ref(),
@@ -1769,7 +1775,11 @@ impl MissionControlApp {
             return false;
         }
         ui_state.start_running_prompt(prompt.clone());
-        ui_state.status = "running prompt…".to_string();
+        ui_state.status = if is_bash_mode {
+            "bash-mode: running command…".to_string()
+        } else {
+            "running prompt…".to_string()
+        };
         self.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(WorkerOutcomeState::default());
@@ -1799,22 +1809,40 @@ impl MissionControlApp {
                         },
                     );
                 });
-            let result = run_provider_once_streaming(
-                &run_config,
-                &instructions,
-                &skills,
-                ProviderRunOptions {
-                    settings: None,
-                    prompt: &prompt,
-                    session: session.as_ref(),
-                    cwd: &cwd,
-                    output_sink: Some(&mut sink),
-                    selected_primary_agent,
-                    cancellation: Some(Arc::clone(&worker_cancel)),
-                    session_title_notifier: Some(title_notifier),
-                    invocation_mode: crate::output::InvocationMode::MissionControl,
-                },
-            );
+            let result = if is_bash_mode {
+                run_bash_mode_once(
+                    &run_config,
+                    &skills,
+                    ProviderRunOptions {
+                        settings: None,
+                        prompt: &prompt,
+                        session: session.as_ref(),
+                        cwd: &cwd,
+                        output_sink: Some(&mut sink),
+                        selected_primary_agent: None,
+                        cancellation: Some(Arc::clone(&worker_cancel)),
+                        session_title_notifier: None,
+                        invocation_mode: crate::output::InvocationMode::MissionControl,
+                    },
+                )
+            } else {
+                run_provider_once_streaming(
+                    &run_config,
+                    &instructions,
+                    &skills,
+                    ProviderRunOptions {
+                        settings: None,
+                        prompt: &prompt,
+                        session: session.as_ref(),
+                        cwd: &cwd,
+                        output_sink: Some(&mut sink),
+                        selected_primary_agent,
+                        cancellation: Some(Arc::clone(&worker_cancel)),
+                        session_title_notifier: Some(title_notifier),
+                        invocation_mode: crate::output::InvocationMode::MissionControl,
+                    },
+                )
+            };
             if worker_cancel.load(Ordering::SeqCst) {
                 send_completion(
                     &sender,
@@ -5334,5 +5362,72 @@ mod tests {
         assert_eq!(target_events.len(), target_before + 1);
         assert_eq!(target_events.last().unwrap().session_id, target.id());
         assert_eq!(target_events.last().unwrap().event_type, "diagnostic");
+    }
+
+    #[test]
+    fn bang_prompt_submit_starts_bash_worker_without_provider_auth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(32);
+        let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
+        app.state.auth_state = crate::config::AuthState::Missing {
+            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+        let mut ui_state = state::MissionControlState::default();
+        let mut pacer = VisualPacer::default();
+
+        let accepted = app.submit_with_pacer(
+            "!printf hi".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+            &mut pacer,
+        );
+
+        assert!(accepted);
+        assert_eq!(ui_state.status, "bash-mode: running command…");
+        assert!(app.active_run);
+
+        let mut saw_user_prompt = false;
+        let mut saw_tool_result = false;
+        let mut errors = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "timed out waiting for bash-mode worker"
+            );
+            match receiver.recv_timeout(remaining).unwrap() {
+                TuiEvent::Output(OutputEvent::UserPrompt { text }) => {
+                    saw_user_prompt |= text == "!printf hi";
+                }
+                TuiEvent::Output(OutputEvent::ToolResult { call, result, .. }) => {
+                    saw_tool_result |= call.name == "bash" && result.metadata["stdout"] == "hi";
+                }
+                TuiEvent::Error(message) => errors.push(message),
+                TuiEvent::RunFinished => break,
+                _ => {}
+            }
+        }
+        if let Some(worker) = app.worker.take() {
+            worker.handle.join().unwrap();
+        }
+
+        assert!(saw_user_prompt);
+        assert!(saw_tool_result);
+        assert!(
+            errors
+                .iter()
+                .all(|message| !message.contains("provider not configured")),
+            "errors: {errors:?}"
+        );
+        let events = session.read_events().unwrap();
+        assert!(
+            events.iter().any(|event| event.event_type == "tool_result"
+                && event.payload["result"]["metadata"]["stdout"] == "hi"),
+            "events: {events:?}"
+        );
     }
 }
