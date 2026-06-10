@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control Activity tree to show primary reasoning summary line-items alongside transcript reasoning summaries, matching subagent reasoning visibility.
+
 ## [0.30.0] - 2026-06-10
 
 ### Added
