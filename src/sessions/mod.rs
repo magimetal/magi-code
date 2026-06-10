@@ -608,40 +608,43 @@ fn required_non_blank_payload_string(
         .ok_or_else(|| format!("ignored malformed compaction checkpoint at event_index={event_index}: missing_{key}"))
 }
 
-pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
-    let mut latest = None;
-    for event in session.read_events_tolerant()?.events {
-        if event.kind() == Some(SessionEventKind::SessionTitle)
-            && let Some(title) = event.payload.get("title").and_then(Value::as_str)
-            && let Some(title) = sanitize_session_title(title)
-        {
-            latest = Some(title);
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionTitleMetadata {
+    pub(crate) latest_title: Option<String>,
+    pub(crate) user_input_count: usize,
+    pub(crate) first_user_input_text: Option<String>,
+}
+
+pub(crate) fn session_title_metadata(session: &Session) -> anyhow::Result<SessionTitleMetadata> {
+    let mut metadata = SessionTitleMetadata::default();
+    session.visit_events_tolerant_bounded(usize::MAX, usize::MAX, |event| match event.kind() {
+        Some(SessionEventKind::SessionTitle) => {
+            if let Some(title) = event.payload.get("title").and_then(Value::as_str)
+                && let Some(title) = sanitize_session_title(title)
+            {
+                metadata.latest_title = Some(title);
+            }
         }
-    }
-    Ok(latest)
+        Some(SessionEventKind::UserInput) => {
+            metadata.user_input_count = metadata.user_input_count.saturating_add(1);
+            if metadata.first_user_input_text.is_none()
+                && let Some(text) = event.payload.get("text").and_then(Value::as_str)
+                && !text.trim().is_empty()
+            {
+                metadata.first_user_input_text = Some(text.to_string());
+            }
+        }
+        _ => {}
+    })?;
+    Ok(metadata)
+}
+
+pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>> {
+    Ok(session_title_metadata(session)?.latest_title)
 }
 
 pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
-    Ok(session
-        .read_events_tolerant()?
-        .events
-        .into_iter()
-        .filter(|event| event.kind() == Some(SessionEventKind::UserInput))
-        .count())
-}
-
-pub(crate) fn first_session_user_input_text(session: &Session) -> anyhow::Result<Option<String>> {
-    Ok(session
-        .read_events_tolerant()?
-        .events
-        .into_iter()
-        .find_map(|event| {
-            (event.kind() == Some(SessionEventKind::UserInput))
-                .then(|| event.payload.get("text")?.as_str())
-                .flatten()
-                .map(str::to_string)
-                .filter(|text| !text.trim().is_empty())
-        }))
+    Ok(session_title_metadata(session)?.user_input_count)
 }
 
 pub fn validate_session_id(id: String) -> anyhow::Result<String> {
@@ -884,12 +887,25 @@ impl Session {
         max_lines: usize,
         max_bytes: usize,
     ) -> anyhow::Result<TolerantSessionEvents> {
+        let mut events = Vec::new();
+        let diagnostics = self.visit_events_tolerant_bounded(max_lines, max_bytes, |event| {
+            events.push(event);
+        })?;
+        Ok(TolerantSessionEvents {
+            events,
+            diagnostics,
+        })
+    }
+
+    fn visit_events_tolerant_bounded(
+        &self,
+        max_lines: usize,
+        max_bytes: usize,
+        mut visit: impl FnMut(SessionEvent),
+    ) -> anyhow::Result<Vec<SessionReadDiagnostic>> {
         validate_session_id(self.id.clone())?;
         if !self.path.exists() {
-            return Ok(TolerantSessionEvents {
-                events: Vec::new(),
-                diagnostics: Vec::new(),
-            });
+            return Ok(Vec::new());
         }
         let metadata_len = fs::metadata(&self.path)
             .map(|metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
@@ -902,7 +918,6 @@ impl Session {
             );
         }
         let file = fs::File::open(&self.path)?;
-        let mut events = Vec::new();
         let mut diagnostics = Vec::new();
         let mut total_bytes = 0usize;
         for (index, line) in BufReader::new(file).lines().enumerate() {
@@ -929,7 +944,7 @@ impl Session {
                         );
                     }
                     match serde_json::from_str::<SessionEvent>(&line) {
-                        Ok(event) => events.push(event),
+                        Ok(event) => visit(event),
                         Err(error) => diagnostics.push(SessionReadDiagnostic {
                             line: line_number,
                             message: format!(
@@ -950,10 +965,7 @@ impl Session {
                 }),
             }
         }
-        Ok(TolerantSessionEvents {
-            events,
-            diagnostics,
-        })
+        Ok(diagnostics)
     }
 
     pub fn read_recent_events_tolerant(
@@ -1247,7 +1259,7 @@ mod tests {
     }
 
     #[test]
-    fn first_session_user_input_text_uses_first_persisted_non_empty_text() {
+    fn session_title_metadata_uses_first_persisted_non_empty_text() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
@@ -1281,7 +1293,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            first_session_user_input_text(&session).unwrap().as_deref(),
+            session_title_metadata(&session)
+                .unwrap()
+                .first_user_input_text
+                .as_deref(),
             Some("first durable prompt")
         );
     }
@@ -1322,6 +1337,10 @@ mod tests {
         .unwrap();
 
         assert!(session.read_events().is_err());
+        let metadata = session_title_metadata(&session).unwrap();
+        assert_eq!(metadata.latest_title.as_deref(), Some("Latest title"));
+        assert_eq!(metadata.user_input_count, 1);
+        assert_eq!(metadata.first_user_input_text.as_deref(), Some("one"));
         assert_eq!(
             latest_session_title(&session).unwrap().as_deref(),
             Some("Latest title")

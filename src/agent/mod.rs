@@ -25,8 +25,9 @@ use self::{
 use crate::{
     agent::cancellation::AgentCancellation,
     context::{
-        ContextBudget, ContextCache, ContextCacheEntry, build_conversation_replay,
-        conversation_cache_material, project_provider_request_input_tokens,
+        ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount,
+        build_conversation_replay, conversation_cache_material,
+        project_provider_request_input_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
     hooks::HookRuntime,
@@ -245,6 +246,33 @@ impl Drop for TitleGenerationGuard {
         if !self.cancellation.is_canceled() {
             self.finish();
         }
+    }
+}
+
+#[derive(Default)]
+struct RequestTokenProjectionCache {
+    last: Option<(ProviderRequest, ContextTokenCount)>,
+}
+
+impl RequestTokenProjectionCache {
+    fn project(&mut self, provider_id: &str, request: &ProviderRequest) -> ContextTokenCount {
+        self.project_with(request, |request| {
+            project_provider_request_input_tokens(provider_id, request)
+        })
+    }
+
+    fn project_with<F>(&mut self, request: &ProviderRequest, mut project: F) -> ContextTokenCount
+    where
+        F: FnMut(&ProviderRequest) -> ContextTokenCount,
+    {
+        if let Some((cached_request, projection)) = &self.last
+            && cached_request == request
+        {
+            return *projection;
+        }
+        let projection = project(request);
+        self.last = Some((request.clone(), projection));
+        projection
     }
 }
 
@@ -523,9 +551,25 @@ impl AgentSession {
             prompt_cache_key.as_deref(),
             run.tools,
         );
-        self.ensure_request_context_fits(&initial_request)?;
+        let mut request_projection_cache = RequestTokenProjectionCache::default();
+        let initial_context_projection = (self.context_budget.enabled
+            || self.context_cache_dir.is_some())
+        .then(|| {
+            self.project_and_ensure_request_context_fits(
+                &initial_request,
+                &mut request_projection_cache,
+            )
+        })
+        .transpose()?;
         let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
-        if let Err(error) = self.record_context_cache(&initial_request, run.session, run.cwd) {
+        if let Some(initial_context_projection) = initial_context_projection
+            && let Err(error) = self.record_context_cache(
+                &initial_request,
+                initial_context_projection.tokens,
+                run.session,
+                run.cwd,
+            )
+        {
             session_persistence.warn_once(&mut run.output_sink, &error)?;
         }
         session_persistence
@@ -537,9 +581,15 @@ impl AgentSession {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
             })?;
         let mut title_handle = None;
-        if let (Some(session), Some(job)) = (run.session, run.session_title_job.take())
-            && crate::sessions::titles::should_start_title_generation(session)
+        if let (Some(session), Some(mut job)) = (run.session, run.session_title_job.take())
+            && let Ok(metadata) =
+                crate::sessions::titles::should_start_title_generation_metadata(session)
+            && metadata.latest_title.is_none()
+            && metadata.user_input_count == 1
         {
+            if let Some(first_prompt) = metadata.first_user_input_text {
+                job.first_prompt = first_prompt;
+            }
             title_handle = Some(crate::sessions::titles::spawn_background(job));
         }
         let mut title_guard =
@@ -585,9 +635,8 @@ impl AgentSession {
                 prompt_cache_key.as_deref(),
                 run.tools,
             );
-            self.ensure_request_context_fits(&request)?;
-            let context_projection =
-                project_provider_request_input_tokens(&self.provider_id, &request);
+            let context_projection = self
+                .project_and_ensure_request_context_fits(&request, &mut request_projection_cache)?;
             let current_request_sequence = request_sequence;
             request_sequence = request_sequence.saturating_add(1);
             if let Some(sink) = run.output_sink.as_deref_mut() {
@@ -719,15 +768,19 @@ impl AgentSession {
         }
     }
 
-    fn ensure_request_context_fits(&self, request: &ProviderRequest) -> anyhow::Result<()> {
+    fn project_and_ensure_request_context_fits(
+        &self,
+        request: &ProviderRequest,
+        projection_cache: &mut RequestTokenProjectionCache,
+    ) -> anyhow::Result<ContextTokenCount> {
+        let projection = projection_cache.project(&self.provider_id, request);
         if !self.context_budget.enabled {
-            return Ok(());
+            return Ok(projection);
         }
-        let estimated_tokens =
-            project_provider_request_input_tokens(&self.provider_id, request).tokens;
+        let estimated_tokens = projection.tokens;
         let threshold = self.context_budget.threshold_tokens();
         if estimated_tokens <= threshold {
-            return Ok(());
+            return Ok(projection);
         }
         anyhow::bail!(
             "full session history request is estimated at {estimated_tokens} tokens, exceeding threshold {threshold} tokens \
@@ -740,6 +793,7 @@ impl AgentSession {
     fn record_context_cache(
         &self,
         request: &ProviderRequest,
+        token_estimate: usize,
         session: Option<&Session>,
         cwd: &Path,
     ) -> anyhow::Result<()> {
@@ -754,8 +808,6 @@ impl AgentSession {
             request.conversation_items(),
         );
         let key = ContextCache::key_for_material(&input_material, &[]);
-        let token_estimate =
-            project_provider_request_input_tokens(&self.provider_id, request).tokens;
         let (status, error) = match cache.read(&key) {
             Ok(Some(_)) => ("hit", None),
             Ok(None) => match cache.write(&ContextCacheEntry {

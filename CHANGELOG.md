@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced CPU overhead across request context projection, model catalog enrichment, session metadata reads, skill discovery/tool loading, scoped FFF searches, and subagent scheduling by reusing cached or bounded work.
+
+### Fixed
+
+- Fixed custom provider model catalog cache invalidation so models.dev namespace changes do not reuse stale enriched metadata.
 ### Added
 
 - Added completed `parallel_subagents` token totals to safe tool metadata, print output, and Mission Control transcripts without exposing raw child output.
