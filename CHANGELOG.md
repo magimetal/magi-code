@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Herdr follow-up turn status reporting so fresh reporter instances keep process-monotonic sequence values and Herdr accepts working/idle transitions after the first turn.
+
 ## [0.29.3] - 2026-06-10
 
 ### Added
