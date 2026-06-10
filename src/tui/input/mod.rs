@@ -304,7 +304,8 @@ fn handle_key_inner_at(
     autocomplete_candidates: &[AutocompleteCandidate],
     now: Instant,
 ) -> InputAction {
-    if key.kind == KeyEventKind::Release {
+    let standalone_ctrl = is_standalone_ctrl_key(key);
+    if key.kind == KeyEventKind::Release && !standalone_ctrl {
         return InputAction::None;
     }
 
@@ -335,17 +336,8 @@ fn handle_key_inner_at(
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
 
-    if is_standalone_alt_key(key) {
-        if state
-            .last_standalone_alt
-            .is_some_and(|last| now.duration_since(last) <= DOUBLE_ALT_WINDOW)
-        {
-            state.focus_prompt();
-            state.show_help = false;
-            state.clear_pending_standalone_alt();
-        } else {
-            state.arm_standalone_alt(now);
-        }
+    if standalone_ctrl {
+        handle_standalone_ctrl_key(key, state, now);
         return InputAction::None;
     }
 
@@ -357,11 +349,11 @@ fn handle_key_inner_at(
         skills_modal: skills_modal_viewport,
     };
     if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
-        state.clear_pending_standalone_alt();
+        clear_standalone_ctrl_after_non_standalone_key(key, state);
         return action;
     }
 
-    state.clear_pending_standalone_alt();
+    clear_standalone_ctrl_after_non_standalone_key(key, state);
 
     if state.running_prompt_cancelable()
         && key.code == KeyCode::Char('c')
@@ -466,7 +458,43 @@ fn handle_key_inner_at(
     InputAction::None
 }
 
-const DOUBLE_ALT_WINDOW: Duration = Duration::from_millis(500);
+const DOUBLE_CTRL_WINDOW: Duration = Duration::from_millis(500);
+
+fn handle_standalone_ctrl_key(key: KeyEvent, state: &mut MissionControlState, now: Instant) {
+    match key.kind {
+        KeyEventKind::Press => {
+            handle_standalone_ctrl_tap(state, now);
+            state.suppress_next_standalone_ctrl_release();
+        }
+        KeyEventKind::Release => {
+            if !state.take_suppressed_standalone_ctrl_release() {
+                handle_standalone_ctrl_tap(state, now);
+            }
+        }
+        KeyEventKind::Repeat => {}
+    }
+}
+
+fn handle_standalone_ctrl_tap(state: &mut MissionControlState, now: Instant) {
+    if state
+        .last_standalone_ctrl
+        .is_some_and(|last| now.duration_since(last) <= DOUBLE_CTRL_WINDOW)
+    {
+        state.focus_prompt();
+        state.show_help = false;
+        state.clear_pending_standalone_ctrl();
+    } else {
+        state.arm_standalone_ctrl(now);
+    }
+}
+
+fn clear_standalone_ctrl_after_non_standalone_key(key: KeyEvent, state: &mut MissionControlState) {
+    let suppress_ctrl_release = key.modifiers.contains(KeyModifiers::CONTROL);
+    state.clear_pending_standalone_ctrl();
+    if suppress_ctrl_release {
+        state.suppress_next_standalone_ctrl_release();
+    }
+}
 
 fn refresh_autocomplete_after_key(
     state: &mut MissionControlState,
@@ -479,11 +507,16 @@ fn refresh_autocomplete_after_key(
     }
 }
 
-fn is_standalone_alt_key(key: KeyEvent) -> bool {
+fn is_standalone_ctrl_key(key: KeyEvent) -> bool {
     match key.code {
-        KeyCode::Null | KeyCode::Esc => key.modifiers == KeyModifiers::ALT,
-        KeyCode::Modifier(ModifierKeyCode::LeftAlt | ModifierKeyCode::RightAlt) => {
-            key.modifiers == KeyModifiers::ALT || key.modifiers == KeyModifiers::NONE
+        KeyCode::Modifier(ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl) => {
+            !key.modifiers.intersects(
+                KeyModifiers::SHIFT
+                    | KeyModifiers::ALT
+                    | KeyModifiers::SUPER
+                    | KeyModifiers::HYPER
+                    | KeyModifiers::META,
+            )
         }
         _ => false,
     }
@@ -763,6 +796,14 @@ mod tests {
 
     fn key_with_kind(code: KeyCode, kind: crossterm::event::KeyEventKind) -> KeyEvent {
         KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind)
+    }
+
+    fn modified_key_with_kind(
+        code: KeyCode,
+        modifiers: KeyModifiers,
+        kind: crossterm::event::KeyEventKind,
+    ) -> KeyEvent {
+        KeyEvent::new_with_kind(code, modifiers, kind)
     }
 
     fn state_with_activity() -> MissionControlState {
@@ -1063,50 +1104,84 @@ mod tests {
     }
 
     #[test]
-    fn double_alt_accepts_crossterm_standalone_left_and_right_alt_modifier_keys() {
+    fn double_ctrl_accepts_crossterm_standalone_left_and_right_ctrl_modifier_keys() {
         let mut state = MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         let first = Instant::now();
-        let left_alt = modified_key(
+        let left_ctrl = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::CONTROL,
+        );
+        let right_ctrl = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::RightControl),
+            KeyModifiers::CONTROL,
+        );
+
+        assert_eq!(
+            handle_key_at(left_ctrl, &mut state, KeyViewports::default(), &[], first),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_ctrl.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                right_ctrl,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_ctrl.is_none());
+    }
+
+    #[test]
+    fn double_ctrl_accepts_modifier_ctrl_keys_without_ctrl_modifier_flag() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let left_ctrl = key(KeyCode::Modifier(ModifierKeyCode::LeftControl));
+        let right_ctrl = key(KeyCode::Modifier(ModifierKeyCode::RightControl));
+
+        assert_eq!(
+            handle_key_at(left_ctrl, &mut state, KeyViewports::default(), &[], first),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_ctrl.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                right_ctrl,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_ctrl.is_none());
+    }
+
+    #[test]
+    fn standalone_alt_no_longer_arms_prompt_focus_shortcut() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let standalone_alt = modified_key(
             KeyCode::Modifier(ModifierKeyCode::LeftAlt),
             KeyModifiers::ALT,
         );
-        let right_alt = modified_key(
-            KeyCode::Modifier(ModifierKeyCode::RightAlt),
-            KeyModifiers::ALT,
-        );
-
-        assert_eq!(
-            handle_key_at(left_alt, &mut state, KeyViewports::default(), &[], first),
-            InputAction::None
-        );
-        assert!(state.is_transcript_focused());
-        assert!(state.last_standalone_alt.is_some());
-
-        assert_eq!(
-            handle_key_at(
-                right_alt,
-                &mut state,
-                KeyViewports::default(),
-                &[],
-                first + Duration::from_millis(250),
-            ),
-            InputAction::None
-        );
-        assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
-    }
-
-    #[test]
-    fn double_alt_accepts_escape_with_alt_modifier() {
-        let mut state = MissionControlState {
-            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
-            ..Default::default()
-        };
-        let first = Instant::now();
-        let standalone_alt = modified_key(KeyCode::Esc, KeyModifiers::ALT);
 
         assert_eq!(
             handle_key_at(
@@ -1114,12 +1189,12 @@ mod tests {
                 &mut state,
                 KeyViewports::default(),
                 &[],
-                first
+                first,
             ),
             InputAction::None
         );
         assert!(state.is_transcript_focused());
-        assert!(state.last_standalone_alt.is_some());
+        assert!(state.last_standalone_ctrl.is_none());
 
         assert_eq!(
             handle_key_at(
@@ -1131,43 +1206,12 @@ mod tests {
             ),
             InputAction::None
         );
-        assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
-    }
-
-    #[test]
-    fn double_alt_accepts_modifier_alt_keys_without_alt_modifier_flag() {
-        let mut state = MissionControlState {
-            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
-            ..Default::default()
-        };
-        let first = Instant::now();
-        let left_alt = key(KeyCode::Modifier(ModifierKeyCode::LeftAlt));
-        let right_alt = key(KeyCode::Modifier(ModifierKeyCode::RightAlt));
-
-        assert_eq!(
-            handle_key_at(left_alt, &mut state, KeyViewports::default(), &[], first),
-            InputAction::None
-        );
         assert!(state.is_transcript_focused());
-        assert!(state.last_standalone_alt.is_some());
-
-        assert_eq!(
-            handle_key_at(
-                right_alt,
-                &mut state,
-                KeyViewports::default(),
-                &[],
-                first + Duration::from_millis(250),
-            ),
-            InputAction::None
-        );
-        assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
+        assert!(state.last_standalone_ctrl.is_none());
     }
 
     #[test]
-    fn plain_escape_does_not_arm_double_alt() {
+    fn plain_escape_does_not_arm_double_ctrl() {
         let mut state = MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::Transcript,
             ..Default::default()
@@ -1185,21 +1229,48 @@ mod tests {
             InputAction::None
         );
         assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
+        assert!(state.last_standalone_ctrl.is_none());
     }
 
     #[test]
-    fn double_alt_focuses_prompt_within_timing_window() {
+    fn ctrl_p_focuses_prompt_clears_help_and_then_accepts_typing() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+            show_help: true,
+            prompt_cursor_visible: false,
+            ..Default::default()
+        };
+        let ctrl_p = modified_key(KeyCode::Char('p'), KeyModifiers::CONTROL);
+
+        assert_eq!(handle_key(ctrl_p, &mut state), InputAction::None);
+
+        assert!(state.is_prompt_focused());
+        assert!(!state.show_help);
+        assert!(state.prompt_cursor_visible);
+        assert!(state.last_standalone_ctrl.is_none());
+
+        assert_eq!(
+            handle_key(key(KeyCode::Char('x')), &mut state),
+            InputAction::None
+        );
+        assert_eq!(state.input, "x");
+    }
+
+    #[test]
+    fn double_ctrl_focuses_prompt_within_timing_window() {
         let mut state = MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         let first = Instant::now();
-        let standalone_alt = modified_key(KeyCode::Null, KeyModifiers::ALT);
+        let standalone_ctrl = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::CONTROL,
+        );
 
         assert_eq!(
             handle_key_at(
-                standalone_alt,
+                standalone_ctrl,
                 &mut state,
                 KeyViewports::default(),
                 &[],
@@ -1208,11 +1279,11 @@ mod tests {
             InputAction::None
         );
         assert!(state.is_transcript_focused());
-        assert!(state.last_standalone_alt.is_some());
+        assert!(state.last_standalone_ctrl.is_some());
 
         assert_eq!(
             handle_key_at(
-                standalone_alt,
+                standalone_ctrl,
                 &mut state,
                 KeyViewports::default(),
                 &[],
@@ -1221,22 +1292,145 @@ mod tests {
             InputAction::None
         );
         assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
+        assert!(state.last_standalone_ctrl.is_none());
+
+        assert_eq!(
+            handle_key_at(
+                key(KeyCode::Char('x')),
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(300),
+            ),
+            InputAction::None
+        );
+        assert_eq!(state.input, "x");
     }
 
     #[test]
-    fn double_alt_focuses_prompt_with_modal_active() {
+    fn double_ctrl_accepts_release_only_modifier_ctrl_events() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let standalone_ctrl_release = modified_key_with_kind(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::NONE,
+            crossterm::event::KeyEventKind::Release,
+        );
+
+        assert_eq!(
+            handle_key_at(
+                standalone_ctrl_release,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first,
+            ),
+            InputAction::None
+        );
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_ctrl.is_some());
+
+        assert_eq!(
+            handle_key_at(
+                standalone_ctrl_release,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(250),
+            ),
+            InputAction::None
+        );
+        assert!(state.is_prompt_focused());
+        assert!(state.last_standalone_ctrl.is_none());
+    }
+
+    #[test]
+    fn single_ctrl_press_release_does_not_focus_prompt() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let ctrl_press = modified_key_with_kind(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::CONTROL,
+            crossterm::event::KeyEventKind::Press,
+        );
+        let ctrl_release = modified_key_with_kind(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::NONE,
+            crossterm::event::KeyEventKind::Release,
+        );
+
+        handle_key_at(ctrl_press, &mut state, KeyViewports::default(), &[], first);
+        handle_key_at(
+            ctrl_release,
+            &mut state,
+            KeyViewports::default(),
+            &[],
+            first + Duration::from_millis(20),
+        );
+
+        assert!(state.is_transcript_focused());
+        assert!(state.last_standalone_ctrl.is_some());
+    }
+
+    #[test]
+    fn ctrl_shortcut_release_does_not_arm_double_ctrl() {
+        let mut state = MissionControlState {
+            input: "abc".to_string(),
+            ..Default::default()
+        };
+        let first = Instant::now();
+        let ctrl_c = modified_key_with_kind(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL,
+            crossterm::event::KeyEventKind::Press,
+        );
+        let ctrl_release = modified_key_with_kind(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::NONE,
+            crossterm::event::KeyEventKind::Release,
+        );
+
+        assert_eq!(
+            handle_key_at(ctrl_c, &mut state, KeyViewports::default(), &[], first),
+            InputAction::None
+        );
+        assert!(state.input.is_empty());
+
+        assert_eq!(
+            handle_key_at(
+                ctrl_release,
+                &mut state,
+                KeyViewports::default(),
+                &[],
+                first + Duration::from_millis(20),
+            ),
+            InputAction::None
+        );
+        assert!(state.last_standalone_ctrl.is_none());
+    }
+
+    #[test]
+    fn double_ctrl_focuses_prompt_with_modal_active() {
         let mut state = MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         state.open_system_prompt_modal("modal content".to_string());
         let first = Instant::now();
-        let standalone_alt = modified_key(KeyCode::Null, KeyModifiers::ALT);
+        let standalone_ctrl = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::CONTROL,
+        );
 
         assert_eq!(
             handle_key_at(
-                standalone_alt,
+                standalone_ctrl,
                 &mut state,
                 KeyViewports::default(),
                 &[],
@@ -1246,11 +1440,11 @@ mod tests {
         );
         assert!(state.system_prompt_modal_visible());
         assert!(state.is_transcript_focused());
-        assert!(state.last_standalone_alt.is_some());
+        assert!(state.last_standalone_ctrl.is_some());
 
         assert_eq!(
             handle_key_at(
-                standalone_alt,
+                standalone_ctrl,
                 &mut state,
                 KeyViewports::default(),
                 &[],
@@ -1260,34 +1454,37 @@ mod tests {
         );
         assert!(state.system_prompt_modal_visible());
         assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
+        assert!(state.last_standalone_ctrl.is_none());
     }
 
     #[test]
-    fn double_alt_times_out_and_does_not_hijack_escape() {
+    fn double_ctrl_times_out_and_does_not_hijack_escape() {
         let mut state = MissionControlState {
             focus_pane: crate::tui::state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         let first = Instant::now();
-        let standalone_alt = modified_key(KeyCode::Null, KeyModifiers::ALT);
+        let standalone_ctrl = modified_key(
+            KeyCode::Modifier(ModifierKeyCode::LeftControl),
+            KeyModifiers::CONTROL,
+        );
 
         handle_key_at(
-            standalone_alt,
+            standalone_ctrl,
             &mut state,
             KeyViewports::default(),
             &[],
             first,
         );
         handle_key_at(
-            standalone_alt,
+            standalone_ctrl,
             &mut state,
             KeyViewports::default(),
             &[],
             first + Duration::from_millis(600),
         );
         assert!(state.is_transcript_focused());
-        assert!(state.last_standalone_alt.is_some());
+        assert!(state.last_standalone_ctrl.is_some());
 
         handle_key_at(
             key(KeyCode::Esc),
@@ -1297,7 +1494,7 @@ mod tests {
             first + Duration::from_millis(650),
         );
         assert!(state.is_prompt_focused());
-        assert!(state.last_standalone_alt.is_none());
+        assert!(state.last_standalone_ctrl.is_none());
     }
 
     #[test]

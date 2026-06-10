@@ -11,6 +11,7 @@ use std::io;
 
 const ENHANCED_KEYBOARD_FLAGS: KeyboardEnhancementFlags =
     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        .union(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
         .union(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,10 +167,11 @@ mod tests {
     }
 
     #[test]
-    fn enhanced_keyboard_flags_request_all_keys_as_escape_codes_for_standalone_alt() {
+    fn enhanced_keyboard_flags_request_event_types_for_standalone_ctrl() {
         assert!(
             ENHANCED_KEYBOARD_FLAGS.contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         );
+        assert!(ENHANCED_KEYBOARD_FLAGS.contains(KeyboardEnhancementFlags::REPORT_EVENT_TYPES));
         assert!(
             ENHANCED_KEYBOARD_FLAGS
                 .contains(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)

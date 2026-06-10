@@ -152,7 +152,7 @@ fn prompt_agent_title(state: &MissionControlState) -> Line<'static> {
     Line::from(vec![
         Span::styled(" ", MATRIX_GREEN.title(state.is_prompt_focused())),
         Span::styled("Prompt ", MATRIX_GREEN.title(state.is_prompt_focused())),
-        hotkey_span("[Alt Alt]"),
+        hotkey_span("[Ctrl-P]"),
         Span::styled(
             PADDED_INLINE_SEPARATOR,
             MATRIX_GREEN.muted(state.is_prompt_focused()),

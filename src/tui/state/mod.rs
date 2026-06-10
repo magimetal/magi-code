@@ -137,7 +137,8 @@ pub(crate) struct MissionControlState {
     pub(crate) selected: usize,
     pub(crate) input: String,
     pub(crate) focus_pane: TuiFocusPane,
-    pub(crate) last_standalone_alt: Option<Instant>,
+    pub(crate) last_standalone_ctrl: Option<Instant>,
+    pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) prompt_cursor_visible: bool,
     pub(crate) prompt_cursor: usize,
     pub(crate) prompt_scroll: u16,
@@ -323,12 +324,23 @@ impl MissionControlState {
         self.prompt_cursor_visible = false;
     }
 
-    pub(crate) fn clear_pending_standalone_alt(&mut self) {
-        self.last_standalone_alt = None;
+    pub(crate) fn clear_pending_standalone_ctrl(&mut self) {
+        self.last_standalone_ctrl = None;
+        self.ignore_next_standalone_ctrl_release = false;
     }
 
-    pub(crate) fn arm_standalone_alt(&mut self, now: Instant) {
-        self.last_standalone_alt = Some(now);
+    pub(crate) fn arm_standalone_ctrl(&mut self, now: Instant) {
+        self.last_standalone_ctrl = Some(now);
+    }
+
+    pub(crate) fn suppress_next_standalone_ctrl_release(&mut self) {
+        self.ignore_next_standalone_ctrl_release = true;
+    }
+
+    pub(crate) fn take_suppressed_standalone_ctrl_release(&mut self) -> bool {
+        let suppressed = self.ignore_next_standalone_ctrl_release;
+        self.ignore_next_standalone_ctrl_release = false;
+        suppressed
     }
 
     pub(crate) fn invalidate_transcript_cache(&self) {

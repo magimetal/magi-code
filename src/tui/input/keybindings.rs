@@ -112,6 +112,13 @@ const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     KeyBinding {
         action: TuiAction::FocusPrompt,
         context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+        label: "Ctrl-P",
+        description: "focus prompt and close help",
+    },
+    KeyBinding {
+        action: TuiAction::FocusPrompt,
+        context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Esc, KeyModifiers::NONE),
         label: "Esc",
         description: "focus prompt and close help",
@@ -375,7 +382,7 @@ pub(super) fn help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Alt-1] Activity Tree, [Alt-2] Selected Activity Detail, [Alt Alt] Prompt (terminal-dependent).".to_string(),
+        "Focus: [Alt-1] Activity Tree, [Alt-2] Selected Activity Detail, [Ctrl-P] Prompt.".to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
         "Activity Tree: with Activity Tree focused, [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
@@ -440,14 +447,34 @@ mod tests {
             "[Alt-C]",
             "[Ctrl-Shift-Right]",
             "[Enter]",
+            "[Ctrl-P]",
             "[Esc]",
         ] {
             assert!(help.contains(label), "missing {label}");
         }
-        assert!(help.contains("[Alt Alt] Prompt"));
+        assert!(help.contains("[Ctrl-P] Prompt"));
+        assert!(!help.contains("[Ctrl Ctrl] Prompt"));
         assert!(!help.contains("[Alt-3]"));
         assert!(!help.contains("focus transcript pane"));
         assert!(help.contains("  [Enter]"));
+    }
+
+    #[test]
+    fn prompt_focus_keybindings_match_reachable_focus_panes() {
+        assert_eq!(
+            action_for_key(
+                KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+                KeyContext::ActivityTree
+            ),
+            Some(TuiAction::FocusPrompt)
+        );
+        assert_eq!(
+            action_for_key(
+                KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                KeyContext::ActivityTree
+            ),
+            Some(TuiAction::FocusPrompt)
+        );
     }
 
     #[test]

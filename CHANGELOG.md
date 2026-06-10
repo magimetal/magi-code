@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control `Ctrl-P` as the reliable global Prompt focus shortcut, while keeping `Esc` as the compatibility prompt-focus alias.
+
 ## [0.29.2] - 2026-06-10
 
 ### Added
