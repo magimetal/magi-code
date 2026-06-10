@@ -193,6 +193,59 @@ fn prompt_cache_key_for_session_id(session_id: &str) -> String {
         .collect()
 }
 
+fn finish_title_generation_for_mode(
+    title_handle: &mut Option<std::thread::JoinHandle<()>>,
+    invocation_mode: InvocationMode,
+) {
+    match invocation_mode {
+        InvocationMode::Print => {
+            if let Some(handle) = title_handle.take() {
+                let _ = handle.join();
+            }
+        }
+        InvocationMode::Shell | InvocationMode::MissionControl | InvocationMode::Subagent => {
+            if title_handle
+                .as_ref()
+                .is_some_and(|handle| handle.is_finished())
+            {
+                let _ = title_handle.take().expect("checked title handle").join();
+            }
+        }
+    }
+}
+
+struct TitleGenerationGuard {
+    handle: Option<std::thread::JoinHandle<()>>,
+    invocation_mode: InvocationMode,
+    cancellation: AgentCancellation,
+}
+
+impl TitleGenerationGuard {
+    fn new(
+        handle: Option<std::thread::JoinHandle<()>>,
+        invocation_mode: InvocationMode,
+        cancellation: AgentCancellation,
+    ) -> Self {
+        Self {
+            handle,
+            invocation_mode,
+            cancellation,
+        }
+    }
+
+    fn finish(&mut self) {
+        finish_title_generation_for_mode(&mut self.handle, self.invocation_mode);
+    }
+}
+
+impl Drop for TitleGenerationGuard {
+    fn drop(&mut self) {
+        if !self.cancellation.is_canceled() {
+            self.finish();
+        }
+    }
+}
+
 impl AgentSession {
     #[cfg(test)]
     pub fn new(
@@ -487,6 +540,8 @@ impl AgentSession {
         {
             title_handle = Some(crate::sessions::titles::spawn_background(job));
         }
+        let mut title_guard =
+            TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation.clone());
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
                 text: run.prompt.to_string(),
@@ -614,12 +669,7 @@ impl AgentSession {
             turn_state.finish_tool_iteration();
             cancellation.check()?;
         }
-        if title_handle
-            .as_ref()
-            .is_some_and(|handle| handle.is_finished())
-        {
-            let _ = title_handle.take().expect("checked title handle").join();
-        }
+        title_guard.finish();
         Ok(output)
     }
 

@@ -486,6 +486,94 @@ fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String, Strin
 }
 
 #[test]
+fn print_mode_joins_title_generation_before_returning() {
+    let completed = Arc::new(AtomicBool::new(false));
+    let completed_for_thread = Arc::clone(&completed);
+    let mut handle = Some(std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        completed_for_thread.store(true, Ordering::SeqCst);
+    }));
+
+    finish_title_generation_for_mode(&mut handle, InvocationMode::Print);
+
+    assert!(completed.load(Ordering::SeqCst));
+    assert!(handle.is_none());
+}
+
+#[test]
+fn print_mode_title_guard_joins_on_error_path_drop() {
+    let completed = Arc::new(AtomicBool::new(false));
+    let completed_for_thread = Arc::clone(&completed);
+    let handle = Some(std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        completed_for_thread.store(true, Ordering::SeqCst);
+    }));
+
+    {
+        let _guard =
+            TitleGenerationGuard::new(handle, InvocationMode::Print, AgentCancellation::default());
+    }
+
+    assert!(completed.load(Ordering::SeqCst));
+}
+
+#[test]
+fn print_mode_title_guard_skips_join_when_canceled() {
+    let completed = Arc::new(AtomicBool::new(false));
+    let completed_for_thread = Arc::clone(&completed);
+    let cancel = Arc::new(AtomicBool::new(true));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let handle = Some(std::thread::spawn(move || {
+        receiver.recv().unwrap();
+        completed_for_thread.store(true, Ordering::SeqCst);
+    }));
+
+    {
+        let _guard = TitleGenerationGuard::new(
+            handle,
+            InvocationMode::Print,
+            AgentCancellation::new(cancel),
+        );
+    }
+
+    assert!(!completed.load(Ordering::SeqCst));
+    sender.send(()).unwrap();
+    while !completed.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn shell_mode_leaves_active_title_generation_non_blocking() {
+    let completed = Arc::new(AtomicBool::new(false));
+    let completed_for_thread = Arc::clone(&completed);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut handle = Some(std::thread::spawn(move || {
+        receiver.recv().unwrap();
+        completed_for_thread.store(true, Ordering::SeqCst);
+    }));
+
+    finish_title_generation_for_mode(&mut handle, InvocationMode::Shell);
+
+    assert!(!completed.load(Ordering::SeqCst));
+    let handle = handle.take().unwrap();
+    sender.send(()).unwrap();
+    handle.join().unwrap();
+}
+
+#[test]
+fn shell_mode_joins_already_finished_title_generation() {
+    let mut handle = Some(std::thread::spawn(|| {}));
+    while !handle.as_ref().unwrap().is_finished() {
+        std::thread::yield_now();
+    }
+
+    finish_title_generation_for_mode(&mut handle, InvocationMode::Shell);
+
+    assert!(handle.is_none());
+}
+
+#[test]
 fn herdr_primary_lifecycle_reports_thinking_tool_done_in_order() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "file text").unwrap();

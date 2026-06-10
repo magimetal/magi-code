@@ -1,8 +1,11 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
+    agent::cancellation::{AgentCancellation, is_run_canceled},
     config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
     providers::{ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection},
-    sessions::{Session, latest_session_title, record_session_title, session_user_input_count},
+    sessions::{
+        Session, SessionEventKind, first_session_user_input_text, latest_session_title,
+        record_session_title, session_user_input_count, try_record_session_event,
+    },
 };
 use std::{path::PathBuf, sync::Arc, thread};
 
@@ -34,28 +37,39 @@ pub(crate) fn should_start_title_generation(session: &Session) -> bool {
 }
 
 pub(crate) fn spawn_background(job: SessionTitleJob) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        if let Ok(Some(update)) = generate_and_persist(job.clone())
-            && let Some(notifier) = job.notifier
-        {
-            notifier(update);
+    thread::spawn(move || match generate_and_persist(job.clone()) {
+        Ok(Some(update)) => {
+            if let Some(notifier) = job.notifier.as_ref() {
+                notifier(update);
+            }
+        }
+        Ok(None) => record_title_generation_diagnostic(
+            &job,
+            "empty_output",
+            "provider returned no title text after sanitization",
+        ),
+        Err(error) if is_run_canceled(&error) => {}
+        Err(error) => {
+            record_title_generation_diagnostic(&job, "failed", &safe_error_message(&error))
         }
     })
 }
 
 fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTitleUpdate>> {
+    job.cancellation.check()?;
     let config = load_effective_provider_selection(
-        job.paths,
+        job.paths.clone(),
         job.config.provider.as_str(),
         job.config.model.as_str(),
     )?;
     let selection = ProviderSelection::from_config(&config)?;
     let provider = crate::agent::runner::provider_from_selection(&config, &selection)?;
     job.cancellation.check()?;
+    let title_context = title_context(&job);
     let Some(title) = generate_title_cancellable(
         provider.as_ref(),
         &selection.model,
-        &job.first_prompt,
+        &title_context,
         &job.cancellation,
     )?
     else {
@@ -73,6 +87,56 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         session_id: job.session.id().to_string(),
         title,
     }))
+}
+
+fn title_context(job: &SessionTitleJob) -> String {
+    first_session_user_input_text(&job.session)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| job.first_prompt.clone())
+}
+
+fn record_title_generation_diagnostic(job: &SessionTitleJob, reason: &str, message: &str) {
+    let sanitized = sanitize_title_diagnostic(message);
+    let _ = try_record_session_event(
+        Some(&job.session),
+        &job.cwd,
+        SessionEventKind::Diagnostic,
+        serde_json::json!({
+            "level": "warning",
+            "category": "session_title_generation",
+            "reason": reason,
+            "message": format!("session title generation {reason}: {sanitized}"),
+        }),
+    );
+}
+
+fn safe_error_message(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .next()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "unknown error".to_string())
+}
+
+fn sanitize_title_diagnostic(message: &str) -> String {
+    let redacted = crate::output::redact_sensitive_text(message);
+    let single_line = redacted
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut chars = single_line.chars();
+    let mut bounded = chars.by_ref().take(500).collect::<String>();
+    if chars.next().is_some() {
+        bounded.push('…');
+    }
+    if bounded.is_empty() {
+        "unknown error".to_string()
+    } else {
+        bounded
+    }
 }
 
 pub(crate) fn generate_title_cancellable(
@@ -137,6 +201,135 @@ mod tests {
             on_event(ProviderEvent::Done)?;
             Ok(())
         }
+    }
+
+    fn test_job(session: Session, root: &std::path::Path, first_prompt: &str) -> SessionTitleJob {
+        SessionTitleJob {
+            paths: McPaths::from_root(root.join("mc")),
+            session,
+            cwd: root.to_path_buf(),
+            config: SessionTitleConfig {
+                provider: "title-provider".to_string(),
+                model: "title-model".to_string(),
+            },
+            first_prompt: first_prompt.to_string(),
+            cancellation: AgentCancellation::default(),
+            notifier: None,
+        }
+    }
+
+    #[test]
+    fn should_start_title_generation_only_after_first_user_input() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        assert!(!should_start_title_generation(&session));
+
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            serde_json::json!({"text":"one"}),
+        )
+        .unwrap();
+        assert!(should_start_title_generation(&session));
+
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            serde_json::json!({"text":"two"}),
+        )
+        .unwrap();
+        assert!(!should_start_title_generation(&session));
+    }
+
+    #[test]
+    fn should_not_start_title_generation_when_title_exists() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            serde_json::json!({"text":"one"}),
+        )
+        .unwrap();
+        crate::sessions::record_session_title(
+            &session,
+            temp.path(),
+            "Existing title",
+            "provider",
+            "model",
+        )
+        .unwrap();
+
+        assert!(!should_start_title_generation(&session));
+    }
+
+    #[test]
+    fn title_context_prefers_first_persisted_user_input() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            serde_json::json!({"text":"persisted prompt"}),
+        )
+        .unwrap();
+        let job = test_job(session, temp.path(), "fallback prompt");
+
+        assert_eq!(title_context(&job), "persisted prompt");
+    }
+
+    #[test]
+    fn title_context_falls_back_to_job_prompt_without_persisted_user_input() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let job = test_job(session, temp.path(), "fallback prompt");
+
+        assert_eq!(title_context(&job), "fallback prompt");
+    }
+
+    #[test]
+    fn title_generation_diagnostic_is_sanitized_and_non_fatal() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let job = test_job(session.clone(), temp.path(), "fallback prompt");
+
+        record_title_generation_diagnostic(
+            &job,
+            "failed",
+            "api_key=sentinelTitleSecret123\nprovider failed",
+        );
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind(), Some(SessionEventKind::Diagnostic));
+        assert_eq!(events[0].payload["reason"], "failed");
+        let message = events[0].payload["message"].as_str().unwrap();
+        assert!(message.contains("session title generation failed"));
+        assert!(message.contains("api_key=<redacted>"));
+        assert!(!message.contains("sentinelTitleSecret123"));
+    }
+
+    #[test]
+    fn canceled_background_title_generation_writes_no_diagnostic() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let canceled = Arc::new(AtomicBool::new(true));
+        let mut job = test_job(session.clone(), temp.path(), "fallback prompt");
+        job.cancellation = AgentCancellation::new(canceled);
+
+        spawn_background(job).join().unwrap();
+
+        assert!(session.read_events().unwrap().is_empty());
     }
 
     #[test]
