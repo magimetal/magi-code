@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Normalized durable `settings.json` keys around `selected_model`, `skills.disabled`, and `integrations.herdr` while preserving legacy flat-key reads.
 ### Fixed
 
 - Fixed Mission Control Activity tree to show primary reasoning summary line-items alongside transcript reasoning summaries, matching subagent reasoning visibility.
