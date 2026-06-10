@@ -1,0 +1,1 @@
+Run up to 10 isolated first-class subagent tasks in parallel with full functionality. May optionally assign an identity id already listed in the system prompt. Parent context does not need to repeat available identities. Task cwd values may be absolute by default. Results are returned in input order with stable ids g1..gN.
