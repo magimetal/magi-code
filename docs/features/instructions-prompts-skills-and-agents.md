@@ -34,6 +34,8 @@ Supported template variables are exact and case-sensitive. Whitespace inside bra
 
 Runtime facts are local and bounded. They do not call providers or the network, read credential files, or expose arbitrary environment variables.
 
+Built-in tool descriptions live in bundled markdown files at `prompts/tools/<tool>.md`. These files are compiled into the binary, not loaded from `$MC_HOME` at runtime. Edits affect provider-visible tool schema descriptions and generated prompt `{{TOOLS_LIST}}` output.
+
 `/compact` uses a dedicated bundled prompt at `prompts/compact.md` for summary instructions. Override it with `~/.mc/prompts/compact.md` or `$MC_HOME/prompts/compact.md`; keep session history out of the file because runtime code supplies replay items to the compaction request.
 
 Primary-agent profiles live under `~/.mc/primary-agents/*.md` or `$MC_HOME/primary-agents/*.md`. The filename stem is the stable id and must use only ASCII letters, digits, `_`, or `-`. Each UTF-8 Markdown profile uses frontmatter with non-empty `name` and `description`, followed by a non-empty prompt body:

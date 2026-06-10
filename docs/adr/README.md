@@ -101,3 +101,4 @@ Maintain in `docs/adr/README.md`:
 | 0032 | Display-Only Derived Transcript Cards | Accepted | 2026-05-31 |
 | 0033 | Tokenizer-Backed Live TUI Context Projection | Accepted | 2026-06-01 |
 | 0034 | Accept Deterministic `ffgrep` Contract for FFF Backend | Accepted | 2026-06-09 |
+| 0035 | Normalize Settings JSON Schema Keys | Accepted | 2026-06-10 |

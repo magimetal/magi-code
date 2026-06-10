@@ -1,0 +1,1 @@
+Fuzzy-search indexed repo-relative file and directory paths from cwd. Best for path discovery before read/edit/write. Relative paths are resolved under cwd; absolute path filters follow tools.fffind.absolute_paths.

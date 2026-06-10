@@ -932,6 +932,7 @@ mod tests {
         assert_eq!(
             crate::config::read_settings(&paths)
                 .unwrap()
+                .selected_model
                 .model
                 .as_deref(),
             Some("gpt-next")
@@ -946,8 +947,11 @@ mod tests {
         crate::config::write_settings(
             &paths,
             &crate::config::Settings {
-                provider: Some("openai".to_string()),
-                model: Some("gpt-4o".to_string()),
+                selected_model: crate::config::SelectedModelSettings {
+                    provider: Some("openai".to_string()),
+                    model: Some("gpt-4o".to_string()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         )
@@ -988,10 +992,10 @@ mod tests {
         );
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(
-            saved.provider.as_deref(),
+            saved.selected_model.provider.as_deref(),
             Some(crate::providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
     }
 
     #[test]

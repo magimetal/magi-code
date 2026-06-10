@@ -1,0 +1,29 @@
+use super::capability::ToolCapability;
+
+const READ: &str = include_str!("../../prompts/tools/read.md");
+const BASH: &str = include_str!("../../prompts/tools/bash.md");
+const BROWSER: &str = include_str!("../../prompts/tools/browser.md");
+const EDIT: &str = include_str!("../../prompts/tools/edit.md");
+const WRITE: &str = include_str!("../../prompts/tools/write.md");
+const FFGREP: &str = include_str!("../../prompts/tools/ffgrep.md");
+const FFFIND: &str = include_str!("../../prompts/tools/fffind.md");
+const SKILL: &str = include_str!("../../prompts/tools/skill.md");
+const PARALLEL_SUBAGENTS: &str = include_str!("../../prompts/tools/parallel_subagents.md");
+const WEB_SEARCH: &str = include_str!("../../prompts/tools/web_search.md");
+const CODE_SEARCH: &str = include_str!("../../prompts/tools/code_search.md");
+
+pub(super) fn get(tool: ToolCapability) -> &'static str {
+    match tool {
+        ToolCapability::Read => READ.trim(),
+        ToolCapability::Bash => BASH.trim(),
+        ToolCapability::Browser => BROWSER.trim(),
+        ToolCapability::Edit => EDIT.trim(),
+        ToolCapability::Write => WRITE.trim(),
+        ToolCapability::Ffgrep => FFGREP.trim(),
+        ToolCapability::Fffind => FFFIND.trim(),
+        ToolCapability::Skill => SKILL.trim(),
+        ToolCapability::ParallelSubagents => PARALLEL_SUBAGENTS.trim(),
+        ToolCapability::WebSearch => WEB_SEARCH.trim(),
+        ToolCapability::CodeSearch => CODE_SEARCH.trim(),
+    }
+}

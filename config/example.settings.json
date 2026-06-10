@@ -1,13 +1,18 @@
 {
-  "provider": "openai-codex",
-  "model": "gpt-5.5",
+  "selected_model": {
+    "provider": "openai-codex",
+    "model": "gpt-5.5",
+    "thinking_level": "default"
+  },
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
   "tui": {
     "effects": "standard"
   },
-  "herdr": {
-    "enabled": false
+  "integrations": {
+    "herdr": {
+      "enabled": false
+    }
   },
   "selected_primary_agent": null,
   "session_titles": {
@@ -20,7 +25,8 @@
     "model": "gpt-5.5"
   },
   "skills": {
-    "additional_paths": ["/Users/example/Dev/magi-skills/skills"]
+    "additional_paths": ["/Users/example/Dev/magi-skills/skills"],
+    "disabled": ["example-skill-name"]
   },
   "custom_providers": {
     "hosted-provider": {

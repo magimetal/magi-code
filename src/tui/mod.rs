@@ -4466,8 +4466,11 @@ mod tests {
         crate::config::write_settings(
             &app.config.paths,
             &crate::config::Settings {
-                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
-                model: Some("gpt-old".to_string()),
+                selected_model: crate::config::SelectedModelSettings {
+                    provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                    model: Some("gpt-old".to_string()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         )
@@ -4508,10 +4511,10 @@ mod tests {
         );
         let saved = crate::config::read_settings(&app.config.paths).unwrap();
         assert_eq!(
-            saved.provider.as_deref(),
+            saved.selected_model.provider.as_deref(),
             Some(crate::providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
     }
 
     #[test]
@@ -4533,10 +4536,13 @@ mod tests {
         crate::config::write_settings(
             &app.config.paths,
             &crate::config::Settings {
-                provider: Some("local-ai".to_string()),
-                model: Some("old-model".to_string()),
+                selected_model: crate::config::SelectedModelSettings {
+                    provider: Some("local-ai".to_string()),
+                    model: Some("old-model".to_string()),
+                    thinking_level: Some(crate::thinking::ThinkingLevel::High),
+                    ..Default::default()
+                },
                 custom_providers: custom_providers.clone(),
-                thinking_level: Some(crate::thinking::ThinkingLevel::High),
                 ..Default::default()
             },
         )
@@ -4599,8 +4605,11 @@ mod tests {
         crate::config::write_settings(
             &app.config.paths,
             &crate::config::Settings {
-                provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
-                model: Some("gpt-old".to_string()),
+                selected_model: crate::config::SelectedModelSettings {
+                    provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+                    model: Some("gpt-old".to_string()),
+                    ..Default::default()
+                },
                 context: Some(crate::context::ContextBudget {
                     max_tokens: 64_000,
                     ..Default::default()
