@@ -1519,7 +1519,10 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         let settings = crate::config::Settings {
-            provider: Some(providers::OPENAI_CODEX_PROVIDER.to_string()),
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some(providers::OPENAI_CODEX_PROVIDER.to_string()),
+                ..Default::default()
+            },
             no_color: Some(true),
             ..Default::default()
         };
@@ -1538,10 +1541,10 @@ mod tests {
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(
-            saved.provider.as_deref(),
+            saved.selected_model.provider.as_deref(),
             Some(providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
         assert_eq!(saved.no_color, Some(true));
     }
 
@@ -1571,8 +1574,11 @@ mod tests {
         assert!(notice.is_none());
         let value: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["provider"], providers::OPENAI_CODEX_PROVIDER);
-        assert_eq!(value["model"], "gpt-next");
+        assert_eq!(
+            value["selected_model"]["provider"],
+            providers::OPENAI_CODEX_PROVIDER
+        );
+        assert_eq!(value["selected_model"]["model"], "gpt-next");
         assert_eq!(value["future_setting"]["keep"], true);
     }
 
@@ -1581,8 +1587,11 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
         let settings = crate::config::Settings {
-            provider: Some("openai".to_string()),
-            model: Some("gpt-4o".to_string()),
+            selected_model: crate::config::SelectedModelSettings {
+                provider: Some("openai".to_string()),
+                model: Some("gpt-4o".to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         crate::config::write_settings(&paths, &settings).unwrap();
@@ -1602,10 +1611,10 @@ mod tests {
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
         assert_eq!(
-            saved.provider.as_deref(),
+            saved.selected_model.provider.as_deref(),
             Some(providers::OPENAI_CODEX_PROVIDER)
         );
-        assert_eq!(saved.model.as_deref(), Some("gpt-next"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
     }
 
     #[test]
@@ -1617,7 +1626,13 @@ mod tests {
         };
         let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
         assert!(error.contains("openai-codex model discovery unavailable"));
-        assert_eq!(crate::config::read_settings(&paths).unwrap().model, None);
+        assert_eq!(
+            crate::config::read_settings(&paths)
+                .unwrap()
+                .selected_model
+                .model,
+            None
+        );
     }
 
     #[test]
@@ -1671,8 +1686,8 @@ mod tests {
         assert_eq!(model, "cached-model");
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
-        assert_eq!(saved.provider.as_deref(), Some("local-ai"));
-        assert_eq!(saved.model.as_deref(), Some("cached-model"));
+        assert_eq!(saved.selected_model.provider.as_deref(), Some("local-ai"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("cached-model"));
     }
 
     #[test]
@@ -1751,7 +1766,7 @@ mod tests {
         assert!(error.contains("configured but not ready"));
         assert!(error.contains(env_var));
         let saved = crate::config::read_settings(&paths).unwrap();
-        assert!(saved.provider.is_none());
-        assert!(saved.model.is_none());
+        assert!(saved.selected_model.provider.is_none());
+        assert!(saved.selected_model.model.is_none());
     }
 }

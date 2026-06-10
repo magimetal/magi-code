@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Normalized durable `settings.json` keys around `selected_model`, `skills.disabled`, and `integrations.herdr` while preserving legacy flat-key reads.
+
 ## [0.30.0] - 2026-06-10
 
 ### Added
