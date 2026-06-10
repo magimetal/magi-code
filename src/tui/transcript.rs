@@ -2,27 +2,59 @@ use crate::{
     output::redact_sensitive_text,
     tui::{PADDED_INLINE_SEPARATOR, split_once_inline_separator},
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use unicode_width::UnicodeWidthChar;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 
 pub(crate) const TRANSCRIPT_TURN_SEPARATOR: &str = "── user turn ──";
 
+#[derive(Debug, Clone)]
+pub(crate) struct CachedTranscriptCard {
+    pub(crate) content_marker: u64,
+    pub(crate) card: crate::tui::transcript_cards::TranscriptCard,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CachedTranscriptVisualLines {
+    pub(crate) cards_marker: u64,
+    pub(crate) active: bool,
+    pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TranscriptRenderCache {
-    pub(crate) rendered_lines: Option<Vec<ratatui::text::Line<'static>>>,
-    pub(crate) rendered_lines_width: Option<u16>,
     pub(crate) visual_text: Option<String>,
     pub(crate) visual_rows: HashMap<u16, usize>,
+    pub(crate) cards: BTreeMap<usize, CachedTranscriptCard>,
+    pub(crate) visual_lines: HashMap<u16, CachedTranscriptVisualLines>,
 }
 
 impl TranscriptRenderCache {
     pub(crate) fn clear(&mut self) {
-        self.rendered_lines = None;
-        self.rendered_lines_width = None;
+        self.clear_visual_projection();
+        self.cards.clear();
+    }
+
+    pub(crate) fn clear_visual_projection(&mut self) {
         self.visual_text = None;
         self.visual_rows.clear();
+        self.visual_lines.clear();
+    }
+
+    pub(crate) fn evict_card(&mut self, entry_index: usize) {
+        self.evict_cards(std::iter::once(entry_index));
+    }
+
+    pub(crate) fn evict_cards(&mut self, entry_indices: impl IntoIterator<Item = usize>) {
+        let mut evicted = false;
+        for entry_index in entry_indices {
+            self.cards.remove(&entry_index);
+            evicted = true;
+        }
+        if evicted {
+            self.clear_visual_projection();
+        }
     }
 }
 

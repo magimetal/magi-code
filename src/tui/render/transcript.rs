@@ -45,6 +45,7 @@ pub(super) fn draw_transcript(
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
     let wrap_width = text_area.width.max(1);
+    let visible = state.visible_transcript_lines(wrap_width, visible_rows);
     if area.height > 0 && area.width > 0 {
         frame.render_widget(
             Paragraph::new(transcript_title(state)).style(MATRIX_GREEN.pane()),
@@ -58,7 +59,7 @@ pub(super) fn draw_transcript(
                 context_usage.reasoning_tokens,
             ));
         }
-        if let Some(scroll_label) = transcript_scroll_label(state, visible_rows, wrap_width) {
+        if let Some(scroll_label) = transcript_scroll_label(state, wrap_width, &visible) {
             right_labels.push(scroll_label);
         }
         if !right_labels.is_empty() {
@@ -74,10 +75,13 @@ pub(super) fn draw_transcript(
         }
     }
     frame.render_widget(
-        Paragraph::new(state.cached_transcript_lines(wrap_width))
+        Paragraph::new(visible.lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
-            .scroll((state.transcript_render_scroll(visible_rows, wrap_width), 0)),
+            .scroll((
+                crate::tui::transcript::usize_to_u16_saturating(visible.scroll_offset),
+                0,
+            )),
         text_area,
     );
 }
@@ -91,18 +95,15 @@ fn transcript_title(state: &MissionControlState) -> Line<'static> {
 
 fn transcript_scroll_label(
     state: &MissionControlState,
-    visible_rows: u16,
     wrap_width: u16,
+    visible: &crate::tui::transcript_cards::VisibleTranscriptLines,
 ) -> Option<String> {
-    let overflow = state.transcript_scroll_overflow(visible_rows, wrap_width);
-    if overflow == 0 {
-        return None;
+    if state.transcript_scroll == 0 {
+        return visible.has_overflow_above.then(|| "latest".to_string());
     }
 
-    let scrollback = state.transcript_scroll.min(overflow);
-    if scrollback == 0 {
-        Some("latest".to_string())
-    } else if scrollback == overflow {
+    let scrollback = state.transcript_scroll;
+    if !visible.has_overflow_above {
         Some("top of scrollback".to_string())
     } else if wrap_width < 24 {
         Some(format!("↑ {scrollback}"))
@@ -176,29 +177,30 @@ pub(crate) fn running_transcript_card_target_areas(
     {
         return Vec::new();
     }
-    let running_ids = crate::tui::transcript_cards::project_cards(state)
-        .into_iter()
-        .filter(|card| card.status == crate::tui::transcript_cards::TranscriptCardStatus::Running)
-        .map(|card| card.id)
-        .collect::<Vec<_>>();
-    if running_ids.is_empty() {
-        return Vec::new();
+    let window = visible_transcript_visual_window(state, text_area);
+    let mut visible_ids = Vec::new();
+    for line in &window.lines {
+        if !visible_ids.contains(&line.card_id) {
+            visible_ids.push(line.card_id.clone());
+        }
     }
 
-    let lines = crate::tui::transcript_cards::visual_lines(state, text_area.width);
-    let render_scroll =
-        usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
-    let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
-    running_ids
+    visible_ids
         .into_iter()
+        .filter(|id| {
+            transcript_card_status(state, id.entry_index)
+                == Some(crate::tui::transcript_cards::TranscriptCardStatus::Running)
+        })
         .filter_map(|target_id| {
             let (card_id, start, end) =
-                transcript_card_line_range_by(&lines, |id| id == &target_id)?;
+                transcript_card_line_range_by(&window.lines, |id| id == &target_id)?;
             visible_rect_for_logical_range(
-                &lines,
+                &window.lines,
                 (start, end),
-                render_scroll,
-                visible_end,
+                window.scroll_offset,
+                window
+                    .scroll_offset
+                    .saturating_add(usize::from(text_area.height)),
                 text_area,
             )
             .map(|area| TranscriptCardEffectTarget { id: card_id, area })
@@ -218,13 +220,18 @@ fn transcript_card_target_area(
     if text_area.width < MIN_TRANSCRIPT_CARD_EFFECT_WIDTH || text_area.height == 0 {
         return None;
     }
-    let lines = crate::tui::transcript_cards::visual_lines(state, text_area.width);
-    let (card_id, start, end) = transcript_card_line_range_by(&lines, matches_id)?;
-    let render_scroll =
-        usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
-    let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
-    visible_rect_for_logical_range(&lines, (start, end), render_scroll, visible_end, text_area)
-        .map(|area| TranscriptCardEffectTarget { id: card_id, area })
+    let window = visible_transcript_visual_window(state, text_area);
+    let (card_id, start, end) = transcript_card_line_range_by(&window.lines, matches_id)?;
+    visible_rect_for_logical_range(
+        &window.lines,
+        (start, end),
+        window.scroll_offset,
+        window
+            .scroll_offset
+            .saturating_add(usize::from(text_area.height)),
+        text_area,
+    )
+    .map(|area| TranscriptCardEffectTarget { id: card_id, area })
 }
 
 pub(crate) fn assistant_reveal_target_area(
@@ -240,9 +247,9 @@ pub(crate) fn assistant_reveal_target_area(
     }
     let entry_index = latest_completed_assistant_entry_index(state)?;
     let entry = state.transcript.get(entry_index)?;
-    let lines = crate::tui::transcript_cards::visual_lines(state, text_area.width);
-    let (start, end) = transcript_card_body_line_range(&lines, entry_index)
-        .or_else(|| transcript_card_line_range(&lines, entry_index))?;
+    let window = visible_transcript_visual_window(state, text_area);
+    let (start, end) = transcript_card_body_line_range(&window.lines, entry_index)
+        .or_else(|| transcript_card_line_range(&window.lines, entry_index))?;
     if start >= end {
         return None;
     }
@@ -251,11 +258,43 @@ pub(crate) fn assistant_reveal_target_area(
         entry_index,
         content_marker: stable_content_marker(entry),
     };
-    let render_scroll =
-        usize::from(state.transcript_render_scroll(text_area.height, text_area.width));
-    let visible_end = render_scroll.saturating_add(usize::from(text_area.height));
-    visible_rect_for_logical_range(&lines, (start, end), render_scroll, visible_end, text_area)
-        .map(|area| AssistantRevealTarget { identity, area })
+    visible_rect_for_logical_range(
+        &window.lines,
+        (start, end),
+        window.scroll_offset,
+        window
+            .scroll_offset
+            .saturating_add(usize::from(text_area.height)),
+        text_area,
+    )
+    .map(|area| AssistantRevealTarget { identity, area })
+}
+
+fn visible_transcript_visual_window(
+    state: &MissionControlState,
+    text_area: Rect,
+) -> crate::tui::transcript_cards::VisibleTranscriptVisualLines {
+    if state.transcript_scroll == 0 {
+        return crate::tui::transcript_cards::visible_tail_visual_lines(
+            state,
+            text_area.width,
+            text_area.height,
+        );
+    }
+
+    crate::tui::transcript_cards::visible_scrollback_visual_lines(
+        state,
+        text_area.width,
+        text_area.height,
+        state.transcript_scroll,
+    )
+}
+
+fn transcript_card_status(
+    state: &MissionControlState,
+    entry_index: usize,
+) -> Option<crate::tui::transcript_cards::TranscriptCardStatus> {
+    crate::tui::transcript_cards::projected_card_status(state, entry_index)
 }
 
 fn transcript_card_body_line_range(
@@ -371,47 +410,45 @@ fn stable_content_marker(entry: &str) -> u64 {
     hash
 }
 
-pub(in crate::tui) fn cached_transcript_lines(
+pub(in crate::tui) fn uncached_transcript_visual_lines(
     state: &MissionControlState,
     width: u16,
-) -> Vec<Line<'static>> {
-    crate::tui::transcript_cards::visual_lines(state, width)
-        .into_iter()
-        .map(|line| line.line)
-        .collect()
-}
-
-pub(in crate::tui) fn uncached_transcript_lines(
-    state: &MissionControlState,
-    width: u16,
-) -> Vec<Line<'static>> {
+) -> Vec<crate::tui::transcript_cards::TranscriptVisualLine> {
     if let Some(selection) = state
         .selection
         .as_ref()
         .filter(|selection| selection.pane == TuiPane::Transcript)
         .and_then(|selection| selection.byte_range())
     {
-        return selected_transcript_lines(state, width, selection);
+        return selected_transcript_visual_lines(state, width, selection);
     }
 
     crate::tui::transcript_cards::visual_lines(state, width)
+}
+
+#[cfg(test)]
+pub(in crate::tui) fn uncached_transcript_lines(
+    state: &MissionControlState,
+    width: u16,
+) -> Vec<Line<'static>> {
+    uncached_transcript_visual_lines(state, width)
         .into_iter()
         .map(|line| line.line)
         .collect()
 }
 
-fn selected_transcript_lines(
+fn selected_transcript_visual_lines(
     state: &MissionControlState,
     width: u16,
     selection: (usize, usize),
-) -> Vec<Line<'static>> {
+) -> Vec<crate::tui::transcript_cards::TranscriptVisualLine> {
     let mut byte_base = 0usize;
     let mut copy_line_seen = false;
     crate::tui::transcript_cards::visual_lines(state, width)
         .into_iter()
         .map(|visual_line| {
             if !visual_line.copyable {
-                return visual_line.line;
+                return visual_line;
             }
             if !visual_line.copy_continuation && copy_line_seen {
                 byte_base = byte_base.saturating_add(1);
@@ -423,9 +460,12 @@ fn selected_transcript_lines(
             let start = selection.0.max(line_start);
             let end = selection.1.min(line_end);
             if start >= end {
-                visual_line.line
+                visual_line
             } else {
-                visual_line_with_selection(&visual_line, start - line_start, end - line_start)
+                let mut visual_line = visual_line;
+                visual_line.line =
+                    visual_line_with_selection(&visual_line, start - line_start, end - line_start);
+                visual_line
             }
         })
         .collect()
@@ -657,6 +697,93 @@ mod tests {
         assert_eq!(buffer[button].fg, MATRIX_GREEN.green_bright);
         assert!(!state.transcript_visual_text().contains("[view-activity]"));
         assert!(!state.transcript_visual_text().contains("[activity]"));
+    }
+
+    #[test]
+    fn visible_transcript_lines_returns_viewport_subset() {
+        let mut state = MissionControlState::default();
+        for index in 0..30 {
+            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+                text: format!("prompt {index}"),
+            });
+        }
+        let width = 80;
+        let visible_rows = 4;
+        let all_lines = state.cached_transcript_lines(width);
+
+        let visible = state.visible_transcript_lines(width, visible_rows);
+
+        assert!(all_lines.len() > visible.lines.len());
+        assert!(visible.lines.len() <= usize::from(visible_rows));
+        assert_eq!(visible.scroll_offset, 0);
+        let text = visible
+            .lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert!(text.contains("prompt 29"), "{text}");
+    }
+
+    #[test]
+    fn draw_transcript_tail_window_does_not_project_all_entries() {
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push(format!("session: entry {index}"));
+        }
+        let backend = TestBackend::new(80, 8);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+
+        terminal
+            .draw(|frame| {
+                draw_transcript(
+                    frame,
+                    Rect::new(0, 0, 80, 6),
+                    &state,
+                    TuiEffectFrame::default(),
+                )
+            })
+            .unwrap();
+
+        let projected = crate::tui::transcript_cards::project_entry_count_for_test();
+        assert!(
+            projected < 50,
+            "tail draw should project only visible card window, projected {projected}"
+        );
+        assert!(find_text(terminal.backend().buffer(), "entry 499").is_some());
+    }
+
+    #[test]
+    fn draw_transcript_scrollback_window_does_not_project_all_entries() {
+        let mut state = MissionControlState::default();
+        for index in 0..500 {
+            state.transcript.push(format!("session: entry {index}"));
+        }
+        state.transcript_scroll = 4;
+        let backend = TestBackend::new(80, 8);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        crate::tui::transcript_cards::reset_project_entry_count_for_test();
+
+        terminal
+            .draw(|frame| {
+                draw_transcript(
+                    frame,
+                    Rect::new(0, 0, 80, 6),
+                    &state,
+                    TuiEffectFrame::default(),
+                )
+            })
+            .unwrap();
+
+        let projected = crate::tui::transcript_cards::project_entry_count_for_test();
+        assert!(
+            projected < 50,
+            "scrollback draw should project only visible card window, projected {projected}"
+        );
+        let buffer = terminal.backend().buffer();
+        assert!(find_text(buffer, "entry 498").is_some());
+        assert!(find_text(buffer, "entry 0").is_none());
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub(crate) fn activity_tree_row_area(
         return None;
     }
     let visible = state.cached_visible_nodes();
-    let render_scroll = usize::from(state.activity_tree_render_scroll(text_area.height));
+    let render_scroll = state.activity_tree_render_scroll(text_area.height);
     let row = visible
         .iter()
         .enumerate()
@@ -66,7 +66,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;
-    let render_scroll = usize::from(state.activity_tree_render_scroll(visible_rows));
+    let render_scroll = state.activity_tree_render_scroll(visible_rows);
     let mut lines = Vec::new();
     for (index, (depth, id)) in visible
         .iter()
@@ -149,7 +149,12 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         Paragraph::new(detail_lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
-            .scroll((state.detail_render_scroll(visible_rows, wrap_width), 0)),
+            .scroll((
+                crate::tui::transcript::usize_to_u16_saturating(
+                    state.detail_render_scroll(visible_rows, wrap_width),
+                ),
+                0,
+            )),
         text_area,
     );
 }

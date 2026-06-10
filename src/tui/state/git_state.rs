@@ -43,10 +43,10 @@ pub(crate) struct GitPaneState {
     pub(crate) status: GitPaneStatus,
     pub(crate) rows: Vec<GitChangedFile>,
     pub(crate) selected: usize,
-    pub(crate) list_scroll: u16,
+    pub(crate) list_scroll: usize,
     pub(crate) diff_text: String,
     pub(crate) diff_display_lines: Vec<DisplayLine>,
-    pub(crate) diff_scroll: u16,
+    pub(crate) diff_scroll: usize,
 }
 
 impl GitPaneState {
@@ -131,16 +131,16 @@ impl GitPaneState {
 
     pub(crate) fn scroll_files_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.list_render_scroll(visible_rows);
-        self.list_scroll = before
-            .saturating_sub(rows)
+        self.list_scroll = usize::from(before)
+            .saturating_sub(usize::from(rows))
             .min(self.list_scroll_overflow(visible_rows));
         self.list_render_scroll(visible_rows) != before
     }
 
     pub(crate) fn scroll_files_down_by(&mut self, rows: u16, visible_rows: u16) -> bool {
         let before = self.list_render_scroll(visible_rows);
-        self.list_scroll = before
-            .saturating_add(rows)
+        self.list_scroll = usize::from(before)
+            .saturating_add(usize::from(rows))
             .min(self.list_scroll_overflow(visible_rows));
         self.list_render_scroll(visible_rows) != before
     }
@@ -149,12 +149,12 @@ impl GitPaneState {
         let overflow = self.list_scroll_overflow(visible_rows);
         let scroll = self.list_scroll.min(overflow);
         if self.rows.is_empty() {
-            return scroll;
+            return transcript::usize_to_u16_saturating(scroll);
         }
 
         let visible_rows = usize::from(visible_rows.max(1));
         let selected = self.selected.min(self.rows.len() - 1);
-        let scroll_usize = usize::from(scroll);
+        let scroll_usize = scroll;
         let adjusted = if selected < scroll_usize {
             selected
         } else if selected >= scroll_usize.saturating_add(visible_rows) {
@@ -162,13 +162,11 @@ impl GitPaneState {
         } else {
             scroll_usize
         };
-        transcript::usize_to_u16_saturating(adjusted).min(overflow)
+        transcript::usize_to_u16_saturating(adjusted.min(overflow))
     }
 
-    pub(crate) fn list_scroll_overflow(&self, visible_rows: u16) -> u16 {
-        transcript::usize_to_u16_saturating(
-            self.rows.len().saturating_sub(visible_rows.max(1) as usize),
-        )
+    pub(crate) fn list_scroll_overflow(&self, visible_rows: u16) -> usize {
+        self.rows.len().saturating_sub(visible_rows.max(1) as usize)
     }
 
     pub(crate) fn scroll_diff_up_by(
@@ -180,7 +178,7 @@ impl GitPaneState {
         let before = self.diff_render_scroll(visible_rows, wrap_width);
         self.diff_scroll = self
             .diff_scroll
-            .saturating_sub(rows)
+            .saturating_sub(usize::from(rows))
             .min(self.diff_scroll_overflow(visible_rows, wrap_width));
         self.diff_render_scroll(visible_rows, wrap_width) != before
     }
@@ -194,21 +192,21 @@ impl GitPaneState {
         let before = self.diff_render_scroll(visible_rows, wrap_width);
         self.diff_scroll = self
             .diff_scroll
-            .saturating_add(rows)
+            .saturating_add(usize::from(rows))
             .min(self.diff_scroll_overflow(visible_rows, wrap_width));
         self.diff_render_scroll(visible_rows, wrap_width) != before
     }
 
     pub(crate) fn diff_render_scroll(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        self.diff_scroll
-            .min(self.diff_scroll_overflow(visible_rows, wrap_width))
+        transcript::usize_to_u16_saturating(
+            self.diff_scroll
+                .min(self.diff_scroll_overflow(visible_rows, wrap_width)),
+        )
     }
 
-    pub(crate) fn diff_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
-        transcript::usize_to_u16_saturating(
-            self.diff_visual_rows(wrap_width)
-                .saturating_sub(visible_rows.max(1) as usize),
-        )
+    pub(crate) fn diff_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
+        self.diff_visual_rows(wrap_width)
+            .saturating_sub(visible_rows.max(1) as usize)
     }
 
     fn diff_visual_rows(&self, wrap_width: u16) -> usize {

@@ -48,6 +48,19 @@ impl TranscriptViewport {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub(crate) struct ActivityTreeViewport {
+    pub(crate) visible_rows: u16,
+}
+
+impl ActivityTreeViewport {
+    fn safe(self) -> Self {
+        Self {
+            visible_rows: self.visible_rows.max(1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct DetailViewport {
     pub(crate) visible_rows: u16,
     pub(crate) wrap_width: u16,
@@ -118,6 +131,9 @@ const DEFAULT_TRANSCRIPT_VIEWPORT: TranscriptViewport = TranscriptViewport {
     visible_rows: 1,
     wrap_width: 80,
 };
+
+const DEFAULT_ACTIVITY_TREE_VIEWPORT: ActivityTreeViewport =
+    ActivityTreeViewport { visible_rows: 1 };
 
 const DEFAULT_DETAIL_VIEWPORT: DetailViewport = DetailViewport {
     visible_rows: 1,
@@ -192,6 +208,7 @@ pub(crate) fn handle_key_with_viewport(
 pub(crate) struct KeyViewports {
     pub(crate) prompt: Option<PromptViewport>,
     pub(crate) transcript: Option<TranscriptViewport>,
+    pub(crate) activity_tree: Option<ActivityTreeViewport>,
     pub(crate) detail: Option<DetailViewport>,
     pub(crate) system_prompt: Option<SystemPromptViewport>,
     pub(crate) login_picker: Option<PickerViewport>,
@@ -314,6 +331,10 @@ fn handle_key_inner_at(
         .transcript
         .unwrap_or(DEFAULT_TRANSCRIPT_VIEWPORT)
         .safe();
+    let activity_tree_viewport = viewports
+        .activity_tree
+        .unwrap_or(DEFAULT_ACTIVITY_TREE_VIEWPORT)
+        .safe();
     let detail_viewport = viewports.detail.unwrap_or(DEFAULT_DETAIL_VIEWPORT).safe();
     let system_prompt_viewport = viewports
         .system_prompt
@@ -409,6 +430,7 @@ fn handle_key_inner_at(
             state,
             viewport,
             transcript_viewport,
+            activity_tree_viewport,
             detail_viewport,
         );
         refresh_autocomplete_after_key(state, autocomplete_candidates);
@@ -421,6 +443,7 @@ fn handle_key_inner_at(
             state,
             viewport,
             transcript_viewport,
+            activity_tree_viewport,
             detail_viewport,
         );
         if !matches!(
@@ -576,9 +599,10 @@ fn apply_action(
     state: &mut MissionControlState,
     prompt_viewport: PromptViewport,
     transcript_viewport: TranscriptViewport,
+    activity_tree_viewport: ActivityTreeViewport,
     detail_viewport: DetailViewport,
 ) -> InputAction {
-    let has_activity = !state.visible_nodes().is_empty();
+    let has_activity = state.visible_node_count() != 0;
     match action {
         TuiAction::SubmitPrompt => {
             let prompt = state.take_prompt_for_submit();
@@ -649,6 +673,7 @@ fn apply_action(
             if state.selected != previous {
                 state.reset_detail_scroll();
             }
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::MoveSelectionDown if state.right_column_tab() == RightColumnTab::Git => {
             let changed = state.select_next_git_file();
@@ -658,52 +683,59 @@ fn apply_action(
         }
         TuiAction::MoveSelectionDown if has_activity => {
             let previous = state.selected;
-            let max = state.visible_nodes().len().saturating_sub(1);
+            let max = state.visible_node_count().saturating_sub(1);
             state.selected = (state.selected + 1).min(max);
             state.activity_follow_tail = state.selected >= max;
             if state.selected != previous {
                 state.reset_detail_scroll();
             }
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::CollapseSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
-            if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned()
+            if let Some(id) = state.visible_node_id_at(state.selected)
                 && state.has_activity_children(&id)
                 && state.expanded.remove(&id)
             {
                 state.invalidate_activity_render_cache();
             }
             state.normalize_selection_after_visible_change(previous_selection);
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::ExpandSelected if has_activity => {
             let previous_selection = state.selected_activity_id();
-            if let Some((_, id)) = state.visible_nodes().get(state.selected).cloned()
+            if let Some(id) = state.visible_node_id_at(state.selected)
                 && state.has_activity_children(&id)
                 && state.expanded.insert(id)
             {
                 state.invalidate_activity_render_cache();
             }
             state.normalize_selection_after_visible_change(previous_selection);
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::ExpandAll if has_activity => {
             let previous_selection = state.selected_activity_id();
-            for (_, id) in state.visible_nodes() {
+            for id in state.visible_activity_ids() {
                 state.expanded.insert(id);
             }
             state.invalidate_activity_render_cache();
             state.normalize_selection_after_visible_change(previous_selection);
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::CollapseAll if has_activity => {
             let previous_selection = state.selected_activity_id();
             state.expanded.clear();
             state.invalidate_activity_render_cache();
             state.normalize_selection_after_visible_change(previous_selection);
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::SelectFailed if has_activity => {
-            select_status(state, crate::output::ActivityStatus::Failed)
+            select_status(state, crate::output::ActivityStatus::Failed);
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::SelectRunning if has_activity => {
-            select_status(state, crate::output::ActivityStatus::Running)
+            select_status(state, crate::output::ActivityStatus::Running);
+            state.ensure_activity_selection_visible(activity_tree_viewport.visible_rows);
         }
         TuiAction::ScrollDetailUp if state.right_column_tab() == RightColumnTab::Git => {
             state.scroll_git_diff_up_by(
@@ -761,7 +793,8 @@ fn apply_action(
 }
 
 fn select_status(state: &mut MissionControlState, status: crate::output::ActivityStatus) {
-    for (index, (_, id)) in state.visible_nodes().iter().enumerate() {
+    let visible_ids = state.visible_activity_ids();
+    for (index, id) in visible_ids.iter().enumerate() {
         let selected = state.nodes.get(id).is_some_and(|node| {
             node.status == status
                 || (status == crate::output::ActivityStatus::Running
@@ -770,7 +803,7 @@ fn select_status(state: &mut MissionControlState, status: crate::output::Activit
         if selected {
             if state.selected != index {
                 state.selected = index;
-                state.activity_follow_tail = index >= state.visible_nodes().len().saturating_sub(1);
+                state.activity_follow_tail = index >= visible_ids.len().saturating_sub(1);
                 state.reset_detail_scroll();
             }
             break;
@@ -2125,6 +2158,86 @@ mod tests {
         ));
         assert_eq!(state.selected, 1);
         assert_eq!(state.prompt_cursor, 0);
+    }
+
+    #[test]
+    fn keyboard_activity_selection_uses_activity_viewport_not_transcript_viewport() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+            ..Default::default()
+        };
+        for index in 0..10 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        state.selected = 2;
+        state.activity_scroll = 0;
+
+        assert_eq!(
+            handle_key_at(
+                key(KeyCode::Down),
+                &mut state,
+                KeyViewports {
+                    transcript: Some(TranscriptViewport {
+                        visible_rows: 10,
+                        wrap_width: 80,
+                    }),
+                    activity_tree: Some(ActivityTreeViewport { visible_rows: 3 }),
+                    ..KeyViewports::default()
+                },
+                &[],
+                Instant::now(),
+            ),
+            InputAction::None
+        );
+
+        assert_eq!(state.selected, 3);
+        assert_eq!(state.activity_tree_render_scroll(3), 1);
+    }
+
+    #[test]
+    fn keyboard_activity_selection_after_viewport_scroll_reveals_selected_row() {
+        let mut state = MissionControlState {
+            focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+            ..Default::default()
+        };
+        for index in 0..10 {
+            state.apply_activity_event(ActivityEvent::Started {
+                id: ActivityId::new(format!("tool-{index}")),
+                parent_id: None,
+                kind: ActivityKind::Tool,
+                status: ActivityStatus::Running,
+                metadata: ActivityMetadata::new(format!("tool {index}")),
+            });
+        }
+        state.selected = 0;
+        state.activity_scroll = 5;
+
+        assert_eq!(state.activity_tree_render_scroll(3), 5);
+        assert_eq!(
+            handle_key_at(
+                key(KeyCode::Down),
+                &mut state,
+                KeyViewports {
+                    transcript: Some(TranscriptViewport {
+                        visible_rows: 3,
+                        wrap_width: 80,
+                    }),
+                    ..KeyViewports::default()
+                },
+                &[],
+                Instant::now(),
+            ),
+            InputAction::None
+        );
+
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.activity_tree_render_scroll(3), 1);
     }
 
     #[test]

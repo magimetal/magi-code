@@ -162,7 +162,7 @@ pub(crate) struct SessionPickerState {
     pub(crate) selected: usize,
     pub(crate) scroll: usize,
     pub(crate) focus: SessionPickerFocus,
-    pub(crate) preview_scroll: u16,
+    pub(crate) preview_scroll: usize,
 }
 
 impl SessionPickerState {
@@ -203,7 +203,7 @@ impl SkillsModalState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SystemPromptModalState {
     pub(crate) content: String,
-    pub(crate) scroll: u16,
+    pub(crate) scroll: usize,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -373,7 +373,10 @@ impl MissionControlState {
         let before = self.session_picker_preview_render_scroll(visible_rows, wrap_width);
         let overflow = self.session_picker_preview_scroll_overflow(visible_rows, wrap_width);
         if let Some(picker) = &mut self.modals.session_picker {
-            picker.preview_scroll = picker.preview_scroll.saturating_sub(rows).min(overflow);
+            picker.preview_scroll = picker
+                .preview_scroll
+                .saturating_sub(usize::from(rows))
+                .min(overflow);
         }
         self.session_picker_preview_render_scroll(visible_rows, wrap_width) != before
     }
@@ -387,7 +390,10 @@ impl MissionControlState {
         let before = self.session_picker_preview_render_scroll(visible_rows, wrap_width);
         let overflow = self.session_picker_preview_scroll_overflow(visible_rows, wrap_width);
         if let Some(picker) = &mut self.modals.session_picker {
-            picker.preview_scroll = picker.preview_scroll.saturating_add(rows).min(overflow);
+            picker.preview_scroll = picker
+                .preview_scroll
+                .saturating_add(usize::from(rows))
+                .min(overflow);
         }
         self.session_picker_preview_render_scroll(visible_rows, wrap_width) != before
     }
@@ -401,9 +407,11 @@ impl MissionControlState {
             .session_picker
             .as_ref()
             .map(|picker| {
-                picker
-                    .preview_scroll
-                    .min(self.session_picker_preview_scroll_overflow(visible_rows, wrap_width))
+                transcript::usize_to_u16_saturating(
+                    picker
+                        .preview_scroll
+                        .min(self.session_picker_preview_scroll_overflow(visible_rows, wrap_width)),
+                )
             })
             .unwrap_or(0)
     }
@@ -412,14 +420,12 @@ impl MissionControlState {
         &self,
         visible_rows: u16,
         wrap_width: u16,
-    ) -> u16 {
-        transcript::usize_to_u16_saturating(
-            transcript::ratatui_wrapped_visual_rows(
-                &self.session_picker_preview_text(),
-                wrap_width.max(1),
-            )
-            .saturating_sub(visible_rows.max(1) as usize),
+    ) -> usize {
+        transcript::ratatui_wrapped_visual_rows(
+            &self.session_picker_preview_text(),
+            wrap_width.max(1),
         )
+        .saturating_sub(visible_rows.max(1) as usize)
     }
 
     pub(crate) fn session_picker_preview_text(&self) -> String {
@@ -565,7 +571,7 @@ impl MissionControlState {
         let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
         let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
         if let Some(modal) = &mut self.modals.system_prompt_modal {
-            modal.scroll = modal.scroll.saturating_sub(rows).min(overflow);
+            modal.scroll = modal.scroll.saturating_sub(usize::from(rows)).min(overflow);
         }
         self.system_prompt_render_scroll(visible_rows, wrap_width) != before
     }
@@ -579,7 +585,7 @@ impl MissionControlState {
         let before = self.system_prompt_render_scroll(visible_rows, wrap_width);
         let overflow = self.system_prompt_scroll_overflow(visible_rows, wrap_width);
         if let Some(modal) = &mut self.modals.system_prompt_modal {
-            modal.scroll = modal.scroll.saturating_add(rows).min(overflow);
+            modal.scroll = modal.scroll.saturating_add(usize::from(rows)).min(overflow);
         }
         self.system_prompt_render_scroll(visible_rows, wrap_width) != before
     }
@@ -589,21 +595,25 @@ impl MissionControlState {
             .system_prompt_modal
             .as_ref()
             .map(|modal| {
-                modal
-                    .scroll
-                    .min(self.system_prompt_scroll_overflow(visible_rows, wrap_width))
+                transcript::usize_to_u16_saturating(
+                    modal
+                        .scroll
+                        .min(self.system_prompt_scroll_overflow(visible_rows, wrap_width)),
+                )
             })
             .unwrap_or(0)
     }
 
-    pub(crate) fn system_prompt_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+    pub(crate) fn system_prompt_scroll_overflow(
+        &self,
+        visible_rows: u16,
+        wrap_width: u16,
+    ) -> usize {
         let Some(modal) = &self.modals.system_prompt_modal else {
             return 0;
         };
-        transcript::usize_to_u16_saturating(
-            transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))
-                .saturating_sub(visible_rows.max(1) as usize),
-        )
+        transcript::ratatui_wrapped_visual_rows(&modal.content, wrap_width.max(1))
+            .saturating_sub(visible_rows.max(1) as usize)
     }
 
     pub(crate) fn open_logout_confirmation(&mut self, provider_id: String, label: String) {

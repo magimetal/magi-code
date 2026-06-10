@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced Mission Control scroll/render overhead by coalescing mouse-wheel bursts, throttling scroll-only redraws, virtualizing transcript viewport rendering, and caching transcript card projections.
+- Changed Mission Control activity-tree mouse-wheel scrolling to move only the viewport, preserving the selected activity and selected-detail scroll position.
+
+### Fixed
+
+- Fixed large-pane scroll clamping by storing Mission Control scroll offsets as `usize` and converting to `u16` only at Ratatui/widget boundaries.
+
 ## [0.30.0] - 2026-06-10
 
 ### Added

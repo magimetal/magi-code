@@ -70,7 +70,7 @@ pub(super) fn draw_help(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
         Paragraph::new(help_text)
             .style(MATRIX_GREEN.panel_alt())
             .wrap(Wrap { trim: false })
-            .scroll((scroll, 0)),
+            .scroll((crate::tui::transcript::usize_to_u16_saturating(scroll), 0)),
         text_area,
     );
 }

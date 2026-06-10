@@ -12,6 +12,9 @@ use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
 };
+#[cfg(test)]
+use std::cell::Cell;
+use std::cell::Ref;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
@@ -20,8 +23,24 @@ const CHILD_PREVIEW_LINES: usize = 2;
 const ACTIVITY_BUTTON_LABEL: &str = "[view-activity]";
 const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES: usize = 24 * 1024;
 const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES: usize = 240;
+const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: usize = 2;
 pub(crate) const STREAMING_ASSISTANT_PREVIEW_MARKER: &str =
     "[… streaming preview truncated; final message will render fully …]";
+
+#[cfg(test)]
+thread_local! {
+    static PROJECT_ENTRY_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_project_entry_count_for_test() {
+    PROJECT_ENTRY_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn project_entry_count_for_test() -> usize {
+    PROJECT_ENTRY_COUNT.with(Cell::get)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct TranscriptCardId {
@@ -118,8 +137,71 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
         .transcript
         .iter()
         .enumerate()
-        .map(|(entry_index, entry)| project_entry(state, entry_index, entry))
+        .map(|(entry_index, entry)| cached_project_entry(state, entry_index, entry))
         .collect()
+}
+
+pub(crate) fn projected_card_status(
+    state: &MissionControlState,
+    entry_index: usize,
+) -> Option<TranscriptCardStatus> {
+    let entry = state.transcript.get(entry_index)?;
+    Some(cached_project_entry(state, entry_index, entry).status)
+}
+
+fn cached_project_entry(
+    state: &MissionControlState,
+    entry_index: usize,
+    entry: &str,
+) -> TranscriptCard {
+    let content_marker = transcript_card_content_marker(state, entry_index, entry);
+    if let Some(cached) = state.transcript_cache.borrow().cards.get(&entry_index)
+        && cached.content_marker == content_marker
+    {
+        return cached.card.clone();
+    }
+
+    let card = project_entry(state, entry_index, entry);
+    state.transcript_cache.borrow_mut().cards.insert(
+        entry_index,
+        transcript::CachedTranscriptCard {
+            content_marker,
+            card: card.clone(),
+        },
+    );
+    card
+}
+
+fn transcript_card_content_marker(
+    state: &MissionControlState,
+    entry_index: usize,
+    entry: &str,
+) -> u64 {
+    let mut hash = stable_hash(entry.as_bytes());
+    if state.active_assistant_transcript_index() == Some(entry_index) {
+        hash ^= 0x9e37_79b9_7f4a_7c15;
+    }
+    if let Some(link) = state.transcript_activity_links.get(&entry_index) {
+        hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
+        hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
+    }
+    hash
+}
+
+fn stable_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn hash_combine(left: u64, right: u64) -> u64 {
+    left ^ right
+        .wrapping_add(0x9e37_79b9_7f4a_7c15)
+        .wrapping_add(left << 6)
+        .wrapping_add(left >> 2)
 }
 
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
@@ -130,49 +212,394 @@ pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<Trans
     }
 }
 
-fn compact_visual_lines(state: &MissionControlState) -> Vec<TranscriptVisualLine> {
-    let cards = project_cards(state);
-    let mut lines = Vec::new();
-    let mut user_turn_seen = false;
-    for (index, card) in cards.iter().enumerate() {
-        if index > 0 {
-            lines.push(blank_visual_line(card));
+pub(crate) fn cached_visual_lines_ref(
+    state: &MissionControlState,
+    width: u16,
+) -> Ref<'_, Vec<TranscriptVisualLine>> {
+    let width = width.max(1);
+    let cards_marker = transcript_cards_marker(state);
+    let active = state.is_transcript_focused();
+    let needs_refresh = state
+        .transcript_cache
+        .borrow()
+        .visual_lines
+        .get(&width)
+        .is_none_or(|cached| cached.cards_marker != cards_marker || cached.active != active);
+
+    if needs_refresh {
+        let lines = visual_lines(state, width);
+        state.transcript_cache.borrow_mut().visual_lines.insert(
+            width,
+            transcript::CachedTranscriptVisualLines {
+                cards_marker,
+                active,
+                lines,
+            },
+        );
+    }
+
+    Ref::map(state.transcript_cache.borrow(), |cache| {
+        &cache
+            .visual_lines
+            .get(&width)
+            .expect("transcript visual lines cached")
+            .lines
+    })
+}
+
+pub(crate) fn visible_scrollback_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+    scrollback_rows: usize,
+) -> VisibleTranscriptLines {
+    visible_scrollback_visual_lines(state, width, visible_rows, scrollback_rows)
+        .into_visible_lines()
+}
+
+pub(crate) fn visible_tail_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+) -> VisibleTranscriptLines {
+    visible_scrollback_lines(state, width, visible_rows, 0)
+}
+
+pub(crate) fn visible_uncached_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_start: usize,
+    visible_rows: u16,
+) -> VisibleTranscriptLines {
+    let lines = crate::tui::render::transcript::uncached_transcript_visual_lines(state, width);
+    visible_lines_from_visual_lines(&lines, width, visible_start, visible_rows)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct VisibleTranscriptLines {
+    pub(crate) lines: Vec<Line<'static>>,
+    pub(crate) scroll_offset: usize,
+    pub(crate) has_overflow_above: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct VisibleTranscriptVisualLines {
+    pub(crate) lines: Vec<TranscriptVisualLine>,
+    pub(crate) scroll_offset: usize,
+    pub(crate) has_overflow_above: bool,
+}
+
+impl VisibleTranscriptVisualLines {
+    fn into_visible_lines(self) -> VisibleTranscriptLines {
+        VisibleTranscriptLines {
+            lines: self.lines.into_iter().map(|line| line.line).collect(),
+            scroll_offset: self.scroll_offset,
+            has_overflow_above: self.has_overflow_above,
         }
+    }
+}
+
+pub(crate) fn visible_visual_lines_windowed(
+    state: &MissionControlState,
+    width: u16,
+    visible_start: usize,
+    visible_rows: u16,
+) -> VisibleTranscriptVisualLines {
+    let width = width.max(1);
+    let visible_end = visible_start.saturating_add(usize::from(visible_rows));
+    let stop_row = visible_end.saturating_add(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS);
+    let mut current_row = 0usize;
+    let mut visible_lines = Vec::new();
+    let mut scroll_offset = 0usize;
+
+    if state.transcript.is_empty() {
+        for line in visual_lines(state, width) {
+            append_visible_visual_line(
+                line,
+                width,
+                visible_start,
+                visible_end,
+                &mut current_row,
+                &mut visible_lines,
+                &mut scroll_offset,
+            );
+        }
+        return VisibleTranscriptVisualLines {
+            lines: visible_lines,
+            scroll_offset,
+            has_overflow_above: visible_start > 0,
+        };
+    }
+
+    let mut user_turn_seen = false;
+    for (entry_index, entry) in state.transcript.iter().enumerate() {
+        let card = cached_project_entry(state, entry_index, entry);
+        let prepend_separator = card.role == TranscriptCardRole::UserPrompt && user_turn_seen;
+        let block = card_visual_lines(
+            &card,
+            state.is_transcript_focused(),
+            width,
+            entry_index > 0,
+            prepend_separator,
+        );
         if card.role == TranscriptCardRole::UserPrompt {
-            if user_turn_seen {
-                lines.push(separator_visual_line(card));
-            }
             user_turn_seen = true;
         }
-        append_compact_card_lines(&mut lines, card, state.is_transcript_focused());
+        for line in block {
+            if current_row >= stop_row {
+                return VisibleTranscriptVisualLines {
+                    lines: visible_lines,
+                    scroll_offset,
+                    has_overflow_above: visible_start > 0,
+                };
+            }
+            append_visible_visual_line(
+                line,
+                width,
+                visible_start,
+                visible_end,
+                &mut current_row,
+                &mut visible_lines,
+                &mut scroll_offset,
+            );
+        }
     }
-    lines
+
+    VisibleTranscriptVisualLines {
+        lines: visible_lines,
+        scroll_offset,
+        has_overflow_above: visible_start > 0,
+    }
+}
+
+pub(crate) fn visible_tail_visual_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+) -> VisibleTranscriptVisualLines {
+    visible_scrollback_visual_lines(state, width, visible_rows, 0)
+}
+
+pub(crate) fn visible_scrollback_visual_lines(
+    state: &MissionControlState,
+    width: u16,
+    visible_rows: u16,
+    scrollback_rows: usize,
+) -> VisibleTranscriptVisualLines {
+    let width = width.max(1);
+    let visible_rows = usize::from(visible_rows);
+    let target_rows = visible_rows
+        .saturating_add(scrollback_rows)
+        .saturating_add(TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS);
+    if state.transcript.is_empty() {
+        return visible_visual_lines_windowed(state, width, 0, visible_rows as u16);
+    }
+
+    let mut blocks = Vec::new();
+    let mut collected_rows = 0usize;
+    let mut reached_start = false;
+    for entry_index in (0..state.transcript.len()).rev() {
+        let entry = &state.transcript[entry_index];
+        let card = cached_project_entry(state, entry_index, entry);
+        let prepend_separator = card.role == TranscriptCardRole::UserPrompt
+            && has_user_prompt_before(state, entry_index);
+        let block = card_visual_lines(
+            &card,
+            state.is_transcript_focused(),
+            width,
+            entry_index > 0,
+            prepend_separator,
+        );
+        collected_rows = collected_rows.saturating_add(visual_rows_for_lines(&block, width));
+        blocks.push(block);
+        if entry_index == 0 {
+            reached_start = true;
+            break;
+        }
+        if collected_rows >= target_rows {
+            break;
+        }
+    }
+
+    let lines = blocks.into_iter().rev().flatten().collect::<Vec<_>>();
+    let visible_start = collected_rows
+        .saturating_sub(visible_rows)
+        .saturating_sub(scrollback_rows);
+    let mut visible =
+        visible_visual_lines_from_visual_lines(&lines, width, visible_start, visible_rows as u16);
+    visible.has_overflow_above = !reached_start || visible_start > 0;
+    visible
+}
+
+fn append_visible_visual_line(
+    line: TranscriptVisualLine,
+    width: u16,
+    visible_start: usize,
+    visible_end: usize,
+    current_row: &mut usize,
+    visible_lines: &mut Vec<TranscriptVisualLine>,
+    scroll_offset: &mut usize,
+) {
+    let rows = visual_line_rows(&line, width);
+    let next_row = current_row.saturating_add(rows);
+    if next_row <= visible_start {
+        *current_row = next_row;
+        return;
+    }
+    if *current_row < visible_end {
+        if visible_lines.is_empty() {
+            *scroll_offset = visible_start.saturating_sub(*current_row);
+        }
+        visible_lines.push(line);
+    }
+    *current_row = next_row;
+}
+
+fn visible_lines_from_visual_lines(
+    lines: &[TranscriptVisualLine],
+    width: u16,
+    visible_start: usize,
+    visible_rows: u16,
+) -> VisibleTranscriptLines {
+    visible_visual_lines_from_visual_lines(lines, width, visible_start, visible_rows)
+        .into_visible_lines()
+}
+
+fn visible_visual_lines_from_visual_lines(
+    lines: &[TranscriptVisualLine],
+    width: u16,
+    visible_start: usize,
+    visible_rows: u16,
+) -> VisibleTranscriptVisualLines {
+    let visible_end = visible_start.saturating_add(usize::from(visible_rows));
+    let mut current_row = 0usize;
+    let mut visible_lines = Vec::new();
+    let mut scroll_offset = 0usize;
+
+    for visual_line in lines {
+        let rows = visual_line_rows(visual_line, width);
+        let next_row = current_row.saturating_add(rows);
+        if next_row <= visible_start {
+            current_row = next_row;
+            continue;
+        }
+        if current_row >= visible_end {
+            break;
+        }
+        if visible_lines.is_empty() {
+            scroll_offset = visible_start.saturating_sub(current_row);
+        }
+        visible_lines.push(visual_line.clone());
+        current_row = next_row;
+    }
+
+    VisibleTranscriptVisualLines {
+        lines: visible_lines,
+        scroll_offset,
+        has_overflow_above: visible_start > 0,
+    }
+}
+
+fn transcript_cards_marker(state: &MissionControlState) -> u64 {
+    if state.transcript.is_empty() {
+        return 0;
+    }
+    state
+        .transcript
+        .iter()
+        .enumerate()
+        .fold(0u64, |marker, (entry_index, entry)| {
+            hash_combine(
+                marker,
+                transcript_card_content_marker(state, entry_index, entry),
+            )
+        })
+}
+
+fn compact_visual_lines(state: &MissionControlState) -> Vec<TranscriptVisualLine> {
+    transcript_visual_lines_for_width(state, CARD_LAYOUT_MIN_WIDTH.saturating_sub(1))
 }
 
 fn wide_visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
+    transcript_visual_lines_for_width(state, width)
+}
+
+fn transcript_visual_lines_for_width(
+    state: &MissionControlState,
+    width: u16,
+) -> Vec<TranscriptVisualLine> {
     let cards = project_cards(state);
     let mut lines = Vec::new();
     let mut user_turn_seen = false;
     for (index, card) in cards.iter().enumerate() {
-        if index > 0 {
-            lines.push(blank_visual_line(card));
-        }
+        let prepend_separator = card.role == TranscriptCardRole::UserPrompt && user_turn_seen;
+        append_card_visual_lines(
+            &mut lines,
+            card,
+            state.is_transcript_focused(),
+            width,
+            index > 0,
+            prepend_separator,
+        );
         if card.role == TranscriptCardRole::UserPrompt {
-            if user_turn_seen {
-                lines.push(wide_separator_visual_line(card, width));
-            }
             user_turn_seen = true;
         }
-        append_wide_card_lines(&mut lines, card, state.is_transcript_focused(), width);
     }
     lines
 }
 
-pub(crate) fn visual_rows(state: &MissionControlState, width: u16) -> usize {
-    visual_lines(state, width)
-        .iter()
-        .map(|line| visual_line_rows(line, width))
-        .sum()
+fn card_visual_lines(
+    card: &TranscriptCard,
+    active: bool,
+    width: u16,
+    prepend_blank: bool,
+    prepend_separator: bool,
+) -> Vec<TranscriptVisualLine> {
+    let mut lines = Vec::new();
+    append_card_visual_lines(
+        &mut lines,
+        card,
+        active,
+        width,
+        prepend_blank,
+        prepend_separator,
+    );
+    lines
+}
+
+fn append_card_visual_lines(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    active: bool,
+    width: u16,
+    prepend_blank: bool,
+    prepend_separator: bool,
+) {
+    if prepend_blank {
+        lines.push(blank_visual_line(card));
+    }
+    if prepend_separator {
+        if width >= CARD_LAYOUT_MIN_WIDTH {
+            lines.push(wide_separator_visual_line(card, width));
+        } else {
+            lines.push(separator_visual_line(card));
+        }
+    }
+    if width >= CARD_LAYOUT_MIN_WIDTH {
+        append_wide_card_lines(lines, card, active, width);
+    } else {
+        append_compact_card_lines(lines, card, active);
+    }
+}
+
+fn visual_rows_for_lines(lines: &[TranscriptVisualLine], width: u16) -> usize {
+    lines.iter().map(|line| visual_line_rows(line, width)).sum()
+}
+
+fn has_user_prompt_before(state: &MissionControlState, entry_index: usize) -> bool {
+    state.transcript[..entry_index].iter().any(|entry| {
+        transcript::transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "you")
+    })
 }
 
 pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
@@ -293,6 +720,9 @@ pub(crate) fn visual_text(state: &MissionControlState) -> String {
 }
 
 fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -> TranscriptCard {
+    #[cfg(test)]
+    PROJECT_ENTRY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+
     let link = state.transcript_activity_links.get(&entry_index).cloned();
     let activity_id = link.as_ref().map(|link| link.activity_id.clone());
     let id = TranscriptCardId {

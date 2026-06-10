@@ -7,7 +7,7 @@ pub(crate) struct PromptEdit<'a> {
     pub(crate) input: &'a mut String,
     pub(crate) cursor: &'a mut usize,
     pub(crate) target_column: &'a mut Option<usize>,
-    pub(crate) scroll: &'a mut u16,
+    pub(crate) scroll: &'a mut usize,
     pub(crate) cursor_visible: &'a mut bool,
 }
 
@@ -33,7 +33,7 @@ pub(crate) fn move_cursor_left(
     input: &str,
     cursor: &mut usize,
     target_column: &mut Option<usize>,
-    scroll: &mut u16,
+    scroll: &mut usize,
     cursor_visible: &mut bool,
     visible_rows: u16,
     wrap_width: u16,
@@ -55,7 +55,7 @@ pub(crate) fn move_cursor_right(
     input: &str,
     cursor: &mut usize,
     target_column: &mut Option<usize>,
-    scroll: &mut u16,
+    scroll: &mut usize,
     cursor_visible: &mut bool,
     visible_rows: u16,
     wrap_width: u16,
@@ -147,7 +147,7 @@ pub(crate) fn backspace_char(
     input: &mut String,
     cursor: &mut usize,
     target_column: &mut Option<usize>,
-    scroll: &mut u16,
+    scroll: &mut usize,
     cursor_visible: &mut bool,
     visible_rows: u16,
     wrap_width: u16,
@@ -177,7 +177,7 @@ pub(crate) fn delete_char(
     input: &mut String,
     cursor: &mut usize,
     target_column: &mut Option<usize>,
-    scroll: &mut u16,
+    scroll: &mut usize,
     cursor_visible: &mut bool,
     visible_rows: u16,
     wrap_width: u16,
@@ -201,7 +201,7 @@ pub(crate) fn delete_char(
 pub(crate) fn reset_input(
     input: &mut String,
     cursor: &mut usize,
-    scroll: &mut u16,
+    scroll: &mut usize,
     target_column: &mut Option<usize>,
     cursor_visible: &mut bool,
 ) {
@@ -215,7 +215,7 @@ pub(crate) fn reset_input(
 pub(crate) fn take_for_submit(
     input: &mut String,
     cursor: &mut usize,
-    scroll: &mut u16,
+    scroll: &mut usize,
     target_column: &mut Option<usize>,
     cursor_visible: &mut bool,
 ) -> String {
@@ -229,46 +229,44 @@ pub(crate) fn take_for_submit(
 
 pub(crate) fn scroll_up_by(
     prompt_text: &str,
-    scroll: &mut u16,
+    scroll: &mut usize,
     rows: u16,
     visible_rows: u16,
     wrap_width: u16,
 ) -> bool {
     let before = render_scroll(prompt_text, *scroll, visible_rows, wrap_width);
-    *scroll = scroll.saturating_sub(rows);
+    *scroll = scroll.saturating_sub(usize::from(rows));
     clamp_scroll(prompt_text, scroll, visible_rows, wrap_width);
     render_scroll(prompt_text, *scroll, visible_rows, wrap_width) != before
 }
 
 pub(crate) fn scroll_down_by(
     prompt_text: &str,
-    scroll: &mut u16,
+    scroll: &mut usize,
     rows: u16,
     visible_rows: u16,
     wrap_width: u16,
 ) -> bool {
     let before = render_scroll(prompt_text, *scroll, visible_rows, wrap_width);
     let overflow = scroll_overflow(prompt_text, visible_rows, wrap_width);
-    *scroll = scroll.saturating_add(rows).min(overflow);
+    *scroll = scroll.saturating_add(usize::from(rows)).min(overflow);
     render_scroll(prompt_text, *scroll, visible_rows, wrap_width) != before
 }
 
-pub(crate) fn scroll_overflow(prompt_text: &str, visible_rows: u16, wrap_width: u16) -> u16 {
-    usize_to_u16_saturating(
-        visual_rows(prompt_text, wrap_width).saturating_sub(usize::from(visible_rows.max(1))),
-    )
+pub(crate) fn scroll_overflow(prompt_text: &str, visible_rows: u16, wrap_width: u16) -> usize {
+    visual_rows(prompt_text, wrap_width).saturating_sub(usize::from(visible_rows.max(1)))
 }
 
 pub(crate) fn ensure_cursor_visible(
     input: &str,
     cursor: usize,
-    scroll: &mut u16,
+    scroll: &mut usize,
     visible_rows: u16,
     wrap_width: u16,
 ) {
     let (cursor_row, _) = prompt_cursor_visual_position(input, cursor, wrap_width);
     let visible_rows = usize::from(visible_rows.max(1));
-    let top = usize::from(*scroll);
+    let top = *scroll;
     let new_top = if cursor_row < top {
         cursor_row
     } else if cursor_row >= top.saturating_add(visible_rows) {
@@ -276,13 +274,13 @@ pub(crate) fn ensure_cursor_visible(
     } else {
         top
     };
-    *scroll = usize_to_u16_saturating(new_top);
+    *scroll = new_top;
     let visible_rows = visible_rows as u16;
     let text = prompt_text(input, true, cursor, true);
     clamp_scroll(&text, scroll, visible_rows, wrap_width);
 }
 
-fn clamp_scroll(prompt_text: &str, scroll: &mut u16, visible_rows: u16, wrap_width: u16) {
+fn clamp_scroll(prompt_text: &str, scroll: &mut usize, visible_rows: u16, wrap_width: u16) {
     *scroll = (*scroll).min(scroll_overflow(prompt_text, visible_rows, wrap_width));
 }
 
@@ -292,11 +290,11 @@ pub(crate) fn visible_rows(prompt_text: &str, wrap_width: u16) -> u16 {
 
 pub(crate) fn render_scroll(
     prompt_text: &str,
-    scroll: u16,
+    scroll: usize,
     visible_rows: u16,
     wrap_width: u16,
 ) -> u16 {
-    scroll.min(scroll_overflow(prompt_text, visible_rows, wrap_width))
+    usize_to_u16_saturating(scroll.min(scroll_overflow(prompt_text, visible_rows, wrap_width)))
 }
 
 pub(crate) fn visual_rows(prompt_text: &str, wrap_width: u16) -> usize {
