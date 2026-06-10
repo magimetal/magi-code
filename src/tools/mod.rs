@@ -1,15 +1,9 @@
-use crate::{
-    output::ToolDispatchContext,
-    skills::SkillDiscovery,
-    subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
+#[cfg(test)]
+pub(crate) use crate::config::{
+    BashToolSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
+    ParallelSubagentsToolSettings, ReadToolSettings, WriteToolSettings,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-};
+pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
 
 mod args;
 mod bash;
@@ -17,380 +11,31 @@ mod browser;
 mod capability;
 pub(crate) mod contract;
 mod descriptions;
+mod dispatch;
 mod exa;
 mod fff;
 mod fs;
 mod grep;
 pub(crate) mod process;
+mod result;
+mod runtime;
 mod skill;
 
-use args::{
-    BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs,
-    SkillArgs, WebSearchArgs,
-};
 pub use capability::ToolCapability;
 #[allow(unused_imports)]
 pub use capability::mvp_tool_definitions_json;
 pub(crate) use capability::{
     MVP_TOOL_CAPABILITIES, mvp_tool_definitions_json_with_parallel_subagents,
 };
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ToolResultDisplay {
-    #[serde(default, skip_serializing, skip_deserializing)]
-    pub edit_diff: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ToolResult {
-    pub tool_name: String,
-    pub success: bool,
-    pub content: String,
-    pub metadata: Value,
-    #[serde(default, skip_serializing, skip_deserializing)]
-    pub display: ToolResultDisplay,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ToolOutputCompressionSettings {
-    #[serde(default)]
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ToolSettings {
-    #[serde(default)]
-    pub read: ReadToolSettings,
-    #[serde(default)]
-    pub edit: EditToolSettings,
-    #[serde(default)]
-    pub write: WriteToolSettings,
-    #[serde(default)]
-    pub ffgrep: FfgrepToolSettings,
-    #[serde(default)]
-    pub fffind: FffindToolSettings,
-    #[serde(default)]
-    pub bash: BashToolSettings,
-    #[serde(default)]
-    pub parallel_subagents: ParallelSubagentsToolSettings,
-    #[serde(default)]
-    pub output_compression: ToolOutputCompressionSettings,
-}
-
-impl ToolSettings {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
-macro_rules! absolute_path_tool_settings {
-    ($($name:ident),+ $(,)?) => {
-        $(
-            #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-            pub struct $name {
-                #[serde(default = "default_true")]
-                pub absolute_paths: bool,
-            }
-
-            impl Default for $name {
-                fn default() -> Self {
-                    Self {
-                        absolute_paths: true,
-                    }
-                }
-            }
-        )+
-    };
-}
-
-absolute_path_tool_settings!(
-    ReadToolSettings,
-    EditToolSettings,
-    WriteToolSettings,
-    FfgrepToolSettings,
-    FffindToolSettings,
-);
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ParallelSubagentsToolSettings {
-    #[serde(default = "default_true")]
-    pub absolute_paths: bool,
-    #[serde(default = "default_subagent_max_depth")]
-    pub max_depth: usize,
-}
-
-impl Default for ParallelSubagentsToolSettings {
-    fn default() -> Self {
-        Self {
-            absolute_paths: true,
-            max_depth: DEFAULT_SUBAGENT_MAX_DEPTH,
-        }
-    }
-}
-
-fn default_subagent_max_depth() -> usize {
-    DEFAULT_SUBAGENT_MAX_DEPTH
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct BashToolSettings {
-    #[serde(default = "default_true")]
-    pub absolute_paths: bool,
-    #[serde(default = "default_true")]
-    pub shell_expansion: bool,
-}
-
-impl Default for BashToolSettings {
-    fn default() -> Self {
-        Self {
-            absolute_paths: true,
-            shell_expansion: true,
-        }
-    }
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Clone)]
-pub struct ToolRuntime {
-    cwd: PathBuf,
-    cwd_canonical: PathBuf,
-    read_absolute_paths: bool,
-    edit_absolute_paths: bool,
-    write_absolute_paths: bool,
-    ffgrep_absolute_paths: bool,
-    fffind_absolute_paths: bool,
-    bash_absolute_paths: bool,
-    bash_shell_expansion: bool,
-    parallel_subagents_absolute_paths: bool,
-    parallel_subagents_max_depth: usize,
-    output_compression: ToolOutputCompressionSettings,
-    subagent_depth: usize,
-    mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    fff_search: Arc<fff::FffSearchService>,
-    skills: Arc<BTreeMap<String, crate::skills::Skill>>,
-    parallel_subagents: Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
-    browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
-}
-
-impl std::fmt::Debug for ToolRuntime {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ToolRuntime")
-            .field("cwd", &self.cwd)
-            .field("cwd_canonical", &self.cwd_canonical)
-            .field("read_absolute_paths", &self.read_absolute_paths)
-            .field("edit_absolute_paths", &self.edit_absolute_paths)
-            .field("write_absolute_paths", &self.write_absolute_paths)
-            .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
-            .field("fffind_absolute_paths", &self.fffind_absolute_paths)
-            .field("bash_absolute_paths", &self.bash_absolute_paths)
-            .field("bash_shell_expansion", &self.bash_shell_expansion)
-            .field(
-                "parallel_subagents_absolute_paths",
-                &self.parallel_subagents_absolute_paths,
-            )
-            .field(
-                "parallel_subagents_max_depth",
-                &self.parallel_subagents_max_depth,
-            )
-            .field("output_compression", &self.output_compression)
-            .field("subagent_depth", &self.subagent_depth)
-            .field("fff_index_count", &self.fff_search.index_count())
-            .field("skills_count", &self.skills.len())
-            .field("has_parallel_subagents", &self.parallel_subagents.is_some())
-            .field("browser_state", &self.browser_state)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ToolRuntime {
-    // Retained for crate-internal tests and simple callers that construct the default,
-    // cwd-scoped built-in tool runtime directly; production paths use
-    // `new_with_settings` so settings-root guards stay explicit.
-    #[allow(dead_code)]
-    pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
-        Self::new_with_settings(cwd, ToolSettings::default())
-    }
-
-    pub fn new_with_settings(
-        cwd: impl Into<PathBuf>,
-        settings: ToolSettings,
-    ) -> anyhow::Result<Self> {
-        let cwd = cwd.into();
-        let cwd_canonical = cwd.canonicalize()?;
-        Ok(Self {
-            cwd: cwd_canonical.clone(),
-            cwd_canonical,
-            read_absolute_paths: settings.read.absolute_paths,
-            edit_absolute_paths: settings.edit.absolute_paths,
-            write_absolute_paths: settings.write.absolute_paths,
-            ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
-            fffind_absolute_paths: settings.fffind.absolute_paths,
-            bash_absolute_paths: settings.bash.absolute_paths,
-            bash_shell_expansion: settings.bash.shell_expansion,
-            parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
-            parallel_subagents_max_depth: settings
-                .parallel_subagents
-                .max_depth
-                .clamp(1, MAX_SUBAGENT_MAX_DEPTH),
-            output_compression: settings.output_compression,
-            subagent_depth: 0,
-            mutation_locks: Arc::new(Mutex::new(HashMap::new())),
-            fff_search: Arc::new(fff::FffSearchService::default()),
-            skills: Arc::new(BTreeMap::new()),
-            parallel_subagents: None,
-            browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
-        })
-    }
-
-    pub fn with_skills(mut self, skills: &SkillDiscovery) -> Self {
-        self.skills = Arc::new(
-            skills
-                .skills
-                .iter()
-                .map(|(name, skill)| (name.clone(), skill.metadata_only()))
-                .collect(),
-        );
-        self
-    }
-
-    pub fn with_parallel_subagents(
-        mut self,
-        runner: impl Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync + 'static,
-    ) -> Self {
-        self.parallel_subagents = Some(Arc::new(runner));
-        self
-    }
-
-    pub fn clone_for_cwd_with_subagent_depth(
-        &self,
-        cwd: &Path,
-        depth: usize,
-    ) -> anyhow::Result<Self> {
-        let cwd_canonical = cwd.canonicalize()?;
-        Ok(Self {
-            cwd: cwd_canonical.clone(),
-            cwd_canonical,
-            read_absolute_paths: self.read_absolute_paths,
-            edit_absolute_paths: self.edit_absolute_paths,
-            write_absolute_paths: self.write_absolute_paths,
-            ffgrep_absolute_paths: self.ffgrep_absolute_paths,
-            fffind_absolute_paths: self.fffind_absolute_paths,
-            bash_absolute_paths: self.bash_absolute_paths,
-            bash_shell_expansion: self.bash_shell_expansion,
-            parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
-            parallel_subagents_max_depth: self.parallel_subagents_max_depth,
-            output_compression: self.output_compression.clone(),
-            subagent_depth: depth,
-            mutation_locks: Arc::clone(&self.mutation_locks),
-            fff_search: Arc::clone(&self.fff_search),
-            skills: Arc::clone(&self.skills),
-            parallel_subagents: None,
-            browser_state: Arc::clone(&self.browser_state),
-        })
-    }
-
-    // Retained for crate-internal tests and simple callers that do not have
-    // session/activity output context. The main runtime path remains
-    // `dispatch_with_context`.
-    #[allow(dead_code)]
-    pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
-        self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
-    }
-
-    pub(crate) fn parallel_subagents_absolute_paths(&self) -> bool {
-        self.parallel_subagents_absolute_paths
-    }
-
-    pub(crate) fn parallel_subagents_max_depth(&self) -> usize {
-        self.parallel_subagents_max_depth
-    }
-
-    pub(crate) fn parallel_subagents_schema_enabled(&self) -> bool {
-        self.subagent_depth < self.parallel_subagents_max_depth
-    }
-
-    pub(crate) fn output_compression_settings(&self) -> &ToolOutputCompressionSettings {
-        &self.output_compression
-    }
-
-    pub(crate) fn dispatch_with_context(
-        &self,
-        name: &str,
-        arguments: Value,
-        context: ToolDispatchContext,
-    ) -> ToolResult {
-        match self.dispatch_inner(name, arguments, context) {
-            Ok(result) => result,
-            Err(error) => ToolResult {
-                tool_name: name.to_string(),
-                success: false,
-                content: error.to_string(),
-                metadata: json!({}),
-                display: ToolResultDisplay::default(),
-            },
-        }
-    }
-
-    fn dispatch_inner(
-        &self,
-        name: &str,
-        arguments: Value,
-        context: ToolDispatchContext,
-    ) -> anyhow::Result<ToolResult> {
-        context.cancellation.check()?;
-        let tool = ToolCapability::from_dispatch_name(name)
-            .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
-        match tool {
-            ToolCapability::Read => {
-                self.read(serde_json::from_value::<ReadArgs>(arguments)?.validate()?)
-            }
-            ToolCapability::Bash => {
-                self.bash(serde_json::from_value(arguments)?, &context.cancellation)
-            }
-            ToolCapability::Browser => self.browser(
-                serde_json::from_value::<BrowserArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
-            ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
-            ToolCapability::Ffgrep => self.ffgrep(
-                serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::Fffind => {
-                self.fffind(serde_json::from_value::<FffindArgs>(arguments)?.validate()?)
-            }
-            ToolCapability::Skill => {
-                self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
-            }
-            ToolCapability::ParallelSubagents => {
-                let tool_args: ParallelSubagentsArgs = serde_json::from_value(arguments)?;
-                let runtime_args = crate::subagents::ParallelSubagentsArgs::try_from(tool_args)?;
-                let arguments = serde_json::to_value(runtime_args)?;
-                self.parallel_subagents
-                    .as_ref()
-                    .map(|runner| runner(arguments, context))
-                    .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured"))
-            }
-            ToolCapability::WebSearch => {
-                self.web_search(serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?)
-            }
-            ToolCapability::CodeSearch => {
-                self.code_search(serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?)
-            }
-        }
-    }
-}
+pub use result::{ToolResult, ToolResultDisplay};
+pub use runtime::ToolRuntime;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         agent::cancellation::AgentCancellation,
+        subagents::DEFAULT_SUBAGENT_MAX_DEPTH,
         tools::args::{
             BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FFGREP_OUTPUT_MAX_BYTES,
             FILE_EDIT_MAX_COUNT, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
@@ -398,10 +43,12 @@ mod tests {
             FfgrepFallbackLimits, WebSearchArgs,
         },
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::{
         fs,
+        path::{Path, PathBuf},
         process::Command,
+        sync::{Arc, Mutex},
         thread,
         time::{Duration, Instant},
     };

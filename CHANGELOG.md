@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Refactored internal command execution, tool dispatch/result handling, context cache/token logic, OpenAI stream transport, output display metadata, and Mission Control viewport state into focused modules while preserving runtime behavior.
 - Simplified Mission Control display labels by removing thinking-token amounts from the transcript context header and duplicate Activity/Git pane border counts while preserving right-tab counts.
 
 ### Documentation

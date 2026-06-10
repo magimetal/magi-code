@@ -14,6 +14,7 @@ mod theme;
 mod toast;
 mod transcript;
 mod transcript_cards;
+mod viewports;
 mod worker;
 
 #[cfg(test)]
@@ -815,23 +816,6 @@ fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> usize {
         .unwrap_or(input::DEFAULT_PICKER_VISIBLE_ROWS as usize)
 }
 
-fn picker_viewport(list_area: Option<ratatui::layout::Rect>) -> Option<input::PickerViewport> {
-    list_area.map(|area| input::PickerViewport {
-        visible_rows: area.height.max(1),
-    })
-}
-
-fn session_picker_viewport(
-    terminal_area: ratatui::layout::Rect,
-) -> Option<input::SessionPickerViewport> {
-    render::sessions_modal_areas(terminal_area).map(|areas| input::SessionPickerViewport {
-        list_rows: areas.list.height.max(1),
-        preview_rows: areas.preview.map(|area| area.height.max(1)).unwrap_or(1),
-        preview_width: areas.preview.map(|area| area.width.max(1)).unwrap_or(1),
-        preview_visible: areas.preview.is_some(),
-    })
-}
-
 fn session_picker_visible_rows(terminal_area: ratatui::layout::Rect) -> usize {
     picker_visible_rows(render::sessions_modal_list_area(terminal_area))
 }
@@ -1135,82 +1119,11 @@ impl MissionControlApp {
             match input_event {
                 crossterm::event::Event::Key(key) => {
                     let focus_before = state.focus_pane;
-                    let layout = render::layout_for(last_area, &state);
-                    let prompt_viewport = layout.pane_area(render::TuiPane::Prompt).map(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                        input::PromptViewport {
-                            visible_rows: text_area.height.max(1),
-                            wrap_width: text_area.width.max(1),
-                        }
-                    });
-                    let transcript_viewport =
-                        layout.pane_area(render::TuiPane::Transcript).map(|area| {
-                            let text_area = render::content_text_area_for_pane(
-                                render::TuiPane::Transcript,
-                                area,
-                            );
-                            input::TranscriptViewport {
-                                visible_rows: text_area.height.max(1),
-                                wrap_width: text_area.width.max(1),
-                            }
-                        });
-                    let activity_tree_viewport =
-                        layout.pane_area(render::TuiPane::ActivityTree).map(|area| {
-                            let text_area = render::content_text_area_for_pane(
-                                render::TuiPane::ActivityTree,
-                                area,
-                            );
-                            input::ActivityTreeViewport {
-                                visible_rows: text_area.height.max(1),
-                            }
-                        });
-                    let detail_viewport = layout.pane_area(render::TuiPane::Detail).map(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::Detail, area);
-                        input::DetailViewport {
-                            visible_rows: text_area.height.max(1),
-                            wrap_width: text_area.width.max(1),
-                        }
-                    });
-                    let system_prompt_viewport =
-                        render::system_prompt_text_area(last_area).map(|area| {
-                            input::SystemPromptViewport {
-                                visible_rows: area.height.max(1),
-                                wrap_width: area.width.max(1),
-                            }
-                        });
-                    let login_picker_viewport =
-                        state.modals.login_picker.as_ref().and_then(|picker| {
-                            picker_viewport(render::auth_picker_list_area(
-                                last_area,
-                                picker.notice.is_some(),
-                            ))
-                        });
-                    let model_picker_viewport =
-                        state.modals.model_picker.as_ref().and_then(|picker| {
-                            picker_viewport(render::model_picker_list_area(
-                                last_area,
-                                picker.notice.is_some(),
-                            ))
-                        });
-                    let sessions_modal_viewport = session_picker_viewport(last_area);
-                    let skills_modal_viewport =
-                        picker_viewport(render::skills_modal_list_area(last_area));
+                    let viewports = viewports::key_viewports(last_area, &state);
                     match input::handle_key_with_all_viewports(
                         key,
                         &mut state,
-                        input::KeyViewports {
-                            prompt: prompt_viewport,
-                            transcript: transcript_viewport,
-                            activity_tree: activity_tree_viewport,
-                            detail: detail_viewport,
-                            system_prompt: system_prompt_viewport,
-                            login_picker: login_picker_viewport,
-                            model_picker: model_picker_viewport,
-                            sessions_modal: sessions_modal_viewport,
-                            skills_modal: skills_modal_viewport,
-                        },
+                        viewports,
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
@@ -1353,22 +1266,11 @@ impl MissionControlApp {
                     redraw_intent.request_immediate();
                 }
                 crossterm::event::Event::Paste(text) => {
-                    let layout = render::layout_for(last_area, &state);
-                    let prompt_viewport = layout.pane_area(render::TuiPane::Prompt).map(|area| {
-                        let text_area =
-                            render::content_text_area_for_pane(render::TuiPane::Prompt, area);
-                        input::PromptViewport {
-                            visible_rows: text_area.height.max(1),
-                            wrap_width: text_area.width.max(1),
-                        }
-                    });
+                    let paste_viewports = viewports::paste_viewports(last_area, &state);
                     let _ = input::handle_paste_with_all_viewports(
                         &text,
                         &mut state,
-                        input::KeyViewports {
-                            prompt: prompt_viewport,
-                            ..input::KeyViewports::default()
-                        },
+                        paste_viewports,
                         &autocomplete_candidates,
                     );
                     redraw_intent.request_immediate();
@@ -2245,68 +2147,28 @@ impl MissionControlApp {
         provider_id: &str,
         ui_state: &mut state::MissionControlState,
     ) {
-        if let Ok(settings) = crate::config::read_settings(&self.config.paths)
-            && settings.custom_providers.contains_key(provider_id)
-        {
-            match crate::config::remove_custom_provider(&self.config.paths, provider_id) {
-                Ok(true) => {
-                    if self.state.auth_state.provider() == provider_id {
-                        self.state.auth_state = crate::config::AuthState::Missing {
-                            provider: provider_id.to_string(),
-                        };
-                        ui_state.provider_ready = false;
-                    }
+        match crate::commands::runtime::remove_logout_target_lenient_custom_lookup(
+            &self.config.paths,
+            provider_id,
+        ) {
+            Ok(removal) => {
+                if removal.removed() {
+                    crate::commands::runtime::clear_runtime_auth_for_provider(
+                        &mut self.state,
+                        removal.provider_id(),
+                    );
                     if let Some(config) = &mut self.state.config {
-                        config.custom_providers.remove(provider_id);
-                        if config.provider_id() == provider_id {
-                            config.auth = None;
-                        }
+                        crate::commands::runtime::sync_effective_config_after_logout(
+                            config, &removal,
+                        );
                     }
-                    self.config.custom_providers.remove(provider_id);
-                    ui_state.status = format!("removed custom provider {provider_id}");
+                    crate::commands::runtime::sync_effective_config_after_logout(
+                        &mut self.config,
+                        &removal,
+                    );
+                    ui_state.provider_ready = self.state.auth_state.is_ready();
                 }
-                Ok(false) => {
-                    ui_state.status = format!("custom provider {provider_id} is not configured");
-                }
-                Err(error) => {
-                    let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
-                }
-            }
-            return;
-        }
-        let provider = match crate::login::validate_logout_provider(provider_id) {
-            Ok(provider) => provider,
-            Err(error) => {
-                let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
-                return;
-            }
-        };
-        match crate::config::remove_provider_auth(&self.config.paths, provider.id) {
-            Ok(removal) if removal.removed => {
-                if self.state.auth_state.provider() == provider.id {
-                    self.state.auth_state = crate::config::AuthState::Missing {
-                        provider: provider.id.to_string(),
-                    };
-                    ui_state.provider_ready = false;
-                }
-                if let Some(config) = &mut self.state.config
-                    && config.provider_id() == provider.id
-                {
-                    config.auth = None;
-                }
-                if self.config.provider_id() == provider.id {
-                    self.config.auth = None;
-                }
-                ui_state.status = format!(
-                    "removed local auth for {} ({})",
-                    provider.label, provider.id
-                );
-            }
-            Ok(_) => {
-                ui_state.status = format!(
-                    "{} ({}) is not configured; credentials unchanged",
-                    provider.label, provider.id
-                );
+                ui_state.status = removal.message();
             }
             Err(error) => {
                 let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
@@ -2539,15 +2401,15 @@ impl MissionControlApp {
     }
 
     fn select_model(&mut self, model_id: &str, ui_state: &mut state::MissionControlState) {
-        match crate::model_catalog::switch_model(
+        match crate::commands::runtime::switch_model_selection(
             &self.config.paths,
             &self.state.auth_state,
             model_id,
         ) {
-            Ok((model, notice)) => {
-                let provider = crate::model_catalog::ModelId::parse(model_id)
-                    .map(|id| id.provider().to_string())
-                    .unwrap_or_else(|_| self.state.auth_state.provider().to_string());
+            Ok(selection) => {
+                let provider = selection.provider;
+                let model = selection.model;
+                let notice = selection.notice;
                 self.state.model = model.clone();
                 if let Ok(refreshed) = crate::config::load_effective_provider_selection(
                     self.config.paths.clone(),
@@ -2586,13 +2448,14 @@ impl MissionControlApp {
                 }
             }
             Err(error) => {
+                let message = error.to_string();
                 let _ = record_session_event(
                     self.state.current_session.as_ref(),
                     &self.state.cwd,
                     SessionEventKind::Diagnostic,
-                    serde_json::json!({"level":"error", "message": error}),
+                    serde_json::json!({"level":"error", "message": message}),
                 );
-                let _ = send_critical(&self.events, TuiEvent::Error(error));
+                let _ = send_critical(&self.events, TuiEvent::Error(message));
             }
         }
     }

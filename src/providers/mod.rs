@@ -1,5 +1,6 @@
 mod error;
 mod openai;
+mod openai_stream;
 mod request;
 mod stream;
 mod transport;

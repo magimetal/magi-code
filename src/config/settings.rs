@@ -1,4 +1,8 @@
-use crate::{persistence::atomic_write, thinking::ThinkingLevel};
+use crate::{
+    persistence::atomic_write,
+    subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
+    thinking::ThinkingLevel,
+};
 use serde::{Deserialize, Serialize, de};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,11 +30,8 @@ pub struct Settings {
     pub session_titles: SessionTitleSettings,
     #[serde(default, skip_serializing_if = "CompactionSettings::is_default")]
     pub compaction: CompactionSettings,
-    #[serde(
-        default,
-        skip_serializing_if = "crate::tools::ToolSettings::is_default"
-    )]
-    pub tools: crate::tools::ToolSettings,
+    #[serde(default, skip_serializing_if = "ToolSettings::is_default")]
+    pub tools: ToolSettings,
     #[serde(default, skip_serializing_if = "HookSettings::is_default")]
     pub hooks: HookSettings,
     #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
@@ -54,7 +55,7 @@ impl Default for Settings {
             context: None,
             session_titles: SessionTitleSettings::default(),
             compaction: CompactionSettings::default(),
-            tools: crate::tools::ToolSettings::default(),
+            tools: ToolSettings::default(),
             hooks: HookSettings::default(),
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
@@ -92,6 +93,112 @@ impl SelectedModelSettings {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolOutputCompressionSettings {
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolSettings {
+    #[serde(default)]
+    pub read: ReadToolSettings,
+    #[serde(default)]
+    pub edit: EditToolSettings,
+    #[serde(default)]
+    pub write: WriteToolSettings,
+    #[serde(default)]
+    pub ffgrep: FfgrepToolSettings,
+    #[serde(default)]
+    pub fffind: FffindToolSettings,
+    #[serde(default)]
+    pub bash: BashToolSettings,
+    #[serde(default)]
+    pub parallel_subagents: ParallelSubagentsToolSettings,
+    #[serde(default)]
+    pub output_compression: ToolOutputCompressionSettings,
+}
+
+impl ToolSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+macro_rules! absolute_path_tool_settings {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+            pub struct $name {
+                #[serde(default = "default_true")]
+                pub absolute_paths: bool,
+            }
+
+            impl Default for $name {
+                fn default() -> Self {
+                    Self {
+                        absolute_paths: true,
+                    }
+                }
+            }
+        )+
+    };
+}
+
+absolute_path_tool_settings!(
+    ReadToolSettings,
+    EditToolSettings,
+    WriteToolSettings,
+    FfgrepToolSettings,
+    FffindToolSettings,
+);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ParallelSubagentsToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+    #[serde(default = "default_subagent_max_depth")]
+    pub max_depth: usize,
+}
+
+impl Default for ParallelSubagentsToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+            max_depth: DEFAULT_SUBAGENT_MAX_DEPTH,
+        }
+    }
+}
+
+fn default_subagent_max_depth() -> usize {
+    DEFAULT_SUBAGENT_MAX_DEPTH
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BashToolSettings {
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+    #[serde(default = "default_true")]
+    pub shell_expansion: bool,
+}
+
+impl Default for BashToolSettings {
+    fn default() -> Self {
+        Self {
+            absolute_paths: true,
+            shell_expansion: true,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub(crate) fn clamp_parallel_subagent_max_depth(max_depth: usize) -> usize {
+    max_depth.clamp(1, MAX_SUBAGENT_MAX_DEPTH)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IntegrationsSettings {
     #[serde(default, skip_serializing_if = "HerdrSettings::is_default")]
     pub herdr: HerdrSettings,
@@ -124,7 +231,7 @@ struct SettingsWire {
     #[serde(default)]
     compaction: CompactionSettings,
     #[serde(default)]
-    tools: crate::tools::ToolSettings,
+    tools: ToolSettings,
     #[serde(default)]
     hooks: HookSettings,
     #[serde(default)]

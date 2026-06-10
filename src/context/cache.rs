@@ -1,0 +1,224 @@
+use crate::{ChatMessage, persistence::atomic_write, providers::ProviderConversationItem};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileFingerprint {
+    pub path: PathBuf,
+    pub len: u64,
+    pub modified_nanos: u128,
+    pub content_hash: u64,
+}
+
+impl FileFingerprint {
+    pub fn from_path(path: impl AsRef<Path>) -> anyhow::Result<Self> {
+        let path = path.as_ref();
+        let metadata = fs::metadata(path)?;
+        let modified_nanos = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let content = fs::read(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            len: metadata.len(),
+            modified_nanos,
+            content_hash: stable_hash(&content),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContextCacheEntry {
+    pub key: String,
+    pub token_estimate: usize,
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub input_material: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextCache {
+    root: PathBuf,
+}
+
+impl ContextCache {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn key(
+        provider: &str,
+        model: &str,
+        system_prompt: &str,
+        messages: &[ChatMessage],
+        files: &[FileFingerprint],
+    ) -> String {
+        let items = messages
+            .iter()
+            .cloned()
+            .map(ProviderConversationItem::Message)
+            .collect::<Vec<_>>();
+        Self::key_for_conversation(provider, model, system_prompt, &items, files)
+    }
+
+    pub fn key_for_conversation(
+        provider: &str,
+        model: &str,
+        system_prompt: &str,
+        conversation_items: &[ProviderConversationItem],
+        files: &[FileFingerprint],
+    ) -> String {
+        let input_material =
+            conversation_cache_material(provider, model, system_prompt, conversation_items);
+        Self::key_for_material(&input_material, files)
+    }
+
+    pub(crate) fn key_for_material(input_material: &str, files: &[FileFingerprint]) -> String {
+        if files.is_empty() {
+            return digest_material(input_material);
+        }
+        let mut data = String::from(input_material);
+        for file in files {
+            push_material_field(&mut data, "file.path", &file.path.display().to_string());
+            push_material_field(&mut data, "file.len", &file.len.to_string());
+            push_material_field(
+                &mut data,
+                "file.modified_nanos",
+                &file.modified_nanos.to_string(),
+            );
+            push_material_field(
+                &mut data,
+                "file.content_hash",
+                &file.content_hash.to_string(),
+            );
+        }
+        digest_material(&data)
+    }
+
+    pub fn read(&self, key: &str) -> anyhow::Result<Option<ContextCacheEntry>> {
+        let path = self.path_for_key(key)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_str(&fs::read_to_string(path)?)?))
+    }
+
+    pub fn write(&self, entry: &ContextCacheEntry) -> anyhow::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        let path = self.path_for_key(&entry.key)?;
+        atomic_write(&path, serde_json::to_string_pretty(entry)?.as_bytes())?;
+        Ok(())
+    }
+
+    fn path_for_key(&self, key: &str) -> anyhow::Result<PathBuf> {
+        validate_cache_key(key)?;
+        let path = self.root.join(format!("{key}.json"));
+        let normalized_root = lexical_normalize(&self.root);
+        let normalized_path = lexical_normalize(&path);
+        if !normalized_path.starts_with(&normalized_root) {
+            anyhow::bail!("context cache key escapes cache root");
+        }
+        Ok(path)
+    }
+}
+
+fn digest_material(data: &str) -> String {
+    let digest = Sha256::digest(data.as_bytes());
+    format!("{digest:x}")
+}
+
+fn validate_cache_key(key: &str) -> anyhow::Result<()> {
+    if key.len() != 64
+        || !key
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
+    {
+        anyhow::bail!("invalid context cache key");
+    }
+    Ok(())
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+pub fn conversation_cache_material(
+    provider: &str,
+    model: &str,
+    system_prompt: &str,
+    conversation_items: &[ProviderConversationItem],
+) -> String {
+    let mut data = String::new();
+    push_material_field(&mut data, "provider", provider);
+    push_material_field(&mut data, "model", model);
+    push_material_field(&mut data, "system_prompt", system_prompt);
+    for item in conversation_items {
+        match item {
+            ProviderConversationItem::Message(message) => {
+                push_material_field(&mut data, "item", "message");
+                push_material_field(&mut data, "role", message.role.as_api_str());
+                push_material_field(&mut data, "content", &message.content);
+            }
+            ProviderConversationItem::ResponseItem(value) => {
+                push_material_field(&mut data, "item", "response_item");
+                push_material_field(&mut data, "value", &canonical_json(value));
+            }
+            ProviderConversationItem::ToolResult(result) => {
+                push_material_field(&mut data, "item", "tool_result");
+                push_material_field(&mut data, "call_id", &result.call_id);
+                push_material_field(&mut data, "tool_name", &result.tool_name);
+                push_material_field(&mut data, "success", &result.success.to_string());
+                push_material_field(&mut data, "output", &result.output);
+            }
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => {
+                push_material_field(&mut data, "item", "legacy_replay_note");
+                push_material_field(&mut data, "event_type", event_type);
+                push_material_field(&mut data, "content", content);
+            }
+        }
+    }
+    data
+}
+
+fn push_material_field(data: &mut String, key: &str, value: &str) {
+    data.push_str(key);
+    data.push('=');
+    data.push_str(&value.len().to_string());
+    data.push(':');
+    data.push_str(value);
+    data.push('\n');
+}
+
+fn canonical_json(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
+}
+
+fn stable_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}

@@ -1,0 +1,170 @@
+use crate::{
+    output::ToolDispatchContext,
+    skills::SkillDiscovery,
+    tools::{ToolResult, browser, fff},
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone)]
+pub struct ToolRuntime {
+    pub(super) cwd: PathBuf,
+    pub(super) cwd_canonical: PathBuf,
+    pub(super) read_absolute_paths: bool,
+    pub(super) edit_absolute_paths: bool,
+    pub(super) write_absolute_paths: bool,
+    pub(super) ffgrep_absolute_paths: bool,
+    pub(super) fffind_absolute_paths: bool,
+    pub(super) bash_absolute_paths: bool,
+    pub(super) bash_shell_expansion: bool,
+    pub(super) parallel_subagents_absolute_paths: bool,
+    pub(super) parallel_subagents_max_depth: usize,
+    pub(super) output_compression: crate::config::ToolOutputCompressionSettings,
+    pub(super) subagent_depth: usize,
+    pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    pub(super) fff_search: Arc<fff::FffSearchService>,
+    pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
+    pub(super) parallel_subagents:
+        Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
+    pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
+}
+
+impl std::fmt::Debug for ToolRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ToolRuntime")
+            .field("cwd", &self.cwd)
+            .field("cwd_canonical", &self.cwd_canonical)
+            .field("read_absolute_paths", &self.read_absolute_paths)
+            .field("edit_absolute_paths", &self.edit_absolute_paths)
+            .field("write_absolute_paths", &self.write_absolute_paths)
+            .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
+            .field("fffind_absolute_paths", &self.fffind_absolute_paths)
+            .field("bash_absolute_paths", &self.bash_absolute_paths)
+            .field("bash_shell_expansion", &self.bash_shell_expansion)
+            .field(
+                "parallel_subagents_absolute_paths",
+                &self.parallel_subagents_absolute_paths,
+            )
+            .field(
+                "parallel_subagents_max_depth",
+                &self.parallel_subagents_max_depth,
+            )
+            .field("output_compression", &self.output_compression)
+            .field("subagent_depth", &self.subagent_depth)
+            .field("fff_index_count", &self.fff_search.index_count())
+            .field("skills_count", &self.skills.len())
+            .field("has_parallel_subagents", &self.parallel_subagents.is_some())
+            .field("browser_state", &self.browser_state)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ToolRuntime {
+    // Retained for crate-internal tests and simple callers that construct the default,
+    // cwd-scoped built-in tool runtime directly; production paths use
+    // `new_with_settings` so settings-root guards stay explicit.
+    #[allow(dead_code)]
+    pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
+        Self::new_with_settings(cwd, crate::config::ToolSettings::default())
+    }
+
+    pub fn new_with_settings(
+        cwd: impl Into<PathBuf>,
+        settings: crate::config::ToolSettings,
+    ) -> anyhow::Result<Self> {
+        let cwd = cwd.into();
+        let cwd_canonical = cwd.canonicalize()?;
+        Ok(Self {
+            cwd: cwd_canonical.clone(),
+            cwd_canonical,
+            read_absolute_paths: settings.read.absolute_paths,
+            edit_absolute_paths: settings.edit.absolute_paths,
+            write_absolute_paths: settings.write.absolute_paths,
+            ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
+            fffind_absolute_paths: settings.fffind.absolute_paths,
+            bash_absolute_paths: settings.bash.absolute_paths,
+            bash_shell_expansion: settings.bash.shell_expansion,
+            parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
+            parallel_subagents_max_depth: crate::config::clamp_parallel_subagent_max_depth(
+                settings.parallel_subagents.max_depth,
+            ),
+            output_compression: settings.output_compression,
+            subagent_depth: 0,
+            mutation_locks: Arc::new(Mutex::new(HashMap::new())),
+            fff_search: Arc::new(fff::FffSearchService::default()),
+            skills: Arc::new(BTreeMap::new()),
+            parallel_subagents: None,
+            browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
+        })
+    }
+
+    pub fn with_skills(mut self, skills: &SkillDiscovery) -> Self {
+        self.skills = Arc::new(
+            skills
+                .skills
+                .iter()
+                .map(|(name, skill)| (name.clone(), skill.metadata_only()))
+                .collect(),
+        );
+        self
+    }
+
+    pub fn with_parallel_subagents(
+        mut self,
+        runner: impl Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync + 'static,
+    ) -> Self {
+        self.parallel_subagents = Some(Arc::new(runner));
+        self
+    }
+
+    pub fn clone_for_cwd_with_subagent_depth(
+        &self,
+        cwd: &Path,
+        depth: usize,
+    ) -> anyhow::Result<Self> {
+        let cwd_canonical = cwd.canonicalize()?;
+        Ok(Self {
+            cwd: cwd_canonical.clone(),
+            cwd_canonical,
+            read_absolute_paths: self.read_absolute_paths,
+            edit_absolute_paths: self.edit_absolute_paths,
+            write_absolute_paths: self.write_absolute_paths,
+            ffgrep_absolute_paths: self.ffgrep_absolute_paths,
+            fffind_absolute_paths: self.fffind_absolute_paths,
+            bash_absolute_paths: self.bash_absolute_paths,
+            bash_shell_expansion: self.bash_shell_expansion,
+            parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,
+            parallel_subagents_max_depth: self.parallel_subagents_max_depth,
+            output_compression: self.output_compression.clone(),
+            subagent_depth: depth,
+            mutation_locks: Arc::clone(&self.mutation_locks),
+            fff_search: Arc::clone(&self.fff_search),
+            skills: Arc::clone(&self.skills),
+            parallel_subagents: None,
+            browser_state: Arc::clone(&self.browser_state),
+        })
+    }
+
+    pub(crate) fn parallel_subagents_absolute_paths(&self) -> bool {
+        self.parallel_subagents_absolute_paths
+    }
+
+    pub(crate) fn parallel_subagents_max_depth(&self) -> usize {
+        self.parallel_subagents_max_depth
+    }
+
+    pub(crate) fn parallel_subagents_schema_enabled(&self) -> bool {
+        self.subagent_depth < self.parallel_subagents_max_depth
+    }
+
+    pub(crate) fn output_compression_settings(
+        &self,
+    ) -> &crate::config::ToolOutputCompressionSettings {
+        &self.output_compression
+    }
+}

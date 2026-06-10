@@ -21,13 +21,17 @@ pub use custom_provider_config::{
 pub use hooks::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings};
 pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
-pub(crate) use settings::{CompactionConfig, SessionTitleConfig};
 pub use settings::{
-    CompactionSettings, HerdrSettings, IntegrationsSettings, SelectedModelSettings,
-    SessionTitleSettings, Settings, SkillsSettings, TuiEffectMode, TuiSettings,
+    BashToolSettings, CompactionSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
+    HerdrSettings, IntegrationsSettings, ParallelSubagentsToolSettings, ReadToolSettings,
+    SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
+    ToolOutputCompressionSettings, ToolSettings, TuiEffectMode, TuiSettings, WriteToolSettings,
     disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
     set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
+};
+pub(crate) use settings::{
+    CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 

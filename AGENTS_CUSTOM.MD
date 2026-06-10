@@ -7,6 +7,10 @@
 - Primary-agent prompt title render tests live in `src/tui/render/mod.rs` under `primary_agent_render_tests`; run them by bare test names (`cargo test render_prompt_shows_agent_none_by_default`, `cargo test render_prompt_shows_selected_primary_agent_name`) because `tui::render::tests::...` filters zero tests.
 - `src/tui/render/prompt.rs` tests should initialize changed `MissionControlState` fields with struct update syntax; `cargo clippy --all-targets --all-features -- -D warnings` denies `field_reassign_with_default` in test code.
 
+## Context workspace organization
+
+- Context budget/token estimation now lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.
+
 ## Documentation lifecycle
 
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes; examples include `docs/plans/fff-ffgrep-backend-prototype-plan.md` and `docs/plans/tachyonfx-mission-control-effects-plan.md`.
@@ -46,6 +50,11 @@
 ## Release verification
 
 - Subagent tests construct `SubagentTaskResult`/`ParallelSubagentsSummary` directly; when adding fields, update test fixtures and keep `WorkerEvent::TaskFinished` boxed if `cargo clippy -- -D warnings` reports `large_enum_variant` from enlarged result payloads.
+
+## Provider/tool module organization
+
+- Tools facade now keeps schema/test surface in `src/tools/mod.rs`; runtime state/constructors live in `src/tools/runtime.rs`, result DTOs in `src/tools/result.rs`, and JSON dispatch routing in `src/tools/dispatch.rs`.
+- OpenAI provider retry/no-progress/cancellable stream transport loop lives in `src/providers/openai_stream.rs`; `src/providers/openai.rs` keeps provider structs, auth, request body construction, headers, and model catalog parsing.
 
 ## Primary reasoning Activity tree
 

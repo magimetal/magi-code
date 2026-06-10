@@ -2,7 +2,7 @@ use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
     commands::{BuiltInCommand, CommandRegistry},
     config::{
-        CliConfigOverrides, McPaths, SelectedModelSettings, Settings, SkillsSettings,
+        CliConfigOverrides, McPaths, SelectedModelSettings, Settings, SkillsSettings, ToolSettings,
         TuiEffectMode, TuiSettings,
     },
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
@@ -51,6 +51,9 @@ fn documented_public_modules_remain_importable_for_compatibility() {
         Some(ThinkingLevel::Low)
     );
     assert_eq!(settings.tui.effects, TuiEffectMode::Reduced);
+    let tool_settings = ToolSettings::default();
+    assert!(tool_settings.read.absolute_paths);
+    assert_eq!(settings.tools, tool_settings);
     let _skills_settings = SkillsSettings::default();
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));

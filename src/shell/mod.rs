@@ -431,36 +431,6 @@ fn refresh_codex_auth_state(state: &mut ShellState) {
     }
 }
 
-fn refresh_runtime_provider_selection(
-    state: &mut ShellState,
-    provider: &str,
-    model: &str,
-) -> anyhow::Result<()> {
-    let Some(config) = state.config.as_ref() else {
-        state.model = model.to_string();
-        return Ok(());
-    };
-    let refreshed =
-        crate::config::load_effective_provider_selection(config.paths.clone(), provider, model)?;
-    state.model = model.to_string();
-    state.auth_state = refreshed.auth_state();
-    state.config = Some(refreshed);
-    Ok(())
-}
-
-fn clear_runtime_auth_for_provider(state: &mut ShellState, provider_id: &str) {
-    if state.auth_state.provider() == provider_id {
-        state.auth_state = AuthState::Missing {
-            provider: provider_id.to_string(),
-        };
-    }
-    if let Some(config) = &mut state.config
-        && config.provider_id() == provider_id
-    {
-        config.auth = None;
-    }
-}
-
 fn handle_logout_builtin_interactive(
     arg: Option<&str>,
     state: &mut ShellState,
@@ -491,7 +461,7 @@ fn handle_logout_builtin_interactive(
             }
         }
         if crate::config::remove_custom_provider(&config.paths, provider_id)? {
-            clear_runtime_auth_for_provider(state, provider_id);
+            crate::commands::runtime::clear_runtime_auth_for_provider(state, provider_id);
             return Ok(format!("removed custom provider {provider_id}"));
         }
         return Ok(format!("custom provider {provider_id} is not configured"));
@@ -520,7 +490,7 @@ fn handle_logout_builtin_interactive(
     }
     let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
     if removal.removed {
-        clear_runtime_auth_for_provider(state, provider.id);
+        crate::commands::runtime::clear_runtime_auth_for_provider(state, provider.id);
         Ok(format!(
             "removed local auth for {} ({})",
             provider.label, provider.id
@@ -576,48 +546,26 @@ pub fn handle_builtin(
             let Some(provider_id) = arg else {
                 return crate::login::logout_provider_list_text(&config.paths);
             };
-            if crate::config::read_settings(&config.paths)?
-                .custom_providers
-                .contains_key(provider_id)
-            {
-                if crate::config::remove_custom_provider(&config.paths, provider_id)? {
-                    clear_runtime_auth_for_provider(state, provider_id);
-                    return Ok(format!("removed custom provider {provider_id}"));
+            let removal =
+                crate::commands::runtime::remove_logout_target(&config.paths, provider_id)?;
+            if removal.removed() {
+                crate::commands::runtime::clear_runtime_auth_for_provider(
+                    state,
+                    removal.provider_id(),
+                );
+                if let Some(config) = &mut state.config {
+                    crate::commands::runtime::sync_effective_config_after_logout(config, &removal);
                 }
-                return Ok(format!("custom provider {provider_id} is not configured"));
             }
-            let provider = crate::login::validate_logout_provider(provider_id)?;
-            let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
-            if removal.removed {
-                clear_runtime_auth_for_provider(state, provider.id);
-                Ok(format!(
-                    "removed local auth for {} ({})",
-                    provider.label, provider.id
-                ))
-            } else {
-                Ok(format!(
-                    "{} ({}) is not configured; credentials unchanged",
-                    provider.label, provider.id
-                ))
-            }
+            Ok(removal.message())
         }
         BuiltInCommand::Model => {
             let Some(model_id) = arg else {
                 return Ok(crate::model_catalog::model_usage().to_string());
             };
-            let config = state
-                .config
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("/model requires loaded runtime config"))?;
-            let (model, notice) =
-                crate::model_catalog::switch_model(&config.paths, &state.auth_state, model_id)
-                    .map_err(|error| anyhow::anyhow!(error))?;
-            let provider = crate::model_catalog::ModelId::parse(model_id)
-                .map_err(|error| anyhow::anyhow!(error.to_string()))?
-                .provider()
-                .to_string();
-            refresh_runtime_provider_selection(state, &provider, &model)?;
-            let suffix = notice
+            let result = crate::commands::runtime::switch_shell_model(state, model_id)?;
+            let suffix = result
+                .notice
                 .map(|notice| format!(" ({notice})"))
                 .unwrap_or_default();
             Ok(format!("model switched to {model_id}{suffix}"))

@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::providers::openai_stream::sleep_cancellable;
 use crate::{
     agent::cancellation::AgentCancellation,
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
@@ -5,18 +7,23 @@ use crate::{
     providers::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, ChatMessage, HttpRequest, HttpTransport,
         MessageRole, ProviderConversationItem, ProviderEvent, ProviderRequest, ProviderToolResult,
-        error::{codex_session_expired_provider_error, retryable_provider_error},
-        stream::StreamParser,
+        error::codex_session_expired_provider_error,
+        openai_stream::{
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport,
+            stream_with_transport_attempt_result,
+        },
         transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
     },
     tools::mvp_tool_definitions_json_with_parallel_subagents,
 };
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::time::Instant;
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
     sync::{Arc, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// ChatGPT/Codex backend compatibility version for model catalog discovery.
@@ -331,190 +338,6 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
             )
         })
     }
-}
-
-const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
-
-#[cfg(not(test))]
-const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(30);
-#[cfg(test)]
-const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_millis(10);
-
-struct StreamAttemptError {
-    error: anyhow::Error,
-    made_semantic_progress: bool,
-}
-
-fn stream_with_transport<T: HttpTransport>(
-    transport: &T,
-    http_request: HttpRequest,
-    cancellation: &AgentCancellation,
-    semantic_progress_timeout: Duration,
-    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    stream_with_transport_attempt_result(
-        transport,
-        http_request,
-        cancellation,
-        semantic_progress_timeout,
-        on_event,
-    )
-    .map_err(|attempt_error| attempt_error.error)
-}
-
-fn stream_with_transport_attempt_result<T: HttpTransport>(
-    transport: &T,
-    http_request: HttpRequest,
-    cancellation: &AgentCancellation,
-    semantic_progress_timeout: Duration,
-    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-) -> Result<(), StreamAttemptError> {
-    let mut last_retryable_error = None;
-    for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
-        if let Err(error) = cancellation.check() {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress: false,
-            });
-        }
-        match stream_attempt(
-            transport,
-            http_request.clone(),
-            cancellation,
-            semantic_progress_timeout,
-            on_event,
-        ) {
-            Ok(()) => return Ok(()),
-            Err(attempt_error)
-                if !attempt_error.made_semantic_progress
-                    && retryable_provider_error(&attempt_error.error)
-                    && attempt < PROVIDER_STREAM_MAX_ATTEMPTS =>
-            {
-                last_retryable_error = Some(attempt_error.error);
-                if let Err(error) = sleep_cancellable(provider_retry_backoff(attempt), cancellation)
-                {
-                    return Err(StreamAttemptError {
-                        error,
-                        made_semantic_progress: false,
-                    });
-                }
-            }
-            Err(attempt_error)
-                if !attempt_error.made_semantic_progress
-                    && retryable_provider_error(&attempt_error.error) =>
-            {
-                let error = attempt_error.error;
-                return Err(StreamAttemptError {
-                    error: anyhow::anyhow!(
-                        "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
-                    ),
-                    made_semantic_progress: false,
-                });
-            }
-            Err(attempt_error) => return Err(attempt_error),
-        }
-    }
-    let error = last_retryable_error
-        .map(|error| error.to_string())
-        .unwrap_or_else(|| "unknown provider retry failure".to_string());
-    Err(StreamAttemptError {
-        error: anyhow::anyhow!(
-            "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
-        ),
-        made_semantic_progress: false,
-    })
-}
-
-fn stream_attempt<T: HttpTransport>(
-    transport: &T,
-    http_request: HttpRequest,
-    cancellation: &AgentCancellation,
-    semantic_progress_timeout: Duration,
-    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
-) -> Result<(), StreamAttemptError> {
-    let mut parser = StreamParser::default();
-    let mut made_semantic_progress = false;
-    let mut last_semantic_progress = Instant::now();
-    let stream_result =
-        transport.stream_json_cancellable(http_request, cancellation, &mut |chunk| {
-            cancellation.check()?;
-            let outcome = parser.push_chunk_outcome(chunk)?;
-            if outcome.semantic_progress {
-                made_semantic_progress = true;
-                last_semantic_progress = Instant::now();
-            } else if last_semantic_progress.elapsed() >= semantic_progress_timeout {
-                return Err(crate::providers::error::ProviderError::stream_terminal(
-                    "provider stream no semantic progress before timeout",
-                )
-                .into());
-            }
-            cancellation.check()?;
-            for event in outcome.events {
-                on_event(event)?;
-                cancellation.check()?;
-            }
-            cancellation.check()?;
-            Ok(())
-        });
-    if let Err(error) = stream_result {
-        return Err(StreamAttemptError {
-            error,
-            made_semantic_progress,
-        });
-    }
-    let finish_events = match parser.finish() {
-        Ok(events) => events,
-        Err(error) => {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-            });
-        }
-    };
-    if !finish_events.is_empty() {
-        made_semantic_progress = true;
-    }
-    for event in finish_events {
-        if let Err(error) = on_event(event) {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-            });
-        }
-        if let Err(error) = cancellation.check() {
-            return Err(StreamAttemptError {
-                error,
-                made_semantic_progress,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn sleep_cancellable(duration: Duration, cancellation: &AgentCancellation) -> anyhow::Result<()> {
-    const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
-    let start = Instant::now();
-    loop {
-        cancellation.check()?;
-        let elapsed = start.elapsed();
-        if elapsed >= duration {
-            return Ok(());
-        }
-        std::thread::sleep(duration.saturating_sub(elapsed).min(CANCEL_POLL_INTERVAL));
-    }
-}
-
-#[cfg(not(test))]
-fn provider_retry_backoff(attempt: usize) -> Duration {
-    match attempt {
-        1 => Duration::from_millis(250),
-        _ => Duration::from_millis(750),
-    }
-}
-
-#[cfg(test)]
-fn provider_retry_backoff(_attempt: usize) -> Duration {
-    Duration::from_millis(100)
 }
 
 fn package_user_agent() -> String {
