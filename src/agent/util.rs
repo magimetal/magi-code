@@ -1,12 +1,17 @@
-use super::{AgentOutputSink, AssistantTextSink};
+#[cfg(test)]
+use super::AgentOutputSink;
+#[cfg(test)]
+use super::AssistantTextSink;
 use crate::sessions::{Session, SessionEventKind, try_record_session_event};
 use serde_json::json;
 use std::path::Path;
 
+#[cfg(test)]
 pub(super) struct AssistantOnlySink<'a> {
     pub(super) on_text_delta: &'a mut AssistantTextSink<'a>,
 }
 
+#[cfg(test)]
 impl AgentOutputSink for AssistantOnlySink<'_> {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
         (self.on_text_delta)(text)

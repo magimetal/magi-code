@@ -9,10 +9,9 @@ use crate::output::ToolDispatchContext;
 use serde_json::{Value, json};
 
 impl ToolRuntime {
-    // Retained for crate-internal tests and simple callers that do not have
-    // session/activity output context. The main runtime path remains
+    // Convenience wrapper for callers that do not have session/activity output context.
+    // Production prompt expansion and tests both route here; contextual tool activity uses
     // `dispatch_with_context`.
-    #[allow(dead_code)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
         self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
     }

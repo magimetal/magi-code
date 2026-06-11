@@ -65,10 +65,10 @@ impl std::fmt::Debug for ToolRuntime {
 }
 
 impl ToolRuntime {
-    // Retained for crate-internal tests and simple callers that construct the default,
+    // Retained for crate-internal tests and profiling harness callers that construct the default,
     // cwd-scoped built-in tool runtime directly; production paths use
     // `new_with_settings` so settings-root guards stay explicit.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
         Self::new_with_settings(cwd, crate::config::ToolSettings::default())
     }

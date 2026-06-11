@@ -29,11 +29,11 @@ use std::{
 };
 use tempfile::TempDir;
 
-const RESPONSES_SSE: &str = include_str!("../scripts/fixtures/cpu_profiling/responses.sse");
+const RESPONSES_SSE: &str = include_str!("../../scripts/fixtures/cpu_profiling/responses.sse");
 const CHAT_COMPLETIONS_SSE: &str =
-    include_str!("../scripts/fixtures/cpu_profiling/chat_completions.sse");
+    include_str!("../../scripts/fixtures/cpu_profiling/chat_completions.sse");
 const RENDERING_TRANSCRIPT: &str =
-    include_str!("../scripts/fixtures/cpu_profiling/rendering_transcript.md");
+    include_str!("../../scripts/fixtures/cpu_profiling/rendering_transcript.md");
 const DEFAULT_ITERATIONS: u64 = 25;
 
 #[derive(Debug)]

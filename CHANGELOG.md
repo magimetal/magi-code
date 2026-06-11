@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Split large internal test modules and the diagnostic profiling harness into focused support files, reducing production module size while preserving test-only coverage.
+
 ## [0.31.2] - 2026-06-10
 
 ### Changed

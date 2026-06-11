@@ -131,7 +131,7 @@ pub struct ProviderRequest {
 impl ProviderRequest {
     // Retained for provider construction characterization tests; runtime request assembly
     // uses `from_conversation` or `new_without_tools`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
         Self::from_messages(model, messages, ProviderToolMode::Enabled)
     }
@@ -147,7 +147,6 @@ impl ProviderRequest {
         Self::from_conversation_with_tool_mode(model, conversation_items, ProviderToolMode::Enabled)
     }
 
-    #[allow(dead_code)]
     pub fn from_conversation_without_tools(
         model: impl Into<String>,
         conversation_items: Vec<ProviderConversationItem>,
@@ -187,6 +186,7 @@ impl ProviderRequest {
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn tool_results(&self) -> Vec<ProviderToolResult> {
         self.conversation_items
             .iter()
@@ -203,7 +203,7 @@ impl ProviderRequest {
 
     // Retained for provider continuation characterization tests that build legacy
     // response-item compatibility views directly. Conversation items remain source of truth.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
         let messages = self.messages();
         let tool_results = self.tool_results();
@@ -226,7 +226,7 @@ impl ProviderRequest {
 
     // Retained for provider continuation characterization tests that build legacy
     // tool-result compatibility views directly. Conversation items remain source of truth.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
         let messages = self.messages();
         let response_items = self.stored_response_items();
@@ -318,6 +318,7 @@ impl ProviderRequest {
         }
     }
 
+    #[cfg(test)]
     fn stored_response_items(&self) -> Vec<Value> {
         self.conversation_items
             .iter()

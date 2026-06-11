@@ -12,15 +12,15 @@ mod tool_output_compression;
 mod turn_state;
 mod util;
 
+#[cfg(test)]
+use self::util::AssistantOnlySink;
 use self::{
     prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
     provider_stream::{ProviderEventCollector, collect_provider_events},
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
     tool_lifecycle::{ToolLifecycleRun, run_tool_lifecycle},
     turn_state::AgentTurnState,
-    util::{
-        AssistantChunkBatch, AssistantOnlySink, normalize_agent_identifier, safe_error_message,
-    },
+    util::{AssistantChunkBatch, normalize_agent_identifier, safe_error_message},
 };
 use crate::{
     agent::cancellation::AgentCancellation,
@@ -55,7 +55,7 @@ pub(crate) use crate::agent::cancellation::is_run_canceled;
 
 // Retained for crate-internal compatibility tests around text-delta callbacks;
 // normal CLI/TUI paths use `AgentOutputSink`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
@@ -438,7 +438,7 @@ impl AgentSession {
 
     // Retained for crate-internal compatibility tests around simple print-mode runs;
     // structured CLI/TUI paths use output sinks.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn run_print_with_tools<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -452,7 +452,7 @@ impl AgentSession {
 
     // Retained for crate-internal compatibility tests around text-delta callbacks;
     // structured CLI/TUI paths use `run_print_with_tools_streaming_output`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn run_print_with_tools_streaming<P: Provider + ?Sized>(
         &self,
         provider: &P,
@@ -489,6 +489,7 @@ impl AgentSession {
         self.run_print_with_tools_streaming_output_inner(provider, request)
     }
 
+    #[cfg(test)]
     pub fn run_print_with_tools_streaming_output<P: Provider + ?Sized>(
         &self,
         provider: &P,

@@ -56,6 +56,10 @@
 - Tools facade now keeps schema/test surface in `src/tools/mod.rs`; runtime state/constructors live in `src/tools/runtime.rs`, result DTOs in `src/tools/result.rs`, and JSON dispatch routing in `src/tools/dispatch.rs`.
 - OpenAI provider retry/no-progress/cancellable stream transport loop lives in `src/providers/openai_stream.rs`; `src/providers/openai.rs` keeps provider structs, auth, request body construction, headers, and model catalog parsing.
 
+## Source organization maintenance
+
+- Diagnostic profiling harness lives under `src/test_support/profile_harness.rs` and is wired through `#[cfg(test)] mod test_support;`; fixture `include_str!` paths from that directory use `../../scripts/...`.
+
 ## Primary reasoning Activity tree
 
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.

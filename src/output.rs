@@ -230,8 +230,6 @@ pub(crate) enum ActivityStatus {
     Writing,
     Success,
     Failed,
-    // Retained for TUI activity rendering/state tests; cancellation currently reports via errors.
-    #[allow(dead_code)]
     Canceled,
 }
 
