@@ -1,7 +1,7 @@
 use crate::{
     commands::CommandRegistry,
     config::{CliConfigOverrides, EffectiveConfig, McPaths},
-    instructions::discover_agents,
+    instructions::discover_agents_with_additional_markdown,
     output::{CliRenderer, OutputEvent, OutputMode, OutputRenderer},
     providers::OPENAI_CODEX_PROVIDER,
     sessions::SessionManager,
@@ -137,7 +137,11 @@ pub fn run(args: CliArgs) -> Result<()> {
             api_key: args.api_key.clone(),
         },
     )?;
-    let instructions = discover_agents(&paths.user_agents, &cwd)?;
+    let instructions = discover_agents_with_additional_markdown(
+        &paths.user_agents,
+        &cwd,
+        &settings.instructions.additional_markdown_paths,
+    )?;
     let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
     skill_roots.additional_paths = settings.skills.additional_paths.clone();
     let discovered_skills = discover_skills(&skill_roots);

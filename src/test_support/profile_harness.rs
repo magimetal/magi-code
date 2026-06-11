@@ -1,6 +1,6 @@
 use crate::{
     config::{McPaths, read_settings},
-    instructions::discover_agents,
+    instructions::discover_agents_with_additional_markdown,
     model_catalog::{ModelCatalogEntry, cached_model_context_window, write_catalog_cache},
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
@@ -2206,7 +2206,11 @@ fn seed_startup_fixture() -> anyhow::Result<(TempDir, McPaths, PathBuf)> {
 
 fn startup_discovery_once(paths: &McPaths, repo_root: &Path) -> anyhow::Result<u64> {
     let settings = read_settings(paths)?;
-    let instructions = discover_agents(&paths.user_agents, repo_root)?;
+    let instructions = discover_agents_with_additional_markdown(
+        &paths.user_agents,
+        repo_root,
+        &settings.instructions.additional_markdown_paths,
+    )?;
     let skills = discover_skills(&SkillRoots {
         mc_skills: paths.skills.clone(),
         repo_skills: repo_root.join(".agents/skills"),

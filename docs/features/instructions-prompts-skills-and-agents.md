@@ -12,11 +12,14 @@ Instruction files are discovered from:
 
 - `~/.mc/AGENTS.md`
 - `AGENTS.md` in the active working directory
+- absolute UTF-8 `.md` files listed in `settings.json` at `instructions.additional_markdown_paths`
+
+Configured additional markdown files append after both `AGENTS.md` files, preserve settings array order, and are inherited by subagents. Entries must be absolute paths to readable `.md` files; relative paths, directories, non-markdown files, missing files, unreadable files, and invalid UTF-8 fail locally before provider requests. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
 
 Instruction precedence:
 
 ```text
-product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < current user prompt
+product/system defaults < ~/.mc/AGENTS.md < active-working-directory AGENTS.md < instructions.additional_markdown_paths[] < current user prompt
 ```
 
 Runtime assistant prompt templates are assembled from markdown fragments before dynamic `AGENTS.md` content. Bundled assistant defaults live at `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`; user overrides live at `~/.mc/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.

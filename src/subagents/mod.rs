@@ -1781,6 +1781,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn child_agent_inherits_configured_markdown_before_identity_prompt() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let instructions = vec![
+            InstructionFile {
+                kind: InstructionSourceKind::Repository,
+                path: PathBuf::from("/repo/AGENTS.md"),
+                content: "repo rules".to_string(),
+            },
+            InstructionFile {
+                kind: InstructionSourceKind::Configured,
+                path: PathBuf::from("/shared/team.md"),
+                content: "configured shared rules".to_string(),
+            },
+        ];
+        let mut config = config(Arc::new(CountingProvider::new("never")), temp.path());
+        config.parent_agent = AgentSession::new(
+            "model",
+            &instructions,
+            &crate::skills::SkillDiscovery::default(),
+        );
+        config.profiles.insert(
+            "reviewer".to_string(),
+            profile("reviewer", "IDENTITY REVIEWER BODY"),
+        );
+        let task = SubagentTask {
+            intent: "inspect".to_string(),
+            agent: None,
+            identity: Some("reviewer".to_string()),
+            context: None,
+            cwd: None,
+        };
+
+        let child = child_agent_for_task(&task, &config).unwrap();
+        let prompt = child.agent.system_prompt();
+
+        let repo_index = prompt.find("repo rules").unwrap();
+        let configured_index = prompt.find("configured shared rules").unwrap();
+        let identity_index = prompt.find("IDENTITY REVIEWER BODY").unwrap();
+        assert!(repo_index < configured_index, "{prompt}");
+        assert!(configured_index < identity_index, "{prompt}");
+        assert!(prompt.contains("/shared/team.md"), "{prompt}");
+    }
+
     struct NestedSubagentsProvider {
         requests: Mutex<Vec<ProviderRequest>>,
         respect_schema_hiding: bool,

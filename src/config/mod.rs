@@ -23,8 +23,8 @@ pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
     BashToolSettings, CompactionSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
-    HerdrSettings, IntegrationsSettings, ParallelSubagentsToolSettings, ReadToolSettings,
-    SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
+    HerdrSettings, InstructionsSettings, IntegrationsSettings, ParallelSubagentsToolSettings,
+    ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
     ToolOutputCompressionSettings, ToolSettings, TuiEffectMode, TuiSettings, WriteToolSettings,
     disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
     set_selected_primary_agent, set_skill_disabled, set_thinking_level,

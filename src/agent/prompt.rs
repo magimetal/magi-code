@@ -516,11 +516,28 @@ mod tests {
 
     #[test]
     fn system_prompt_includes_agents_tools_subagents_and_skill_names_in_order() {
-        let instructions = vec![InstructionFile {
-            kind: InstructionSourceKind::Repository,
-            path: PathBuf::from("/repo/AGENTS.md"),
-            content: "repo rules".to_string(),
-        }];
+        let instructions = vec![
+            InstructionFile {
+                kind: InstructionSourceKind::User,
+                path: PathBuf::from("/home/user/.mc/AGENTS.md"),
+                content: "user rules".to_string(),
+            },
+            InstructionFile {
+                kind: InstructionSourceKind::Repository,
+                path: PathBuf::from("/repo/AGENTS.md"),
+                content: "repo rules".to_string(),
+            },
+            InstructionFile {
+                kind: InstructionSourceKind::Configured,
+                path: PathBuf::from("/shared/one.md"),
+                content: "configured one".to_string(),
+            },
+            InstructionFile {
+                kind: InstructionSourceKind::Configured,
+                path: PathBuf::from("/shared/two.md"),
+                content: "configured two".to_string(),
+            },
+        ];
         let mut skills = SkillDiscovery::default();
         skills.skills.insert("review".to_string(), skill("review"));
 
@@ -538,12 +555,20 @@ mod tests {
         let subagents_index = prompt.find("SUBAGENTS").unwrap();
         let skills_index = prompt.find("SKILLS").unwrap();
         let agents_index = prompt.find("<Additional-Context-Files>").unwrap();
+        let user_index = prompt.find("user rules").unwrap();
+        let repo_index = prompt.find("repo rules").unwrap();
+        let configured_one_index = prompt.find("configured one").unwrap();
+        let configured_two_index = prompt.find("configured two").unwrap();
         assert!(system_index < tools_index);
         assert!(tools_index < subagents_index);
         assert!(subagents_index < skills_index);
         assert!(skills_index < agents_index);
-        assert!(prompt.contains("repo rules"));
+        assert!(agents_index < user_index);
+        assert!(user_index < repo_index);
+        assert!(repo_index < configured_one_index);
+        assert!(configured_one_index < configured_two_index);
         assert!(prompt.contains("/repo/AGENTS.md"));
+        assert!(prompt.contains("/shared/one.md"));
         assert!(prompt.contains("- review"));
         assert!(prompt.contains("- `bash`: Run a non-interactive shell command"));
         assert!(prompt.contains("- `skill`: Load the full SKILL.md"));

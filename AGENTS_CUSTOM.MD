@@ -7,6 +7,11 @@
 - Primary-agent prompt title render tests live in `src/tui/render/mod.rs` under `primary_agent_render_tests`; run them by bare test names (`cargo test render_prompt_shows_agent_none_by_default`, `cargo test render_prompt_shows_selected_primary_agent_name`) because `tui::render::tests::...` filters zero tests.
 - `src/tui/render/prompt.rs` tests should initialize changed `MissionControlState` fields with struct update syntax; `cargo clippy --all-targets --all-features -- -D warnings` denies `field_reassign_with_default` in test code.
 
+## Prompt instruction settings
+
+- `settings.json` field `instructions.additional_markdown_paths` flows through `src/cli/mod.rs::run` and `src/test_support/profile_harness.rs::startup_discovery_once` into `instructions::discover_agents_with_additional_markdown`; configured files must be absolute readable UTF-8 `.md` files and are appended after user/repo `AGENTS.md` as `InstructionSourceKind::Configured`.
+- Primary and subagent prompt inheritance for startup instructions flows through `src/cli/mod.rs::run` loading `instructions`, then `src/agent/runner.rs::run_provider_once_streaming` building both the primary provider agent and subagent `parent_agent` from that same instruction slice; `src/subagents/mod.rs::child_agent_for_task` clones/appends identity prompts later.
+
 ## Context workspace organization
 
 - Context budget/token estimation now lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.

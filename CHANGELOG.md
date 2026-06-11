@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added settings-backed `instructions.additional_markdown_paths` for ordered absolute UTF-8 `.md` instruction files appended after `AGENTS.md` and inherited by subagents.
 - Added a credential-free memory profiling workflow and benchmark history docs using the existing synthetic profiling scenarios.
 
 ### Changed
