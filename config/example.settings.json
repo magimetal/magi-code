@@ -28,6 +28,12 @@
     "additional_paths": ["/Users/example/Dev/magi-skills/skills"],
     "disabled": ["example-skill-name"]
   },
+  "instructions": {
+    "additional_markdown_paths": [
+      "/Users/example/.mc/prompt-packs/team-rules.md",
+      "/Users/example/Dev/shared-instructions/review-checklist.md"
+    ]
+  },
   "custom_providers": {
     "hosted-provider": {
       "label": "Hosted Provider",

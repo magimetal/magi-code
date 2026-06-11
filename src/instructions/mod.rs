@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -7,6 +8,7 @@ use std::{
 pub enum InstructionSourceKind {
     User,
     Repository,
+    Configured,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,39 @@ pub fn discover_agents(
     Ok(files)
 }
 
+pub fn discover_agents_with_additional_markdown(
+    user_agents: &Path,
+    project_root: &Path,
+    additional_paths: &[PathBuf],
+) -> anyhow::Result<Vec<InstructionFile>> {
+    let mut files = discover_agents(user_agents, project_root)?;
+    for (index, path) in additional_paths.iter().enumerate() {
+        files.push(load_configured_markdown(index, path)?);
+    }
+    Ok(files)
+}
+
+fn load_configured_markdown(index: usize, path: &Path) -> anyhow::Result<InstructionFile> {
+    let key = format!("instructions.additional_markdown_paths[{index}]");
+    if !path.is_absolute() {
+        anyhow::bail!("{key} error: path must be absolute: {}", path.display());
+    }
+    if path.extension() != Some(std::ffi::OsStr::new("md")) {
+        anyhow::bail!("{key} error: expected .md file: {}", path.display());
+    }
+    let content = fs::read_to_string(path).with_context(|| {
+        format!(
+            "{key} error: failed to read UTF-8 markdown file: {}",
+            path.display()
+        )
+    })?;
+    Ok(InstructionFile {
+        kind: InstructionSourceKind::Configured,
+        path: path.to_path_buf(),
+        content,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +109,82 @@ mod tests {
         assert_eq!(files[1].content, "repo agents");
         assert!(!files.iter().any(|file| file.content == "repo claude"));
         assert!(!files.iter().any(|file| file.content == "nested agents"));
+    }
+
+    #[test]
+    fn configured_markdown_appends_after_agents_in_configured_order() {
+        let temp = TempDir::new().unwrap();
+        let mc = temp.path().join("mc");
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&mc).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(mc.join("AGENTS.md"), "user").unwrap();
+        fs::write(repo.join("AGENTS.md"), "repo").unwrap();
+        let first = temp.path().join("first.md");
+        let second = temp.path().join("second.md");
+        fs::write(&first, "configured one").unwrap();
+        fs::write(&second, "configured two").unwrap();
+
+        let files = discover_agents_with_additional_markdown(
+            &mc.join("AGENTS.md"),
+            &repo,
+            &[first.clone(), second.clone(), first.clone()],
+        )
+        .unwrap();
+
+        assert_eq!(
+            files.iter().map(|file| &file.kind).collect::<Vec<_>>(),
+            vec![
+                &InstructionSourceKind::User,
+                &InstructionSourceKind::Repository,
+                &InstructionSourceKind::Configured,
+                &InstructionSourceKind::Configured,
+                &InstructionSourceKind::Configured,
+            ]
+        );
+        assert_eq!(files[2].path, first);
+        assert_eq!(files[2].content, "configured one");
+        assert_eq!(files[3].path, second);
+        assert_eq!(files[3].content, "configured two");
+        assert_eq!(files[4].content, "configured one");
+    }
+
+    #[test]
+    fn configured_markdown_rejects_invalid_paths_with_setting_index() {
+        let temp = TempDir::new().unwrap();
+        let non_markdown = temp.path().join("notes.txt");
+        fs::write(&non_markdown, "notes").unwrap();
+        let missing = temp.path().join("missing.md");
+        let invalid_utf8 = temp.path().join("invalid.md");
+        fs::write(&invalid_utf8, [0xff, 0xfe]).unwrap();
+
+        for (paths, expected) in [
+            (
+                vec![PathBuf::from("relative.md")],
+                "instructions.additional_markdown_paths[0] error: path must be absolute",
+            ),
+            (
+                vec![non_markdown],
+                "instructions.additional_markdown_paths[0] error: expected .md file",
+            ),
+            (
+                vec![missing],
+                "instructions.additional_markdown_paths[0] error: failed to read UTF-8 markdown file",
+            ),
+            (
+                vec![invalid_utf8],
+                "instructions.additional_markdown_paths[0] error: failed to read UTF-8 markdown file",
+            ),
+        ] {
+            let error = discover_agents_with_additional_markdown(
+                &temp.path().join("mc/AGENTS.md"),
+                temp.path(),
+                &paths,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains(expected), "{error}");
+            assert!(error.contains(&paths[0].display().to_string()), "{error}");
+        }
     }
 }

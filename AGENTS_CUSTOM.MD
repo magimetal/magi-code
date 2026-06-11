@@ -1,5 +1,25 @@
 # Agent Custom Notes
 
+- Bang-prefixed bash mode lives in `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs` + `src/tui/state/mod.rs` + `src/tui/transcript_cards.rs`.
+- Bash Mode inline response rendering in `src/tui/transcript_cards.rs` identifies the bash tool response by a linked `bash`/`shell` tool card immediately following a `bash:` transcript entry, so normal assistant-initiated bash tool cards keep the compact preview.
+- Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.
+- Focused coverage for this feature includes parser tests (`cargo test bash_mode`), shell auth-bypass tests (`cargo test cli::interactive`), TUI prompt render tests (`cargo test tui::render::prompt`), and TUI submit auth-bypass test `bang_prompt_submit_starts_bash_worker_without_provider_auth`.
+- Primary-agent prompt title render tests live in `src/tui/render/mod.rs` under `primary_agent_render_tests`; run them by bare test names (`cargo test render_prompt_shows_agent_none_by_default`, `cargo test render_prompt_shows_selected_primary_agent_name`) because `tui::render::tests::...` filters zero tests.
+- `src/tui/render/prompt.rs` tests should initialize changed `MissionControlState` fields with struct update syntax; `cargo clippy --all-targets --all-features -- -D warnings` denies `field_reassign_with_default` in test code.
+
+## Prompt instruction settings
+
+- `settings.json` field `instructions.additional_markdown_paths` flows through `src/cli/mod.rs::run` and `src/test_support/profile_harness.rs::startup_discovery_once` into `instructions::discover_agents_with_additional_markdown`; configured files must be absolute readable UTF-8 `.md` files and are appended after user/repo `AGENTS.md` as `InstructionSourceKind::Configured`.
+- Primary and subagent prompt inheritance for startup instructions flows through `src/cli/mod.rs::run` loading `instructions`, then `src/agent/runner.rs::run_provider_once_streaming` building both the primary provider agent and subagent `parent_agent` from that same instruction slice; `src/subagents/mod.rs::child_agent_for_task` clones/appends identity prompts later.
+
+## Context workspace organization
+
+- Context budget/token estimation now lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.
+
+## Documentation lifecycle
+
+- Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes; examples include `docs/plans/fff-ffgrep-backend-prototype-plan.md` and `docs/plans/tachyonfx-mission-control-effects-plan.md`.
+
 ## Runtime invariants
 
 - Bang-prefixed bash mode spans `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs`, `src/tui/state/mod.rs`, and `src/tui/transcript_cards.rs`.

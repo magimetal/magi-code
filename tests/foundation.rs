@@ -2,11 +2,13 @@ use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
     commands::{BuiltInCommand, CommandRegistry},
     config::{
-        CliConfigOverrides, McPaths, SelectedModelSettings, Settings, SkillsSettings, ToolSettings,
-        TuiEffectMode, TuiSettings,
+        CliConfigOverrides, InstructionsSettings, McPaths, SelectedModelSettings, Settings,
+        SkillsSettings, ToolSettings, TuiEffectMode, TuiSettings,
     },
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
-    instructions::{InstructionSourceKind, discover_agents},
+    instructions::{
+        InstructionSourceKind, discover_agents, discover_agents_with_additional_markdown,
+    },
     sessions::{SessionManager, validate_session_id},
     skills::{SkillRoots, discover_skills},
 };
@@ -54,6 +56,7 @@ fn documented_public_modules_remain_importable_for_compatibility() {
     let tool_settings = ToolSettings::default();
     assert!(tool_settings.read.absolute_paths);
     assert_eq!(settings.tools, tool_settings);
+    let _instructions_settings = InstructionsSettings::default();
     let _skills_settings = SkillsSettings::default();
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));
@@ -66,7 +69,10 @@ fn documented_public_modules_remain_importable_for_compatibility() {
 
     let instructions = discover_agents(&paths.user_agents, &paths.root).unwrap();
     assert!(instructions.is_empty());
-    let _kind = InstructionSourceKind::Repository;
+    let configured =
+        discover_agents_with_additional_markdown(&paths.user_agents, &paths.root, &[]).unwrap();
+    assert!(configured.is_empty());
+    let _kind = InstructionSourceKind::Configured;
 
     let discovery = discover_skills(&SkillRoots {
         mc_skills: paths.skills,

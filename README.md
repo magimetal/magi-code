@@ -99,7 +99,7 @@ magi-code --update
 
 Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
-User customization files live under `~/.mc` (`AGENTS.md`, `settings.json`, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
+User customization files live under `~/.mc` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
 See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and aliases.
 
@@ -127,7 +127,7 @@ Feature docs index: [docs/features/](docs/features/)
 
 - Runtime state defaults to `~/.mc`.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.mc/settings.json` stores non-secret configuration only.
+- `~/.mc/settings.json` stores non-secret configuration only, including optional `instructions.additional_markdown_paths` absolute `.md` files appended after `AGENTS.md` and inherited by subagents.
 - `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md).

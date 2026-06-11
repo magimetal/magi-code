@@ -34,6 +34,8 @@ pub struct Settings {
     pub tools: ToolSettings,
     #[serde(default, skip_serializing_if = "HookSettings::is_default")]
     pub hooks: HookSettings,
+    #[serde(default, skip_serializing_if = "InstructionsSettings::is_default")]
+    pub instructions: InstructionsSettings,
     #[serde(default, skip_serializing_if = "SkillsSettings::is_default")]
     pub skills: SkillsSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -57,6 +59,7 @@ impl Default for Settings {
             compaction: CompactionSettings::default(),
             tools: ToolSettings::default(),
             hooks: HookSettings::default(),
+            instructions: InstructionsSettings::default(),
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
             integrations: IntegrationsSettings::default(),
@@ -235,6 +238,8 @@ struct SettingsWire {
     #[serde(default)]
     hooks: HookSettings,
     #[serde(default)]
+    instructions: InstructionsSettings,
+    #[serde(default)]
     skills: SkillsSettings,
     #[serde(default)]
     custom_providers: BTreeMap<String, CustomProviderConfig>,
@@ -286,6 +291,7 @@ impl<'de> Deserialize<'de> for Settings {
             compaction: wire.compaction,
             tools: wire.tools,
             hooks: wire.hooks,
+            instructions: wire.instructions,
             skills: wire.skills,
             custom_providers: wire.custom_providers,
             integrations: wire.integrations,
@@ -376,6 +382,20 @@ impl TuiSettings {
 
 fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
     *value == TuiEffectMode::Standard
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InstructionsSettings {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_markdown_paths: Vec<PathBuf>,
+    #[serde(default, flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl InstructionsSettings {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -609,6 +629,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
+    let instructions = serde_json::to_value(&settings.instructions)?;
     let skills = serde_json::to_value(&settings.skills)?;
     let integrations = serde_json::to_value(&settings.integrations)?;
     let tui = serde_json::to_value(&settings.tui)?;
@@ -647,6 +668,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("hooks");
     } else {
         object.insert("hooks".to_string(), hooks);
+    }
+    if settings.instructions.is_default() {
+        object.remove("instructions");
+    } else {
+        object.insert("instructions".to_string(), instructions);
     }
     if settings.skills.is_default() {
         object.remove("skills");
@@ -698,6 +724,22 @@ fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Res
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn instructions_settings_deserialize_additional_markdown_paths() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"instructions":{"additional_markdown_paths":["/opt/team.md","/Users/test/review.md"]}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            settings.instructions.additional_markdown_paths,
+            vec![
+                PathBuf::from("/opt/team.md"),
+                PathBuf::from("/Users/test/review.md")
+            ]
+        );
+    }
 
     #[test]
     fn skills_settings_deserialize_additional_paths() {
@@ -796,6 +838,7 @@ mod tests {
         let value = serde_json::to_value(Settings::default()).unwrap();
         assert!(value.get("selected_model").is_none());
         assert!(value.get("integrations").is_none());
+        assert!(value.get("instructions").is_none());
         assert!(value.get("skills").is_none());
     }
 
@@ -814,6 +857,7 @@ mod tests {
                 "disabled_skills":["legacy-skill"],
                 "herdr":{"enabled":true,"legacy_future":"keep"},
                 "selected_model":{"provider":"canonical-provider","future":"keep"},
+                "instructions":{"additional_markdown_paths":["/opt/team.md"],"future":"keep"},
                 "skills":{"additional_paths":["/opt/skills"],"future":"keep"},
                 "integrations":{"future":"keep","herdr":{"enabled":false,"future":"keep"}},
                 "tui":{"effects":"full","future":"keep"}
@@ -829,6 +873,11 @@ mod tests {
         assert_eq!(value["selected_model"]["model"], "new-model");
         assert_eq!(value["selected_model"]["thinking_level"], "high");
         assert_eq!(value["selected_model"]["future"], "keep");
+        assert_eq!(
+            value["instructions"]["additional_markdown_paths"][0],
+            "/opt/team.md"
+        );
+        assert_eq!(value["instructions"]["future"], "keep");
         assert_eq!(value["skills"]["disabled"][0], "legacy-skill");
         assert_eq!(value["skills"]["future"], "keep");
         assert_eq!(value["integrations"]["future"], "keep");
