@@ -13,6 +13,8 @@ Comprehensive user-facing feature docs for `magi-code`. README stays as overview
 | [Provider authentication](provider-authentication.md) | Custom OpenAI-compatible providers and OpenAI Codex OAuth login/logout. |
 | [Prompt-cache audit scripts](prompt-cache-audit-scripts.md) | Maintainer static audit and opt-in live cold/warm checker for provider prompt-cache readiness. |
 | [CPU hotspot profiling](cpu-hotspot-profiling.md) | Maintainer credential-free CPU profiling workflow, baseline tables, hotspot reports, and before/after comparison method. |
+| [Memory usage profiling](memory-usage-profiling.md) | Maintainer credential-free peak RSS profiling workflow reusing CPU harness scenarios, artifact layout, and comparison method. |
+| [Memory benchmark history](memory-benchmark-history.md) | Maintainer peak RSS run history, update rules, missing-field handling, and regression trigger guidance. |
 | [fffind and content-search benchmarks](fff-benchmarks.md) | Maintainer credential-free FFF path/content benchmark harnesses, latest results, shipped `ffgrep` backend status, and interpretation rules. |
 | [Commands and interfaces](commands-and-interfaces.md) | Startup flags, print mode, classic shell commands, Mission Control command surfaces. |
 | [Mission Control TUI](mission-control-tui.md) | TUI launch constraints, transcript/activity behavior, modals, autocomplete, controls. |
