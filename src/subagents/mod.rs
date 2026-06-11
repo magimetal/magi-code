@@ -1524,8 +1524,8 @@ mod tests {
                 ..
             } if id.as_str() == "child_tool"
                 && !preview.contains("TOOL START")
-                && preview.contains("STATUS: failure")
-                && preview.contains("OUTPUT:\nstderr: boom")
+                && preview.contains("Status: failure")
+                && preview.contains("Output preview\nstderr: boom")
         ));
         assert!(!matches!(events[0], ActivityEvent::Delta { .. }));
     }
@@ -1586,9 +1586,9 @@ mod tests {
                 ..
             } if id.as_str() == "child_edit"
                 && !preview.contains("TOOL START")
-                && preview.contains("STATUS: success")
-                && preview.contains("OUTPUT:\napplied 1 edits")
-                && preview.contains("DIFF:\ndiff --git a/src/lib.rs b/src/lib.rs")
+                && preview.contains("Status: success")
+                && preview.contains("Output preview\napplied 1 edits")
+                && preview.contains("Diff preview\ndiff --git a/src/lib.rs b/src/lib.rs")
                 && preview.contains("-old line")
                 && preview.contains("+new line")
         ));

@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-06-11
+
 ### Documentation
 
 - Condensed repo-specific agent guidance in `AGENTS_CUSTOM.MD` to remove repeated details while preserving high-value runtime, provider, TUI, workspace, and harness invariants.

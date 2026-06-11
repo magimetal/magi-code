@@ -421,9 +421,9 @@ mod tests {
 
         let detail = ui_state.selected_activity_text();
         assert!(!detail.contains("TOOL START"));
-        assert!(detail.contains("STATUS: failure"));
-        assert!(detail.contains("COMMAND: false"));
-        assert!(detail.contains("OUTPUT:\nstderr: boom"));
+        assert!(detail.contains("Status: failure"));
+        assert!(detail.contains("Command: false"));
+        assert!(detail.contains("Output preview\nstderr: boom"));
         assert!(!detail.contains("TOOL END"));
     }
 

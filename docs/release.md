@@ -44,6 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.32.0`
+
+`v0.32.0` is a minor release because it adds settings-backed configured markdown instruction files and ships notable Mission Control detail-pane, memory profiling, repo guidance, and internal test-harness updates.
+
+Before tagging `v0.32.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.32.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.32.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.32.0` changelog calls out:
+   - Settings-backed `instructions.additional_markdown_paths` for ordered absolute UTF-8 `.md` instruction files inherited by subagents.
+   - Credential-free memory profiling workflow and benchmark history docs.
+   - Redesigned Mission Control selected Activity detail pane with sticky summary, scrollable rich body rendering, improved metadata, and synchronized keyboard/mouse scroll bounds.
+   - Focused internal test-module and diagnostic profiling harness splits.
+   - Condensed repo-specific agent guidance.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.32.0`.
+8. Publish a GitHub Release for `v0.32.0` using the changelog notes.
+
+Do not tag `v0.32.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.31.2`, or from a dirty working tree.
+
 ## Release `v0.31.2`
 
 `v0.31.2` is a patch release because it ships internal runtime/module refactors, Mission Control display-label polish, and README documentation slimming without changing CLI/config/session contracts.
