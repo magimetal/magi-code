@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Condensed repo-specific agent guidance in `AGENTS_CUSTOM.MD` to remove repeated details while preserving high-value runtime, provider, TUI, workspace, and harness invariants.
+
 ### Added
 
 - Added a credential-free memory profiling workflow and benchmark history docs using the existing synthetic profiling scenarios.
