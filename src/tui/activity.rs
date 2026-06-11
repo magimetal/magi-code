@@ -4,6 +4,7 @@ use crate::{
         ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, is_credential_like_key,
         redact_sensitive_text,
     },
+    rendering::{DisplayLine, DisplayRole, DisplaySpan, render},
     tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators},
 };
 
@@ -21,39 +22,113 @@ pub(crate) struct ActivityNode {
     pub(crate) preview_truncated: bool,
 }
 
-pub(crate) fn activity_detail_text(node: &ActivityNode) -> String {
-    let mut text = format!(
-        "{} {}\n{} {}\n{} {}\n{} {}",
-        activity_status_mark(node.status),
-        activity_status_label(node.status),
-        "id:",
-        node.id.as_str(),
-        "type:",
-        activity_kind_label(&node.kind),
-        "label:",
-        normalize_inline_separators(&redact_sensitive_text(&node.metadata.label))
-    );
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActivityDetailLines {
+    pub(crate) summary: Vec<DisplayLine>,
+    pub(crate) body: Vec<DisplayLine>,
+}
+
+pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines {
+    let mut summary = vec![
+        field_line(
+            "status",
+            format!(
+                "{} {}",
+                activity_status_mark(node.status),
+                activity_status_label(node.status)
+            ),
+        ),
+        field_line("id", node.id.as_str()),
+        field_line("type", activity_kind_label(&node.kind)),
+        field_line(
+            "label",
+            normalize_inline_separators(&redact_sensitive_text(&node.metadata.label)),
+        ),
+    ];
 
     if let Some(detail) = &node.metadata.detail {
-        text.push_str("\nsummary: ");
-        text.push_str(&normalize_inline_separators(&redact_sensitive_text(detail)));
+        summary.push(field_line(
+            "summary",
+            normalize_inline_separators(&redact_sensitive_text(detail)),
+        ));
     }
 
+    let mut body = Vec::new();
     if !node.metadata.fields.is_empty() {
-        text.push_str("\n\nMetadata");
+        body.push(section_line("Metadata"));
         for (key, value) in &node.metadata.fields {
-            text.push_str("\n  ");
-            text.push_str(&display_metadata_key(key));
-            text.push_str(": ");
-            text.push_str(&redact_activity_metadata_value(key, value));
+            body.push(field_line(
+                display_metadata_key(key),
+                redact_activity_metadata_value(key, value),
+            ));
         }
     }
 
     if !node.preview.is_empty() {
-        text.push_str("\n\nSanitized output preview\n");
-        text.push_str(&node.preview);
+        if !body.is_empty() {
+            body.push(DisplayLine::plain(""));
+        }
+        body.push(section_line("Sanitized output preview"));
+        body.extend(render_activity_preview_lines(&node.preview));
     }
-    text
+
+    ActivityDetailLines { summary, body }
+}
+
+fn section_line<T: Into<String>>(text: T) -> DisplayLine {
+    DisplayLine::from_span(text, DisplayRole::Heading)
+}
+
+fn field_line(label: impl AsRef<str>, value: impl AsRef<str>) -> DisplayLine {
+    DisplayLine {
+        spans: vec![
+            DisplaySpan::new(label.as_ref(), DisplayRole::ListMarker),
+            DisplaySpan::new(": ", DisplayRole::Punctuation),
+            DisplaySpan::new(value.as_ref(), DisplayRole::Plain),
+        ],
+    }
+}
+
+fn render_activity_preview_lines(preview: &str) -> Vec<DisplayLine> {
+    let mut out = Vec::new();
+    let mut plain = Vec::new();
+    let mut diff = Vec::new();
+    let mut in_diff = false;
+
+    for line in preview.split('\n') {
+        if line == "DIFF:" || line == "Diff preview" {
+            flush_plain(&mut out, &mut plain);
+            in_diff = true;
+            out.push(section_line("Diff preview"));
+            continue;
+        }
+        if in_diff {
+            diff.push(line.to_string());
+        } else {
+            plain.push(line.to_string());
+        }
+    }
+    flush_plain(&mut out, &mut plain);
+    if !diff.is_empty() {
+        while diff.last().is_some_and(|line| line.is_empty()) {
+            diff.pop();
+        }
+        out.extend(render(
+            &diff.join("\n"),
+            crate::rendering::RenderInputKind::Diff,
+        ));
+    }
+    out
+}
+
+fn flush_plain(out: &mut Vec<DisplayLine>, lines: &mut Vec<String>) {
+    if lines.is_empty() {
+        return;
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    out.extend(lines.drain(..).map(DisplayLine::plain));
 }
 
 pub(crate) fn activity_status_mark(status: ActivityStatus) -> &'static str {

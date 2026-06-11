@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Redesigned Mission Control selected Activity detail pane with a sticky summary, scrollable rich body rendering, improved metadata formatting, and synchronized keyboard/mouse scroll bounds.
 - Split large internal test modules and the diagnostic profiling harness into focused support files, reducing production module size while preserving test-only coverage.
 
 ## [0.31.2] - 2026-06-10

@@ -69,7 +69,7 @@ pub(crate) struct DetailViewport {
 impl DetailViewport {
     fn safe(self) -> Self {
         Self {
-            visible_rows: self.visible_rows.max(1),
+            visible_rows: self.visible_rows,
             wrap_width: self.wrap_width.max(1),
         }
     }
@@ -947,6 +947,58 @@ mod tests {
         ));
         assert_eq!(state.input, "?");
         assert!(!state.show_help);
+    }
+
+    #[test]
+    fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
+        let area = ratatui::layout::Rect::new(0, 0, 100, 30);
+        let mut state = MissionControlState::default();
+        state.focus_activity_detail();
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("tool-1"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("long detail"),
+        });
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("tool-1"),
+            preview: (0..40)
+                .map(|line| format!("detail line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+        let viewports = crate::tui::viewports::key_viewports(area, &state);
+        let detail_viewport = viewports.detail.expect("detail viewport");
+        let detail_area = crate::tui::render::layout_for(area, &state)
+            .pane_area(crate::tui::render::TuiPane::Detail)
+            .expect("detail pane");
+        let text_area = crate::tui::render::content_text_area_for_pane(
+            crate::tui::render::TuiPane::Detail,
+            detail_area,
+        );
+
+        assert!(detail_viewport.visible_rows < text_area.height);
+        let old_full_pane_overflow =
+            state.detail_scroll_overflow(text_area.height, text_area.width.max(1));
+        let body_overflow =
+            state.detail_scroll_overflow(detail_viewport.visible_rows, detail_viewport.wrap_width);
+        assert!(body_overflow > old_full_pane_overflow);
+
+        for _ in 0..100 {
+            assert_eq!(
+                handle_key_at(
+                    key(KeyCode::Down),
+                    &mut state,
+                    viewports,
+                    &[],
+                    Instant::now()
+                ),
+                InputAction::None
+            );
+        }
+
+        assert_eq!(state.detail_scroll, body_overflow);
     }
 
     #[test]
@@ -2037,6 +2089,10 @@ mod tests {
     #[test]
     fn alt_up_down_scroll_detail_when_detail_focused() {
         let mut state = state_with_activity();
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("running"),
+            preview: "detail body line 1\ndetail body line 2\ndetail body line 3".to_string(),
+        });
         state.focus_activity_detail();
 
         assert!(matches!(
@@ -2515,6 +2571,10 @@ mod tests {
         state.prompt_cursor = "alpha\nbeta".len();
         state.transcript_scroll = 3;
         state.selected = 1;
+        state.apply_activity_event(ActivityEvent::Delta {
+            id: ActivityId::new("failed"),
+            preview: "detail body line 1\ndetail body line 2\ndetail body line 3".to_string(),
+        });
         let viewports = KeyViewports {
             prompt: Some(PromptViewport {
                 visible_rows: 2,

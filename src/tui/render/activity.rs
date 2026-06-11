@@ -10,7 +10,7 @@ use crate::{
 };
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
@@ -131,24 +131,48 @@ pub(super) fn draw_detail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
-    let visible_rows = text_area.height;
+    if text_area.height == 0 || text_area.width == 0 {
+        return;
+    }
     let wrap_width = text_area.width.max(1);
-    let detail_lines = state
-        .selected_activity_display_lines()
+    let summary_display_lines = state.selected_activity_summary_lines();
+    let summary_height = text_area
+        .height
+        .saturating_sub(state.detail_body_viewport_rows(text_area.height, wrap_width));
+    let summary_lines = summary_display_lines
+        .into_iter()
+        .map(display_line_to_tui_line)
+        .collect::<Vec<_>>();
+    let body_height = text_area.height.saturating_sub(summary_height);
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(summary_height), Constraint::Min(0)])
+        .split(text_area);
+    frame.render_widget(
+        Paragraph::new(summary_lines)
+            .style(MATRIX_GREEN.pane())
+            .wrap(Wrap { trim: false }),
+        chunks[0],
+    );
+    if body_height == 0 {
+        return;
+    }
+    let body_lines = state
+        .selected_activity_body_lines()
         .into_iter()
         .map(display_line_to_tui_line)
         .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(detail_lines)
+        Paragraph::new(body_lines)
             .style(MATRIX_GREEN.pane())
             .wrap(Wrap { trim: false })
             .scroll((
                 crate::tui::transcript::usize_to_u16_saturating(
-                    state.detail_render_scroll(visible_rows, wrap_width),
+                    state.detail_render_scroll(body_height, wrap_width),
                 ),
                 0,
             )),
-        text_area,
+        chunks[1],
     );
 }
 
@@ -252,6 +276,50 @@ mod tests {
         assert_eq!(title.1, 0);
         assert_eq!(buffer[hotkey].fg, MATRIX_GREEN.green_dim);
         assert!(!buffer[hotkey].modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn selected_activity_detail_keeps_summary_visible_while_body_scrolls() {
+        let mut state = MissionControlState::default();
+        let id = ActivityId::new("tool-scroll");
+        state.apply_activity_event(crate::output::ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: crate::output::ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("long preview"),
+        });
+        state.apply_activity_event(crate::output::ActivityEvent::Delta {
+            id,
+            preview: (0..20)
+                .map(|index| format!("body row {index}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+        state.detail_scroll = 8;
+        let backend = TestBackend::new(80, 12);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 80, 12), &state))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+
+        assert!(find_text(buffer, "status: ● RUNNING").is_some());
+        assert!(find_text(buffer, "label: long preview").is_some());
+        assert!(find_text(buffer, "body row 0").is_none());
+        assert!(find_text(buffer, "body row 8").is_some());
+    }
+
+    #[test]
+    fn selected_activity_detail_tiny_pane_does_not_panic() {
+        let state = state_with_activity(1);
+        let backend = TestBackend::new(1, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| draw_detail(frame, Rect::new(0, 0, 1, 1), &state))
+            .unwrap();
     }
 
     #[test]

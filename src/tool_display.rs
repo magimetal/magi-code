@@ -30,15 +30,15 @@ fn format_tool_block_with_options(
         result.tool_name.as_str()
     };
     let use_parallel_subagents_safe_output = is_tool(tool_name, ToolCapability::ParallelSubagents);
+    if activity_detail {
+        return format_tool_activity_block(call, result, use_parallel_subagents_safe_output);
+    }
     let mut lines = Vec::new();
     lines.push(format!(
         "STATUS: {}",
         if result.success { "success" } else { "failure" }
     ));
     append_metadata_lines(&mut lines, call, result);
-    if activity_detail && result.success && is_tool(&call.name, ToolCapability::Write) {
-        append_write_activity_detail_lines(&mut lines, &call.arguments);
-    }
     if should_display_output(&call.name, result) {
         lines.push("OUTPUT:".to_string());
     }
@@ -56,18 +56,77 @@ fn format_tool_block_with_options(
             block.push('\n');
         }
     }
-    if activity_detail
-        && result.success
+    block
+}
+
+fn format_tool_activity_block(
+    call: &ToolCall,
+    result: &ToolResult,
+    use_parallel_subagents_safe_output: bool,
+) -> String {
+    let mut metadata = Vec::new();
+    append_metadata_lines(&mut metadata, call, result);
+    if result.success && is_tool(&call.name, ToolCapability::Write) {
+        append_write_activity_detail_lines(&mut metadata, &call.arguments);
+    }
+
+    let mut block = format!(
+        "Status: {}\n",
+        if result.success { "success" } else { "failure" }
+    );
+    if !metadata.is_empty() {
+        block.push_str("\nTool metadata\n");
+        for line in metadata {
+            block.push_str("  ");
+            block.push_str(&humanize_tool_metadata_line(&line));
+            block.push('\n');
+        }
+    }
+
+    if should_display_output(&call.name, result) {
+        block.push_str("\nOutput preview\n");
+        let display_content = if use_parallel_subagents_safe_output {
+            parallel_subagents_safe_output(result)
+        } else {
+            redact_sensitive_text(&result.content)
+        };
+        block.push_str(&display_content);
+        if !display_content.ends_with('\n') {
+            block.push('\n');
+        }
+    }
+    if result.success
         && is_tool(&call.name, ToolCapability::Edit)
         && let Some(diff) = result.display.edit_diff.as_deref()
     {
-        block.push_str("DIFF:\n");
+        block.push_str("\nDiff preview\n");
         block.push_str(&redact_sensitive_text(diff));
         if !block.ends_with('\n') {
             block.push('\n');
         }
     }
     block
+}
+
+fn humanize_tool_metadata_line(line: &str) -> String {
+    let Some((label, value)) = line.split_once(':') else {
+        return line.to_string();
+    };
+    format!("{}:{}", humanize_tool_label(label), value)
+}
+
+fn humanize_tool_label(label: &str) -> String {
+    label
+        .split('_')
+        .map(|part| {
+            let mut chars = part.chars();
+            let Some(first) = chars.next() else {
+                return String::new();
+            };
+            format!("{}{}", first.to_uppercase(), chars.as_str().to_lowercase())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn should_display_output(call_name: &str, result: &ToolResult) -> bool {
@@ -967,10 +1026,10 @@ mod tests {
 
         assert_eq!(
             block,
-            "STATUS: success\nSKILL: cli-defuddle\nREFERENCE: SKILL.md\n"
+            "Status: success\n\nTool metadata\n  Skill: cli-defuddle\n  Reference: SKILL.md\n"
         );
         assert!(!block.contains("TOOL START"), "{block}");
-        assert!(!block.contains("OUTPUT:"), "{block}");
+        assert!(!block.contains("Output preview"), "{block}");
         assert!(!block.contains("activity preview truncated"), "{block}");
     }
 
@@ -1044,9 +1103,9 @@ mod tests {
             &result_with_diff("edit", true, "applied 1 edits", json!({}), diff),
         );
 
-        assert!(block.contains("EDIT_COUNT: 1"));
-        assert!(block.contains("OUTPUT:\napplied 1 edits"));
-        assert!(block.contains("DIFF:\ndiff --git a/a.txt b/a.txt"));
+        assert!(block.contains("Edit Count: 1"));
+        assert!(block.contains("Output preview\napplied 1 edits"));
+        assert!(block.contains("Diff preview\ndiff --git a/a.txt b/a.txt"));
         assert!(block.contains("-old"));
         assert!(block.contains("+new"));
     }
@@ -1078,8 +1137,8 @@ mod tests {
             &result_with_diff("edit", false, "edit 0 old_text not found", json!({}), diff),
         );
 
-        assert!(block.contains("STATUS: failure"));
-        assert!(!block.contains("DIFF:"), "{block}");
+        assert!(block.contains("Status: failure"));
+        assert!(!block.contains("Diff preview"), "{block}");
         assert!(!block.contains("@@ -1"), "{block}");
     }
 
@@ -1232,8 +1291,8 @@ mod tests {
             &result("write", true, "wrote 14 bytes", json!({})),
         );
 
-        assert!(block.contains("DESTINATION_FILE: a.txt"));
-        assert!(block.contains("WRITTEN_DATA:\nactual payload"));
+        assert!(block.contains("Destination File: a.txt"));
+        assert!(block.contains("Written Data:\n  actual payload"));
     }
 
     #[test]
@@ -1244,10 +1303,10 @@ mod tests {
             &result("write", false, "failed before writing", json!({})),
         );
 
-        assert!(block.contains("STATUS: failure"));
-        assert!(block.contains("PATH: a.txt"));
-        assert!(!block.contains("DESTINATION_FILE:"), "{block}");
-        assert!(!block.contains("WRITTEN_DATA:"), "{block}");
+        assert!(block.contains("Status: failure"));
+        assert!(block.contains("Path: a.txt"));
+        assert!(!block.contains("Destination File:"), "{block}");
+        assert!(!block.contains("Written Data:"), "{block}");
         assert!(!block.contains(attempted_payload), "{block}");
     }
 
@@ -1259,8 +1318,8 @@ mod tests {
             &result("write", true, "wrote secret", json!({})),
         );
 
-        assert!(block.contains("DESTINATION_FILE: secret.txt"));
-        assert!(block.contains("WRITTEN_DATA:\n<redacted>"));
+        assert!(block.contains("Destination File: secret.txt"));
+        assert!(block.contains("Written Data:\n  <redacted>"));
         assert!(!block.contains(secret));
     }
 

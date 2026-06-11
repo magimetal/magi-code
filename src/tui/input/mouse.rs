@@ -337,11 +337,9 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                             text_area.width.max(1),
                         )
                     } else {
-                        state.scroll_detail_up_by(
-                            scroll_rows,
-                            text_area.height,
-                            text_area.width.max(1),
-                        )
+                        let visible_rows = state
+                            .detail_body_viewport_rows(text_area.height, text_area.width.max(1));
+                        state.scroll_detail_up_by(scroll_rows, visible_rows, text_area.width.max(1))
                     }
                 },
             ))
@@ -358,9 +356,11 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                             text_area.width.max(1),
                         )
                     } else {
+                        let visible_rows = state
+                            .detail_body_viewport_rows(text_area.height, text_area.width.max(1));
                         state.scroll_detail_down_by(
                             scroll_rows,
-                            text_area.height,
+                            visible_rows,
                             text_area.width.max(1),
                         )
                     }
@@ -674,7 +674,10 @@ mod tests {
         ));
         assert_eq!(state.detail_scroll, usize::from(rows));
 
-        let overflow = state.detail_scroll_overflow(text.height.max(1), text.width.max(1));
+        let body_rows = state.detail_body_viewport_rows(text.height, text.width.max(1));
+        let full_pane_overflow = state.detail_scroll_overflow(text.height, text.width.max(1));
+        let overflow = state.detail_scroll_overflow(body_rows, text.width.max(1));
+        assert!(overflow > full_pane_overflow);
         assert!(handle_mouse_event_with_scroll_rows(
             mouse(crossterm::event::MouseEventKind::ScrollDown, text.x, text.y,),
             area,

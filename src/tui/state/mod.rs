@@ -14,7 +14,7 @@ use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
     pending_tool_display_summary,
 };
-use crate::rendering::{DisplayLine, RenderInputKind, render};
+use crate::rendering::{DisplayLine, plain_projection};
 use crate::tool_display::format_tool_activity_detail_block;
 use crate::tui::{PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators};
 use crate::update_check::UpdateCheckResult;
@@ -96,9 +96,9 @@ pub(crate) struct ActivityRenderCache {
 #[derive(Debug, Clone)]
 struct ActivityDetailCache {
     id: Option<ActivityId>,
-    text: String,
-    display_lines: Vec<DisplayLine>,
-    visual_rows: HashMap<u16, usize>,
+    summary_lines: Vec<DisplayLine>,
+    body_lines: Vec<DisplayLine>,
+    body_visual_rows: HashMap<u16, usize>,
 }
 
 impl ActivityRenderCache {
@@ -456,18 +456,39 @@ impl MissionControlState {
             .borrow()
             .selected_detail
             .as_ref()
-            .map(|detail| detail.text.clone())
+            .map(|detail| activity_detail_plain_text(&detail.summary_lines, &detail.body_lines))
             .unwrap_or_else(|| no_activity_selected_text().to_string())
     }
 
+    #[cfg(test)]
     pub(crate) fn selected_activity_display_lines(&self) -> Vec<DisplayLine> {
+        let mut lines = self.selected_activity_summary_lines();
+        let body = self.selected_activity_body_lines();
+        if !body.is_empty() {
+            lines.push(DisplayLine::plain(""));
+            lines.extend(body);
+        }
+        lines
+    }
+
+    pub(crate) fn selected_activity_summary_lines(&self) -> Vec<DisplayLine> {
         self.ensure_selected_activity_detail_cache();
         self.activity_render_cache
             .borrow()
             .selected_detail
             .as_ref()
-            .map(|detail| detail.display_lines.clone())
-            .unwrap_or_else(|| render_activity_detail_display_lines(no_activity_selected_text()))
+            .map(|detail| detail.summary_lines.clone())
+            .unwrap_or_else(|| vec![DisplayLine::plain(no_activity_selected_text())])
+    }
+
+    pub(crate) fn selected_activity_body_lines(&self) -> Vec<DisplayLine> {
+        self.ensure_selected_activity_detail_cache();
+        self.activity_render_cache
+            .borrow()
+            .selected_detail
+            .as_ref()
+            .map(|detail| detail.body_lines.clone())
+            .unwrap_or_default()
     }
 
     fn ensure_selected_activity_detail_cache(&self) {
@@ -482,17 +503,24 @@ impl MissionControlState {
             return;
         }
 
-        let text = selected_id
+        let (summary_lines, body_lines) = selected_id
             .as_ref()
             .and_then(|id| self.nodes.get(id))
-            .map(activity::activity_detail_text)
-            .unwrap_or_else(|| no_activity_selected_text().to_string());
-        let display_lines = render_activity_detail_display_lines(&text);
+            .map(|node| {
+                let lines = activity::activity_detail_lines(node);
+                (lines.summary, lines.body)
+            })
+            .unwrap_or_else(|| {
+                (
+                    vec![DisplayLine::plain(no_activity_selected_text())],
+                    Vec::new(),
+                )
+            });
         self.activity_render_cache.borrow_mut().selected_detail = Some(ActivityDetailCache {
             id: selected_id,
-            text,
-            display_lines,
-            visual_rows: HashMap::new(),
+            summary_lines,
+            body_lines,
+            body_visual_rows: HashMap::new(),
         });
     }
 
@@ -884,12 +912,36 @@ impl MissionControlState {
             .min(self.detail_scroll_overflow(visible_rows, wrap_width))
     }
 
+    pub(crate) fn detail_body_viewport_rows(&self, visible_rows: u16, wrap_width: u16) -> u16 {
+        let wrap_width = wrap_width.max(1);
+        let summary_height = self
+            .selected_activity_summary_lines()
+            .iter()
+            .map(|line| transcript::ratatui_wrapped_visual_rows(&line.plain_text(), wrap_width))
+            .sum::<usize>()
+            .min(usize::from(visible_rows)) as u16;
+        visible_rows.saturating_sub(summary_height)
+    }
+
     pub(crate) fn detail_scroll_overflow(&self, visible_rows: u16, wrap_width: u16) -> usize {
-        self.detail_visual_rows(wrap_width)
+        if visible_rows == 0 {
+            return 0;
+        }
+        self.detail_body_visual_rows(wrap_width)
             .saturating_sub(visible_rows as usize)
     }
 
+    #[cfg(test)]
     pub(crate) fn detail_visual_rows(&self, wrap_width: u16) -> usize {
+        self.selected_activity_display_lines()
+            .iter()
+            .map(|line| {
+                transcript::ratatui_wrapped_visual_rows(&line.plain_text(), wrap_width.max(1))
+            })
+            .sum()
+    }
+
+    pub(crate) fn detail_body_visual_rows(&self, wrap_width: u16) -> usize {
         let wrap_width = wrap_width.max(1);
         self.ensure_selected_activity_detail_cache();
         if let Some(rows) = self
@@ -897,7 +949,7 @@ impl MissionControlState {
             .borrow()
             .selected_detail
             .as_ref()
-            .and_then(|detail| detail.visual_rows.get(&wrap_width).copied())
+            .and_then(|detail| detail.body_visual_rows.get(&wrap_width).copied())
         {
             return rows;
         }
@@ -906,8 +958,8 @@ impl MissionControlState {
             .borrow()
             .selected_detail
             .as_ref()
-            .map(|detail| detail.text.clone())
-            .unwrap_or_else(|| no_activity_selected_text().to_string());
+            .map(|detail| plain_projection(&detail.body_lines))
+            .unwrap_or_default();
         let rows = transcript::ratatui_wrapped_visual_rows(&text, wrap_width);
         if let Some(detail) = self
             .activity_render_cache
@@ -915,7 +967,7 @@ impl MissionControlState {
             .selected_detail
             .as_mut()
         {
-            detail.visual_rows.insert(wrap_width, rows);
+            detail.body_visual_rows.insert(wrap_width, rows);
         }
         rows
     }
@@ -1863,15 +1915,26 @@ fn no_activity_selected_text() -> &'static str {
     "No activity selected."
 }
 
-pub(crate) fn render_activity_detail_display_lines(detail_text: &str) -> Vec<DisplayLine> {
-    let detail_kind = if looks_like_git_diff(detail_text) {
-        RenderInputKind::Diff
-    } else {
-        RenderInputKind::Plain
-    };
-    render(detail_text, detail_kind)
+#[cfg(test)]
+fn activity_detail_plain_text(summary: &[DisplayLine], body: &[DisplayLine]) -> String {
+    let mut lines = summary.to_vec();
+    if !body.is_empty() {
+        lines.push(DisplayLine::plain(""));
+        lines.extend_from_slice(body);
+    }
+    plain_projection(&lines)
 }
 
+#[cfg(test)]
+pub(crate) fn render_activity_detail_display_lines(detail_text: &str) -> Vec<DisplayLine> {
+    if looks_like_git_diff(detail_text) {
+        crate::rendering::render(detail_text, crate::rendering::RenderInputKind::Diff)
+    } else {
+        crate::rendering::render(detail_text, crate::rendering::RenderInputKind::Plain)
+    }
+}
+
+#[cfg(test)]
 fn looks_like_git_diff(text: &str) -> bool {
     text.lines().any(|line| {
         line.starts_with("diff --git ") || line.starts_with("@@ ") || line.starts_with("--- ")

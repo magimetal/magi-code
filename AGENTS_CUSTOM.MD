@@ -45,6 +45,7 @@
 
 ## Mission Control scroll/input
 
+- Activity detail panel has sticky summary plus scrollable body. Keyboard and mouse detail scrolling must use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)`, not full detail text-area rows; renderer uses same helper before `detail_render_scroll`.
 - Activity-tree keyboard selection visibility is driven through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse-wheel activity scrolling uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - In this harness, full `cargo test` can hit broken-pipe output capture while listing many tests; `cargo test --quiet` preserves full-suite verification without truncation failure.
 

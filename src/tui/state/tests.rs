@@ -675,6 +675,32 @@ fn activity_detail_cache_updates_after_selected_node_changes() {
 }
 
 #[test]
+fn detail_body_viewport_rows_subtracts_sticky_summary() {
+    let mut state = MissionControlState::default();
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("tool-1"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("long detail"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("tool-1"),
+        preview: "body line 1\nbody line 2".to_string(),
+    });
+
+    let summary_rows = state
+        .selected_activity_summary_lines()
+        .iter()
+        .map(|line| ratatui_wrapped_visual_rows(&line.plain_text(), 80))
+        .sum::<usize>() as u16;
+
+    assert_eq!(summary_rows, 4);
+    assert_eq!(state.detail_body_viewport_rows(10, 80), 6);
+    assert_eq!(state.detail_scroll_overflow(0, 80), 0);
+}
+
+#[test]
 fn activity_render_cache_clears_on_reset() {
     let mut state = MissionControlState::default();
     state.apply_activity_event(ActivityEvent::Started {
@@ -1420,7 +1446,7 @@ fn skill_reference_activity_metadata_includes_reference_path_after_result() {
         "{detail}"
     );
     assert!(
-        detail.contains("REFERENCE: references/checklist.md"),
+        detail.contains("Reference: references/checklist.md"),
         "{detail}"
     );
     assert!(!detail.contains("TOOL START"), "{detail}");
@@ -1449,10 +1475,10 @@ fn skill_tool_transcript_card_omits_duplicate_metadata_prefix_and_truncation_mar
 
     let visual = state.transcript_visual_text();
     assert!(
-        visual.contains("STATUS: success\n  SKILL: cli-defuddle\n  REFERENCE: SKILL.md"),
+        visual.contains("Status: success\n  \n  Tool metadata\n    Skill: cli-defuddle"),
         "{visual}"
     );
-    assert!(!visual.contains("reference SKILL.md\n  STATUS"), "{visual}");
+    assert!(!visual.contains("reference SKILL.md\n  Status"), "{visual}");
     assert!(!visual.contains("TOOL START"), "{visual}");
     assert!(!visual.contains("activity preview truncated"), "{visual}");
     assert!(!visual.contains("# Skill body"), "{visual}");
@@ -1799,9 +1825,9 @@ fn tool_result_detail_uses_formatted_success_output() {
 
     let detail = state.selected_activity_text();
     assert!(!detail.contains("TOOL START"));
-    assert!(detail.contains("STATUS: success"));
-    assert!(detail.contains("PATH: file.txt"));
-    assert!(detail.contains("OUTPUT:\nhello"));
+    assert!(detail.contains("Status: success"));
+    assert!(detail.contains("Path: file.txt"));
+    assert!(detail.contains("Output preview\nhello"));
     assert!(!detail.contains("TOOL END"));
     assert_eq!(
         state.nodes.get(&id).unwrap().status,
@@ -1830,15 +1856,15 @@ fn multi_file_read_result_detail_and_transcript_show_path_values() {
     );
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("STATUS: success"), "{detail}");
-    assert!(detail.contains("PATHS: a.txt, b.txt"), "{detail}");
-    assert!(detail.contains("LIMIT: 2"), "{detail}");
+    assert!(detail.contains("Status: success"), "{detail}");
+    assert!(detail.contains("Paths: a.txt, b.txt"), "{detail}");
+    assert!(detail.contains("Limit: 2"), "{detail}");
     assert!(!detail.contains("TOOL START"), "{detail}");
     assert!(!detail.contains("TOOL END"), "{detail}");
     assert!(!detail.contains("activity preview truncated"), "{detail}");
 
     let visual = state.transcript_visual_text();
-    assert!(visual.contains("PATHS: a.txt, b.txt"), "{visual}");
+    assert!(visual.contains("Paths: a.txt, b.txt"), "{visual}");
     assert!(!visual.contains("TOOL START"), "{visual}");
     assert!(!visual.contains("activity preview truncated"), "{visual}");
 }
@@ -1863,13 +1889,13 @@ fn write_tool_result_detail_includes_destination_path_and_written_data() {
     );
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("PATH: file.txt"));
-    assert!(detail.contains("DESTINATION_FILE: file.txt"));
+    assert!(detail.contains("Path: file.txt"));
+    assert!(detail.contains("Destination File: file.txt"));
     assert!(
-        detail.contains("WRITTEN_DATA:\nhello\nworld\nOUTPUT:"),
+        detail.contains("Written Data:\n  hello\nworld\n\nOutput preview"),
         "{detail}"
     );
-    assert!(detail.contains("OUTPUT:\nwrote 11 bytes"));
+    assert!(detail.contains("Output preview\nwrote 11 bytes"));
 }
 
 #[test]
@@ -1893,9 +1919,9 @@ fn edit_tool_result_detail_includes_display_diff() {
     apply_tool_result(&mut state, call, result);
 
     let detail = state.selected_activity_text();
-    assert!(detail.contains("EDIT_COUNT: 1"), "{detail}");
+    assert!(detail.contains("Edit Count: 1"), "{detail}");
     assert!(
-        detail.contains("DIFF:\ndiff --git a/a.txt b/a.txt"),
+        detail.contains("Diff preview\ndiff --git a/a.txt b/a.txt"),
         "{detail}"
     );
     assert!(detail.contains("-old"), "{detail}");
@@ -1919,7 +1945,7 @@ fn write_tool_result_detail_redacts_sensitive_written_data() {
 
     let detail = state.selected_activity_text();
     assert!(
-        detail.contains("WRITTEN_DATA:\ntoken=<redacted>"),
+        detail.contains("Written Data:\n  token=<redacted>"),
         "{detail}"
     );
     assert!(!detail.contains(secret), "{detail}");
@@ -1947,8 +1973,8 @@ fn tool_result_detail_uses_formatted_failure_output_and_redacts_secrets() {
 
     let detail = state.selected_activity_text();
     assert!(!detail.contains("TOOL START"));
-    assert!(detail.contains("STATUS: failure"));
-    assert!(detail.contains("OUTPUT:\ntoken=<redacted>\nboom"));
+    assert!(detail.contains("Status: failure"));
+    assert!(detail.contains("Output preview\ntoken=<redacted>\nboom"));
     assert!(!detail.contains(secret));
 }
 
@@ -2669,8 +2695,8 @@ fn selected_activity_detail_uses_human_status_metadata_and_sanitized_preview() {
     assert!(detail.contains("✗ FAILED"));
     assert!(detail.contains("type: tool"));
     assert!(detail.contains("summary: bash preview: final output only"));
-    assert!(detail.contains("  exit: 101"));
-    assert!(detail.contains("  lines: 2"));
+    assert!(detail.contains("exit: 101"));
+    assert!(detail.contains("lines: 2"));
     assert!(detail.contains("api key: <redacted>"));
     assert!(detail.contains("Authorization: <redacted>"));
     assert!(detail.contains("Sanitized output preview"));
@@ -2695,8 +2721,8 @@ fn selected_subagent_activity_detail_includes_identity_and_agent_metadata() {
     let detail = state.selected_activity_text();
     assert!(detail.contains("type: subagent task"));
     assert!(detail.contains("label: g1 • inspect UI"));
-    assert!(detail.contains("  identity: frontend-dev"));
-    assert!(detail.contains("  agent: reviewer"));
+    assert!(detail.contains("identity: frontend-dev"));
+    assert!(detail.contains("agent: reviewer"));
 }
 
 #[test]
@@ -3368,7 +3394,7 @@ fn detail_mouse_scroll_clamps_to_wrapped_overflow() {
     });
     state.apply_activity_event(ActivityEvent::Delta {
         id: ActivityId::new("tool-1"),
-        preview: "abcdefghijabcdefghij".to_string(),
+        preview: "abcdefghij".repeat(10),
     });
 
     let overflow = state.detail_scroll_overflow(3, 10);
