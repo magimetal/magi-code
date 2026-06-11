@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Condensed repo-specific agent guidance in `AGENTS_CUSTOM.MD` to remove repeated details while preserving high-value runtime, provider, TUI, workspace, and harness invariants.
+
 ### Added
 
 - Added settings-backed `instructions.additional_markdown_paths` for ordered absolute UTF-8 `.md` instruction files appended after `AGENTS.md` and inherited by subagents.
