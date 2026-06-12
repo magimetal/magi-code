@@ -340,11 +340,11 @@ impl<T: HttpTransport + Send + Sync> OpenAiCodexProvider<T> {
     }
 }
 
-fn package_user_agent() -> String {
+pub(crate) fn package_user_agent() -> String {
     format!("magi-code/{}", env!("CARGO_PKG_VERSION"))
 }
 
-fn fetch_model_catalog_response_text(
+pub(crate) fn fetch_model_catalog_response_text(
     request: HttpRequest,
     provider_id: &str,
 ) -> anyhow::Result<String> {
@@ -784,7 +784,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
     body
 }
 
-fn response_instructions(request: &ProviderRequest) -> String {
+pub(crate) fn response_instructions(request: &ProviderRequest) -> String {
     request
         .conversation_items()
         .iter()

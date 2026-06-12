@@ -214,6 +214,8 @@ fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> 
         }
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
+    } else if provider == crate::providers::ANTHROPIC_PROVIDER {
+        "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in ~/.mc/auth.json; OPENAI_API_KEY, MC_API_KEY, --api-key, and Claude Code subscription OAuth are not used for Anthropic".to_string()
     } else {
         format!(
             "missing auth for provider '{provider}'; configure provider-keyed auth in ~/.mc/auth.json"
@@ -314,6 +316,7 @@ mod tests {
             "OPENAI_API_KEY",
             "MC_HOME",
             "NO_COLOR",
+            "ANTHROPIC_API_KEY",
             "CUSTOM_PROVIDER_API_KEY",
             "OTHER_PROVIDER_API_KEY",
         ];
@@ -1537,6 +1540,103 @@ mod tests {
 
         assert_eq!(paths.prompts, root.join("prompts"));
         assert_eq!(paths.subagents, root.join("subagents"));
+    }
+
+    #[test]
+    fn anthropic_env_api_key_resolves_for_anthropic_provider() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        set_env_var("ANTHROPIC_API_KEY", "anthropic-env-key");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+                ..CliConfigOverrides::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(config.api_key.as_deref(), Some("anthropic-env-key"));
+        assert!(config.auth_state().is_ready());
+    }
+
+    #[test]
+    fn anthropic_auth_precedence_is_explicit() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        write_auth_fixture(
+            &paths.auth_file,
+            r#"{"anthropic":{"type":"api_key","key":"stored-key"}}"#,
+        );
+        set_env_var("ANTHROPIC_API_KEY", "env-key");
+        set_env_var("MC_API_KEY", "ignored-mc");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+                api_key: Some("ignored-cli".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(config.api_key.as_deref(), Some("env-key"));
+    }
+
+    #[test]
+    fn anthropic_does_not_use_openai_api_key() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        set_env_var("OPENAI_API_KEY", "ignored-openai");
+        set_env_var("MC_API_KEY", "ignored-mc");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+                api_key: Some("ignored-cli".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert!(config.auth.is_none());
+        let error = config.require_auth().unwrap_err().to_string();
+        assert!(error.contains("ANTHROPIC_API_KEY"), "{error}");
+        assert!(!error.contains("ignored"), "{error}");
+    }
+
+    #[test]
+    fn anthropic_rejects_oauth_and_no_auth() {
+        assert!(
+            !AuthState::for_provider(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&ProviderCredential::OAuth {
+                    access: "oauth".to_string(),
+                    account_id: None,
+                }),
+            )
+            .is_ready()
+        );
+        assert!(
+            !AuthState::for_provider(
+                crate::providers::ANTHROPIC_PROVIDER,
+                Some(&ProviderCredential::NoAuth),
+            )
+            .is_ready()
+        );
     }
 
     #[test]

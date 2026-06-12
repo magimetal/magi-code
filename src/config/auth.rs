@@ -104,6 +104,7 @@ impl ProviderCredential {
         matches!(
             (provider, self),
             (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
+                | (crate::providers::ANTHROPIC_PROVIDER, Self::ApiKey { .. })
         )
     }
 }
@@ -204,6 +205,22 @@ pub fn resolve_provider_credential(
                 .map(|key| ProviderCredential::ApiKey { key }),
             None => Some(ProviderCredential::NoAuth),
         });
+    }
+    if provider == crate::providers::ANTHROPIC_PROVIDER {
+        if let Ok(key) = env::var("ANTHROPIC_API_KEY")
+            && !key.is_empty()
+        {
+            return Ok(Some(ProviderCredential::ApiKey { key }));
+        }
+        if let Some(record) = auth.providers.get(provider) {
+            return Ok(match record {
+                AuthProviderRecord::ApiKey { key } => {
+                    Some(ProviderCredential::ApiKey { key: key.clone() })
+                }
+                AuthProviderRecord::OAuth { .. } => None,
+            });
+        }
+        return Ok(None);
     }
     if provider != crate::providers::OPENAI_CODEX_PROVIDER {
         if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {

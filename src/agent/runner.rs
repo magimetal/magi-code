@@ -6,8 +6,8 @@ use crate::{
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
-        CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider,
-        Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
+        AnthropicProvider, CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider,
+        OpenAiCompatibleProvider, Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
     },
     sessions::Session,
 };
@@ -78,11 +78,15 @@ fn supported_custom_provider<'a>(
     selection: &ProviderSelection,
 ) -> Result<Option<&'a CustomProviderConfig>> {
     let selected_custom_provider = config.custom_providers.get(&selection.provider);
-    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
+        && selection.provider.as_str() != crate::providers::ANTHROPIC_PROVIDER
+        && selected_custom_provider.is_none()
+    {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}', '{}' and configured custom providers",
             selection.provider,
-            OPENAI_CODEX_PROVIDER
+            OPENAI_CODEX_PROVIDER,
+            crate::providers::ANTHROPIC_PROVIDER
         );
     }
     Ok(selected_custom_provider)
@@ -94,7 +98,10 @@ fn apply_cached_context_window_if_eligible(
     selection: &ProviderSelection,
     selected_custom_provider: Option<&CustomProviderConfig>,
 ) {
-    if selection.provider != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+    if selection.provider != OPENAI_CODEX_PROVIDER
+        && selection.provider != crate::providers::ANTHROPIC_PROVIDER
+        && selected_custom_provider.is_none()
+    {
         return;
     }
     if let Some(context_window) = crate::model_catalog::cached_model_context_window(
@@ -157,6 +164,15 @@ pub(crate) fn provider_from_selection(
         ),
         (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
+        ),
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => Ok(Arc::new(
+            AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport),
+        )),
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::OAuth { .. }) => {
+            anyhow::bail!("provider 'anthropic' requires Anthropic API-key auth, not OAuth token")
+        }
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
         ),
         (provider_id, ProviderCredential::ApiKey { key }) => {
             let Some(custom) = selected_custom_provider else {
@@ -581,7 +597,7 @@ mod primary_agent_tests {
 
         assert_eq!(
             error,
-            "unsupported provider 'unsupported'; supported providers: 'openai-codex' and configured custom providers"
+            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic' and configured custom providers"
         );
     }
 
@@ -659,6 +675,27 @@ mod primary_agent_tests {
         };
         apply_cached_context_window_if_eligible(&mut budget, &config, &unsupported, None);
         assert_eq!(budget.max_tokens, 10);
+    }
+
+    #[test]
+    fn provider_from_selection_constructs_anthropic_provider() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: Some("anthropic-key".to_string()),
+            auth: Some(ProviderCredential::ApiKey {
+                key: "anthropic-key".to_string(),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let selection = ProviderSelection::from_config(&config).unwrap();
+
+        let _provider = provider_from_selection(&config, &selection).unwrap();
     }
 
     #[test]

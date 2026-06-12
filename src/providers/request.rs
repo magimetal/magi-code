@@ -485,6 +485,32 @@ mod tests {
     }
 
     #[test]
+    fn provider_selection_accepts_anthropic_api_key() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: Some("anthropic-key".to_string()),
+            auth: Some(ProviderCredential::ApiKey {
+                key: "anthropic-key".to_string(),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+
+        assert_eq!(
+            ProviderSelection::from_config(&config).unwrap(),
+            ProviderSelection {
+                provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
+                model: crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn provider_selection_rejects_codex_api_key() {
         let temp = tempfile::TempDir::new().unwrap();
         let config = EffectiveConfig {

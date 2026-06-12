@@ -4,11 +4,35 @@
 
 ## Purpose
 
-Authenticate `openai-codex` with provider-keyed OAuth or configure OpenAI-compatible custom providers without mixing credential types.
+Authenticate `openai-codex` with provider-keyed OAuth, use first-class Anthropic Messages API-key auth, or configure OpenAI-compatible custom providers without mixing credential types.
 
 ## Details
 
 Never commit real credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets.
+
+### Anthropic API-key provider: `anthropic`
+
+`anthropic` is a first-class Anthropic Messages API provider. It uses Anthropic API billing credits, not Claude Code subscription, Claude Code OAuth, `claude auth login`, or Claude credential files.
+
+Runtime auth uses `ANTHROPIC_API_KEY` first, then provider-keyed API-key auth in `~/.mc/auth.json`. `OPENAI_API_KEY`, `MC_API_KEY`, and `--api-key` are ignored for Anthropic to avoid sending wrong-provider secrets.
+
+```sh
+export ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>"
+magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --print "Reply with only: ok"
+```
+
+Non-secret selected model example:
+
+```json
+{
+  "selected_model": {
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-5-20250929"
+  }
+}
+```
+
+Use `/model anthropic/<model-name>` after model catalog discovery. Missing Anthropic auth does not block Codex or custom provider catalogs.
 
 ### Custom OpenAI-compatible providers
 

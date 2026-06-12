@@ -1,5 +1,5 @@
 use crate::config::{self, AuthProviderRecord, AuthState, McPaths, ProviderCredential};
-use crate::providers::OPENAI_CODEX_PROVIDER;
+use crate::providers::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
 use chrono::Utc;
@@ -64,6 +64,11 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
             description: "ChatGPT account OAuth for Codex-backed assistant models",
         },
         LoginProvider {
+            id: ANTHROPIC_PROVIDER,
+            label: "Anthropic",
+            description: "Anthropic Messages API using ANTHROPIC_API_KEY or provider-keyed API-key auth",
+        },
+        LoginProvider {
             id: CUSTOM_PROVIDER_LOGIN_ID,
             label: "Custom Provider",
             description: "OpenAI-compatible API root plus optional API-key environment variable name",
@@ -75,6 +80,23 @@ pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
+    if provider_id == ANTHROPIC_PROVIDER {
+        if std::env::var("ANTHROPIC_API_KEY")
+            .ok()
+            .is_some_and(|v| !v.is_empty())
+        {
+            return Ok(LoginProviderStatus::Configured);
+        }
+        let auth = config::read_auth(paths)
+            .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
+        return Ok(match auth.providers.get(provider_id) {
+            Some(AuthProviderRecord::ApiKey { key }) if !key.is_empty() => {
+                LoginProviderStatus::Configured
+            }
+            Some(_) => LoginProviderStatus::NeedsRelogin,
+            None => LoginProviderStatus::Missing,
+        });
+    }
     let auth = config::read_auth(paths)
         .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
     Ok(match auth.providers.get(provider_id) {
@@ -113,6 +135,15 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     for provider in providers() {
         let status = if provider.id == CUSTOM_PROVIDER_LOGIN_ID {
             "configure with prompts".to_string()
+        } else if provider.id == ANTHROPIC_PROVIDER {
+            match provider_status(paths, provider.id) {
+                Ok(LoginProviderStatus::Configured) => "ready via ANTHROPIC_API_KEY".to_string(),
+                Ok(_) => "set ANTHROPIC_API_KEY".to_string(),
+                Err(error) => {
+                    auth_error.get_or_insert_with(|| error.to_string());
+                    "auth store error".to_string()
+                }
+            }
         } else {
             match provider_status(paths, provider.id) {
                 Ok(status) => status.label().to_string(),
@@ -145,7 +176,9 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
     if let Some(error) = auth_error {
         out.push_str(&format!("auth store error: {error}\n"));
     }
-    out.push_str("usage: /login openai-codex or /login custom-provider");
+    out.push_str(
+        "usage: /login openai-codex or /login custom-provider; for anthropic set ANTHROPIC_API_KEY",
+    );
     out
 }
 
@@ -737,11 +770,13 @@ mod tests {
     #[test]
     fn provider_list_includes_custom_provider() {
         let list = providers();
-        assert_eq!(list.len(), 2);
+        assert_eq!(list.len(), 3);
         assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
         assert_eq!(list[0].label, "OpenAI Codex");
-        assert_eq!(list[1].id, CUSTOM_PROVIDER_LOGIN_ID);
-        assert_eq!(list[1].label, "Custom Provider");
+        assert_eq!(list[1].id, ANTHROPIC_PROVIDER);
+        assert_eq!(list[1].label, "Anthropic");
+        assert_eq!(list[2].id, CUSTOM_PROVIDER_LOGIN_ID);
+        assert_eq!(list[2].label, "Custom Provider");
     }
 
     #[test]
@@ -1094,7 +1129,11 @@ mod tests {
         assert_eq!(logout_ids, login_ids);
         assert_eq!(
             logout_ids,
-            vec![OPENAI_CODEX_PROVIDER, CUSTOM_PROVIDER_LOGIN_ID]
+            vec![
+                OPENAI_CODEX_PROVIDER,
+                ANTHROPIC_PROVIDER,
+                CUSTOM_PROVIDER_LOGIN_ID
+            ]
         );
     }
 

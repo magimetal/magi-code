@@ -1,3 +1,4 @@
+mod anthropic;
 mod error;
 mod openai;
 mod openai_stream;
@@ -5,6 +6,7 @@ mod request;
 mod stream;
 mod transport;
 
+pub use anthropic::AnthropicProvider;
 pub(crate) use openai::CodexRefreshedAuth;
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub use request::{
@@ -20,7 +22,9 @@ pub(crate) use stream::StreamParser;
 pub(crate) use transport::dispatch_utf8_bytes;
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
+pub const ANTHROPIC_PROVIDER: &str = "anthropic";
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5-20250929";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 

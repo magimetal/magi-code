@@ -1,0 +1,917 @@
+use crate::{
+    agent::cancellation::AgentCancellation,
+    model_catalog::ModelCatalogEntry,
+    providers::{
+        ANTHROPIC_PROVIDER, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
+        ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
+        openai::{fetch_model_catalog_response_text, package_user_agent, response_instructions},
+        openai_stream::{
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
+        },
+    },
+    tools::mvp_tool_definitions_json_with_parallel_subagents,
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, collections::HashSet, fmt};
+
+pub(crate) const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+pub(crate) const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const DEFAULT_MAX_TOKENS: u64 = 4096;
+const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
+const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone)]
+pub struct AnthropicProvider<T> {
+    model: String,
+    api_key: String,
+    transport: T,
+}
+
+impl<T: fmt::Debug> fmt::Debug for AnthropicProvider<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AnthropicProvider")
+            .field("model", &self.model)
+            .field("api_key", &"<redacted>")
+            .field("transport", &self.transport)
+            .finish()
+    }
+}
+
+impl<T> AnthropicProvider<T> {
+    pub fn new(model: impl Into<String>, api_key: impl Into<String>, transport: T) -> Self {
+        Self {
+            model: model.into(),
+            api_key: api_key.into(),
+            transport,
+        }
+    }
+
+    pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
+        HttpRequest {
+            method: "POST".to_string(),
+            url: ANTHROPIC_MESSAGES_URL.to_string(),
+            headers: anthropic_headers(&self.api_key, "text/event-stream"),
+            body: anthropic_messages_body(&self.model, request),
+        }
+    }
+
+    pub fn build_model_catalog_request(&self) -> HttpRequest {
+        HttpRequest {
+            method: "GET".to_string(),
+            url: format!("{ANTHROPIC_MODELS_URL}?limit=1000"),
+            headers: anthropic_headers(&self.api_key, "application/json"),
+            body: Value::Null,
+        }
+    }
+
+    pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let text = fetch_model_catalog_response_text(
+            self.build_model_catalog_request(),
+            ANTHROPIC_PROVIDER,
+        )?;
+        parse_anthropic_model_catalog_response(&text)
+    }
+}
+
+impl<T: HttpTransport + Send + Sync> crate::providers::Provider for AnthropicProvider<T> {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let semantic_progress_timeout = request
+            .semantic_progress_timeout()
+            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        stream_with_transport_parser(
+            &self.transport,
+            self.build_http_request(&request),
+            cancellation,
+            semantic_progress_timeout,
+            AnthropicStreamParser::default(),
+            on_event,
+        )
+    }
+}
+
+fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("accept".to_string(), accept.to_string()),
+        (
+            "anthropic-version".to_string(),
+            ANTHROPIC_VERSION.to_string(),
+        ),
+        ("content-type".to_string(), "application/json".to_string()),
+        ("user-agent".to_string(), package_user_agent()),
+        ("x-api-key".to_string(), api_key.to_string()),
+    ])
+}
+
+pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) -> Value {
+    let mut state = AnthropicBodyBuildState::default();
+    for item in request.conversation_items() {
+        state.append_conversation_item(item);
+    }
+    let mut body = json!({
+        "model": model,
+        "max_tokens": DEFAULT_MAX_TOKENS,
+        "stream": request.stream,
+        "messages": state.messages,
+    });
+    let system = response_instructions(request);
+    if !system.is_empty() {
+        body["system"] = json!(system);
+    }
+    if request.tools_enabled() {
+        body["tools"] = anthropic_tools_json(request.parallel_subagents_tool_enabled());
+    }
+    body
+}
+
+#[derive(Default)]
+struct AnthropicBodyBuildState {
+    messages: Vec<Value>,
+    seen_tool_calls: HashSet<String>,
+    seen_tool_results: HashSet<String>,
+}
+
+impl AnthropicBodyBuildState {
+    fn append_conversation_item(&mut self, item: &ProviderConversationItem) {
+        match item {
+            ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
+                self.push_message(
+                    message.role.as_api_str(),
+                    vec![json!({"type":"text","text": message.content})],
+                );
+            }
+            ProviderConversationItem::Message(_) => {}
+            ProviderConversationItem::ResponseItem(item) => self.append_response_item(item),
+            ProviderConversationItem::ToolResult(result) => self.append_tool_result(result),
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => {
+                self.push_message(
+                    "user",
+                    vec![json!({
+                        "type":"text",
+                        "text": ProviderConversationItem::legacy_note_text(event_type, content),
+                    })],
+                );
+            }
+        }
+    }
+
+    fn append_response_item(&mut self, item: &Value) {
+        if item.get("type").and_then(Value::as_str) == Some("function_call") {
+            let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                return;
+            };
+            let Some(name) = item.get("name").and_then(Value::as_str) else {
+                return;
+            };
+            if !self.seen_tool_calls.insert(call_id.to_string()) {
+                return;
+            }
+            self.push_message(
+                "assistant",
+                vec![json!({
+                    "type":"tool_use",
+                    "id": call_id,
+                    "name": name,
+                    "input": anthropic_tool_input(item.get("arguments").unwrap_or(&Value::Null)),
+                })],
+            );
+            return;
+        }
+        if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+            let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+                return;
+            };
+            if !self.seen_tool_results.insert(call_id.to_string()) {
+                return;
+            }
+            self.push_message(
+                "user",
+                vec![json!({
+                    "type":"tool_result",
+                    "tool_use_id": call_id,
+                    "content": text_from_value(item.get("output")),
+                })],
+            );
+            return;
+        }
+        let Some(role) = item.get("role").and_then(Value::as_str) else {
+            return;
+        };
+        if !matches!(role, "user" | "assistant") {
+            return;
+        }
+        self.push_message(
+            role,
+            vec![json!({
+                "type":"text",
+                "text": text_from_value(item.get("content")),
+            })],
+        );
+    }
+
+    fn append_tool_result(&mut self, result: &ProviderToolResult) {
+        if !self.seen_tool_results.insert(result.call_id.clone()) {
+            return;
+        }
+        self.push_message(
+            "user",
+            vec![json!({
+                "type":"tool_result",
+                "tool_use_id": result.call_id,
+                "content": result.output,
+                "is_error": !result.success,
+            })],
+        );
+    }
+
+    fn push_message(&mut self, role: &str, mut content: Vec<Value>) {
+        if role == "tool" {
+            return;
+        }
+        if let Some(last) = self.messages.last_mut()
+            && last.get("role").and_then(Value::as_str) == Some(role)
+            && let Some(parts) = last.get_mut("content").and_then(Value::as_array_mut)
+        {
+            parts.append(&mut content);
+            return;
+        }
+        self.messages
+            .push(json!({"role": role, "content": content}));
+    }
+}
+
+fn anthropic_tool_input(arguments: &Value) -> Value {
+    match arguments {
+        Value::String(text) => serde_json::from_str(text).unwrap_or_else(|_| json!({})),
+        Value::Null => json!({}),
+        value => value.clone(),
+    }
+}
+
+fn text_from_value(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Null) | None => " ".to_string(),
+        Some(value) => value.to_string(),
+    }
+}
+
+fn anthropic_tools_json(include_parallel_subagents: bool) -> Value {
+    let tools = mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents)
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|tool| {
+            json!({
+                "name": tool.get("name").cloned().unwrap_or(Value::Null),
+                "description": tool.get("description").cloned().unwrap_or(Value::Null),
+                "input_schema": tool.get("parameters").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect::<Vec<_>>();
+    Value::Array(tools)
+}
+
+pub(crate) fn parse_anthropic_model_catalog_response(
+    text: &str,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value: Value = serde_json::from_str(text)?;
+    let data = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("anthropic model discovery response missing data array"))?;
+    let mut entries = Vec::new();
+    for item in data {
+        let Some(model) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let mut entry = ModelCatalogEntry::new(ANTHROPIC_PROVIDER, model);
+        entry.display_name = item
+            .get("display_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        entry.context_window = item.get("max_input_tokens").and_then(Value::as_u64);
+        entry.max_output_tokens = item.get("max_tokens").and_then(Value::as_u64);
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        anyhow::bail!("anthropic model discovery returned no usable models");
+    }
+    Ok(entries)
+}
+
+#[derive(Default)]
+pub(crate) struct AnthropicStreamParser {
+    event_buffer: String,
+    pending_tools: BTreeMap<u64, PendingAnthropicTool>,
+    usage: Usage,
+    saw_terminal_completion: bool,
+    emitted_done: bool,
+}
+
+#[derive(Default)]
+struct PendingAnthropicTool {
+    id: String,
+    name: String,
+    arguments_text: String,
+}
+
+impl AnthropicStreamParser {
+    pub(crate) fn push_chunk_outcome(
+        &mut self,
+        chunk: &str,
+    ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome> {
+        self.event_buffer.push_str(chunk);
+        let mut buffer = std::mem::take(&mut self.event_buffer);
+        let mut events = Vec::new();
+        let mut semantic_progress = false;
+        while let Some((boundary, boundary_len)) = next_sse_event_boundary(&buffer) {
+            let parsed = sse_data(&buffer[..boundary]).map(|data| self.parse_data_event(&data));
+            buffer.drain(..boundary + boundary_len);
+            if let Some(parsed) = parsed {
+                let parsed = parsed?;
+                semantic_progress |= parsed.semantic_progress || !parsed.events.is_empty();
+                events.extend(parsed.events);
+            }
+        }
+        self.event_buffer = buffer;
+        if self.event_buffer.len() > MAX_SSE_EVENT_BUFFER_BYTES {
+            anyhow::bail!(
+                "provider SSE event exceeded maximum buffered size of {MAX_SSE_EVENT_BUFFER_BYTES} bytes before a frame boundary"
+            );
+        }
+        Ok(crate::providers::stream::StreamParseOutcome {
+            events,
+            semantic_progress,
+        })
+    }
+
+    pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        if !self.event_buffer.trim().is_empty() {
+            let raw_event = std::mem::take(&mut self.event_buffer);
+            anyhow::bail!(
+                "provider SSE stream ended with incomplete event buffer: {}",
+                diagnostic_snippet(&raw_event)
+            );
+        }
+        if !self.saw_terminal_completion {
+            return Err(crate::providers::error::ProviderError::stream_terminal(
+                "missing provider stream completion before EOF",
+            )
+            .into());
+        }
+        Ok(Vec::new())
+    }
+
+    fn parse_data_event(
+        &mut self,
+        data: &str,
+    ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome> {
+        let value = serde_json::from_str::<Value>(data).map_err(|error| {
+            anyhow::anyhow!(
+                "malformed provider SSE data JSON: {error}: {}",
+                diagnostic_snippet(data)
+            )
+        })?;
+        let event_type = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if event_type == "ping" {
+            return Ok(Default::default());
+        }
+        if event_type == "error" {
+            anyhow::bail!(
+                "anthropic provider stream error: {}",
+                diagnostic_snippet(data)
+            );
+        }
+        let mut events = Vec::new();
+        let mut semantic_progress = false;
+        match event_type {
+            "message_start" | "message_delta" => {
+                if let Some(event) = self.parse_usage_event(&value) {
+                    events.push(event);
+                }
+            }
+            "content_block_start"
+                if value.pointer("/content_block/type").and_then(Value::as_str)
+                    == Some("tool_use") =>
+            {
+                let index = value
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
+                let id = value
+                    .pointer("/content_block/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let name = value
+                    .pointer("/content_block/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                self.pending_tools.insert(
+                    index,
+                    PendingAnthropicTool {
+                        id,
+                        name,
+                        arguments_text: String::new(),
+                    },
+                );
+                semantic_progress = true;
+            }
+            "content_block_delta" => match value.pointer("/delta/type").and_then(Value::as_str) {
+                Some("text_delta") => {
+                    if let Some(text) = value.pointer("/delta/text").and_then(Value::as_str) {
+                        events.push(ProviderEvent::TextDelta(text.to_string()));
+                        semantic_progress = true;
+                    }
+                }
+                Some("input_json_delta") => {
+                    let index = value
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default();
+                    if let Some(delta) =
+                        value.pointer("/delta/partial_json").and_then(Value::as_str)
+                        && let Some(pending) = self.pending_tools.get_mut(&index)
+                    {
+                        let next_len = pending.arguments_text.len().saturating_add(delta.len());
+                        if next_len > MAX_TOOL_ARGUMENT_BYTES {
+                            anyhow::bail!(
+                                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
+                            );
+                        }
+                        pending.arguments_text.push_str(delta);
+                        semantic_progress = true;
+                    }
+                }
+                _ => {}
+            },
+            "content_block_stop" => {
+                let index = value
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
+                if let Some(pending) = self.pending_tools.remove(&index) {
+                    let arguments = parse_arguments_text(&pending.arguments_text)?;
+                    let response_item = json!({
+                        "type":"function_call",
+                        "call_id": pending.id,
+                        "name": pending.name,
+                        "arguments": pending.arguments_text,
+                        "status":"completed",
+                    });
+                    events.push(ProviderEvent::ResponseItem(response_item));
+                    events.push(ProviderEvent::ToolCall(ToolCall {
+                        id: pending.id,
+                        name: pending.name,
+                        arguments,
+                    }));
+                    semantic_progress = true;
+                }
+            }
+            "message_stop" => {
+                self.saw_terminal_completion = true;
+                semantic_progress = true;
+                if !self.emitted_done {
+                    self.emitted_done = true;
+                    events.push(ProviderEvent::Done);
+                }
+            }
+            _ => {}
+        }
+        semantic_progress |= !events.is_empty();
+        Ok(crate::providers::stream::StreamParseOutcome {
+            events,
+            semantic_progress,
+        })
+    }
+
+    fn parse_usage_event(&mut self, value: &Value) -> Option<ProviderEvent> {
+        let usage = value
+            .get("usage")
+            .or_else(|| value.pointer("/message/usage"))?;
+        let input = usage.get("input_tokens").and_then(Value::as_u64);
+        let output = usage.get("output_tokens").and_then(Value::as_u64);
+        let cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
+        let cache_write = usage
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_u64);
+        if let Some(input) = input {
+            self.usage.input = input;
+        }
+        if let Some(output) = output {
+            self.usage.output = output;
+        }
+        if let Some(cache_read) = cache_read {
+            self.usage.cache_read = cache_read;
+        }
+        if let Some(cache_write) = cache_write {
+            self.usage.cache_write = cache_write;
+        }
+        self.usage.total =
+            self.usage.input + self.usage.output + self.usage.cache_read + self.usage.cache_write;
+        Some(if input.is_some() {
+            ProviderEvent::Usage(self.usage.clone())
+        } else {
+            ProviderEvent::UsagePartial(self.usage.clone())
+        })
+    }
+}
+
+impl crate::providers::openai_stream::ProviderStreamParser for AnthropicStreamParser {
+    fn push_chunk_outcome(
+        &mut self,
+        chunk: &str,
+    ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome> {
+        self.push_chunk_outcome(chunk)
+    }
+
+    fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        self.finish()
+    }
+}
+
+fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(text).map_err(|error| {
+        anyhow::anyhow!(
+            "malformed non-empty provider tool call arguments: {error}: {}",
+            diagnostic_snippet(text)
+        )
+    })
+}
+
+fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
+    ["\r\n\r\n", "\n\r\n", "\r\n\n", "\n\n"]
+        .into_iter()
+        .filter_map(|boundary| buffer.find(boundary).map(|index| (index, boundary.len())))
+        .min_by_key(|(index, _)| *index)
+}
+
+fn sse_data(raw_event: &str) -> Option<String> {
+    let mut lines = raw_event
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:").map(str::trim));
+    let first = lines.next()?;
+    let mut data = first.to_string();
+    for line in lines {
+        data.push('\n');
+        data.push_str(line);
+    }
+    Some(data)
+}
+
+fn diagnostic_snippet(text: &str) -> String {
+    let redacted = crate::output::redact_sensitive_text(text);
+    let mut snippet = redacted.chars().take(200).collect::<String>();
+    if redacted.chars().count() > 200 {
+        snippet.push_str("...");
+    }
+    snippet.replace('\n', "\\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{ChatMessage, Provider, ProviderToolResult};
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
+
+    enum ScriptStep {
+        Chunks(Vec<&'static str>),
+        Error(anyhow::Error),
+    }
+
+    struct ScriptedTransport {
+        steps: Mutex<VecDeque<ScriptStep>>,
+        attempts: Arc<Mutex<usize>>,
+    }
+
+    impl ScriptedTransport {
+        fn new(steps: Vec<ScriptStep>) -> Self {
+            Self {
+                steps: Mutex::new(steps.into()),
+                attempts: Arc::new(Mutex::new(0)),
+            }
+        }
+
+        fn attempts_handle(&self) -> Arc<Mutex<usize>> {
+            Arc::clone(&self.attempts)
+        }
+    }
+
+    impl HttpTransport for ScriptedTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            *self.attempts.lock().unwrap() += 1;
+            match self.steps.lock().unwrap().pop_front().unwrap() {
+                ScriptStep::Chunks(chunks) => {
+                    for chunk in chunks {
+                        on_chunk(chunk)?;
+                    }
+                    Ok(())
+                }
+                ScriptStep::Error(error) => Err(error),
+            }
+        }
+    }
+
+    fn retryable_503_error() -> anyhow::Error {
+        crate::providers::error::ProviderError::http_status(
+            503,
+            "provider request failed for https://api.anthropic.com/v1/messages with status 503 Service Unavailable: upstream overloaded",
+        )
+        .into()
+    }
+
+    #[derive(Default)]
+    struct CapturingTransport {
+        chunks: Vec<String>,
+    }
+
+    impl HttpTransport for CapturingTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            for chunk in &self.chunks {
+                on_chunk(chunk)?;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn anthropic_request_construction_targets_messages_endpoint() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+        assert_eq!(http.method, "POST");
+        assert_eq!(http.url, ANTHROPIC_MESSAGES_URL);
+        assert_eq!(http.body["model"], "claude-test");
+        assert_eq!(http.body["max_tokens"], DEFAULT_MAX_TOKENS);
+        assert_eq!(http.body["stream"], true);
+    }
+
+    #[test]
+    fn anthropic_request_uses_x_api_key_and_anthropic_version_headers() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
+        let http = provider.build_http_request(&ProviderRequest::new(
+            "ignored",
+            vec![ChatMessage::user("hello")],
+        ));
+        assert_eq!(http.headers["x-api-key"], "secret");
+        assert_eq!(http.headers["anthropic-version"], ANTHROPIC_VERSION);
+        assert_eq!(http.headers["accept"], "text/event-stream");
+        assert!(!http.headers.contains_key("authorization"));
+    }
+
+    #[test]
+    fn anthropic_request_moves_system_to_top_level_system() {
+        let body = anthropic_messages_body(
+            "claude-test",
+            &ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::system("sys"), ChatMessage::user("hello")],
+            ),
+        );
+        assert_eq!(body["system"], "sys");
+        assert_eq!(body["messages"][0]["role"], "user");
+    }
+
+    #[test]
+    fn anthropic_request_converts_tools_to_input_schema() {
+        let body = anthropic_messages_body(
+            "claude-test",
+            &ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+        );
+        assert_eq!(body["tools"][0]["name"], "read");
+        assert!(body["tools"][0].get("input_schema").is_some());
+        assert!(body["tools"][0].get("parameters").is_none());
+    }
+
+    #[test]
+    fn anthropic_request_converts_canonical_function_call_and_tool_result() {
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_response_items(vec![json!({"type":"function_call","call_id":"call_1","name":"read","arguments":"{\"path\":\"a.txt\"}"})])
+            .with_tool_results(vec![ProviderToolResult { call_id: "call_1".into(), tool_name: "read".into(), success: false, output: "boom".into() }]);
+        let body = anthropic_messages_body("claude-test", &request);
+        assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
+        assert_eq!(
+            body["messages"][1]["content"][0]["input"],
+            json!({"path":"a.txt"})
+        );
+        assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+        assert_eq!(body["messages"][2]["content"][0]["is_error"], true);
+    }
+
+    #[test]
+    fn anthropic_request_omits_tools_when_disabled() {
+        let body = anthropic_messages_body(
+            "claude-test",
+            &ProviderRequest::new_without_tools("ignored", vec![ChatMessage::user("hello")]),
+        );
+        assert!(body.get("tools").is_none());
+    }
+
+    #[test]
+    fn anthropic_stream_parser_emits_text_usage_and_done() {
+        let transport = CapturingTransport { chunks: vec![concat!(
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-test\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":5}}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3,\"cache_creation_input_tokens\":7}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        ).to_string()] };
+        let provider = AnthropicProvider::new("claude-test", "secret", transport);
+        let mut events = Vec::new();
+        provider
+            .stream(
+                ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+                &mut |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(events.contains(&ProviderEvent::TextDelta("hi".to_string())));
+        assert!(events.contains(&ProviderEvent::Usage(Usage {
+            input: 2,
+            output: 0,
+            total: 7,
+            cache_read: 5,
+            ..Usage::default()
+        })));
+        assert!(events.contains(&ProviderEvent::UsagePartial(Usage {
+            input: 2,
+            output: 3,
+            total: 17,
+            cache_read: 5,
+            cache_write: 7,
+            ..Usage::default()
+        })));
+        assert!(events.contains(&ProviderEvent::Done));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_emits_tool_call_after_input_json_complete() {
+        let transport = CapturingTransport { chunks: vec![concat!(
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\"}}\n\n",
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"a.txt\\\"}\"}}\n\n",
+            "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        ).to_string()] };
+        let provider = AnthropicProvider::new("claude-test", "secret", transport);
+        let mut events = Vec::new();
+        provider
+            .stream(
+                ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+                &mut |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(events.contains(&ProviderEvent::ResponseItem(json!({"type":"function_call","call_id":"call_1","name":"read","arguments":"{\"path\":\"a.txt\"}","status":"completed"}))));
+        assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
+            id: "call_1".into(),
+            name: "read".into(),
+            arguments: json!({"path":"a.txt"})
+        })));
+    }
+
+    #[test]
+    fn anthropic_provider_retries_retryable_http_status_before_events() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::Error(retryable_503_error()),
+            ScriptStep::Chunks(vec!["data: {\"type\":\"message_stop\"}\n\n"]),
+        ]);
+        let attempts = transport.attempts_handle();
+        let provider = AnthropicProvider::new("claude-test", "secret", transport);
+        let mut events = Vec::new();
+
+        provider
+            .stream(
+                ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+                &mut |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 2);
+        assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn anthropic_stream_parser_ignores_ping() {
+        let mut parser = AnthropicStreamParser::default();
+        assert!(
+            parser
+                .push_chunk_outcome("data: {\"type\":\"ping\"}\n\n")
+                .unwrap()
+                .events
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn anthropic_stream_parser_errors_on_error_event() {
+        let mut parser = AnthropicStreamParser::default();
+        let error = parser
+            .push_chunk_outcome("data: {\"type\":\"error\",\"error\":{\"message\":\"bad\"}}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("anthropic provider stream error"));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_errors_on_clean_eof_before_message_stop() {
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n").unwrap();
+        assert!(
+            parser
+                .finish()
+                .unwrap_err()
+                .to_string()
+                .contains("missing provider stream completion")
+        );
+    }
+
+    #[test]
+    fn anthropic_stream_parser_rejects_oversized_tool_arguments() {
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let delta = "x".repeat(MAX_TOOL_ARGUMENT_BYTES + 1);
+        let event = json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json": delta}});
+        assert!(
+            parser
+                .push_chunk_outcome(&format!("data: {event}\n\n"))
+                .unwrap_err()
+                .to_string()
+                .contains("maximum size")
+        );
+    }
+
+    #[test]
+    fn anthropic_model_catalog_request_uses_models_endpoint_and_headers() {
+        let provider =
+            AnthropicProvider::new("claude-test", "secret", CapturingTransport::default());
+        let http = provider.build_model_catalog_request();
+        assert_eq!(http.method, "GET");
+        assert_eq!(http.url, format!("{ANTHROPIC_MODELS_URL}?limit=1000"));
+        assert_eq!(http.headers["x-api-key"], "secret");
+        assert_eq!(http.headers["accept"], "application/json");
+    }
+
+    #[test]
+    fn anthropic_model_catalog_parser_maps_model_info() {
+        let entries = parse_anthropic_model_catalog_response(r#"{"data":[{"id":"claude-test","display_name":"Claude Test","max_input_tokens":200000,"max_tokens":8192},{"id":""}]}"#).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "anthropic/claude-test");
+        assert_eq!(entries[0].display_name.as_deref(), Some("Claude Test"));
+        assert_eq!(entries[0].context_window, Some(200000));
+        assert_eq!(entries[0].max_output_tokens, Some(8192));
+    }
+}
