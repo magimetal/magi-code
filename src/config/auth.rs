@@ -105,6 +105,7 @@ impl ProviderCredential {
             (provider, self),
             (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { .. })
                 | (crate::providers::ANTHROPIC_PROVIDER, Self::ApiKey { .. })
+                | (crate::providers::CLAUDE_CODE_PROVIDER, Self::NoAuth)
         )
     }
 }
@@ -197,6 +198,9 @@ pub fn resolve_provider_credential(
     cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<Option<ProviderCredential>> {
+    if provider == crate::providers::CLAUDE_CODE_PROVIDER {
+        return Ok(Some(ProviderCredential::NoAuth));
+    }
     if let Some(custom) = custom_providers.get(provider) {
         return Ok(match &custom.api_key_env_var {
             Some(env_var) => env::var(env_var)

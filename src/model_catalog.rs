@@ -210,6 +210,21 @@ pub fn load_aggregated_catalog(
     load_aggregated_catalog_with_models_dev(paths, preference, &mut models_dev)
 }
 
+pub(crate) fn claude_code_static_catalog() -> Vec<ModelCatalogEntry> {
+    ["sonnet", "opus", "haiku"]
+        .into_iter()
+        .map(|model| {
+            let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);
+            entry.display_name = Some(format!("Claude Code {model}"));
+            entry.description = Some(
+                "Claude Code CLI local model alias; auth and model availability are managed by Claude Code"
+                    .to_string(),
+            );
+            entry
+        })
+        .collect()
+}
+
 fn load_aggregated_catalog_with_models_dev(
     paths: &McPaths,
     preference: CachePreference,
@@ -217,6 +232,7 @@ fn load_aggregated_catalog_with_models_dev(
 ) -> AggregatedCatalogForUi {
     let mut entries = Vec::new();
     let mut notices = Vec::new();
+    entries.extend(claude_code_static_catalog());
     let settings = match read_settings(paths) {
         Ok(settings) => settings,
         Err(error) => {
@@ -783,7 +799,12 @@ pub fn switch_model(
         target_credential.as_ref(),
         &settings.custom_providers,
     );
-    let catalog = if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
+    let catalog = if model_id.provider() == providers::CLAUDE_CODE_PROVIDER {
+        CatalogLoadResult {
+            entries: claude_code_static_catalog(),
+            source: CatalogSource::FreshCache,
+        }
+    } else if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
         load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
     } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
         load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
@@ -822,7 +843,7 @@ pub fn switch_model(
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model custom-local/<model-name>)"
+    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model claude-code/sonnet, /model custom-local/<model-name>)"
 }
 
 pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {
@@ -969,6 +990,48 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn aggregated_catalog_includes_claude_code_static_models() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
+        let ids = catalog
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(ids.contains(&"claude-code/sonnet"));
+        assert!(ids.contains(&"claude-code/opus"));
+        assert!(ids.contains(&"claude-code/haiku"));
+    }
+
+    #[test]
+    fn switch_model_accepts_claude_code_static_model() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let auth = AuthState::Missing {
+            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+
+        let (model, notice) = switch_model(&paths, &auth, "claude-code/sonnet").unwrap();
+
+        assert_eq!(model, "sonnet");
+        assert!(notice.is_none());
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(
+            saved.selected_model.provider.as_deref(),
+            Some(providers::CLAUDE_CODE_PROVIDER)
+        );
+        assert_eq!(saved.selected_model.model.as_deref(), Some("sonnet"));
+    }
+
+    #[test]
+    fn model_usage_mentions_claude_code() {
+        assert!(model_usage().contains("claude-code/sonnet"));
+    }
+
+    #[test]
     fn aggregated_catalog_reports_settings_and_auth_read_failures() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -985,7 +1048,12 @@ mod tests {
 
         let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
 
-        assert!(catalog.entries.is_empty());
+        assert!(
+            catalog
+                .entries
+                .iter()
+                .any(|entry| entry.id == "claude-code/sonnet")
+        );
         assert!(
             catalog
                 .notices
@@ -1054,7 +1122,22 @@ mod tests {
         provider_a_handle.join().unwrap();
         provider_b_handle.join().unwrap();
 
-        assert_eq!(catalog.entries.len(), 2, "notices={:?}", catalog.notices);
+        assert!(
+            catalog
+                .entries
+                .iter()
+                .any(|entry| entry.id == "claude-code/sonnet")
+        );
+        assert_eq!(
+            catalog
+                .entries
+                .iter()
+                .filter(|entry| entry.provider == "provider-a" || entry.provider == "provider-b")
+                .count(),
+            2,
+            "notices={:?}",
+            catalog.notices
+        );
         let provider_a = catalog
             .entries
             .iter()

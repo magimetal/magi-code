@@ -214,6 +214,8 @@ fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> 
         }
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
+    } else if provider == crate::providers::CLAUDE_CODE_PROVIDER {
+        "missing auth: provider 'claude-code' uses user-managed Claude Code CLI auth; install Claude Code and run 'claude auth login' or set CLAUDE_CODE_OAUTH_TOKEN externally; ANTHROPIC_API_KEY, OPENAI_API_KEY, MC_API_KEY, and --api-key are ignored for claude-code".to_string()
     } else if provider == crate::providers::ANTHROPIC_PROVIDER {
         "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in ~/.mc/auth.json; OPENAI_API_KEY, MC_API_KEY, --api-key, and Claude Code subscription OAuth are not used for Anthropic".to_string()
     } else {
@@ -317,6 +319,8 @@ mod tests {
             "MC_HOME",
             "NO_COLOR",
             "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
             "CUSTOM_PROVIDER_API_KEY",
             "OTHER_PROVIDER_API_KEY",
         ];
@@ -1012,6 +1016,33 @@ mod tests {
         assert!(!serialized.contains("api_key_env_var"));
         assert!(serialized.contains("models_dev_provider"));
         assert!(!serialized.contains("use_responses_endpoint"));
+    }
+
+    #[test]
+    fn claude_code_auth_uses_no_auth_and_ignores_api_keys() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        set_env_var("ANTHROPIC_API_KEY", "ignored-anthropic");
+        set_env_var("ANTHROPIC_AUTH_TOKEN", "ignored-token");
+        set_env_var("OPENAI_API_KEY", "ignored-openai");
+        set_env_var("MC_API_KEY", "ignored-mc");
+        set_env_var("CLAUDE_CODE_OAUTH_TOKEN", "kept-external");
+
+        let config = EffectiveConfig::load(
+            paths,
+            CliConfigOverrides {
+                provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
+                model: None,
+                api_key: Some("ignored-cli".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert!(matches!(config.auth, Some(ProviderCredential::NoAuth)));
+        assert!(config.auth_state().is_ready());
+        assert_eq!(config.api_key, None);
     }
 
     #[test]

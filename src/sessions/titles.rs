@@ -71,7 +71,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         job.config.model.as_str(),
     )?;
     let selection = ProviderSelection::from_config(&config)?;
-    let provider = crate::agent::runner::provider_from_selection(&config, &selection)?;
+    let provider = crate::agent::runner::provider_from_selection(&config, &selection, &job.cwd)?;
     job.cancellation.check()?;
     let title_context = title_context(&job);
     let Some(title) = generate_title_cancellable(

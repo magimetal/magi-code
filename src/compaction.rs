@@ -45,7 +45,8 @@ pub(crate) fn compact_session(job: CompactSessionJob) -> anyhow::Result<Option<C
         .map_err(|message| anyhow::anyhow!(crate::output::redact_sensitive_text(&message)))?;
     let provider_config = compaction_effective_config(&job.active_config, &compaction_config)?;
     let selection = ProviderSelection::from_config(&provider_config)?;
-    let provider = crate::agent::runner::provider_from_selection(&provider_config, &selection)?;
+    let provider =
+        crate::agent::runner::provider_from_selection(&provider_config, &selection, &job.cwd)?;
     let budget = compaction_context_budget(
         &job.settings,
         &provider_config.paths,
@@ -85,10 +86,9 @@ fn compaction_inherits_active_provider(settings: &Settings) -> bool {
 fn active_compaction_defaults(active_config: &EffectiveConfig) -> (&str, &str) {
     (
         active_config.provider_id(),
-        active_config
-            .model
-            .as_deref()
-            .unwrap_or(crate::providers::DEFAULT_CODEX_MODEL),
+        active_config.model.as_deref().unwrap_or_else(|| {
+            crate::providers::default_model_for_provider(active_config.provider_id())
+        }),
     )
 }
 
@@ -677,6 +677,30 @@ mod tests {
         assert!(crate::agent::cancellation::is_run_canceled(&error));
         assert!(provider.request.lock().unwrap().is_none());
         assert_eq!(session.read_events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn claude_code_compaction_inherits_sonnet_default() {
+        let temp = TempDir::new().unwrap();
+        let active = EffectiveConfig {
+            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
+            model: None,
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: std::collections::BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::NoAuth),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+
+        assert_eq!(
+            active_compaction_defaults(&active),
+            (
+                crate::providers::CLAUDE_CODE_PROVIDER,
+                crate::providers::DEFAULT_CLAUDE_CODE_MODEL
+            )
+        );
     }
 
     #[test]

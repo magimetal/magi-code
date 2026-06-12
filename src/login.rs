@@ -1,5 +1,5 @@
 use crate::config::{self, AuthProviderRecord, AuthState, McPaths, ProviderCredential};
-use crate::providers::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
+use crate::providers::{ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
 use chrono::Utc;
@@ -67,6 +67,11 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
             id: ANTHROPIC_PROVIDER,
             label: "Anthropic",
             description: "Anthropic Messages API using ANTHROPIC_API_KEY or provider-keyed API-key auth",
+        },
+        LoginProvider {
+            id: CLAUDE_CODE_PROVIDER,
+            label: "Claude Code",
+            description: "Local Claude Code CLI subscription auth; run claude auth login externally",
         },
         LoginProvider {
             id: CUSTOM_PROVIDER_LOGIN_ID,
@@ -144,6 +149,8 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
                     "auth store error".to_string()
                 }
             }
+        } else if provider.id == CLAUDE_CODE_PROVIDER {
+            "setup via Claude Code CLI".to_string()
         } else {
             match provider_status(paths, provider.id) {
                 Ok(status) => status.label().to_string(),
@@ -177,7 +184,7 @@ pub(crate) fn provider_list_text(paths: &McPaths) -> String {
         out.push_str(&format!("auth store error: {error}\n"));
     }
     out.push_str(
-        "usage: /login openai-codex or /login custom-provider; for anthropic set ANTHROPIC_API_KEY",
+        "usage: /login openai-codex or /login custom-provider; for anthropic set ANTHROPIC_API_KEY; for claude-code run claude auth login externally",
     );
     out
 }
@@ -770,13 +777,15 @@ mod tests {
     #[test]
     fn provider_list_includes_custom_provider() {
         let list = providers();
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 4);
         assert_eq!(list[0].id, OPENAI_CODEX_PROVIDER);
         assert_eq!(list[0].label, "OpenAI Codex");
         assert_eq!(list[1].id, ANTHROPIC_PROVIDER);
         assert_eq!(list[1].label, "Anthropic");
-        assert_eq!(list[2].id, CUSTOM_PROVIDER_LOGIN_ID);
-        assert_eq!(list[2].label, "Custom Provider");
+        assert_eq!(list[2].id, CLAUDE_CODE_PROVIDER);
+        assert_eq!(list[2].label, "Claude Code");
+        assert_eq!(list[3].id, CUSTOM_PROVIDER_LOGIN_ID);
+        assert_eq!(list[3].label, "Custom Provider");
     }
 
     #[test]
@@ -1132,6 +1141,7 @@ mod tests {
             vec![
                 OPENAI_CODEX_PROVIDER,
                 ANTHROPIC_PROVIDER,
+                CLAUDE_CODE_PROVIDER,
                 CUSTOM_PROVIDER_LOGIN_ID
             ]
         );

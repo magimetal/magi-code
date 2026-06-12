@@ -142,7 +142,7 @@ pub struct ParallelSubagentsOutput {
 }
 
 pub(crate) type SubagentProviderResolver =
-    Arc<dyn Fn(&ProviderSelection) -> anyhow::Result<Arc<dyn Provider>> + Send + Sync>;
+    Arc<dyn Fn(&ProviderSelection, &Path) -> anyhow::Result<Arc<dyn Provider>> + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct SubagentProviderOverride {
@@ -821,7 +821,7 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
             metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1),
         },
     );
-    let child_run = match child_agent_for_task(&task, config) {
+    let child_run = match child_agent_for_task(&task, &cwd, config) {
         Ok(run) => run,
         Err(error) => {
             return finish_failed_subagent(FailedSubagentInput {
@@ -1024,6 +1024,7 @@ struct ChildAgentRun {
 
 fn child_agent_for_task(
     task: &SubagentTask,
+    cwd: &Path,
     config: &SubagentRunConfig,
 ) -> anyhow::Result<ChildAgentRun> {
     let Some(identity) = task.identity.as_deref() else {
@@ -1041,12 +1042,13 @@ fn child_agent_for_task(
     let agent = config
         .parent_agent
         .with_appended_system_prompt(&profile.prompt);
-    child_agent_with_profile_overrides(agent, profile, config)
+    child_agent_with_profile_overrides(agent, profile, cwd, config)
 }
 
 fn child_agent_with_profile_overrides(
     mut agent: AgentSession,
     profile: &profiles::SubagentProfile,
+    cwd: &Path,
     config: &SubagentRunConfig,
 ) -> anyhow::Result<ChildAgentRun> {
     let mut provider = Arc::clone(&config.provider);
@@ -1060,7 +1062,7 @@ fn child_agent_with_profile_overrides(
             provider: model.provider.clone(),
             model: model.model.clone(),
         };
-        provider = (override_context.resolve_provider)(&selection)?;
+        provider = (override_context.resolve_provider)(&selection, cwd)?;
         let reasoning_supported = subagent_model_supports_reasoning(
             &override_context.paths,
             &selection.provider,
@@ -1814,7 +1816,7 @@ mod tests {
             cwd: None,
         };
 
-        let child = child_agent_for_task(&task, &config).unwrap();
+        let child = child_agent_for_task(&task, temp.path(), &config).unwrap();
         let prompt = child.agent.system_prompt();
 
         let repo_index = prompt.find("repo rules").unwrap();
@@ -2654,10 +2656,12 @@ mod tests {
         let parent_provider = Arc::new(CountingProvider::new("never"));
         let override_provider = Arc::new(CountingProvider::new("never"));
         let resolver_provider = override_provider.clone();
+        let expected_cwd = temp.path().canonicalize().unwrap();
         let mut cfg = config(parent_provider.clone(), temp.path());
         cfg.provider_override = Some(SubagentProviderOverride::new(
             paths,
-            Arc::new(move |selection| {
+            Arc::new(move |selection, cwd| {
+                assert_eq!(cwd.canonicalize().unwrap(), expected_cwd);
                 assert_eq!(selection.provider, "local-ai");
                 assert_eq!(selection.model, "gpt-test");
                 let provider: Arc<dyn Provider> = resolver_provider.clone();

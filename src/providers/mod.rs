@@ -1,4 +1,5 @@
 mod anthropic;
+mod claude_code;
 mod error;
 mod openai;
 mod openai_stream;
@@ -7,8 +8,10 @@ mod stream;
 mod transport;
 
 pub use anthropic::AnthropicProvider;
+pub use claude_code::ClaudeCodeProvider;
 pub(crate) use openai::CodexRefreshedAuth;
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
+pub(crate) use request::default_model_for_provider;
 pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
@@ -23,8 +26,10 @@ pub(crate) use transport::dispatch_utf8_bytes;
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
+pub const CLAUDE_CODE_PROVIDER: &str = "claude-code";
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5-20250929";
+pub const DEFAULT_CLAUDE_CODE_MODEL: &str = "sonnet";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
