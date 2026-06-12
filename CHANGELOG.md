@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added a first-class Anthropic Messages API provider using `ANTHROPIC_API_KEY` or provider-keyed auth records.
+- Added a Claude Code provider that runs the local `claude` CLI with subscription/OAuth credentials while keeping API-key provider credentials isolated.
+
 ## [0.32.0] - 2026-06-11
 
 ### Documentation
