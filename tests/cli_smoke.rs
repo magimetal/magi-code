@@ -294,7 +294,7 @@ fn tool_call_sse() -> String {
                 }
             }]
         }),
-        serde_json::json!({"choices": [{"finish_reason": "tool_calls"}]})
+        serde_json::json!({"choices": [{"finish_reason": "stop"}]})
     )
 }
 

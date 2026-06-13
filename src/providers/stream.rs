@@ -55,6 +55,7 @@ pub(crate) struct StreamParser {
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
+    unsafe_chat_tool_call_completion: bool,
     next_tool_call_sequence: u64,
 }
 
@@ -66,6 +67,14 @@ struct PendingToolCall {
     emitted: bool,
     provider_index: Option<u64>,
     first_seen_sequence: u64,
+    source: ToolCallSource,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum ToolCallSource {
+    #[default]
+    Responses,
+    ChatCompletions,
 }
 
 impl StreamParser {
@@ -109,7 +118,7 @@ impl StreamParser {
                 && data == "[DONE]"
             {
                 self.saw_terminal_completion = true;
-                return Ok(self.done_event());
+                return self.done_event(true);
             }
             anyhow::bail!(
                 "provider SSE stream ended with incomplete event buffer: {}",
@@ -141,7 +150,7 @@ impl StreamParser {
         if data == "[DONE]" {
             semantic_progress |= !self.saw_terminal_completion;
             self.saw_terminal_completion = true;
-            events.extend(self.done_event());
+            events.extend(self.done_event(true)?);
             return Ok(StreamParseOutcome {
                 events,
                 semantic_progress,
@@ -164,7 +173,19 @@ impl StreamParser {
             ))
             .into());
         }
-        let is_terminal_completion = is_whole_response_completion(&value, item_type);
+        let chat_finish_reason = chat_finish_reason(&value);
+        if matches!(
+            chat_finish_reason,
+            Some(reason) if !matches!(reason, "stop" | "tool_calls")
+        ) {
+            self.unsafe_chat_tool_call_completion = true;
+        }
+        let chat_finish_is_terminal = matches!(
+            chat_finish_reason,
+            Some("stop" | "tool_calls" | "length" | "content_filter")
+        );
+        let is_terminal_completion =
+            is_whole_response_completion(&value, item_type) || chat_finish_is_terminal;
         if let Some(summary) = self.reasoning_summary_delta_from_event(&value, item_type) {
             self.reasoning_summary_text.push_str(summary);
             semantic_progress = true;
@@ -193,15 +214,8 @@ impl StreamParser {
         }
         let (tool_calls, tool_call_progress) = self.parse_tool_calls(&value)?;
         semantic_progress |= tool_call_progress;
-        if value
-            .pointer("/choices/0/finish_reason")
-            .and_then(Value::as_str)
-            == Some("tool_calls")
-            && !tool_calls.is_empty()
-        {
-            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
-                &tool_calls,
-            )));
+        if matches!(chat_finish_reason, Some("tool_calls" | "stop")) {
+            self.emit_completed_chat_tool_calls(&mut events)?;
         }
         events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
         if let Some(parsed_usage) = parse_usage(&value) {
@@ -214,7 +228,7 @@ impl StreamParser {
         if is_terminal_completion {
             self.saw_terminal_completion = true;
             semantic_progress = true;
-            events.extend(self.done_event());
+            events.extend(self.done_event(false)?);
         }
         semantic_progress |= !events.is_empty();
         Ok(StreamParseOutcome {
@@ -223,8 +237,11 @@ impl StreamParser {
         })
     }
 
-    fn done_event(&mut self) -> Vec<ProviderEvent> {
+    fn done_event(&mut self, complete_chat_tool_calls: bool) -> anyhow::Result<Vec<ProviderEvent>> {
         let mut events = Vec::new();
+        if complete_chat_tool_calls && !self.unsafe_chat_tool_call_completion {
+            self.emit_completed_chat_tool_calls(&mut events)?;
+        }
         if !self.reasoning_summary_text.trim().is_empty()
             && self.completed_reasoning_summary_text.as_deref()
                 != Some(self.reasoning_summary_text.as_str())
@@ -238,7 +255,7 @@ impl StreamParser {
             self.emitted_done = true;
             events.push(ProviderEvent::Done);
         }
-        events
+        Ok(events)
     }
 
     fn reasoning_summary_delta_from_event<'a>(
@@ -249,6 +266,16 @@ impl StreamParser {
         (item_type == "response.reasoning_summary_text.delta")
             .then(|| value.pointer("/delta").and_then(Value::as_str))
             .flatten()
+            .or_else(|| {
+                value
+                    .pointer("/choices/0/delta/reasoning_content")
+                    .and_then(Value::as_str)
+            })
+            .or_else(|| {
+                value
+                    .pointer("/choices/0/message/reasoning_content")
+                    .and_then(Value::as_str)
+            })
     }
 
     fn reasoning_summary_done_from_event<'a>(
@@ -351,28 +378,53 @@ impl StreamParser {
             event_type,
             "response.output_item.done" | "response.function_call_arguments.done"
         );
-        semantic_progress |= self.collect_tool_call(value, &mut calls, event_is_complete, true)?;
+        semantic_progress |= self.collect_tool_call(
+            value,
+            &mut calls,
+            event_is_complete,
+            true,
+            ToolCallSource::Responses,
+        )?;
         if let Some(item) = value.pointer("/item") {
             semantic_progress |= self.collect_tool_call(
                 item,
                 &mut calls,
                 event_is_complete,
                 !matches!(event_type, "response.output_item.added"),
+                ToolCallSource::Responses,
             )?;
         }
         if let Some(output) = value.pointer("/response/output").and_then(Value::as_array) {
             for item in output {
-                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(
+                    item,
+                    &mut calls,
+                    true,
+                    true,
+                    ToolCallSource::Responses,
+                )?;
             }
         }
         if let Some(output) = value.pointer("/output").and_then(Value::as_array) {
             for item in output {
-                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(
+                    item,
+                    &mut calls,
+                    true,
+                    true,
+                    ToolCallSource::Responses,
+                )?;
             }
         }
         if let Some(tool_calls) = value.pointer("/tool_calls").and_then(Value::as_array) {
             for item in tool_calls {
-                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(
+                    item,
+                    &mut calls,
+                    true,
+                    true,
+                    ToolCallSource::Responses,
+                )?;
             }
         }
         if let Some(tool_calls) = value
@@ -380,7 +432,13 @@ impl StreamParser {
             .and_then(Value::as_array)
         {
             for item in tool_calls {
-                semantic_progress |= self.collect_tool_call(item, &mut calls, false, false)?;
+                semantic_progress |= self.collect_tool_call(
+                    item,
+                    &mut calls,
+                    false,
+                    false,
+                    ToolCallSource::ChatCompletions,
+                )?;
             }
         }
         if let Some(tool_calls) = value
@@ -388,27 +446,40 @@ impl StreamParser {
             .and_then(Value::as_array)
         {
             for item in tool_calls {
-                semantic_progress |= self.collect_tool_call(item, &mut calls, true, true)?;
+                semantic_progress |= self.collect_tool_call(
+                    item,
+                    &mut calls,
+                    true,
+                    true,
+                    ToolCallSource::ChatCompletions,
+                )?;
             }
         }
-        if value
-            .pointer("/choices/0/finish_reason")
-            .and_then(Value::as_str)
-            == Some("tool_calls")
-        {
-            let (completed, completed_progress) = self.complete_pending_chat_tool_calls()?;
-            semantic_progress |= completed_progress;
-            calls.extend(completed);
+        if let Some(function_call) = value.pointer("/choices/0/delta/function_call") {
+            semantic_progress |=
+                self.collect_legacy_function_call(function_call, &mut calls, false, false)?;
+        }
+        if let Some(function_call) = value.pointer("/choices/0/message/function_call") {
+            semantic_progress |=
+                self.collect_legacy_function_call(function_call, &mut calls, true, true)?;
         }
         Ok((calls, semantic_progress))
     }
 
-    fn pending_for_key(&mut self, key: &str, provider_index: Option<u64>) -> &mut PendingToolCall {
+    fn pending_for_key(
+        &mut self,
+        key: &str,
+        provider_index: Option<u64>,
+        source: ToolCallSource,
+    ) -> &mut PendingToolCall {
         match self.tool_calls.entry(key.to_string()) {
             Entry::Occupied(entry) => {
                 let pending = entry.into_mut();
                 if pending.provider_index.is_none() {
                     pending.provider_index = provider_index;
+                }
+                if pending.source != source {
+                    pending.source = source;
                 }
                 pending
             }
@@ -418,6 +489,7 @@ impl StreamParser {
                 entry.insert(PendingToolCall {
                     provider_index,
                     first_seen_sequence: sequence,
+                    source,
                     ..PendingToolCall::default()
                 })
             }
@@ -446,7 +518,9 @@ impl StreamParser {
         let mut pending_keys = self
             .tool_calls
             .iter()
-            .filter(|(_, pending)| !pending.emitted)
+            .filter(|(_, pending)| {
+                !pending.emitted && pending.source == ToolCallSource::ChatCompletions
+            })
             .map(|(key, pending)| {
                 (
                     key.clone(),
@@ -476,12 +550,91 @@ impl StreamParser {
         Ok((calls, semantic_progress))
     }
 
+    fn emit_completed_chat_tool_calls(
+        &mut self,
+        events: &mut Vec<ProviderEvent>,
+    ) -> anyhow::Result<bool> {
+        let (tool_calls, progress) = self.complete_pending_chat_tool_calls()?;
+        if !tool_calls.is_empty() {
+            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
+                &tool_calls,
+            )));
+            events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
+        }
+        Ok(progress)
+    }
+
+    fn collect_legacy_function_call(
+        &mut self,
+        function_call: &Value,
+        calls: &mut Vec<ToolCall>,
+        event_is_complete: bool,
+        raw_arguments_can_complete: bool,
+    ) -> anyhow::Result<bool> {
+        let key = "chat_legacy_function_call";
+        let call_id = function_call
+            .get("id")
+            .or_else(|| function_call.get("call_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("call_legacy_function_call");
+        let name = function_call.get("name").and_then(Value::as_str);
+        let raw_arguments = function_call.get("arguments");
+
+        let pending_created = !self.tool_calls.contains_key(key);
+        let pending = self.pending_for_key(key, None, ToolCallSource::ChatCompletions);
+        let mut semantic_progress = pending_created;
+        if pending.call_id.as_deref() != Some(call_id) {
+            pending.call_id = Some(call_id.to_string());
+            semantic_progress = true;
+        }
+        if let Some(name) = name {
+            if let Some(existing) = &pending.name
+                && existing != name
+            {
+                anyhow::bail!(
+                    "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
+                );
+            }
+            if pending.name.as_deref() != Some(name) {
+                pending.name = Some(name.to_string());
+                semantic_progress = true;
+            }
+        }
+        if let Some(arguments) = raw_arguments {
+            let arguments_text = arguments_as_text(arguments);
+            if raw_arguments_can_complete {
+                if Self::set_tool_arguments_text(pending, arguments_text)? {
+                    semantic_progress = true;
+                }
+            } else if Self::push_tool_arguments_delta(pending, &arguments_text)? {
+                semantic_progress = true;
+            }
+        }
+        let is_complete =
+            event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
+        if is_complete
+            && !pending.emitted
+            && let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
+        {
+            let arguments = parse_arguments_text(&pending.arguments_text)?;
+            pending.emitted = true;
+            semantic_progress = true;
+            calls.push(ToolCall {
+                id: call_id,
+                name,
+                arguments,
+            });
+        }
+        Ok(semantic_progress)
+    }
+
     fn collect_tool_call(
         &mut self,
         value: &Value,
         calls: &mut Vec<ToolCall>,
         event_is_complete: bool,
         raw_arguments_can_complete: bool,
+        source: ToolCallSource,
     ) -> anyhow::Result<bool> {
         let mut semantic_progress = false;
         let item_type = value
@@ -534,7 +687,7 @@ impl StreamParser {
         if matches!(item_type, "response.function_call_arguments.delta") {
             if let (Some(key), Some(delta)) = (key, value.get("delta").and_then(Value::as_str)) {
                 let pending_created = !self.tool_calls.contains_key(&key);
-                let pending = self.pending_for_key(&key, provider_index);
+                let pending = self.pending_for_key(&key, provider_index, source);
                 semantic_progress |= pending_created;
                 if Self::push_tool_arguments_delta(pending, delta)? {
                     semantic_progress = true;
@@ -545,7 +698,7 @@ impl StreamParser {
 
         if let Some(key) = key {
             let pending_created = !self.tool_calls.contains_key(&key);
-            let pending = self.pending_for_key(&key, provider_index);
+            let pending = self.pending_for_key(&key, provider_index, source);
             semantic_progress |= pending_created;
             if let Some(call_id) = call_id {
                 if let Some(existing) = &pending.call_id
@@ -695,7 +848,24 @@ fn merge_pending_tool_call(
     target.emitted |= source.emitted;
     target.provider_index = target.provider_index.or(source.provider_index);
     target.first_seen_sequence = target.first_seen_sequence.min(source.first_seen_sequence);
+    target.source = source_priority(target.source, source.source);
     Ok(())
+}
+
+fn source_priority(left: ToolCallSource, right: ToolCallSource) -> ToolCallSource {
+    if matches!(left, ToolCallSource::ChatCompletions)
+        || matches!(right, ToolCallSource::ChatCompletions)
+    {
+        ToolCallSource::ChatCompletions
+    } else {
+        ToolCallSource::Responses
+    }
+}
+
+fn chat_finish_reason(value: &Value) -> Option<&str> {
+    value
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
 }
 
 fn is_final_text_event(item_type: &str) -> bool {
@@ -1398,6 +1568,145 @@ mod tests {
             .map(|call| call["id"].as_str().unwrap())
             .collect::<Vec<_>>();
         assert_eq!(response_ids, vec!["call_z", "call_a"]);
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_calls_emit_on_stop_finish_reason() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_stop","function":{"name":"read","arguments":"{\"path\":\"stop.txt\"}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"stop"}]}"#,
+                "\n\n"
+            ))
+            .unwrap();
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ResponseItem(item) if item.get("tool_calls").is_some()
+        )));
+        assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
+            id: "call_stop".to_string(),
+            name: "read".to_string(),
+            arguments: json!({"path":"stop.txt"}),
+        })));
+        assert!(events.contains(&ProviderEvent::Done));
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_calls_emit_on_done_without_finish_reason() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_done","function":{"name":"read","arguments":"{\"path\":\"done.txt\"}"}}]}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ResponseItem(item) if item.get("tool_calls").is_some()
+        )));
+        assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
+            id: "call_done".to_string(),
+            name: "read".to_string(),
+            arguments: json!({"path":"done.txt"}),
+        })));
+        assert!(events.contains(&ProviderEvent::Done));
+        assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_calls_error_on_done_with_malformed_arguments() {
+        let mut parser = StreamParser::default();
+        let error = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_bad","function":{"name":"read","arguments":"{bad"}}]}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("malformed non-empty provider tool call arguments"));
+    }
+
+    #[test]
+    fn chat_completion_streamed_tool_calls_do_not_execute_on_unsafe_finish_reason_then_done() {
+        for finish_reason in ["length", "content_filter", "unknown_finish"] {
+            let mut parser = StreamParser::default();
+            let events = parser
+                .push_chunk(&format!(
+                    "data: {{\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"call_truncated\",\"function\":{{\"name\":\"read\",\"arguments\":\"{{\\\"path\\\":\\\"truncated.txt\\\"}}\"}}}}]}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"{finish_reason}\"}}]}}\n\ndata: [DONE]\n\n"
+                ))
+                .unwrap();
+
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, ProviderEvent::ToolCall(_))),
+                "unsafe finish reason emitted tool call: {finish_reason}"
+            );
+            assert!(events.contains(&ProviderEvent::Done));
+            assert_eq!(parser.finish().unwrap(), Vec::<ProviderEvent>::new());
+        }
+    }
+
+    #[test]
+    fn chat_completion_legacy_function_call_stream_parses_tool_call() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"function_call":{"name":"read","arguments":"{\"path\":"}}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"function_call":{"arguments":"\"legacy.txt\"}"}}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"stop"}]}"#,
+                "\n\n"
+            ))
+            .unwrap();
+
+        assert!(events.contains(&ProviderEvent::ToolCall(ToolCall {
+            id: "call_legacy_function_call".to_string(),
+            name: "read".to_string(),
+            arguments: json!({"path":"legacy.txt"}),
+        })));
+    }
+
+    #[test]
+    fn chat_completion_reasoning_content_emits_reasoning_summary() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"message":{"reasoning_content":"ing"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::ReasoningSummaryDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "thinking"
+        );
+        assert!(events.contains(&ProviderEvent::ReasoningSummaryComplete(
+            "thinking".to_string()
+        )));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::TextDelta(_)))
+        );
     }
 
     #[test]
