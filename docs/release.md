@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.33.0`
+
+`v0.33.0` is a minor release because it adds first-class Anthropic Messages API and Claude Code provider support, plus custom-provider compatibility and reliability fixes.
+
+Before tagging `v0.33.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.33.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.33.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.33.0` changelog calls out:
+   - First-class Anthropic Messages API provider support using `ANTHROPIC_API_KEY` or provider-keyed auth records.
+   - Claude Code provider support through the local `claude` CLI with subscription/OAuth credentials isolated from API-key providers.
+   - Relaxed custom-provider base URL validation for API roots beyond `/v1` while endpoint URLs remain rejected.
+   - Mission Control subagent reasoning summaries grouped into one expandable Activity row.
+   - OpenCode-style OpenAI-compatible streamed tool calls executing when streams finish with `stop` or `[DONE]`.
+   - Reliability fixes for test environment mutation, model-catalog body bounds, tolerant session replay, search limits, and incomplete-turn persistence.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.33.0`.
+8. Publish a GitHub Release for `v0.33.0` using the changelog notes.
+
+Do not tag `v0.33.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.32.0`, or from a dirty working tree.
+
 ## Release `v0.32.0`
 
 `v0.32.0` is a minor release because it adds settings-backed configured markdown instruction files and ships notable Mission Control detail-pane, memory profiling, repo guidance, and internal test-harness updates.

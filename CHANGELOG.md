@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-06-13
+
 ### Added
 
 - Added a first-class Anthropic Messages API provider using `ANTHROPIC_API_KEY` or provider-keyed auth records.
