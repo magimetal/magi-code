@@ -1,9 +1,6 @@
 use crate::{
     agent::cancellation::AgentCancellation,
-    providers::{
-        HttpRequest, HttpTransport, ProviderEvent, error::retryable_provider_error,
-        stream::StreamParser,
-    },
+    providers::{HttpRequest, HttpTransport, ProviderEvent, error::retryable_provider_error},
 };
 use std::time::{Duration, Instant};
 
@@ -19,6 +16,28 @@ pub(super) struct StreamAttemptError {
     pub(super) made_semantic_progress: bool,
 }
 
+pub(super) trait ProviderStreamParser {
+    fn push_chunk_outcome(
+        &mut self,
+        chunk: &str,
+    ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome>;
+
+    fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>>;
+}
+
+impl ProviderStreamParser for crate::providers::stream::StreamParser {
+    fn push_chunk_outcome(
+        &mut self,
+        chunk: &str,
+    ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome> {
+        self.push_chunk_outcome(chunk)
+    }
+
+    fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        self.finish()
+    }
+}
+
 pub(super) fn stream_with_transport<T: HttpTransport>(
     transport: &T,
     http_request: HttpRequest,
@@ -26,7 +45,25 @@ pub(super) fn stream_with_transport<T: HttpTransport>(
     semantic_progress_timeout: Duration,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    stream_with_transport_attempt_result(
+    stream_with_transport_parser(
+        transport,
+        http_request,
+        cancellation,
+        semantic_progress_timeout,
+        crate::providers::stream::StreamParser::default(),
+        on_event,
+    )
+}
+
+pub(super) fn stream_with_transport_parser<T: HttpTransport, P: ProviderStreamParser + Default>(
+    transport: &T,
+    http_request: HttpRequest,
+    cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
+    _parser: P,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    stream_with_transport_attempt_result_with_parser::<T, P>(
         transport,
         http_request,
         cancellation,
@@ -43,6 +80,25 @@ pub(super) fn stream_with_transport_attempt_result<T: HttpTransport>(
     semantic_progress_timeout: Duration,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
+    stream_with_transport_attempt_result_with_parser::<T, crate::providers::stream::StreamParser>(
+        transport,
+        http_request,
+        cancellation,
+        semantic_progress_timeout,
+        on_event,
+    )
+}
+
+fn stream_with_transport_attempt_result_with_parser<
+    T: HttpTransport,
+    P: ProviderStreamParser + Default,
+>(
+    transport: &T,
+    http_request: HttpRequest,
+    cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
         if let Err(error) = cancellation.check() {
@@ -51,11 +107,13 @@ pub(super) fn stream_with_transport_attempt_result<T: HttpTransport>(
                 made_semantic_progress: false,
             });
         }
+        let mut parser = P::default();
         match stream_attempt(
             transport,
             http_request.clone(),
             cancellation,
             semantic_progress_timeout,
+            &mut parser,
             on_event,
         ) {
             Ok(()) => return Ok(()),
@@ -99,14 +157,14 @@ pub(super) fn stream_with_transport_attempt_result<T: HttpTransport>(
     })
 }
 
-fn stream_attempt<T: HttpTransport>(
+fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     transport: &T,
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
+    parser: &mut P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
-    let mut parser = StreamParser::default();
     let mut made_semantic_progress = false;
     let mut last_semantic_progress = Instant::now();
     let stream_result =

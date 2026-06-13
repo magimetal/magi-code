@@ -4,7 +4,7 @@ use crate::{
         set_selected_model,
     },
     persistence::atomic_write,
-    providers::{self, OpenAiCodexProvider, ReqwestHttpTransport},
+    providers::{self, AnthropicProvider, OpenAiCodexProvider, ReqwestHttpTransport},
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -210,6 +210,21 @@ pub fn load_aggregated_catalog(
     load_aggregated_catalog_with_models_dev(paths, preference, &mut models_dev)
 }
 
+pub(crate) fn claude_code_static_catalog() -> Vec<ModelCatalogEntry> {
+    ["sonnet", "opus", "haiku"]
+        .into_iter()
+        .map(|model| {
+            let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);
+            entry.display_name = Some(format!("Claude Code {model}"));
+            entry.description = Some(
+                "Claude Code CLI local model alias; auth and model availability are managed by Claude Code"
+                    .to_string(),
+            );
+            entry
+        })
+        .collect()
+}
+
 fn load_aggregated_catalog_with_models_dev(
     paths: &McPaths,
     preference: CachePreference,
@@ -217,6 +232,7 @@ fn load_aggregated_catalog_with_models_dev(
 ) -> AggregatedCatalogForUi {
     let mut entries = Vec::new();
     let mut notices = Vec::new();
+    entries.extend(claude_code_static_catalog());
     let settings = match read_settings(paths) {
         Ok(settings) => settings,
         Err(error) => {
@@ -245,6 +261,25 @@ fn load_aggregated_catalog_with_models_dev(
     .flatten();
     let state = AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
     match load_openai_codex_catalog_with_models_dev(paths, &state, preference, Some(models_dev)) {
+        Ok(result) => {
+            entries.extend(result.entries);
+            if let CatalogSource::StaleCache { diagnostic } = result.source {
+                notices.push(diagnostic);
+            }
+        }
+        Err(error) => notices.push(error),
+    }
+    let anthropic_credential = crate::config::resolve_provider_credential(
+        providers::ANTHROPIC_PROVIDER,
+        &auth,
+        None,
+        &settings.custom_providers,
+    )
+    .ok()
+    .flatten();
+    let anthropic_state =
+        AuthState::for_provider(providers::ANTHROPIC_PROVIDER, anthropic_credential.as_ref());
+    match load_anthropic_catalog(paths, &anthropic_state, preference) {
         Ok(result) => {
             entries.extend(result.entries);
             if let CatalogSource::StaleCache { diagnostic } = result.source {
@@ -487,6 +522,79 @@ fn fetch_live_openai_codex_catalog_with_models_dev(
         })
 }
 
+pub fn load_anthropic_catalog(
+    paths: &McPaths,
+    auth_state: &AuthState,
+    preference: CachePreference,
+) -> Result<CatalogLoadResult, String> {
+    if let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+        && cached.expires_at > Utc::now()
+    {
+        return Ok(CatalogLoadResult {
+            entries: cached.entries,
+            source: CatalogSource::FreshCache,
+        });
+    }
+
+    let live_result = fetch_live_anthropic_catalog(auth_state).and_then(|entries| {
+        write_catalog_cache(paths, providers::ANTHROPIC_PROVIDER, &entries)
+            .map_err(|error| format!("anthropic model catalog cache write failed: {error}"))?;
+        Ok(entries)
+    });
+
+    match live_result {
+        Ok(entries) => Ok(CatalogLoadResult {
+            entries,
+            source: CatalogSource::Live,
+        }),
+        Err(error) => {
+            if preference == CachePreference::AllowStale
+                && let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+                && !cached.entries.is_empty()
+            {
+                return Ok(CatalogLoadResult {
+                    entries: cached.entries,
+                    source: CatalogSource::StaleCache {
+                        diagnostic: format!(
+                            "using stale anthropic model catalog; live refresh failed: {error}"
+                        ),
+                    },
+                });
+            }
+            Err(format!(
+                "anthropic model discovery unavailable: {error}; set ANTHROPIC_API_KEY and retry /model when network access is available"
+            ))
+        }
+    }
+}
+
+fn fetch_live_anthropic_catalog(auth_state: &AuthState) -> Result<Vec<ModelCatalogEntry>, String> {
+    let AuthState::Ready {
+        provider,
+        credential,
+    } = auth_state
+    else {
+        return Err("provider auth is not configured".to_string());
+    };
+    if provider != providers::ANTHROPIC_PROVIDER {
+        return Err(format!(
+            "provider '{provider}' does not support Anthropic model discovery"
+        ));
+    }
+    let ProviderCredential::ApiKey { key } = credential else {
+        return Err(
+            "anthropic model discovery requires API-key auth, not OAuth or no-auth".to_string(),
+        );
+    };
+    AnthropicProvider::new(
+        providers::DEFAULT_ANTHROPIC_MODEL,
+        key.clone(),
+        ReqwestHttpTransport,
+    )
+    .discover_model_catalog()
+    .map_err(|error| error.to_string())
+}
+
 fn fetch_models_dev_catalog() -> anyhow::Result<serde_json::Value> {
     fetch_models_dev_catalog_with_timeouts(
         "https://models.dev/api.json",
@@ -691,8 +799,15 @@ pub fn switch_model(
         target_credential.as_ref(),
         &settings.custom_providers,
     );
-    let catalog = if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
+    let catalog = if model_id.provider() == providers::CLAUDE_CODE_PROVIDER {
+        CatalogLoadResult {
+            entries: claude_code_static_catalog(),
+            source: CatalogSource::FreshCache,
+        }
+    } else if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
         load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
+    } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
+        load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
     } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
         load_custom_provider_catalog(
             paths,
@@ -728,7 +843,7 @@ pub fn switch_model(
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model custom-local/<model-name>)"
+    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model claude-code/sonnet, /model custom-local/<model-name>)"
 }
 
 pub fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<PathBuf> {
@@ -764,7 +879,7 @@ fn read_catalog_cache_for_configured_provider(
     paths: &McPaths,
     provider: &str,
 ) -> Option<CachedCatalog> {
-    if provider == providers::OPENAI_CODEX_PROVIDER {
+    if provider == providers::OPENAI_CODEX_PROVIDER || provider == providers::ANTHROPIC_PROVIDER {
         return read_catalog_cache(paths, provider);
     }
     let settings = read_settings(paths).ok()?;
@@ -875,6 +990,48 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn aggregated_catalog_includes_claude_code_static_models() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+
+        let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
+        let ids = catalog
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>();
+
+        assert!(ids.contains(&"claude-code/sonnet"));
+        assert!(ids.contains(&"claude-code/opus"));
+        assert!(ids.contains(&"claude-code/haiku"));
+    }
+
+    #[test]
+    fn switch_model_accepts_claude_code_static_model() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let auth = AuthState::Missing {
+            provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
+        };
+
+        let (model, notice) = switch_model(&paths, &auth, "claude-code/sonnet").unwrap();
+
+        assert_eq!(model, "sonnet");
+        assert!(notice.is_none());
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(
+            saved.selected_model.provider.as_deref(),
+            Some(providers::CLAUDE_CODE_PROVIDER)
+        );
+        assert_eq!(saved.selected_model.model.as_deref(), Some("sonnet"));
+    }
+
+    #[test]
+    fn model_usage_mentions_claude_code() {
+        assert!(model_usage().contains("claude-code/sonnet"));
+    }
+
+    #[test]
     fn aggregated_catalog_reports_settings_and_auth_read_failures() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -891,7 +1048,12 @@ mod tests {
 
         let catalog = load_aggregated_catalog(&paths, CachePreference::AllowStale);
 
-        assert!(catalog.entries.is_empty());
+        assert!(
+            catalog
+                .entries
+                .iter()
+                .any(|entry| entry.id == "claude-code/sonnet")
+        );
         assert!(
             catalog
                 .notices
@@ -960,7 +1122,22 @@ mod tests {
         provider_a_handle.join().unwrap();
         provider_b_handle.join().unwrap();
 
-        assert_eq!(catalog.entries.len(), 2, "notices={:?}", catalog.notices);
+        assert!(
+            catalog
+                .entries
+                .iter()
+                .any(|entry| entry.id == "claude-code/sonnet")
+        );
+        assert_eq!(
+            catalog
+                .entries
+                .iter()
+                .filter(|entry| entry.provider == "provider-a" || entry.provider == "provider-b")
+                .count(),
+            2,
+            "notices={:?}",
+            catalog.notices
+        );
         let provider_a = catalog
             .entries
             .iter()
@@ -1833,6 +2010,43 @@ mod tests {
                 .selected_model
                 .model,
             None
+        );
+    }
+
+    #[test]
+    fn switch_model_accepts_anthropic_catalog_model() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = ModelCatalogEntry::new(providers::ANTHROPIC_PROVIDER, "claude-test");
+        entry.context_window = Some(200_000);
+        write_catalog_cache(&paths, providers::ANTHROPIC_PROVIDER, &[entry]).unwrap();
+        let mut stored_auth = crate::config::Auth::default();
+        stored_auth.providers.insert(
+            providers::ANTHROPIC_PROVIDER.to_string(),
+            crate::config::AuthProviderRecord::ApiKey {
+                key: "anthropic-key".to_string(),
+            },
+        );
+        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        let auth = AuthState::Ready {
+            provider: providers::ANTHROPIC_PROVIDER.to_string(),
+            credential: ProviderCredential::ApiKey {
+                key: "anthropic-key".to_string(),
+            },
+        };
+
+        let (model, notice) = switch_model(&paths, &auth, "anthropic/claude-test").unwrap();
+
+        assert_eq!(model, "claude-test");
+        assert!(notice.is_none());
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(
+            saved.selected_model.provider.as_deref(),
+            Some(providers::ANTHROPIC_PROVIDER)
+        );
+        assert_eq!(
+            cached_model_context_window(&paths, providers::ANTHROPIC_PROVIDER, "claude-test"),
+            Some(200_000)
         );
     }
 

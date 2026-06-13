@@ -13,7 +13,7 @@
   <img alt="Version 0.32.0" src="https://img.shields.io/badge/version-0.32.0-blue">
   <img alt="License: Custom recipient-use" src="https://img.shields.io/badge/license-custom%20recipient--use-lightgrey">
   <img alt="Binary: magi-code" src="https://img.shields.io/badge/binary-magi--code-4EAA25">
-  <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20custom-412991"></a>
+  <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
   <a href="docs/features/mission-control-tui.md"><img alt="TUI" src="https://img.shields.io/badge/TUI-Mission%20Control-8A2BE2"></a>
 </p>
 
@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | Repository-aware assistant | Runs from active working directory, discovers user/repo `AGENTS.md`, assembles prompt context, and streams provider responses. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
-| Provider support | `openai-codex` plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
+| Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, local `claude-code` Claude Code CLI subscription bridge, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.mc`; supports `MC_HOME` for isolated profiles/tests and non-secret settings in `settings.json`. | [Configuration](docs/features/configuration.md) |
 | Bounded tools | File read/write/edit/search, guarded shell execution, browser control, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
@@ -48,7 +48,7 @@ The crate builds one command-line binary: `magi-code`. If you prefer shorter com
 
 ## Quick start
 
-Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex` or configured custom provider. `rg`/ripgrep is optional; content search uses FFF by default and falls back when needed.
+Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex`, `anthropic`, or configured custom provider. `rg`/ripgrep is optional; content search uses FFF by default and falls back when needed.
 
 Install latest stable release tag:
 
@@ -63,11 +63,19 @@ magi-code
 magi-code --version
 ```
 
-Connect provider from interactive shell:
+Connect provider from interactive shell or environment:
 
 ```text
 /login
 /login openai-codex
+```
+
+```sh
+ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>" magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --print "Reply with only: ok"
+
+# Claude Code subscription-backed local CLI path; auth stays in Claude Code.
+claude auth login
+magi-code --provider claude-code --model sonnet --print "Reply with only: ok"
 ```
 
 Launch Mission Control TUI:
@@ -141,7 +149,7 @@ MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
 ## Security essentials
 
 - Never commit `~/.mc/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
-- Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth.
+- Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` removes API-key env vars before spawning Claude Code to avoid API billing.
 - Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.
 - Search tools require `EXA_API_KEY` from process environment only; never store it in settings, auth files, sessions, hooks, fixtures, or prompts.

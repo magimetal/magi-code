@@ -6,8 +6,9 @@ use crate::{
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
     providers::{
-        CodexRefreshedAuth, OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider,
-        Provider, ProviderSelection, ReqwestHttpTransport, ToolCall,
+        AnthropicProvider, CLAUDE_CODE_PROVIDER, ClaudeCodeProvider, CodexRefreshedAuth,
+        OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider, Provider,
+        ProviderSelection, ReqwestHttpTransport, ToolCall,
     },
     sessions::Session,
 };
@@ -78,11 +79,17 @@ fn supported_custom_provider<'a>(
     selection: &ProviderSelection,
 ) -> Result<Option<&'a CustomProviderConfig>> {
     let selected_custom_provider = config.custom_providers.get(&selection.provider);
-    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
+        && selection.provider.as_str() != crate::providers::ANTHROPIC_PROVIDER
+        && selection.provider.as_str() != CLAUDE_CODE_PROVIDER
+        && selected_custom_provider.is_none()
+    {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}', '{}', '{}' and configured custom providers",
             selection.provider,
-            OPENAI_CODEX_PROVIDER
+            OPENAI_CODEX_PROVIDER,
+            crate::providers::ANTHROPIC_PROVIDER,
+            CLAUDE_CODE_PROVIDER
         );
     }
     Ok(selected_custom_provider)
@@ -94,7 +101,11 @@ fn apply_cached_context_window_if_eligible(
     selection: &ProviderSelection,
     selected_custom_provider: Option<&CustomProviderConfig>,
 ) {
-    if selection.provider != OPENAI_CODEX_PROVIDER && selected_custom_provider.is_none() {
+    if selection.provider != OPENAI_CODEX_PROVIDER
+        && selection.provider != crate::providers::ANTHROPIC_PROVIDER
+        && selection.provider != CLAUDE_CODE_PROVIDER
+        && selected_custom_provider.is_none()
+    {
         return;
     }
     if let Some(context_window) = crate::model_catalog::cached_model_context_window(
@@ -126,6 +137,7 @@ fn custom_provider_from_config<T>(
 pub(crate) fn provider_from_selection(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
+    cwd: &Path,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
     let auth = config.require_auth()?;
@@ -157,6 +169,24 @@ pub(crate) fn provider_from_selection(
         ),
         (OPENAI_CODEX_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'openai-codex' requires provider-keyed OAuth auth; refusing no-auth configuration"
+        ),
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => Ok(Arc::new(
+            AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport),
+        )),
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::OAuth { .. }) => {
+            anyhow::bail!("provider 'anthropic' requires Anthropic API-key auth, not OAuth token")
+        }
+        (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
+        ),
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::NoAuth) => Ok(Arc::new(
+            ClaudeCodeProvider::new(selection.model.clone(), cwd.to_path_buf()),
+        )),
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
+            "provider 'claude-code' uses Claude Code CLI subscription auth; refusing API-key auth to avoid accidental API billing"
+        ),
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => anyhow::bail!(
+            "provider 'claude-code' uses user-managed Claude Code CLI auth; magi-code does not store or forward OAuth credentials"
         ),
         (provider_id, ProviderCredential::ApiKey { key }) => {
             let Some(custom) = selected_custom_provider else {
@@ -395,7 +425,7 @@ pub(crate) fn run_provider_once_streaming(
             cwd: options.cwd.to_path_buf(),
         })?;
     }
-    let provider = provider_from_selection(config, &selection)?;
+    let provider = provider_from_selection(config, &selection, options.cwd)?;
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {
             options
@@ -457,14 +487,14 @@ pub(crate) fn run_provider_once_streaming(
         config.paths.clone(),
         Arc::new({
             let paths = config.paths.clone();
-            move |selection: &ProviderSelection| {
+            move |selection: &ProviderSelection, cwd: &Path| {
                 let provider_config = crate::config::load_effective_provider_selection(
                     paths.clone(),
                     &selection.provider,
                     &selection.model,
                 )?;
                 let provider_selection = ProviderSelection::from_config(&provider_config)?;
-                provider_from_selection(&provider_config, &provider_selection)
+                provider_from_selection(&provider_config, &provider_selection, cwd)
             }
         }),
     );
@@ -581,7 +611,7 @@ mod primary_agent_tests {
 
         assert_eq!(
             error,
-            "unsupported provider 'unsupported'; supported providers: 'openai-codex' and configured custom providers"
+            "unsupported provider 'unsupported'; supported providers: 'openai-codex', 'anthropic', 'claude-code' and configured custom providers"
         );
     }
 
@@ -659,6 +689,83 @@ mod primary_agent_tests {
         };
         apply_cached_context_window_if_eligible(&mut budget, &config, &unsupported, None);
         assert_eq!(budget.max_tokens, 10);
+    }
+
+    #[test]
+    fn provider_from_selection_constructs_anthropic_provider() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(crate::providers::ANTHROPIC_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: Some("anthropic-key".to_string()),
+            auth: Some(ProviderCredential::ApiKey {
+                key: "anthropic-key".to_string(),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let selection = ProviderSelection::from_config(&config).unwrap();
+
+        let _provider = provider_from_selection(&config, &selection, temp.path()).unwrap();
+    }
+
+    #[test]
+    fn provider_from_selection_constructs_claude_code_provider() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::NoAuth),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let selection = ProviderSelection::from_config(&config).unwrap();
+
+        let _provider = provider_from_selection(&config, &selection, temp.path()).unwrap();
+    }
+
+    #[test]
+    fn claude_code_rejects_api_key_and_oauth_credentials() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for auth in [
+            ProviderCredential::ApiKey {
+                key: "api-key".to_string(),
+            },
+            ProviderCredential::OAuth {
+                access: "oauth".to_string(),
+                account_id: None,
+            },
+        ] {
+            let config = EffectiveConfig {
+                provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
+                model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
+                no_color: false,
+                file_autocomplete_respects_gitignore: true,
+                custom_providers: BTreeMap::new(),
+                thinking_level: crate::thinking::ThinkingLevel::Default,
+                api_key: None,
+                auth: Some(auth),
+                paths: McPaths::from_root(temp.path().join("mc")),
+            };
+            let selection = ProviderSelection {
+                provider: crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
+                model: crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string(),
+            };
+
+            let error = match provider_from_selection(&config, &selection, temp.path()) {
+                Ok(_) => panic!("claude-code accepted unsupported credential"),
+                Err(error) => error.to_string(),
+            };
+
+            assert!(error.contains("claude-code"), "{error}");
+        }
     }
 
     #[test]

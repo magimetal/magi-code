@@ -4,6 +4,16 @@
     "model": "gpt-5.5",
     "thinking_level": "default"
   },
+  "selected_model_examples": [
+    {
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-5-20250929"
+    },
+    {
+      "provider": "claude-code",
+      "model": "sonnet"
+    }
+  ],
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
   "tui": {
