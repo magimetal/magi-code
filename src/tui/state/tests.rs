@@ -761,7 +761,7 @@ fn activity_tree_cache_invalidates_after_expansion_change() {
 }
 
 #[test]
-fn activity_tree_shows_subagent_reasoning_lines_as_children() {
+fn activity_tree_shows_subagent_reasoning_group_as_child() {
     let mut state = MissionControlState::default();
     let task = ActivityId::new("subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
@@ -777,8 +777,19 @@ fn activity_tree_shows_subagent_reasoning_lines_as_children() {
         kind: ActivityKind::Assistant,
         status: ActivityStatus::Success,
         metadata: ActivityMetadata {
-            label: "reasoning: checked inputs".to_string(),
-            detail: Some("checked inputs".to_string()),
+            label: "reasoning summaries ×2".to_string(),
+            detail: Some("1. checked inputs\n2. verified output".to_string()),
+            fields: Vec::new(),
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("subagents/g1/reasoning/1"),
+        parent_id: Some(task.clone()),
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata {
+            label: "reasoning summaries ×3".to_string(),
+            detail: Some("1. checked inputs\n2. verified output\n3. planned fix".to_string()),
             fields: Vec::new(),
         },
     });
@@ -789,11 +800,12 @@ fn activity_tree_shows_subagent_reasoning_lines_as_children() {
     assert_eq!(visible[1].0, 1);
     state.selected = 1;
     let detail = state.selected_activity_text();
+    assert!(detail.contains("label: reasoning summaries ×3"), "{detail}");
+    assert!(detail.contains("summary: 3 lines"), "{detail}");
     assert!(
-        detail.contains("label: reasoning: checked inputs"),
+        detail.contains("Detail\n1. checked inputs\n2. verified output\n3. planned fix"),
         "{detail}"
     );
-    assert!(detail.contains("summary: checked inputs"), "{detail}");
 }
 
 #[test]

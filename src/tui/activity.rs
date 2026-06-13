@@ -45,15 +45,29 @@ pub(crate) fn activity_detail_lines(node: &ActivityNode) -> ActivityDetailLines 
             normalize_inline_separators(&redact_sensitive_text(&node.metadata.label)),
         ),
     ];
+    let mut body = Vec::new();
 
     if let Some(detail) = &node.metadata.detail {
-        summary.push(field_line(
-            "summary",
-            normalize_inline_separators(&redact_sensitive_text(detail)),
-        ));
+        let redacted_detail = redact_sensitive_text(detail);
+        let detail_lines = redacted_detail.lines().collect::<Vec<_>>();
+        if detail_lines.len() > 1 && node.metadata.label.starts_with("reasoning summaries ×") {
+            summary.push(field_line(
+                "summary",
+                format!("{} lines", detail_lines.len()),
+            ));
+            if !body.is_empty() {
+                body.push(DisplayLine::plain(""));
+            }
+            body.push(section_line("Detail"));
+            body.extend(detail_lines.into_iter().map(DisplayLine::plain));
+        } else {
+            summary.push(field_line(
+                "summary",
+                normalize_inline_separators(&redacted_detail),
+            ));
+        }
     }
 
-    let mut body = Vec::new();
     if !node.metadata.fields.is_empty() {
         body.push(section_line("Metadata"));
         for (key, value) in &node.metadata.fields {
