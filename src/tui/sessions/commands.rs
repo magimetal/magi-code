@@ -274,11 +274,18 @@ pub(crate) fn execute_switch_session_command(
         ));
     }
     let session = shell_state.session_manager.open(session_id)?;
-    let events = session.read_events()?;
+    let tolerant = session.read_events_tolerant()?;
+    let events = tolerant.events;
     drain_stale_tui_events(receiver);
     shell_state.current_session = Some(session);
     ui_state.reset_for_new_session();
     history::hydrate_session_history(ui_state, &events);
+    for diagnostic in tolerant.diagnostics {
+        ui_state.apply_output_event(&crate::output::OutputEvent::Diagnostic {
+            level: "warning".to_string(),
+            message: diagnostic.message,
+        });
+    }
     apply_footer_context(
         ui_state,
         shell_state.current_session.as_ref(),
@@ -719,6 +726,63 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         assert!(session_picker_rows(&manager, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn selecting_session_tolerates_malformed_jsonl_lines() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let prompt = crate::sessions::SessionEvent::new(
+            "user_input",
+            target.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({"text":"target prompt"}),
+        );
+        fs::create_dir_all(target.path().parent().unwrap()).unwrap();
+        fs::write(
+            target.path(),
+            format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
+        )
+        .unwrap();
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let mut shell_state = ShellState::new(
+            manager,
+            Some(active.clone()),
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: "openai".to_string(),
+            },
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        let status =
+            execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
+                .unwrap();
+
+        assert!(status.contains("switched session"));
+        assert_eq!(shell_state.active_session_id(), Some(target.id()));
+        assert!(
+            ui_state
+                .transcript
+                .contains(&"you: target prompt".to_string())
+        );
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line.contains("failed to parse session JSONL"))
+        );
     }
 
     #[test]

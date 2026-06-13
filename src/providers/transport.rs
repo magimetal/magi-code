@@ -14,7 +14,7 @@ use std::{
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 

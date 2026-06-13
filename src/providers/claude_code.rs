@@ -607,10 +607,6 @@ mod tests {
     use serde_json::json;
     use std::{fs, io::Cursor, path::Path, time::Instant};
 
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
     #[test]
     fn claude_code_spawn_builds_expected_command() {
         let provider = ClaudeCodeProvider::new("sonnet", "/tmp/project");
@@ -893,7 +889,13 @@ mod tests {
 
     #[test]
     fn claude_code_spawn_removes_api_key_env_vars() {
-        let _lock = ENV_LOCK.lock().unwrap();
+        let _lock = crate::test_support::env::env_lock();
+        let _saved = [
+            crate::test_support::env::SavedEnvVar::capture("ANTHROPIC_API_KEY"),
+            crate::test_support::env::SavedEnvVar::capture("ANTHROPIC_AUTH_TOKEN"),
+            crate::test_support::env::SavedEnvVar::capture("OPENAI_API_KEY"),
+            crate::test_support::env::SavedEnvVar::capture("MC_API_KEY"),
+        ];
         let temp = tempfile::TempDir::new().unwrap();
         let env_path = temp.path().join("env.txt");
         let fake = write_fake_claude(
@@ -904,25 +906,16 @@ mod tests {
             ),
         );
         let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
-        unsafe {
-            std::env::set_var("ANTHROPIC_API_KEY", "anthropic-secret");
-            std::env::set_var("ANTHROPIC_AUTH_TOKEN", "anthropic-auth-secret");
-            std::env::set_var("OPENAI_API_KEY", "openai-secret");
-            std::env::set_var("MC_API_KEY", "mc-secret");
-        }
-
+        crate::test_support::env::set_env_var("ANTHROPIC_API_KEY", "anthropic-secret");
+        crate::test_support::env::set_env_var("ANTHROPIC_AUTH_TOKEN", "anthropic-auth-secret");
+        crate::test_support::env::set_env_var("OPENAI_API_KEY", "openai-secret");
+        crate::test_support::env::set_env_var("MC_API_KEY", "mc-secret");
         provider
             .stream(
                 ProviderRequest::new_without_tools("sonnet", vec![ChatMessage::user("hello")]),
                 &mut |_| Ok(()),
             )
             .unwrap();
-        unsafe {
-            std::env::remove_var("ANTHROPIC_API_KEY");
-            std::env::remove_var("ANTHROPIC_AUTH_TOKEN");
-            std::env::remove_var("OPENAI_API_KEY");
-            std::env::remove_var("MC_API_KEY");
-        }
         let env = fs::read_to_string(env_path).unwrap();
 
         assert!(!env.contains("ANTHROPIC_API_KEY"));

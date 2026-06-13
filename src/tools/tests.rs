@@ -1692,6 +1692,35 @@ fn ffgrep_rg_with_fake_binary_times_out() {
     assert!(result.content.lines().count() <= 10);
 }
 
+#[cfg(unix)]
+#[test]
+fn ffgrep_rg_with_fake_binary_stderr_flood_is_bounded_and_fails() {
+    let (temp, runtime) = runtime();
+    let fake = temp.path().join("fake-rg-stderr");
+    fs::write(
+        &fake,
+        "#!/bin/sh\nprintf 'file:1:match\\n'\ni=0\nwhile [ $i -lt 20000 ]; do\n  printf 'stderr-line-%s\\n' \"$i\" >&2 || true\n  i=$((i + 1))\ndone\nsleep 3\n",
+    )
+    .unwrap();
+    make_executable(&fake);
+
+    let result = runtime
+        .ffgrep_rg_with_bin(
+            "match",
+            temp.path(),
+            Some(10),
+            None,
+            &fake,
+            &AgentCancellation::default(),
+        )
+        .unwrap()
+        .unwrap();
+
+    assert!(!result.success, "{}", result.content);
+    assert_eq!(result.metadata["stderr_truncated"], true);
+    assert!(result.metadata["stderr"].as_str().unwrap().len() <= 16 * 1024);
+}
+
 #[test]
 fn ffgrep_fallback_preserves_context_output() {
     let (temp, runtime) = runtime();
@@ -1702,6 +1731,37 @@ fn ffgrep_fallback_preserves_context_output() {
     assert!(result.content.contains("a.txt:1:one"));
     assert!(result.content.contains("a.txt:2:match"));
     assert!(result.content.contains("a.txt:3:three"));
+}
+
+#[test]
+fn ffgrep_fallback_caps_single_line_before_allocating_full_line() {
+    let (temp, runtime) = runtime();
+    fs::write(
+        temp.path().join("huge-line.txt"),
+        format!("{}match\n", "x".repeat(128 * 1024)),
+    )
+    .unwrap();
+
+    let result = runtime
+        .ffgrep_fallback_with_limits(
+            "match",
+            &temp.path().join("huge-line.txt"),
+            100,
+            0,
+            FfgrepFallbackLimits {
+                max_elapsed: Duration::from_secs(5),
+                max_files: 100,
+                max_bytes: 1024 * 1024,
+                max_line_bytes: 64,
+            },
+            &AgentCancellation::default(),
+        )
+        .unwrap();
+
+    assert!(result.content.is_empty(), "{}", result.content);
+    assert_eq!(result.metadata["truncated"], true);
+    assert_eq!(result.metadata["limit_reason"], "line_bytes");
+    assert!(result.metadata["bytes_scanned"].as_u64().unwrap() <= 8192);
 }
 
 #[test]
@@ -1739,6 +1799,7 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
                 max_elapsed: Duration::from_secs(5),
                 max_files: 1,
                 max_bytes: 1024,
+                max_line_bytes: 1024,
             },
             &AgentCancellation::default(),
         )
@@ -1758,6 +1819,7 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
                 max_elapsed: Duration::from_secs(5),
                 max_files: 100,
                 max_bytes: 1,
+                max_line_bytes: 1024,
             },
             &AgentCancellation::default(),
         )
@@ -1776,6 +1838,7 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
                 max_elapsed: Duration::ZERO,
                 max_files: 100,
                 max_bytes: 1024,
+                max_line_bytes: 1024,
             },
             &AgentCancellation::default(),
         )
@@ -1784,6 +1847,29 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
     assert_eq!(elapsed_bound.metadata["truncated"], true);
     assert_eq!(elapsed_bound.metadata["timed_out"], true);
     assert_eq!(elapsed_bound.metadata["limit_reason"], "elapsed");
+
+    fs::write(
+        temp.path().join("long.txt"),
+        format!("{} match\n", "x".repeat(128)),
+    )
+    .unwrap();
+    let line_bound = runtime
+        .ffgrep_fallback_with_limits(
+            "match",
+            &temp.path().join("long.txt"),
+            100,
+            0,
+            FfgrepFallbackLimits {
+                max_elapsed: Duration::from_secs(5),
+                max_files: 100,
+                max_bytes: 1024,
+                max_line_bytes: 16,
+            },
+            &AgentCancellation::default(),
+        )
+        .unwrap();
+    assert_eq!(line_bound.metadata["truncated"], true);
+    assert_eq!(line_bound.metadata["limit_reason"], "line_bytes");
 }
 
 #[test]

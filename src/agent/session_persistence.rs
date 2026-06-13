@@ -13,6 +13,7 @@ pub(super) struct SessionPersistence<'a> {
     session: Option<&'a Session>,
     cwd: &'a Path,
     warning_emitted: bool,
+    incomplete_marker_attempted: bool,
 }
 
 impl<'a> SessionPersistence<'a> {
@@ -21,6 +22,7 @@ impl<'a> SessionPersistence<'a> {
             session,
             cwd,
             warning_emitted: false,
+            incomplete_marker_attempted: false,
         }
     }
 
@@ -29,6 +31,15 @@ impl<'a> SessionPersistence<'a> {
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
         error: &anyhow::Error,
     ) -> anyhow::Result<()> {
+        if !self.incomplete_marker_attempted {
+            self.incomplete_marker_attempted = true;
+            let _ = try_record_session_event(
+                self.session,
+                self.cwd,
+                SessionEventKind::TurnStatus,
+                serde_json::json!({"status":"incomplete"}),
+            );
+        }
         if self.warning_emitted {
             return Ok(());
         }

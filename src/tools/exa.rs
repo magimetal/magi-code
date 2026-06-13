@@ -607,44 +607,9 @@ mod tests {
     use std::{
         io::{Read, Write},
         net::TcpListener,
-        sync::{Mutex, OnceLock, mpsc},
+        sync::mpsc,
         thread,
     };
-
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-        ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
-    }
-
-    struct SavedEnvVar {
-        name: &'static str,
-        value: Option<std::ffi::OsString>,
-    }
-
-    impl SavedEnvVar {
-        fn capture(name: &'static str) -> Self {
-            Self {
-                name,
-                value: std::env::var_os(name),
-            }
-        }
-    }
-
-    impl Drop for SavedEnvVar {
-        fn drop(&mut self) {
-            match self.value.as_ref() {
-                Some(value) => {
-                    // SAFETY: tests using this guard hold ENV_LOCK until after drop.
-                    unsafe { std::env::set_var(self.name, value) };
-                }
-                None => {
-                    // SAFETY: tests using this guard hold ENV_LOCK until after drop.
-                    unsafe { std::env::remove_var(self.name) };
-                }
-            }
-        }
-    }
 
     fn fake_server(
         response: &'static str,
@@ -702,10 +667,9 @@ mod tests {
 
     #[test]
     fn missing_env_var_reports_exa_api_key_without_secret() {
-        let _guard = env_lock();
-        let _saved_env = SavedEnvVar::capture("EXA_API_KEY");
-        // SAFETY: guarded by process-wide test mutex.
-        unsafe { std::env::remove_var("EXA_API_KEY") };
+        let _guard = crate::test_support::env::env_lock();
+        let _saved_env = crate::test_support::env::SavedEnvVar::capture("EXA_API_KEY");
+        crate::test_support::env::remove_env_var("EXA_API_KEY");
         let temp = tempfile::TempDir::new().unwrap();
         let runtime = ToolRuntime::new(temp.path()).unwrap();
         let result = runtime.dispatch("web_search", json!({"query":"rust"}));

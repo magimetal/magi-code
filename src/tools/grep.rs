@@ -177,7 +177,8 @@ impl ToolRuntime {
             if let Some(status) = child.try_wait()? {
                 break CleanupOutcome::completed(Some(status));
             }
-            if stdout_truncated.load(Ordering::Relaxed) {
+            if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed)
+            {
                 // Performance-sensitive: bounded output plus termination avoids rg stalls; change only with a proven faster equivalent.
                 break terminate_child_tree_and_wait(&mut child)?;
             }
@@ -207,24 +208,26 @@ impl ToolRuntime {
         let returned_lines = lines.len();
         let content = lines.join("\n");
         let locally_truncated = stdout_truncated.load(Ordering::Relaxed);
+        let stderr_locally_truncated = stderr_truncated.load(Ordering::Relaxed);
         let truncated = stdout.lines().count() > returned_lines || locally_truncated;
         let intentional_local_truncation = locally_truncated && returned_lines > 0;
+        let success = ffgrep_rg_success(
+            timed_out,
+            stdout_reader_timed_out,
+            stderr_reader_timed_out,
+            cleanup_warning.as_deref(),
+            cleanup
+                .status
+                .as_ref()
+                .is_some_and(|status| status.success()),
+            cleanup.status.as_ref().and_then(|status| status.code()),
+            intentional_local_truncation,
+        ) && !stderr_locally_truncated;
         Ok(Some(ToolResult {
             tool_name: tool_name::FFGREP.to_string(),
-            success: ffgrep_rg_success(
-                timed_out,
-                stdout_reader_timed_out,
-                stderr_reader_timed_out,
-                cleanup_warning.as_deref(),
-                cleanup
-                    .status
-                    .as_ref()
-                    .is_some_and(|status| status.success()),
-                cleanup.status.as_ref().and_then(|status| status.code()),
-                intentional_local_truncation,
-            ),
+            success,
             content,
-            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, (meta::CLEANUP_WARNING): cleanup_warning}),
+            metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, "stderr_truncated": stderr_locally_truncated, (meta::CLEANUP_WARNING): cleanup_warning}),
             display: ToolResultDisplay::default(),
         }))
     }
@@ -379,7 +382,20 @@ fn process_ffgrep_fallback_file(
     let file_start = scan.matches.len();
     let mut previous: VecDeque<(usize, String)> = VecDeque::new();
     let mut after_remaining = 0usize;
-    for (index, line) in BufReader::new(handle).lines().enumerate() {
+    let mut reader = BufReader::new(handle);
+    let mut index = 0usize;
+    loop {
+        let line = read_ffgrep_fallback_line(&mut reader, request.limits.max_line_bytes)?;
+        let (mut raw_line, read) = match line {
+            FfgrepFallbackLine::Eof => break,
+            FfgrepFallbackLine::Line { bytes, bytes_read } => (bytes, bytes_read),
+            FfgrepFallbackLine::TooLong { bytes_read } => {
+                scan.bytes_scanned = scan.bytes_scanned.saturating_add(bytes_read as u64);
+                scan.truncated = true;
+                scan.limit_reason = Some("line_bytes");
+                return Ok(());
+            }
+        };
         request.cancellation.check()?;
         if request.start.elapsed() >= request.limits.max_elapsed {
             scan.timed_out = true;
@@ -387,21 +403,28 @@ fn process_ffgrep_fallback_file(
             scan.limit_reason = Some("elapsed");
             return Ok(());
         }
-        let Ok(line) = line else {
-            scan.matches.truncate(file_start);
-            return Ok(());
-        };
-        scan.bytes_scanned = scan.bytes_scanned.saturating_add(line.len() as u64 + 1);
+        scan.bytes_scanned = scan.bytes_scanned.saturating_add(read as u64);
         if scan.bytes_scanned > request.limits.max_bytes {
             scan.truncated = true;
             scan.limit_reason = Some("bytes");
             return Ok(());
         }
-        if line.contains('\0') {
+        if raw_line.contains(&0) {
             scan.matches.truncate(file_start);
             return Ok(());
         }
-        let line_no = index + 1;
+        if raw_line.ends_with(b"\n") {
+            raw_line.pop();
+            if raw_line.ends_with(b"\r") {
+                raw_line.pop();
+            }
+        }
+        let Ok(line) = std::str::from_utf8(&raw_line).map(str::to_string) else {
+            scan.matches.truncate(file_start);
+            return Ok(());
+        };
+        index += 1;
+        let line_no = index;
         if request.regex.is_match(&line) {
             for (ctx_no, ctx_line) in &previous {
                 push_ffgrep_match(
@@ -451,6 +474,42 @@ fn process_ffgrep_fallback_file(
         }
     }
     Ok(())
+}
+
+enum FfgrepFallbackLine {
+    Eof,
+    Line { bytes: Vec<u8>, bytes_read: usize },
+    TooLong { bytes_read: usize },
+}
+
+fn read_ffgrep_fallback_line(
+    reader: &mut impl BufRead,
+    max_line_bytes: usize,
+) -> std::io::Result<FfgrepFallbackLine> {
+    let mut bytes = Vec::new();
+    let mut bytes_read = 0usize;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return if bytes.is_empty() {
+                Ok(FfgrepFallbackLine::Eof)
+            } else {
+                Ok(FfgrepFallbackLine::Line { bytes, bytes_read })
+            };
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let take = newline.map_or(available.len(), |position| position + 1);
+        bytes_read = bytes_read.saturating_add(take);
+        if bytes.len().saturating_add(take) > max_line_bytes {
+            reader.consume(take);
+            return Ok(FfgrepFallbackLine::TooLong { bytes_read });
+        }
+        bytes.extend_from_slice(&available[..take]);
+        reader.consume(take);
+        if newline.is_some() {
+            return Ok(FfgrepFallbackLine::Line { bytes, bytes_read });
+        }
+    }
 }
 
 fn ffgrep_rg_success(

@@ -125,20 +125,53 @@ fn strip_control_sequences(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            while let Some(next) = chars.peek().copied() {
-                chars.next();
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
+        if ch != '\u{1b}' {
+            if ch.is_control() && !matches!(ch, '\n' | '\t' | '\r') {
+                continue;
             }
-        } else if ch.is_control() && ch != '\n' && ch != '\t' {
-            continue;
-        } else {
             out.push(ch);
+            continue;
+        }
+
+        match chars.peek().copied() {
+            Some('[') => {
+                chars.next();
+                consume_csi(&mut chars);
+            }
+            Some(']') | Some('P') | Some('^') | Some('_') | Some('X') => {
+                chars.next();
+                consume_string_control(&mut chars);
+            }
+            Some(ch) if ('@'..='_').contains(&ch) => {
+                chars.next();
+            }
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
         }
     }
     out
+}
+
+fn consume_csi(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    for ch in chars.by_ref() {
+        if ('@'..='~').contains(&ch) {
+            break;
+        }
+    }
+}
+
+fn consume_string_control(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    while let Some(ch) = chars.next() {
+        if ch == '\u{7}' {
+            break;
+        }
+        if ch == '\u{1b}' && chars.peek().copied() == Some('\\') {
+            chars.next();
+            break;
+        }
+    }
 }
 
 pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'static str, &str)> {
@@ -457,4 +490,43 @@ fn char_display_width(ch: char) -> usize {
 
 pub(crate) fn usize_to_u16_saturating(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+#[cfg(test)]
+mod sanitizer_tests {
+    use super::sanitize_preview;
+
+    #[test]
+    fn sanitizer_strips_osc52_osc8_and_window_title() {
+        let input = concat!(
+            "safe\tspace\n",
+            "\u{1b}]52;c;c2VjcmV0\u{7}",
+            "\u{1b}]8;;https://example.test\u{1b}\\link\u{1b}]8;;\u{1b}\\",
+            "\u{1b}]0;secret title\u{7}",
+            "done"
+        );
+
+        let sanitized = sanitize_preview(input);
+
+        assert_eq!(sanitized, "safe\tspace\nlinkdone");
+    }
+
+    #[test]
+    fn sanitizer_strips_dcs_pm_apc_sos_and_single_char_escape() {
+        let input = concat!(
+            "a",
+            "\u{1b}Pignored\u{1b}\\",
+            "b",
+            "\u{1b}^ignored\u{7}",
+            "c",
+            "\u{1b}_ignored\u{7}",
+            "d",
+            "\u{1b}Xignored\u{7}",
+            "e",
+            "\u{1b}7",
+            "f"
+        );
+
+        assert_eq!(sanitize_preview(input), "abcdef");
+    }
 }

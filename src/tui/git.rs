@@ -3,8 +3,9 @@ use crate::{
     tui::state::{GitChangedFile, GitPaneStatus},
 };
 use std::{
+    fs::{File, Metadata},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -233,10 +234,61 @@ fn diff_command(path: &str, kind: DiffKind) -> GitCommandSpec {
 }
 
 fn untracked_file_contents(cwd: &Path, row: &GitChangedFile) -> String {
-    match std::fs::read(cwd.join(&row.path)) {
-        Ok(bytes) => redact_sensitive_text(&String::from_utf8_lossy(&bytes)),
+    let path = cwd.join(&row.path);
+    let (path, metadata) = match safe_untracked_preview_path(cwd, &path) {
+        Ok(value) => value,
+        Err(error) => {
+            return redact_sensitive_text(&format!("Untracked file read failed: {error}"));
+        }
+    };
+    if metadata.len() > DIFF_OUTPUT_CAP as u64 {
+        return redact_sensitive_text(&format!(
+            "Untracked file is {} bytes; preview limit is {DIFF_OUTPUT_CAP} bytes",
+            metadata.len()
+        ));
+    }
+    match read_untracked_preview(&path) {
+        Ok((bytes, truncated)) => {
+            let mut text = redact_sensitive_text(&String::from_utf8_lossy(&bytes));
+            if truncated {
+                text = output_with_truncation(&text, true);
+            }
+            text
+        }
         Err(error) => redact_sensitive_text(&format!("Untracked file read failed: {error}")),
     }
+}
+
+fn safe_untracked_preview_path(cwd: &Path, path: &Path) -> std::io::Result<(PathBuf, Metadata)> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "untracked symlink previews are not allowed",
+        ));
+    }
+
+    let cwd = cwd.canonicalize()?;
+    let path = path.canonicalize()?;
+    if !path.starts_with(&cwd) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "untracked file preview path escapes repository",
+        ));
+    }
+
+    Ok((path, metadata))
+}
+
+fn read_untracked_preview(path: &Path) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut reader = File::open(path)?.take(DIFF_OUTPUT_CAP as u64 + 1);
+    let mut bytes = Vec::with_capacity(DIFF_OUTPUT_CAP.min(READ_CHUNK_SIZE));
+    reader.read_to_end(&mut bytes)?;
+    let truncated = bytes.len() > DIFF_OUTPUT_CAP;
+    if truncated {
+        bytes.truncate(DIFF_OUTPUT_CAP);
+    }
+    Ok((bytes, truncated))
 }
 
 fn diff_section(cwd: &Path, title: &str, spec: GitCommandSpec) -> String {
@@ -479,6 +531,85 @@ mod tests {
         assert!(diff.contains("visible line"), "{diff}");
         assert!(!diff.contains("supersecret123"), "{diff}");
         assert!(diff.contains("password=<redacted>"), "{diff}");
+    }
+
+    #[test]
+    fn diff_collector_bounds_large_untracked_file_contents() {
+        let repo = git_repo();
+        fs::write(
+            repo.path().join("large.txt"),
+            vec![b'x'; DIFF_OUTPUT_CAP + 1],
+        )
+        .unwrap();
+        let row = GitChangedFile {
+            status: "??".to_string(),
+            path: "large.txt".to_string(),
+            staged: false,
+            unstaged: false,
+            untracked: true,
+        };
+
+        let diff = collect_diff(repo.path(), &row);
+
+        assert!(diff.contains("preview limit"), "{diff}");
+        assert!(!diff.contains(&"x".repeat(1024)), "{diff}");
+    }
+
+    #[test]
+    fn diff_collector_refuses_untracked_path_traversal() {
+        let repo = git_repo();
+        let outside = tempfile::Builder::new()
+            .prefix("outside")
+            .tempdir_in(repo.path().parent().unwrap())
+            .unwrap();
+        fs::write(outside.path().join("outside.txt"), "outside secret\n").unwrap();
+        let outside_dir = outside.path().file_name().unwrap().to_string_lossy();
+        let row = GitChangedFile {
+            status: "??".to_string(),
+            path: format!("../{outside_dir}/outside.txt"),
+            staged: false,
+            unstaged: false,
+            untracked: true,
+        };
+
+        let diff = collect_diff(repo.path(), &row);
+
+        assert!(diff.contains("escapes repository"), "{diff}");
+        assert!(!diff.contains("outside secret"), "{diff}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diff_collector_refuses_untracked_symlink_to_outside_file() {
+        let repo = git_repo();
+        let outside = TempDir::new().unwrap();
+        let outside_file = outside.path().join("outside.txt");
+        fs::write(&outside_file, "outside secret\n").unwrap();
+        std::os::unix::fs::symlink(&outside_file, repo.path().join("link.txt")).unwrap();
+        let row = GitChangedFile {
+            status: "??".to_string(),
+            path: "link.txt".to_string(),
+            staged: false,
+            unstaged: false,
+            untracked: true,
+        };
+
+        let diff = collect_diff(repo.path(), &row);
+
+        assert!(diff.contains("symlink previews are not allowed"), "{diff}");
+        assert!(!diff.contains("outside secret"), "{diff}");
+    }
+
+    #[test]
+    fn untracked_preview_reader_caps_bytes_even_if_metadata_allows_read() {
+        let repo = git_repo();
+        let path = repo.path().join("cap.txt");
+        fs::write(&path, vec![b'x'; DIFF_OUTPUT_CAP + 1]).unwrap();
+
+        let (bytes, truncated) = read_untracked_preview(&path).unwrap();
+
+        assert_eq!(bytes.len(), DIFF_OUTPUT_CAP);
+        assert!(truncated);
     }
 
     #[test]

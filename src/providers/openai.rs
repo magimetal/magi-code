@@ -22,7 +22,8 @@ use std::time::Instant;
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
-    sync::{Arc, OnceLock},
+    io::Read,
+    sync::{Arc, OnceLock, mpsc},
     time::Duration,
 };
 
@@ -115,9 +116,17 @@ impl<T> OpenAiCompatibleProvider<T> {
     }
 
     pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
-        let text = fetch_model_catalog_response_text(
+        self.discover_model_catalog_cancellable(&AgentCancellation::default())
+    }
+
+    pub fn discover_model_catalog_cancellable(
+        &self,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let text = fetch_model_catalog_response_text_cancellable(
             self.build_model_catalog_request(),
             &self.provider_id,
+            cancellation,
         )?;
         parse_openai_compatible_model_catalog_response(&self.provider_id, &text)
     }
@@ -238,8 +247,18 @@ impl<T> OpenAiCodexProvider<T> {
     }
 
     pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
-        let text =
-            fetch_model_catalog_response_text(self.build_model_catalog_request()?, "openai-codex")?;
+        self.discover_model_catalog_cancellable(&AgentCancellation::default())
+    }
+
+    pub fn discover_model_catalog_cancellable(
+        &self,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let text = fetch_model_catalog_response_text_cancellable(
+            self.build_model_catalog_request()?,
+            "openai-codex",
+            cancellation,
+        )?;
         parse_codex_model_catalog_response(&text)
     }
 
@@ -344,7 +363,38 @@ pub(crate) fn package_user_agent() -> String {
     format!("magi-code/{}", env!("CARGO_PKG_VERSION"))
 }
 
-pub(crate) fn fetch_model_catalog_response_text(
+pub(crate) const MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(crate) fn fetch_model_catalog_response_text_cancellable(
+    request: HttpRequest,
+    provider_id: &str,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<String> {
+    cancellation.check()?;
+    let provider_id = provider_id.to_string();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = sender.send(fetch_model_catalog_response_text_blocking(
+            request,
+            &provider_id,
+        ));
+    });
+
+    const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+    loop {
+        cancellation.check()?;
+        match receiver.recv_timeout(CANCEL_POLL_INTERVAL) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                cancellation.check()?;
+                anyhow::bail!("model discovery worker disconnected")
+            }
+        }
+    }
+}
+
+fn fetch_model_catalog_response_text_blocking(
     request: HttpRequest,
     provider_id: &str,
 ) -> anyhow::Result<String> {
@@ -365,7 +415,16 @@ pub(crate) fn fetch_model_catalog_response_text(
             "{provider_id} model discovery failed for {endpoint} with status {status}: {body}"
         );
     }
-    Ok(response.text()?)
+    let mut bounded = response.take(MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES + 1);
+    let mut text = String::new();
+    bounded.read_to_string(&mut text)?;
+    if text.len() as u64 > MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES {
+        anyhow::bail!(
+            "{provider_id} model discovery response exceeded {} bytes",
+            MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES
+        );
+    }
+    Ok(text)
 }
 
 fn sse_json_headers(token: Option<&str>) -> BTreeMap<String, String> {
@@ -1531,9 +1590,13 @@ mod tests {
             body: Value::Null,
         };
 
-        let error = fetch_model_catalog_response_text(request, "local-ai")
-            .unwrap_err()
-            .to_string();
+        let error = fetch_model_catalog_response_text_cancellable(
+            request,
+            "local-ai",
+            &AgentCancellation::default(),
+        )
+        .unwrap_err()
+        .to_string();
         handle.join().unwrap();
 
         assert!(error.contains("local-ai model discovery failed"), "{error}");
@@ -1548,6 +1611,95 @@ mod tests {
             "{}",
             error.len()
         );
+    }
+
+    #[test]
+    fn model_catalog_success_body_is_bounded() {
+        let body = format!(
+            r#"{{"data":[],"padding":"{}"}}"#,
+            "x".repeat(MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES as usize + 1)
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/v1/models",
+            listener.local_addr().unwrap().port()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_bytes = [0_u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut request_bytes);
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, headers.as_bytes());
+            let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
+        });
+        let request = HttpRequest {
+            method: "GET".to_string(),
+            url,
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        };
+
+        let error = fetch_model_catalog_response_text_cancellable(
+            request,
+            "local-ai",
+            &AgentCancellation::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        handle.join().unwrap();
+
+        assert!(
+            error.contains("model discovery response exceeded"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn model_catalog_fetch_observes_cancellation_during_header_wait() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/v1/models",
+            listener.local_addr().unwrap().port()
+        );
+        let release_server = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_release = std::sync::Arc::clone(&release_server);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut request_bytes = [0_u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut request_bytes);
+            while !server_release.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let request = HttpRequest {
+            method: "GET".to_string(),
+            url,
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        };
+        let (cancellation, handle): (AgentCancellation, AgentCancellationHandle) =
+            AgentCancellation::default().child_token();
+        let canceler = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            handle.cancel();
+        });
+        let started = Instant::now();
+
+        let error =
+            fetch_model_catalog_response_text_cancellable(request, "local-ai", &cancellation)
+                .unwrap_err();
+
+        release_server.store(true, std::sync::atomic::Ordering::SeqCst);
+        canceler.join().unwrap();
+        server.join().unwrap();
+        assert!(is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

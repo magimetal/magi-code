@@ -114,6 +114,7 @@ struct ReplayTurn {
     saw_completed_assistant: bool,
     saw_provider_success_completion: bool,
     saw_provider_failure_diagnostic: bool,
+    saw_turn_incomplete_marker: bool,
     provider_failure_categories: Vec<&'static str>,
     provider_visible_chars: usize,
     original_provider_visible_chars: usize,
@@ -216,6 +217,13 @@ impl ConversationReplayBuilder {
                 self.push_tool_result(event);
             }
             Some(SessionEventKind::Compaction | SessionEventKind::ReasoningSummary) => {}
+            Some(SessionEventKind::TurnStatus) => {
+                if let Some(turn) = self.active_turn.as_mut()
+                    && event.payload.get("status").and_then(Value::as_str) == Some("incomplete")
+                {
+                    turn.saw_turn_incomplete_marker = true;
+                }
+            }
             _ if is_local_only_session_event(event) => {
                 if let Some(category) = diagnostic_provider_failure_category(event)
                     && let Some(turn) = self.active_turn.as_mut()
@@ -246,6 +254,7 @@ impl ConversationReplayBuilder {
             self.pending_tool_call_ids.remove(call_id);
             self.exact_provider_call_ids.remove(call_id);
         }
+        let turn_incomplete = turn.saw_turn_incomplete_marker;
         let committed = turn.saw_completed_assistant || turn.saw_provider_success_completion;
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
@@ -286,9 +295,17 @@ impl ConversationReplayBuilder {
                     turn.original_provider_visible_chars
                 ));
             }
-            if eof && !turn.saw_provider_failure_diagnostic && !oversized {
+            if eof && !turn.saw_provider_failure_diagnostic && !oversized && !turn_incomplete {
                 self.items.extend(pending_user_only_items(&turn.items));
+            } else if turn_incomplete {
+                self.replay_diagnostics.push(format!(
+                    "dropped_incomplete_historical_turn provider_activity_after_user=true chars={}",
+                    turn.original_provider_visible_chars
+                ));
             }
+        } else if turn_incomplete {
+            self.replay_diagnostics
+                .push("dropped_incomplete_historical_user_only_turn".to_string());
         } else if turn.saw_provider_failure_diagnostic || oversized {
             self.replay_diagnostics.push(format!(
                 "skipped_failed_historical_user_only_turn provider_failure={} oversized={} chars={} limit={}",

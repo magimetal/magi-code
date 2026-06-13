@@ -494,10 +494,12 @@ pub(crate) struct FfgrepFallbackLimits {
     pub(crate) max_elapsed: Duration,
     pub(crate) max_files: usize,
     pub(crate) max_bytes: u64,
+    pub(crate) max_line_bytes: usize,
 }
 
 pub(crate) const DEFAULT_FFGREP_FALLBACK_LIMITS: FfgrepFallbackLimits = FfgrepFallbackLimits {
     max_elapsed: Duration::from_secs(5),
     max_files: 10_000,
     max_bytes: 64 * 1024 * 1024,
+    max_line_bytes: 1024 * 1024,
 };

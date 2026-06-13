@@ -26,6 +26,7 @@ pub(crate) enum SessionEventKind {
     ToolResult,
     HookDiagnostic,
     HookLifecycle,
+    TurnStatus,
     ContextCache,
     SessionTitle,
     Compaction,
@@ -44,6 +45,7 @@ impl SessionEventKind {
             Self::ToolResult => "tool_result",
             Self::HookDiagnostic => "hook_diagnostic",
             Self::HookLifecycle => "hook_lifecycle",
+            Self::TurnStatus => "turn_status",
             Self::ContextCache => "context_cache",
             Self::SessionTitle => "session_title",
             Self::Compaction => "compaction",
@@ -62,6 +64,7 @@ impl SessionEventKind {
             "tool_result" => Some(Self::ToolResult),
             "hook_diagnostic" => Some(Self::HookDiagnostic),
             "hook_lifecycle" => Some(Self::HookLifecycle),
+            "turn_status" => Some(Self::TurnStatus),
             "context_cache" => Some(Self::ContextCache),
             "session_title" => Some(Self::SessionTitle),
             "compaction" => Some(Self::Compaction),
@@ -75,6 +78,7 @@ impl SessionEventKind {
             self,
             Self::HookDiagnostic
                 | Self::HookLifecycle
+                | Self::TurnStatus
                 | Self::ContextCache
                 | Self::SessionTitle
                 | Self::Diagnostic

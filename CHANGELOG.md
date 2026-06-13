@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed OpenAI-compatible custom-provider streamed tool calls so OpenCode-style chat completion streams execute completed tool calls even when they end with `finish_reason: "stop"` or `[DONE]` instead of `tool_calls`, while preserving reasoning-content summaries.
+- Fixed reliability/stability edge cases around serialized test environment mutation, bounded provider model-catalog success bodies, tolerant session replay, tool search limits, and incomplete-turn persistence.
 
 ## [0.32.0] - 2026-06-11
 

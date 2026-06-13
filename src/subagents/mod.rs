@@ -960,6 +960,9 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
         Ok(output) => {
             child_sink.finish_assistant(ActivityStatus::Success);
             finisher.finish(config, task_activity_id, ActivityStatus::Success);
+            let mut output_text = output.text;
+            let output_truncated =
+                truncate_string_field(&mut output_text, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
             SubagentTaskResult {
                 id,
                 status: SubagentStatus::Completed,
@@ -971,8 +974,8 @@ fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
                 session_path: session.as_ref().map(|session| session.path().to_path_buf()),
                 total_tokens: output.total_tokens,
                 changed_files: changed_files_from_tool_results(&output.tool_results),
-                output: output.text,
-                output_truncated: false,
+                output: output_text,
+                output_truncated,
                 error: None,
             }
         }
@@ -1643,6 +1646,22 @@ mod tests {
 
     struct TokenUsageProvider;
 
+    struct LargeOutputProvider;
+
+    impl Provider for LargeOutputProvider {
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_event(ProviderEvent::TextDelta(
+                "x".repeat(SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT + 1024),
+            ))?;
+            on_event(ProviderEvent::Done)?;
+            Ok(())
+        }
+    }
+
     impl Provider for TokenUsageProvider {
         fn stream(
             &self,
@@ -1781,6 +1800,35 @@ mod tests {
             path: PathBuf::from(format!("{id}.md")),
             prompt: prompt.to_string(),
         }
+    }
+
+    #[test]
+    fn run_parallel_subagents_caps_large_child_output_in_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let output = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "large child output".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            config(Arc::new(LargeOutputProvider), temp.path()),
+        )
+        .unwrap();
+
+        let result = &output.results[0];
+        assert_eq!(result.status, SubagentStatus::Completed);
+        assert!(result.output_truncated);
+        assert!(result.output.chars().count() <= SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+        assert!(
+            result
+                .output
+                .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
+        );
     }
 
     #[test]

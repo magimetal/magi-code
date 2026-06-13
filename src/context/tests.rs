@@ -226,6 +226,39 @@ fn cache_rejects_absolute_or_prefixed_keys() {
 }
 
 #[test]
+fn conversation_replay_drops_incomplete_marked_user_only_turn() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    for (kind, payload) in [
+        (
+            SessionEventKind::UserInput,
+            json!({"text":"unreliable prompt"}),
+        ),
+        (SessionEventKind::TurnStatus, json!({"status":"incomplete"})),
+    ] {
+        session
+            .append(&SessionEvent::new_kind(
+                kind,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert!(replay.items.is_empty());
+    assert!(
+        replay
+            .replay_diagnostics
+            .iter()
+            .any(|message| { message.contains("dropped_incomplete_historical_user_only_turn") })
+    );
+}
+
+#[test]
 fn full_conversation_replay_reads_all_provider_visible_events_in_order() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

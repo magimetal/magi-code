@@ -4,7 +4,10 @@ use crate::{
     providers::{
         ANTHROPIC_PROVIDER, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
         ProviderEvent, ProviderRequest, ProviderToolResult, ToolCall, Usage,
-        openai::{fetch_model_catalog_response_text, package_user_agent, response_instructions},
+        openai::{
+            fetch_model_catalog_response_text_cancellable, package_user_agent,
+            response_instructions,
+        },
         openai_stream::{
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
         },
@@ -67,9 +70,17 @@ impl<T> AnthropicProvider<T> {
     }
 
     pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
-        let text = fetch_model_catalog_response_text(
+        self.discover_model_catalog_cancellable(&AgentCancellation::default())
+    }
+
+    pub fn discover_model_catalog_cancellable(
+        &self,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let text = fetch_model_catalog_response_text_cancellable(
             self.build_model_catalog_request(),
             ANTHROPIC_PROVIDER,
+            cancellation,
         )?;
         parse_anthropic_model_catalog_response(&text)
     }

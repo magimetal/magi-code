@@ -3,11 +3,13 @@ use crate::{
     subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
     thinking::ThinkingLevel,
 };
+use anyhow::Context;
 use serde::{Deserialize, Serialize, de};
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 use super::{
@@ -617,7 +619,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     mutate: impl FnOnce(&mut Settings),
 ) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
-    let original = fs::read_to_string(&paths.settings_file).unwrap_or_else(|_| "{}".to_string());
+    let settings_lock = settings_file_lock(&paths.settings_file)?;
+    let _settings_guard = settings_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
+    let original = read_settings_text_or_empty(&paths.settings_file)?;
     let mut raw: serde_json::Value = serde_json::from_str(&original)?;
     if !raw.is_object() {
         raw = serde_json::json!({});
@@ -713,11 +719,48 @@ pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()
 }
 
 fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
-    if !path.exists() {
-        return Ok(None);
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
     }
-    let text = fs::read_to_string(path)?;
-    Ok(Some(serde_json::from_str(&text)?))
+}
+
+fn read_settings_text_or_empty(path: &Path) -> anyhow::Result<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("{}".to_string()),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
+}
+
+static SETTINGS_FILE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+
+fn settings_file_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
+    let key = normalize_settings_lock_path(path);
+    let registry = SETTINGS_FILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut locks = registry
+        .lock()
+        .map_err(|_| anyhow::anyhow!("settings lock registry was poisoned"))?;
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return Ok(lock);
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    Ok(lock)
+}
+
+fn normalize_settings_lock_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(file_name);
+    }
+    path.to_path_buf()
 }
 
 #[cfg(test)]
@@ -896,6 +939,60 @@ mod tests {
                 "legacy key survived: {legacy_key}"
             );
         }
+    }
+
+    #[test]
+    fn settings_read_defaults_only_when_file_is_missing() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        assert_eq!(read_settings(&paths).unwrap(), Settings::default());
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir(&paths.settings_file).unwrap();
+
+        let error = read_settings(&paths).unwrap_err().to_string();
+
+        assert!(error.contains("failed to read"), "{error}");
+    }
+
+    #[test]
+    fn concurrent_settings_updates_preserve_independent_fields() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let left = paths.clone();
+        let right = paths.clone();
+        let left = std::thread::spawn(move || {
+            update_settings_preserving_unknown_top_level_fields(&left, |settings| {
+                settings.selected_model.provider = Some("provider-a".to_string());
+            })
+            .unwrap();
+        });
+        let right = std::thread::spawn(move || {
+            update_settings_preserving_unknown_top_level_fields(&right, |settings| {
+                settings.session_titles = SessionTitleSettings {
+                    enabled: true,
+                    provider: Some("title-provider".to_string()),
+                    model: Some("title-model".to_string()),
+                };
+            })
+            .unwrap();
+        });
+        left.join().unwrap();
+        right.join().unwrap();
+
+        let settings = read_settings(&paths).unwrap();
+        assert_eq!(
+            settings.selected_model.provider.as_deref(),
+            Some("provider-a")
+        );
+        assert!(settings.session_titles.enabled);
+        assert_eq!(
+            settings.session_titles.provider.as_deref(),
+            Some("title-provider")
+        );
+        assert_eq!(
+            settings.session_titles.model.as_deref(),
+            Some("title-model")
+        );
     }
 
     #[test]

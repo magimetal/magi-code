@@ -7,6 +7,12 @@
 - Primary-agent prompt title render tests live in `src/tui/render/mod.rs` under `primary_agent_render_tests`; run them by bare test names (`cargo test render_prompt_shows_agent_none_by_default`, `cargo test render_prompt_shows_selected_primary_agent_name`) because `tui::render::tests::...` filters zero tests.
 - `src/tui/render/prompt.rs` tests should initialize changed `MissionControlState` fields with struct update syntax; `cargo clippy --all-targets --all-features -- -D warnings` denies `field_reassign_with_default` in test code.
 
+## Reliability repairs
+
+- Shared test process environment mutation guard lives in `src/test_support/env.rs`; tests that call Rust 2024 unsafe `std::env::set_var/remove_var` should hold `crate::test_support::env::env_lock()` and use helper setters/removers or `SavedEnvVar`.
+- TUI session switching uses tolerant JSONL replay so malformed lines hydrate valid events and surface sanitized warning diagnostics instead of blocking session selection.
+- Provider success model-catalog bodies are capped by `MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES`; error bodies remain capped through provider transport redaction helpers.
+
 ## Prompt instruction settings
 
 - `settings.json` field `instructions.additional_markdown_paths` flows through `src/cli/mod.rs::run` and `src/test_support/profile_harness.rs::startup_discovery_once` into `instructions::discover_agents_with_additional_markdown`; configured files must be absolute readable UTF-8 `.md` files and are appended after user/repo `AGENTS.md` as `InstructionSourceKind::Configured`.
