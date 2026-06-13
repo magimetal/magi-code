@@ -55,7 +55,7 @@ Static model aliases are available through `/model`: `claude-code/sonnet`, `clau
 
 Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, and optional provider-local `use_responses_endpoint` endpoint mode.
 
-Base URLs must be API roots ending in `/v1`, for example `https://provider.example/v1` or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
+Base URLs must be API roots, for example `https://provider.example/v1`, `https://provider.example/v4`, `https://provider.example/api`, a bare HTTPS host such as `https://provider.example`, or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
 
 Custom providers use `{base_url}/chat/completions` by default. Set non-secret `custom_providers.<id>.use_responses_endpoint` to `true` in `settings.json` to use `{base_url}/responses` instead; model discovery still uses `{base_url}/models`. `/login custom-provider` does not prompt for this in v1, and there is no automatic endpoint detection. `openai-codex` remains separate and unaffected.
 

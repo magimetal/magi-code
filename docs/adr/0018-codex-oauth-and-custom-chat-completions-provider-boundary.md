@@ -57,7 +57,7 @@ Custom provider requests derive:
 - `POST {base_url}/chat/completions` for streaming model interaction.
 - `GET {base_url}/models` for model discovery.
 
-Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected during base URL normalization because custom providers must be configured with an API root ending in `/v1`.
+Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected during base URL normalization because custom providers must be configured with an API root URL such as `/v1`, `/v4`, `/api`, or a bare HTTPS host.
 
 Custom provider request bodies use Chat Completions `messages`, function tool schemas, `tool_choice: "auto"`, and tool-result continuation messages. Streaming parses Chat Completions text deltas, streamed tool-call argument fragments keyed by index/id, terminal `tool_calls` finish reasons, and `[DONE]` completion events.
 

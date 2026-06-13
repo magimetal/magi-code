@@ -50,7 +50,7 @@ Users need a per-custom-provider `settings.json` switch that keeps current Chat 
 - [x] Explicit `use_responses_endpoint: true` targets `{base_url}/responses` for assistant turns using that custom provider.
 - [x] Endpoint selection is provider-local: two custom providers in one settings file can use different endpoint modes in the same process based on selected provider.
 - [x] `openai-codex` continues to target its existing Codex backend Responses URL with OAuth/account headers and is not affected by custom-provider `use_responses_endpoint` settings.
-- [x] Custom-provider base URL validation still rejects endpoint URLs ending in `/responses`, `/models`, `/completions`, or `/chat/completions`; users configure API-root `/v1` only.
+- [x] Custom-provider base URL validation still rejects endpoint URLs ending in `/responses`, `/models`, `/completions`, or `/chat/completions`; users configure an API root such as `/v1`, `/v4`, `/api`, or a bare HTTPS host.
 - [x] Responses-mode custom-provider requests include required model/stream fields and serialize conversation history/tool-call continuation items in provider-consumable order.
 - [x] Responses-mode custom-provider streaming emits the same provider events consumed by agent runtime: text deltas, tool calls, usage when present, and final done.
 - [x] Custom-provider auth remains unchanged: bearer header is included only from configured `api_key_env_var`; no fallback to `OPENAI_API_KEY`, `MC_API_KEY`, CLI API key, or `openai-codex` OAuth is introduced.
@@ -88,7 +88,7 @@ Users configure endpoint mode directly in `~/.mc/settings.json`:
 
 - Omitted or `false` means existing Chat Completions mode.
 - `true` means Responses mode for that custom provider only.
-- `base_url` remains the API root ending in `/v1`; do not put `/responses` or `/chat/completions` in settings.
+- `base_url` remains an API root URL such as `/v1`, `/v4`, `/api`, or a bare HTTPS host; do not put `/responses` or `/chat/completions` in settings.
 - Setting stores no secret. Secret values remain environment variables named by `api_key_env_var`.
 
 ## Completion Evidence

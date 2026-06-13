@@ -36,7 +36,7 @@
 
 ## Provider and tool boundaries
 
-- Custom provider model-catalog tests must use `base_url` ending in `/v1`; `OpenAiCompatibleProvider::custom` appends `/models` to that API root and settings validation rejects roots without `/v1`.
+- Custom provider model-catalog tests can use any valid `base_url` API root; `OpenAiCompatibleProvider::custom` appends `/models` to that root and settings validation rejects known endpoint URLs (`/responses`, `/models`, `/completions`, `/chat/completions`) without requiring `/v1`.
 - Claude Code subscription access is not Anthropic API-key billing: API keys spend API credits, while Claude Code/Agent SDK flows can use user-managed `claude auth login` or `CLAUDE_CODE_OAUTH_TOKEN` with `claude -p --output-format stream-json`; third-party subscription auth likely needs Anthropic approval, never scrape Claude credential files, and magi-code’s current custom provider path is OpenAI-compatible only, so native Anthropic Messages support needs a first-class provider or bridge.
 - Implemented `claude-code` provider path lives in `src/providers/claude_code.rs`; it spawns `claude -p --output-format stream-json --verbose --include-partial-messages --model <model>` directly, writes prompt over stdin, removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, and `MC_API_KEY` from child env, keeps `CLAUDE_CODE_OAUTH_TOKEN` inherited, and treats tool/permission stream events as fail-closed text-only errors.
 - Tools facade keeps schema/test surface in `src/tools/mod.rs`; runtime state/constructors live in `src/tools/runtime.rs`, result DTOs in `src/tools/result.rs`, and JSON dispatch routing in `src/tools/dispatch.rs`.

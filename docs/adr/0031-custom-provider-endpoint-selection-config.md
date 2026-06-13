@@ -88,7 +88,7 @@ Expected source and documentation impact:
 
 ## Notes
 
-Do not accept endpoint URLs in `base_url` to select protocol shape. `base_url` remains the API root ending in `/v1`; `use_responses_endpoint` selects which request path is appended.
+Do not accept endpoint URLs in `base_url` to select protocol shape. `base_url` remains an API root URL such as `/v1`, `/v4`, `/api`, or a bare HTTPS host; `use_responses_endpoint` selects which request path is appended.
 
 If a provider supports both endpoints, keep the default at Chat Completions unless the user explicitly opts into Responses. Backward compatibility here is not sentimental. It just prevents unnecessary shrapnel.
 

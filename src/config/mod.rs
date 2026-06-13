@@ -748,10 +748,33 @@ mod tests {
             "https://example.test/v1"
         );
         assert_eq!(
+            normalize_custom_provider_base_url("https://example.test/v4").unwrap(),
+            "https://example.test/v4"
+        );
+        assert_eq!(
+            normalize_custom_provider_base_url("https://example.test/v1").unwrap(),
+            "https://example.test/v1"
+        );
+        assert_eq!(
+            normalize_custom_provider_base_url("https://api.example.test/api/v2").unwrap(),
+            "https://api.example.test/api/v2"
+        );
+        assert_eq!(
+            normalize_custom_provider_base_url("https://example.test").unwrap(),
+            "https://example.test"
+        );
+        assert_eq!(
             normalize_custom_provider_base_url("http://localhost:11434/v1").unwrap(),
             "http://localhost:11434/v1"
         );
         assert!(normalize_custom_provider_base_url("https://example.test/v1/responses").is_err());
+        assert!(normalize_custom_provider_base_url("https://example.test/v4/models").is_err());
+        assert!(
+            normalize_custom_provider_base_url("https://example.test/api/completions").is_err()
+        );
+        assert!(
+            normalize_custom_provider_base_url("https://example.test/v2/chat/completions").is_err()
+        );
         assert!(normalize_custom_provider_base_url("http://example.test/v1").is_err());
         let userinfo_error =
             normalize_custom_provider_base_url("https://user:password@example.test/v1")

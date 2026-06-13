@@ -390,7 +390,7 @@ fn prompt_custom_provider_login(
     )?;
     let id = prompt_required_line(line_reader, writer, "provider id> ")?;
     let label = prompt_required_line(line_reader, writer, "display label> ")?;
-    let base_url = prompt_required_line(line_reader, writer, "base URL (https://host/v1)> ")?;
+    let base_url = prompt_required_line(line_reader, writer, "base URL (e.g. https://host/v1)> ")?;
     let env_var = match line_reader.read_line(
         "API key env var name (optional; blank for no auth)> ",
         writer,

@@ -11,6 +11,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added a first-class Anthropic Messages API provider using `ANTHROPIC_API_KEY` or provider-keyed auth records.
 - Added a Claude Code provider that runs the local `claude` CLI with subscription/OAuth credentials while keeping API-key provider credentials isolated.
 
+### Changed
+
+- Relaxed custom-provider base URL validation to allow API roots beyond `/v1`, including `/v4`, `/api`, and bare HTTPS hosts, while still rejecting endpoint URLs.
+
 ### Fixed
 
 - Fixed OpenAI-compatible custom-provider streamed tool calls so OpenCode-style chat completion streams execute completed tool calls even when they end with `finish_reason: "stop"` or `[DONE]` instead of `tool_calls`, while preserving reasoning-content summaries.

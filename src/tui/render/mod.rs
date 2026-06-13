@@ -773,7 +773,7 @@ fn draw_custom_provider_setup(frame: &mut Frame<'_>, area: Rect, state: &Mission
             "2/3",
             "Base URL",
             "Base URL",
-            "Use an API root ending in /v1. https:// is required except localhost http://.",
+            "Use an API root URL (e.g. /v1, /v4). https:// is required except localhost http://.",
             setup.base_url.as_str(),
         ),
         CustomProviderSetupStep::ApiKeyEnvVar => (

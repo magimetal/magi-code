@@ -177,12 +177,7 @@ pub fn normalize_custom_provider_base_url(input: &str) -> anyhow::Result<String>
         || path.ends_with("/completions")
         || path.ends_with("/chat/completions")
     {
-        anyhow::bail!(
-            "custom provider base URL must be an API root ending in /v1, not an endpoint URL"
-        );
-    }
-    if path != "/v1" && !path.ends_with("/v1") {
-        anyhow::bail!("custom provider base URL must be an API root ending in /v1");
+        anyhow::bail!("custom provider base URL must be an API root, not an endpoint URL");
     }
     match parsed.scheme() {
         "https" => Ok(value.to_string()),
