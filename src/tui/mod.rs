@@ -1765,7 +1765,7 @@ impl MissionControlApp {
             }
         }
 
-        let command = tui_submit_command(&prompt);
+        let command = tui_submit_command(&prompt, &self.commands);
         if command.requires_idle() && (self.active_run || self.worker.is_some()) {
             if let Some(message) = command.active_run_error() {
                 let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
@@ -3265,7 +3265,7 @@ mod tests {
                 instructions: Vec::new(),
                 discovered_skills: SkillDiscovery::default(),
                 skills: SkillDiscovery::default(),
-                commands: CommandRegistry::default(),
+                commands: CommandRegistry::mvp(),
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session,
                 cwd: temp.path().to_path_buf(),
@@ -4084,14 +4084,14 @@ mod tests {
     #[test]
     fn prune_sessions_tui_command_captures_args_and_requires_idle() {
         assert_eq!(
-            tui_submit_command(" /prune-sessions 7 "),
+            tui_submit_command(" /prune-sessions 7 ", &CommandRegistry::mvp()),
             TuiSubmitCommand::PruneSessions(Some("7"))
         );
         assert_eq!(
-            tui_submit_command("/prune-sessions"),
+            tui_submit_command("/prune-sessions", &CommandRegistry::mvp()),
             TuiSubmitCommand::PruneSessions(None)
         );
-        let command = tui_submit_command("/prune-sessions 7");
+        let command = tui_submit_command("/prune-sessions 7", &CommandRegistry::mvp());
         assert!(command.requires_idle());
         assert_eq!(
             command.active_run_error(),
@@ -4106,7 +4106,7 @@ mod tests {
             assert_eq!(unsupported_slash_command(&prompt), None, "{prompt}");
             assert!(
                 !matches!(
-                    tui_submit_command(&prompt),
+                    tui_submit_command(&prompt, &CommandRegistry::mvp()),
                     TuiSubmitCommand::Unsupported(_)
                 ),
                 "{prompt}"
@@ -4226,10 +4226,10 @@ mod tests {
     #[test]
     fn submit_help_opens_help_without_worker_or_provider_run() {
         assert_eq!(
-            tui_submit_command(" /help ignored "),
+            tui_submit_command(" /help ignored ", &CommandRegistry::mvp()),
             TuiSubmitCommand::Help
         );
-        assert!(!tui_submit_command("/help").requires_idle());
+        assert!(!tui_submit_command("/help", &CommandRegistry::mvp()).requires_idle());
 
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
