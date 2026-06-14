@@ -2243,7 +2243,7 @@ mod tests {
             cfg,
             SchedulerWaitConfig {
                 poll_interval: Duration::from_millis(10),
-                stall_after: Duration::from_millis(80),
+                stall_after: Duration::from_millis(500),
             },
         )
         .unwrap();

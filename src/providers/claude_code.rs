@@ -1184,7 +1184,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let fake = write_fake_claude(
             temp.path(),
-            "printf '%s' 'api_key=sk-fakeKeyOnlyForRedactionCoverage123' >&2; exit 7",
+            "cat >/dev/null; printf '%s' 'api_key=sk-fakeKeyOnlyForRedactionCoverage123' >&2; exit 7",
         );
         let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
 
