@@ -22,7 +22,9 @@ SCHEMA_VERSION = 1
 REQUIRED_FILES = {
     "agent_mod": Path("src/agent/mod.rs"),
     "agent_prompt": Path("src/agent/prompt.rs"),
-    "provider_openai": Path("src/providers/openai.rs"),
+    "provider_openai_bodies": Path("src/providers/openai/bodies.rs"),
+    "provider_openai_compatible": Path("src/providers/openai/compatible.rs"),
+    "provider_openai_headers": Path("src/providers/openai/headers.rs"),
     "provider_request": Path("src/providers/request.rs"),
     "provider_stream": Path("src/providers/stream.rs"),
 }
@@ -266,7 +268,9 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
     findings: list[Finding] = []
     agent = sources["agent_mod"]
     prompt = sources["agent_prompt"]
-    openai = sources["provider_openai"]
+    bodies = sources["provider_openai_bodies"]
+    compatible = sources["provider_openai_compatible"]
+    headers = sources["provider_openai_headers"]
     request = sources["provider_request"]
     stream = sources["provider_stream"]
 
@@ -386,11 +390,11 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
         )
     )
 
-    responses_fn, responses_line = extract_function(openai, "openai_compatible_responses_body")
+    responses_fn, responses_line = extract_function(bodies, "openai_compatible_responses_body")
     has_prompt_cache_key = '"prompt_cache_key"' in responses_fn or "prompt_cache_key" in responses_fn
     if has_prompt_cache_key and "request" in responses_fn:
         status, severity, evidence, matched = "PASS", "info", "custom Responses body includes prompt_cache_key evidence", "prompt_cache_key"
-        line = openai.line_for("prompt_cache_key", responses_line)
+        line = bodies.line_for("prompt_cache_key", responses_line)
     else:
         status, severity, evidence, matched = "FAIL", "error", "prompt_cache_key not found in custom Responses body builder", None
         line = responses_line
@@ -401,25 +405,25 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             severity,
             "provider_body",
             "custom-responses",
-            openai,
+            bodies,
             line,
             "openai_compatible_responses_body",
             evidence,
             "request cache scope propagates as prompt_cache_key when available",
             "Responses providers cannot get provider-side prompt-cache hits from stable scope.",
             "Emit prompt_cache_key from ProviderRequest cache scope in openai_compatible_responses_body.",
-            ["src/providers/request.rs", "src/providers/openai.rs"],
+            ["src/providers/request.rs", "src/providers/openai/bodies.rs"],
             matched,
         )
     )
 
-    codex_fn, codex_line = extract_function(openai, "codex_responses_body")
-    codex_headers_fn, _ = extract_function(openai, "codex_sse_headers")
+    codex_fn, codex_line = extract_function(bodies, "codex_responses_body")
+    codex_headers_fn, _ = extract_function(headers, "codex_sse_headers")
     codex_scope_pattern = re.compile(r"prompt_cache_key|prompt-cache|cache_scope|cache-scope|prompt_cache_scope|cache_session")
     codex_scope = codex_scope_pattern.search(codex_fn + "\n" + codex_headers_fn)
     if codex_scope:
         status, severity, evidence, matched = "PASS", "info", "Codex body/header path includes cache-scope evidence", codex_scope.group(0)
-        line = openai.line_for(codex_scope.group(0), codex_line)
+        line = bodies.line_for(codex_scope.group(0), codex_line)
     else:
         status, severity, evidence, matched = "FAIL", "error", "Codex request body/headers lack chosen stable cache-scope field or header", None
         line = codex_line
@@ -430,22 +434,22 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             severity,
             "provider_body",
             "openai-codex",
-            openai,
+            bodies,
             line,
             "codex_responses_body/codex_sse_headers",
             evidence,
             "openai-codex requests send a stable non-secret cache scope in the chosen supported shape",
             "Codex requests cannot be statically verified for provider prompt-cache scope reuse.",
             "Choose the Codex-supported cache scope field/header and emit it from non-secret ProviderRequest cache scope.",
-            ["src/providers/request.rs", "src/providers/openai.rs"],
+            ["src/providers/request.rs", "src/providers/openai/bodies.rs", "src/providers/openai/headers.rs"],
             matched,
         )
     )
 
-    chat_fn, chat_line = extract_function(openai, "openai_compatible_chat_completions_body")
+    chat_fn, chat_line = extract_function(bodies, "openai_compatible_chat_completions_body")
     if "stream_options" in chat_fn and "include_usage" in chat_fn:
         status, severity, evidence, matched = "PASS", "info", "Chat Completions body requests stream usage telemetry", "stream_options.include_usage"
-        line = openai.line_for("stream_options", chat_line)
+        line = bodies.line_for("stream_options", chat_line)
     else:
         status, severity, evidence, matched = "WARN", "warning", "Chat Completions body does not explicitly request stream_options.include_usage", None
         line = chat_line
@@ -456,14 +460,14 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             severity,
             "provider_body",
             "custom-chat-completions",
-            openai,
+            bodies,
             line,
             "openai_compatible_chat_completions_body",
             evidence,
             "streaming Chat Completions request asks provider to include usage telemetry",
             "Some providers omit final usage blocks unless stream_options.include_usage is set, hiding cached-token telemetry.",
             "Add stream_options: {include_usage: true} for streaming Chat Completions if provider-compatible.",
-            ["src/providers/openai.rs", "src/providers/stream.rs"],
+            ["src/providers/openai/bodies.rs", "src/providers/stream.rs"],
             matched,
         )
     )
@@ -572,10 +576,10 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
         )
     )
 
-    has_route_split = has_all(openai.code, ["use_responses_endpoint", "chat_completions_url", "responses_url"])
+    has_route_split = has_all(compatible.code, ["use_responses_endpoint", "chat_completions_url", "responses_url"])
     if has_route_split:
         status, severity, evidence, matched = "PASS", "info", "custom provider route split uses use_responses_endpoint for Responses vs Chat Completions", "use_responses_endpoint"
-        line = openai.line_for("use_responses_endpoint")
+        line = compatible.line_for("use_responses_endpoint")
     else:
         status, severity, evidence, matched = "FAIL", "error", "custom provider Responses vs Chat Completions route split not found", None
         line = 1
@@ -586,14 +590,14 @@ def audit_sources(sources: dict[str, SourceFile]) -> list[Finding]:
             severity,
             "provider_routing",
             "custom",
-            openai,
+            compatible,
             line,
             "OpenAiCompatibleProvider::build_http_request",
             evidence,
             "custom provider shape is classifiable as Responses or Chat Completions",
             "Audit would mislabel Chat-only custom providers as missing Responses prompt_cache_key support.",
             "Keep use_responses_endpoint split explicit and report chat/responses criteria separately.",
-            ["src/providers/openai.rs"],
+            ["src/providers/openai/compatible.rs"],
             matched,
         )
     )
@@ -717,7 +721,8 @@ fn build_system_prompt_from_templates(prompt_dir: Option<&Path>, defaults: &Prom
         "pub struct ProviderRequest { pub model: String, pub prompt_cache_key: Option<String> }",
         encoding="utf-8",
     )
-    (root / "src/providers/openai.rs").write_text(
+    (root / "src/providers/openai").mkdir(parents=True)
+    (root / "src/providers/openai/bodies.rs").write_text(
         """
 pub(crate) fn openai_compatible_chat_completions_body(model: &str, request: &ProviderRequest) -> Value {
     json!({"model": model, "stream_options": {"include_usage": true}})
@@ -728,7 +733,17 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
     json!({"model": model, "prompt_cache_key": request.prompt_cache_key})
 }
+""",
+        encoding="utf-8",
+    )
+    (root / "src/providers/openai/headers.rs").write_text(
+        """
 fn codex_sse_headers(token: &str, account_id: &str) -> BTreeMap<String, String> { BTreeMap::new() }
+""",
+        encoding="utf-8",
+    )
+    (root / "src/providers/openai/compatible.rs").write_text(
+        """
 struct OpenAiCompatibleProvider { use_responses_endpoint: bool, chat_completions_url: String, responses_url: String }
 """,
         encoding="utf-8",

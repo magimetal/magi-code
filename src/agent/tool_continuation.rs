@@ -148,7 +148,7 @@ mod tests {
             metadata.fields,
             vec![("bytes".to_string(), "14".to_string())]
         );
-        assert!(!format!("{:?}", metadata).contains("secret payload"));
+        assert!(!format!("{metadata:?}").contains("secret payload"));
     }
 
     #[test]
@@ -166,7 +166,7 @@ mod tests {
             metadata.fields,
             vec![("edit_count".to_string(), "1".to_string())]
         );
-        let debug = format!("{:?}", metadata);
+        let debug = format!("{metadata:?}");
         assert!(!debug.contains("oldText"));
         assert!(!debug.contains("newText"));
         assert!(!debug.contains("secret"));

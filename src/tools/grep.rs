@@ -510,7 +510,7 @@ fn read_ffgrep_fallback_line(
     }
 }
 
-fn ffgrep_rg_success(
+pub(super) fn ffgrep_rg_success(
     timed_out: bool,
     stdout_reader_timed_out: bool,
     stderr_reader_timed_out: bool,

@@ -1,0 +1,164 @@
+use crate::{
+    agent::cancellation::AgentCancellation,
+    model_catalog::ModelCatalogEntry,
+    providers::{
+        HttpRequest,
+        transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
+    },
+};
+use serde_json::Value;
+use std::{io::Read, sync::mpsc, time::Duration};
+
+pub(crate) const MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(crate) fn fetch_model_catalog_response_text_cancellable(
+    request: HttpRequest,
+    provider_id: &str,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<String> {
+    cancellation.check()?;
+    let provider_id = provider_id.to_string();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = sender.send(fetch_model_catalog_response_text_blocking(
+            request,
+            &provider_id,
+        ));
+    });
+
+    const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+    loop {
+        cancellation.check()?;
+        match receiver.recv_timeout(CANCEL_POLL_INTERVAL) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                cancellation.check()?;
+                anyhow::bail!("model discovery worker disconnected")
+            }
+        }
+    }
+}
+
+fn fetch_model_catalog_response_text_blocking(
+    request: HttpRequest,
+    provider_id: &str,
+) -> anyhow::Result<String> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?;
+    let mut builder = client.get(&request.url);
+    for (name, value) in &request.headers {
+        builder = builder.header(name, value);
+    }
+    let response = builder.send()?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let endpoint = sanitize_provider_error_url(&request.url);
+        let body = read_bounded_redacted_response_body(response);
+        anyhow::bail!(
+            "{provider_id} model discovery failed for {endpoint} with status {status}: {body}"
+        );
+    }
+    let mut bounded = response.take(MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES + 1);
+    let mut text = String::new();
+    bounded.read_to_string(&mut text)?;
+    if text.len() as u64 > MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES {
+        anyhow::bail!(
+            "{provider_id} model discovery response exceeded {MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES} bytes"
+        );
+    }
+    Ok(text)
+}
+
+pub(crate) fn parse_openai_compatible_model_catalog_response(
+    provider_id: &str,
+    text: &str,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value: Value = serde_json::from_str(text)?;
+    let data = value.get("data").and_then(Value::as_array).ok_or_else(|| {
+        anyhow::anyhow!("{provider_id} model discovery response missing data array")
+    })?;
+    let mut entries = Vec::new();
+    for item in data {
+        let Some(model) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        entries.push(ModelCatalogEntry::new(provider_id, model));
+    }
+    if entries.is_empty() {
+        anyhow::bail!("{provider_id} model discovery returned no usable models");
+    }
+    Ok(entries)
+}
+
+pub(crate) fn parse_codex_model_catalog_response(
+    text: &str,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value: Value = serde_json::from_str(text)?;
+    let models = value
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            anyhow::anyhow!("openai-codex model discovery response missing models array")
+        })?;
+    let mut entries = Vec::new();
+    for model in models {
+        let Some(slug) = model.get("slug").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if slug.is_empty() {
+            continue;
+        }
+        if model
+            .get("supported_in_api")
+            .and_then(Value::as_bool)
+            .is_some_and(|supported| !supported)
+        {
+            continue;
+        }
+        if model
+            .get("visibility")
+            .and_then(Value::as_str)
+            .is_some_and(is_hidden_visibility)
+        {
+            continue;
+        }
+        let mut entry = ModelCatalogEntry::new_codex(slug);
+        entry.display_name = model
+            .get("display_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        entry.description = model
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        entry.context_window = model
+            .get("context_window")
+            .or_else(|| model.get("max_context_window"))
+            .and_then(Value::as_u64);
+        entry.max_context_window = model.get("max_context_window").and_then(Value::as_u64);
+        entries.push(entry);
+    }
+    if entries.is_empty() {
+        anyhow::bail!("openai-codex model discovery returned no usable models");
+    }
+    Ok(entries)
+}
+
+fn is_hidden_visibility(visibility: &str) -> bool {
+    let visibility = visibility.trim();
+    visibility.eq_ignore_ascii_case("hide") || visibility.eq_ignore_ascii_case("hidden")
+}
+
+pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> {
+    crate::config::extract_chatgpt_account_id_from_jwt(access_token)
+}

@@ -244,9 +244,7 @@ fn render_subagents_template(
         let Some(open) = rest.find("{{") else {
             if let Some(close) = rest.find("}}") {
                 anyhow::bail!(
-                    "malformed prompt template variable in '{}': unexpected '}}}}' at byte {}",
-                    template_name,
-                    close
+                    "malformed prompt template variable in '{template_name}': unexpected '}}}}' at byte {close}",
                 );
             }
             rendered.push_str(rest);
@@ -254,30 +252,24 @@ fn render_subagents_template(
         };
         if let Some(close) = rest[..open].find("}}") {
             anyhow::bail!(
-                "malformed prompt template variable in '{}': unexpected '}}}}' at byte {}",
-                template_name,
-                close
+                "malformed prompt template variable in '{template_name}': unexpected '}}}}' at byte {close}",
             );
         }
         rendered.push_str(&rest[..open]);
         let after_open = &rest[open + 2..];
         let Some(close) = after_open.find("}}") else {
             anyhow::bail!(
-                "malformed prompt template variable in '{}': missing closing '}}}}' for token starting at byte {}",
-                template_name,
-                open
+                "malformed prompt template variable in '{template_name}': missing closing '}}}}' for token starting at byte {open}",
             );
         };
         let token = &after_open[..close];
         let replacement = match token.trim() {
             "LIST_SUBAGENTS" if token == "LIST_SUBAGENTS" => list_subagents,
             "LIST_SUBAGENTS" => anyhow::bail!(
-                "malformed prompt template variable in '{}': use '{{{{LIST_SUBAGENTS}}}}' without extra whitespace",
-                template_name
+                "malformed prompt template variable in '{template_name}': use '{{{{LIST_SUBAGENTS}}}}' without extra whitespace",
             ),
             other => anyhow::bail!(
-                "unsupported prompt template variable in '{}': '{{{{{other}}}}}'; supported variable is '{{{{LIST_SUBAGENTS}}}}'",
-                template_name
+                "unsupported prompt template variable in '{template_name}': '{{{{{other}}}}}'; supported variable is '{{{{LIST_SUBAGENTS}}}}'",
             ),
         };
         rendered.push_str(replacement);
