@@ -143,6 +143,34 @@ fn read_supports_offset_limit_and_rejects_escape() {
 }
 
 #[test]
+fn read_stops_after_requested_slice_and_marks_unknown_total_lines() {
+    let (temp, runtime) = runtime();
+    let mut bytes = b"one\ntwo\nthree\n".to_vec();
+    bytes.extend_from_slice(&[0xff, b'\n']);
+    fs::write(temp.path().join("mixed.txt"), bytes).unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"mixed.txt","offset":1,"limit":2}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.content, "one\ntwo");
+    assert!(!result.content.contains("three"));
+    assert_eq!(result.metadata["truncated"], true);
+    assert!(result.metadata["total_lines"].is_null());
+}
+
+#[test]
+fn read_reports_exact_total_lines_when_slice_reaches_eof() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join("short.txt"), "one\ntwo\n").unwrap();
+
+    let result = runtime.dispatch("read", json!({"path":"short.txt","offset":1,"limit":10}));
+
+    assert!(result.success, "{}", result.content);
+    assert_eq!(result.metadata["truncated"], false);
+    assert_eq!(result.metadata["total_lines"], 2);
+}
+
+#[test]
 fn read_supports_multiple_paths_in_order_and_shared_range() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "a1\na2\na3\n").unwrap();
@@ -360,6 +388,87 @@ fn absolute_paths_default_for_edit_write_ffgrep_and_false_rejects_outside() {
             .dispatch("write", json!({"path":"inside.txt", "content":"ok"}))
             .success
     );
+}
+
+#[test]
+fn existing_path_policy_covers_relative_absolute_and_out_of_root_paths() {
+    let (temp, runtime) = runtime();
+    fs::write(temp.path().join("inside.txt"), "inside").unwrap();
+    let outside = TempDir::new().unwrap();
+    let outside_file = outside.path().join("outside.txt");
+    fs::write(&outside_file, "outside").unwrap();
+
+    let inside = runtime
+        .resolve_existing_path("inside.txt", super::fs::ExistingPathPolicy::read(false))
+        .unwrap();
+    assert_eq!(
+        inside,
+        temp.path().join("inside.txt").canonicalize().unwrap()
+    );
+
+    let allowed = runtime
+        .resolve_existing_path(
+            outside_file.to_str().unwrap(),
+            super::fs::ExistingPathPolicy::ffgrep(true),
+        )
+        .unwrap();
+    assert_eq!(allowed, outside_file.canonicalize().unwrap());
+
+    let blocked = runtime
+        .resolve_existing_path(
+            outside_file.to_str().unwrap(),
+            super::fs::ExistingPathPolicy::ffgrep(false),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(blocked.contains("tools.ffgrep.absolute_paths"), "{blocked}");
+    assert!(blocked.contains("escapes cwd"), "{blocked}");
+}
+
+#[test]
+fn search_tools_preserve_fffind_cwd_policy_and_ffgrep_absolute_policy() {
+    let (temp, runtime) = runtime();
+    fs::create_dir(temp.path().join("src")).unwrap();
+    fs::write(temp.path().join("src/inside.txt"), "needle inside\n").unwrap();
+    let outside = TempDir::new().unwrap();
+    fs::write(outside.path().join("outside.txt"), "needle outside\n").unwrap();
+
+    let fffind_relative = runtime.dispatch("fffind", json!({"query":"inside", "path":"src"}));
+    assert!(fffind_relative.success, "{}", fffind_relative.content);
+
+    let fffind_outside =
+        runtime.dispatch("fffind", json!({"query":"outside", "path": outside.path()}));
+    assert!(!fffind_outside.success);
+    assert!(
+        fffind_outside
+            .content
+            .contains("fffind path must be under cwd"),
+        "{}",
+        fffind_outside.content
+    );
+
+    let ffgrep_outside = runtime.dispatch(
+        "ffgrep",
+        json!({"pattern":"needle", "path": outside.path(), "limit": 1}),
+    );
+    assert!(ffgrep_outside.success, "{}", ffgrep_outside.content);
+
+    let restricted = ToolRuntime::new_with_settings(
+        temp.path(),
+        ToolSettings {
+            ffgrep: FfgrepToolSettings {
+                absolute_paths: false,
+            },
+            ..ToolSettings::default()
+        },
+    )
+    .unwrap();
+    let blocked = restricted.dispatch(
+        "ffgrep",
+        json!({"pattern":"needle", "path": outside.path(), "limit": 1}),
+    );
+    assert!(!blocked.success);
+    assert!(blocked.content.contains("tools.ffgrep.absolute_paths"));
 }
 
 #[test]

@@ -72,8 +72,7 @@ pub(crate) struct ContextTokenCount {
 #[cfg(test)]
 pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
     request
-        .conversation_items()
-        .iter()
+        .conversation_items_iter()
         .map(fallback_estimate_conversation_item_tokens)
         .sum()
 }
@@ -82,10 +81,10 @@ pub(crate) fn project_provider_request_input_tokens(
     provider_id: &str,
     request: &ProviderRequest,
 ) -> ContextTokenCount {
-    project_provider_conversation_items_tokens(
+    project_provider_conversation_item_tokens(
         provider_id,
         &request.model,
-        request.conversation_items(),
+        request.conversation_items_iter(),
     )
 }
 
@@ -94,18 +93,22 @@ pub(crate) fn project_provider_conversation_items_tokens(
     model: &str,
     items: &[ProviderConversationItem],
 ) -> ContextTokenCount {
+    project_provider_conversation_item_tokens(provider_id, model, items.iter())
+}
+
+fn project_provider_conversation_item_tokens<'a>(
+    provider_id: &str,
+    model: &str,
+    items: impl Iterator<Item = &'a ProviderConversationItem>,
+) -> ContextTokenCount {
     let Some(bpe) = tokenizer_for_provider_model(provider_id, model) else {
         return ContextTokenCount {
-            tokens: items
-                .iter()
-                .map(fallback_estimate_conversation_item_tokens)
-                .sum(),
+            tokens: items.map(fallback_estimate_conversation_item_tokens).sum(),
             source: ContextUsageSource::FallbackEstimate,
         };
     };
     ContextTokenCount {
         tokens: items
-            .iter()
             .map(|item| tokenizer_count_conversation_item_tokens(bpe, item))
             .sum(),
         source: ContextUsageSource::TokenizerEstimate,
@@ -155,6 +158,181 @@ fn tokenizer_count_text_tokens(bpe: &tiktoken_rs::CoreBPE, text: &str) -> usize 
     bpe.encode_with_special_tokens(text).len().max(1)
 }
 
+fn tokenizer_count_json_value_tokens(
+    bpe: &tiktoken_rs::CoreBPE,
+    value: &serde_json::Value,
+) -> usize {
+    match value {
+        serde_json::Value::String(text) => tokenizer_count_text_tokens(bpe, text),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|item| tokenizer_count_json_value_tokens(bpe, item))
+            .sum::<usize>()
+            .max(1),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| {
+                tokenizer_count_text_tokens(bpe, key)
+                    + tokenizer_count_json_value_tokens(bpe, value)
+            })
+            .sum::<usize>()
+            .max(1),
+        serde_json::Value::Null => 1,
+        other => tokenizer_count_text_tokens(bpe, &other.to_string()),
+    }
+}
+
+fn tokenizer_count_response_item_tokens(
+    bpe: &tiktoken_rs::CoreBPE,
+    item: &serde_json::Value,
+) -> usize {
+    match item.get("type").and_then(serde_json::Value::as_str) {
+        Some("function_call") => {
+            tokenizer_count_text_tokens(bpe, "function_call")
+                + item
+                    .get("call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|text| tokenizer_count_text_tokens(bpe, text))
+                    .unwrap_or(0)
+                + item
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|text| tokenizer_count_text_tokens(bpe, text))
+                    .unwrap_or(0)
+                + item
+                    .get("arguments")
+                    .map(|value| tokenizer_count_json_value_tokens(bpe, value))
+                    .unwrap_or(0)
+        }
+        Some("function_call_output") => {
+            tokenizer_count_text_tokens(bpe, "function_call_output")
+                + item
+                    .get("call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|text| tokenizer_count_text_tokens(bpe, text))
+                    .unwrap_or(0)
+                + item
+                    .get("output")
+                    .map(|value| tokenizer_count_json_value_tokens(bpe, value))
+                    .unwrap_or(0)
+        }
+        Some("reasoning") => {
+            tokenizer_count_text_tokens(bpe, "reasoning")
+                + item
+                    .get("summary")
+                    .map(|value| tokenizer_count_json_value_tokens(bpe, value))
+                    .unwrap_or(0)
+                + item
+                    .get("content")
+                    .map(|value| tokenizer_count_json_value_tokens(bpe, value))
+                    .unwrap_or(0)
+        }
+        _ => {
+            if let Some(role) = item.get("role").and_then(serde_json::Value::as_str) {
+                tokenizer_count_text_tokens(bpe, role)
+                    + item
+                        .get("content")
+                        .map(|value| tokenizer_count_json_value_tokens(bpe, value))
+                        .unwrap_or(0)
+                    + item
+                        .get("tool_calls")
+                        .map(|value| tokenizer_count_json_value_tokens(bpe, value))
+                        .unwrap_or(0)
+                    + item
+                        .get("tool_call_id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(|text| tokenizer_count_text_tokens(bpe, text))
+                        .unwrap_or(0)
+            } else {
+                tokenizer_count_text_tokens(bpe, &item.to_string())
+            }
+        }
+    }
+}
+
+fn estimate_json_value_tokens(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::String(text) => estimate_text_tokens(text),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(estimate_json_value_tokens)
+            .sum::<usize>()
+            .max(1),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| estimate_text_tokens(key) + estimate_json_value_tokens(value))
+            .sum::<usize>()
+            .max(1),
+        serde_json::Value::Null => 1,
+        other => estimate_text_tokens(&other.to_string()),
+    }
+}
+
+fn estimate_response_item_tokens(item: &serde_json::Value) -> usize {
+    match item.get("type").and_then(serde_json::Value::as_str) {
+        Some("function_call") => {
+            estimate_text_tokens("function_call")
+                + item
+                    .get("call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(estimate_text_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(estimate_text_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("arguments")
+                    .map(estimate_json_value_tokens)
+                    .unwrap_or(0)
+        }
+        Some("function_call_output") => {
+            estimate_text_tokens("function_call_output")
+                + item
+                    .get("call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(estimate_text_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("output")
+                    .map(estimate_json_value_tokens)
+                    .unwrap_or(0)
+        }
+        Some("reasoning") => {
+            estimate_text_tokens("reasoning")
+                + item
+                    .get("summary")
+                    .map(estimate_json_value_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("content")
+                    .map(estimate_json_value_tokens)
+                    .unwrap_or(0)
+        }
+        _ => {
+            if let Some(role) = item.get("role").and_then(serde_json::Value::as_str) {
+                estimate_text_tokens(role)
+                    + item
+                        .get("content")
+                        .map(estimate_json_value_tokens)
+                        .unwrap_or(0)
+                    + item
+                        .get("tool_calls")
+                        .map(estimate_json_value_tokens)
+                        .unwrap_or(0)
+                    + item
+                        .get("tool_call_id")
+                        .and_then(serde_json::Value::as_str)
+                        .map(estimate_text_tokens)
+                        .unwrap_or(0)
+            } else {
+                estimate_text_tokens(&item.to_string())
+            }
+        }
+    }
+}
+
 fn tokenizer_count_conversation_item_tokens(
     bpe: &tiktoken_rs::CoreBPE,
     item: &ProviderConversationItem,
@@ -166,7 +344,7 @@ fn tokenizer_count_conversation_item_tokens(
                 + 4
         }
         ProviderConversationItem::ResponseItem(item) => {
-            tokenizer_count_text_tokens(bpe, &item.to_string()) + 4
+            tokenizer_count_response_item_tokens(bpe, item) + 4
         }
         ProviderConversationItem::ToolResult(result) => {
             tokenizer_count_text_tokens(bpe, &result.call_id)
@@ -190,7 +368,7 @@ fn fallback_estimate_conversation_item_tokens(item: &ProviderConversationItem) -
         ProviderConversationItem::Message(message) => {
             estimate_messages_tokens(std::slice::from_ref(message))
         }
-        ProviderConversationItem::ResponseItem(item) => estimate_text_tokens(&item.to_string()) + 4,
+        ProviderConversationItem::ResponseItem(item) => estimate_response_item_tokens(item) + 4,
         ProviderConversationItem::ToolResult(result) => {
             estimate_text_tokens(&result.call_id)
                 + estimate_text_tokens(&result.tool_name)

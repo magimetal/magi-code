@@ -188,7 +188,10 @@ impl Provider for ScriptedProvider {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.requests.lock().unwrap().push(request);
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
         let events = self.responses.lock().unwrap().pop().unwrap_or_default();
         for event in events {
             on_event(event)?;
@@ -263,7 +266,10 @@ impl Provider for CancelingProvider {
         request: ProviderRequest,
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.requests.lock().unwrap().push(request);
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
         on_event(read_call("cancel_read"))?;
         self.cancel.store(true, Ordering::SeqCst);
         on_event(ProviderEvent::TextDelta("ignored".to_string()))?;
@@ -329,7 +335,10 @@ impl Provider for PostToolContinuationFailingProvider {
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let is_continuation = !request.tool_results().is_empty();
-        self.requests.lock().unwrap().push(request);
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
         if is_continuation {
             anyhow::bail!("provider stream no semantic progress before timeout");
         }
@@ -360,7 +369,10 @@ impl Provider for ParentSubagentProvider {
             .messages()
             .last()
             .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
-        self.requests.lock().unwrap().push(request);
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
         if is_tool_continuation {
             on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
         } else if is_child {
@@ -392,7 +404,10 @@ impl Provider for ParentSubagentMixedToolProvider {
             .messages()
             .iter()
             .any(|message| message.content.contains("Subagent g1 task intent"));
-        self.requests.lock().unwrap().push(request);
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
         if tool_results
             .iter()
             .any(|result| result.call_id == "parent_subagents")
@@ -443,7 +458,10 @@ impl Provider for ParentSubagentHookFailureProvider {
             .messages()
             .last()
             .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
-        self.requests.lock().unwrap().push(request);
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
         if is_tool_continuation {
             on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
         } else if is_child {

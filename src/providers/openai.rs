@@ -567,7 +567,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
     request: &ProviderRequest,
 ) -> Value {
     let mut state = ChatBodyBuildState::default();
-    for item in request.conversation_items() {
+    for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
     let mut body = json!({
@@ -593,7 +593,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
 pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRequest) -> Value {
     let instructions = response_instructions(request);
     let mut input = Vec::new();
-    for item in request.conversation_items() {
+    for item in request.conversation_items_iter() {
         append_conversation_item_as_custom_response_input(&mut input, item);
     }
     let mut body = json!({
@@ -817,7 +817,7 @@ fn chat_content_value(content: Option<&Value>) -> Value {
 pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Value {
     let instructions = response_instructions(request);
     let mut input = Vec::new();
-    for item in request.conversation_items() {
+    for item in request.conversation_items_iter() {
         append_conversation_item_as_response_input(&mut input, item);
     }
     let mut body = json!({
@@ -845,8 +845,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
 
 pub(crate) fn response_instructions(request: &ProviderRequest) -> String {
     request
-        .conversation_items()
-        .iter()
+        .conversation_items_iter()
         .filter_map(|item| match item {
             ProviderConversationItem::Message(message) if message.role == MessageRole::System => {
                 Some(message.content.as_str())

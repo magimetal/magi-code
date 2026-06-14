@@ -8,7 +8,13 @@ use crate::{
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use std::{fmt, fs, path::PathBuf, time::Duration as StdDuration};
+use std::{
+    fmt, fs,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    thread,
+    time::Duration as StdDuration,
+};
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
@@ -169,10 +175,7 @@ struct ModelsDevLookup {
 }
 
 impl ModelsDevLookup {
-    fn get(&mut self) -> Option<&serde_json::Value> {
-        self.get_or_fetch(fetch_models_dev_catalog)
-    }
-
+    #[cfg(test)]
     fn get_or_fetch(
         &mut self,
         fetch: impl FnOnce() -> anyhow::Result<serde_json::Value>,
@@ -182,6 +185,27 @@ impl ModelsDevLookup {
             self.value = fetch().ok();
         }
         self.value.as_ref()
+    }
+}
+
+#[derive(Debug, Default)]
+struct SharedModelsDevLookup {
+    value: OnceLock<Option<serde_json::Value>>,
+}
+
+impl SharedModelsDevLookup {
+    fn from_seeded(lookup: &ModelsDevLookup) -> Self {
+        let shared = Self::default();
+        if lookup.attempted {
+            let _ = shared.value.set(lookup.value.clone());
+        }
+        shared
+    }
+
+    fn get(&self) -> Option<&serde_json::Value> {
+        self.value
+            .get_or_init(|| fetch_models_dev_catalog().ok())
+            .as_ref()
     }
 }
 
@@ -261,17 +285,8 @@ fn load_aggregated_catalog_with_models_dev(
     )
     .ok()
     .flatten();
-    let state = AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
-    match load_openai_codex_catalog_with_models_dev(paths, &state, preference, Some(models_dev)) {
-        Ok(result) => {
-            entries.extend(result.entries);
-            if let CatalogSource::StaleCache { diagnostic } = result.source {
-                stale = true;
-                notices.push(diagnostic);
-            }
-        }
-        Err(error) => notices.push(error),
-    }
+    let openai_state =
+        AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
     let anthropic_credential = crate::config::resolve_provider_credential(
         providers::ANTHROPIC_PROVIDER,
         &auth,
@@ -282,16 +297,8 @@ fn load_aggregated_catalog_with_models_dev(
     .flatten();
     let anthropic_state =
         AuthState::for_provider(providers::ANTHROPIC_PROVIDER, anthropic_credential.as_ref());
-    match load_anthropic_catalog(paths, &anthropic_state, preference) {
-        Ok(result) => {
-            entries.extend(result.entries);
-            if let CatalogSource::StaleCache { diagnostic } = result.source {
-                stale = true;
-                notices.push(diagnostic);
-            }
-        }
-        Err(error) => notices.push(error),
-    }
+    let shared_models_dev = Arc::new(SharedModelsDevLookup::from_seeded(models_dev));
+    let mut custom_jobs = Vec::new();
     for (provider, custom) in settings.custom_providers {
         if let Err(error) = crate::config::normalize_custom_provider_base_url(&custom.base_url) {
             notices.push(format!(
@@ -301,7 +308,7 @@ fn load_aggregated_catalog_with_models_dev(
         }
         let credential = match &custom.api_key_env_var {
             Some(env_var) => match std::env::var(env_var).ok().filter(|v| !v.is_empty()) {
-                Some(key) => Some(Some(key)),
+                Some(key) => Some(ProviderCredential::ApiKey { key }),
                 None => {
                     notices.push(format!(
                         "custom provider '{provider}' configured but not ready; set {env_var}"
@@ -309,46 +316,67 @@ fn load_aggregated_catalog_with_models_dev(
                     None
                 }
             },
-            None => Some(None),
+            None => Some(ProviderCredential::NoAuth),
         };
-        let Some(api_key) = credential else {
+        let Some(credential) = credential else {
             continue;
         };
-        let live = crate::providers::OpenAiCompatibleProvider::custom(
-            provider.clone(),
-            providers::DEFAULT_CODEX_MODEL,
-            api_key,
-            custom.base_url.clone(),
-            custom.use_responses_endpoint,
-            crate::providers::ReqwestHttpTransport,
-        )
-        .discover_model_catalog()
-        .map(|items| match models_dev.get() {
-            Some(value) => enrich_custom_provider_catalog_with_models_dev_value(
-                items, &provider, &custom, value,
-            ),
-            None => items,
-        })
-        .and_then(|items| {
-            write_custom_provider_catalog_cache(paths, &provider, &custom, &items)?;
-            Ok(items)
-        });
-        match live {
-            Ok(items) => entries.extend(items),
-            Err(error) => {
-                if preference == CachePreference::AllowStale
-                    && let Some(cached) =
-                        read_custom_provider_catalog_cache(paths, &provider, &custom)
-                {
-                    entries.extend(cached.entries);
+        custom_jobs.push((provider, custom, credential));
+    }
+
+    let provider_results = thread::scope(|scope| {
+        let mut handles = Vec::new();
+        {
+            let paths = paths.clone();
+            let shared_models_dev = Arc::clone(&shared_models_dev);
+            handles.push(scope.spawn(move || {
+                load_openai_codex_catalog_with_models_dev(
+                    &paths,
+                    &openai_state,
+                    preference,
+                    Some(&*shared_models_dev),
+                )
+            }));
+        }
+        {
+            let paths = paths.clone();
+            handles.push(
+                scope.spawn(move || load_anthropic_catalog(&paths, &anthropic_state, preference)),
+            );
+        }
+        for (provider, custom, credential) in custom_jobs {
+            let paths = paths.clone();
+            let shared_models_dev = Arc::clone(&shared_models_dev);
+            handles.push(scope.spawn(move || {
+                load_custom_provider_catalog_with_models_dev(
+                    &paths,
+                    &provider,
+                    &custom,
+                    Some(&credential),
+                    preference,
+                    Some(&*shared_models_dev),
+                )
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok(result) => result,
+                Err(_) => Err("model catalog worker panicked".to_string()),
+            })
+            .collect::<Vec<_>>()
+    });
+
+    for result in provider_results {
+        match result {
+            Ok(result) => {
+                entries.extend(result.entries);
+                if let CatalogSource::StaleCache { diagnostic } = result.source {
                     stale = true;
-                    notices.push(format!(
-                        "using stale {provider} model catalog; live refresh failed: {error}"
-                    ));
-                    continue;
+                    notices.push(diagnostic);
                 }
-                notices.push(format!("{provider} model discovery unavailable: {error}"));
             }
+            Err(error) => notices.push(error),
         }
     }
     AggregatedCatalogForUi {
@@ -381,6 +409,19 @@ fn load_custom_provider_catalog(
     credential: Option<&ProviderCredential>,
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
+    load_custom_provider_catalog_with_models_dev(
+        paths, provider, custom, credential, preference, None,
+    )
+}
+
+fn load_custom_provider_catalog_with_models_dev(
+    paths: &McPaths,
+    provider: &str,
+    custom: &CustomProviderConfig,
+    credential: Option<&ProviderCredential>,
+    preference: CachePreference,
+    models_dev: Option<&SharedModelsDevLookup>,
+) -> Result<CatalogLoadResult, String> {
     crate::config::normalize_custom_provider_base_url(&custom.base_url)
         .map_err(|error| format!("custom provider '{provider}' has invalid base_url: {error}"))?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
@@ -401,7 +442,15 @@ fn load_custom_provider_catalog(
         crate::providers::ReqwestHttpTransport,
     )
     .discover_model_catalog()
-    .map(|items| enrich_custom_provider_catalog(items, provider, custom))
+    .map(|items| match models_dev {
+        Some(lookup) => match lookup.get() {
+            Some(value) => {
+                enrich_custom_provider_catalog_with_models_dev_value(items, provider, custom, value)
+            }
+            None => items,
+        },
+        None => enrich_custom_provider_catalog(items, provider, custom),
+    })
     .and_then(|items| {
         write_custom_provider_catalog_cache(paths, provider, custom, &items)?;
         Ok(items)
@@ -441,7 +490,7 @@ fn load_openai_codex_catalog_with_models_dev(
     paths: &McPaths,
     auth_state: &AuthState,
     preference: CachePreference,
-    models_dev: Option<&mut ModelsDevLookup>,
+    models_dev: Option<&SharedModelsDevLookup>,
 ) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
     if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
@@ -493,7 +542,7 @@ fn load_openai_codex_catalog_with_models_dev(
 
 fn fetch_live_openai_codex_catalog_with_models_dev(
     auth_state: &AuthState,
-    models_dev: Option<&mut ModelsDevLookup>,
+    models_dev: Option<&SharedModelsDevLookup>,
 ) -> Result<Vec<ModelCatalogEntry>, String> {
     let AuthState::Ready {
         provider,
@@ -1169,10 +1218,178 @@ mod tests {
         assert_eq!(provider_b.context_window, Some(222));
     }
 
+    #[test]
+    fn aggregated_catalog_loads_custom_providers_in_parallel() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let (provider_a_url, provider_a_handle) = spawn_delayed_model_catalog_server(
+            Some("parallel-a"),
+            200,
+            std::time::Duration::from_millis(300),
+            Some(seen_tx.clone()),
+        );
+        let (provider_b_url, provider_b_handle) = spawn_delayed_model_catalog_server(
+            Some("parallel-b"),
+            200,
+            std::time::Duration::from_millis(300),
+            Some(seen_tx),
+        );
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([
+                    (
+                        "provider-a".to_string(),
+                        CustomProviderConfig {
+                            label: "Provider A".to_string(),
+                            base_url: provider_a_url,
+                            api_key_env_var: None,
+                            models_dev_provider: Some("provider-a-meta".to_string()),
+                            use_responses_endpoint: false,
+                        },
+                    ),
+                    (
+                        "provider-b".to_string(),
+                        CustomProviderConfig {
+                            label: "Provider B".to_string(),
+                            base_url: provider_b_url,
+                            api_key_env_var: None,
+                            models_dev_provider: Some("provider-b-meta".to_string()),
+                            use_responses_endpoint: false,
+                        },
+                    ),
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut models_dev = ModelsDevLookup {
+            attempted: true,
+            value: Some(serde_json::json!({})),
+        };
+
+        let started = std::time::Instant::now();
+        let catalog = load_aggregated_catalog_with_models_dev(
+            &paths,
+            CachePreference::AllowStale,
+            &mut models_dev,
+        );
+        let elapsed = started.elapsed();
+        provider_a_handle.join().unwrap();
+        provider_b_handle.join().unwrap();
+        let first_seen = seen_rx.recv().unwrap();
+        let second_seen = seen_rx.recv().unwrap();
+
+        assert!(
+            elapsed < std::time::Duration::from_millis(550),
+            "catalog discovery was not parallel enough: elapsed={elapsed:?}, notices={:?}",
+            catalog.notices
+        );
+        assert!(
+            second_seen.duration_since(first_seen) < std::time::Duration::from_millis(200),
+            "provider requests did not overlap: first={first_seen:?}, second={second_seen:?}"
+        );
+        for id in ["provider-a/parallel-a", "provider-b/parallel-b"] {
+            assert!(
+                catalog.entries.iter().any(|entry| entry.id == id),
+                "missing {id}; notices={:?}",
+                catalog.notices
+            );
+        }
+    }
+
+    #[test]
+    fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let (provider_a_url, provider_a_handle) = spawn_delayed_model_catalog_server(
+            Some("success-a"),
+            200,
+            std::time::Duration::from_millis(50),
+            None,
+        );
+        let (provider_b_url, provider_b_handle) = spawn_delayed_model_catalog_server(
+            None,
+            500,
+            std::time::Duration::from_millis(50),
+            None,
+        );
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([
+                    (
+                        "provider-a".to_string(),
+                        CustomProviderConfig {
+                            label: "Provider A".to_string(),
+                            base_url: provider_a_url,
+                            api_key_env_var: None,
+                            models_dev_provider: None,
+                            use_responses_endpoint: false,
+                        },
+                    ),
+                    (
+                        "provider-b".to_string(),
+                        CustomProviderConfig {
+                            label: "Provider B".to_string(),
+                            base_url: provider_b_url,
+                            api_key_env_var: None,
+                            models_dev_provider: None,
+                            use_responses_endpoint: false,
+                        },
+                    ),
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut models_dev = ModelsDevLookup {
+            attempted: true,
+            value: Some(serde_json::json!({})),
+        };
+
+        let catalog = load_aggregated_catalog_with_models_dev(
+            &paths,
+            CachePreference::AllowStale,
+            &mut models_dev,
+        );
+        provider_a_handle.join().unwrap();
+        provider_b_handle.join().unwrap();
+        let ids = catalog
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            &ids[..4],
+            [
+                "claude-code/sonnet",
+                "claude-code/opus",
+                "claude-code/haiku",
+                "provider-a/success-a"
+            ]
+        );
+        assert!(catalog.notices.iter().any(|notice| {
+            notice.contains("provider-b model discovery unavailable") && notice.contains("500")
+        }));
+        assert!(!ids.iter().any(|id| id.starts_with("provider-b/")));
+    }
+
     fn spawn_model_catalog_server(model: &str) -> (String, std::thread::JoinHandle<()>) {
+        spawn_delayed_model_catalog_server(Some(model), 200, std::time::Duration::ZERO, None)
+    }
+
+    fn spawn_delayed_model_catalog_server(
+        model: Option<&str>,
+        status: u16,
+        delay: std::time::Duration,
+        seen: Option<std::sync::mpsc::Sender<std::time::Instant>>,
+    ) -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let model = model.to_string();
+        let model = model.map(str::to_string);
         let handle = std::thread::spawn(move || {
             use std::io::{Read, Write};
 
@@ -1192,10 +1409,19 @@ mod tests {
             };
             let mut request = [0_u8; 1024];
             let _ = stream.read(&mut request);
-            let body = serde_json::json!({"data": [{"id": model}]}).to_string();
+            if let Some(seen) = seen {
+                let _ = seen.send(std::time::Instant::now());
+            }
+            std::thread::sleep(delay);
+            let body = match model {
+                Some(model) if (200..300).contains(&status) => {
+                    serde_json::json!({"data": [{"id": model}]}).to_string()
+                }
+                _ => serde_json::json!({"error": "catalog unavailable"}).to_string(),
+            };
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 body.len(),
                 body
             )
