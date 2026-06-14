@@ -2,6 +2,8 @@ use crate::{
     output::redact_sensitive_text,
     tui::state::{GitChangedFile, GitPaneStatus},
 };
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     fs::{File, Metadata},
     io::Read,
@@ -16,6 +18,8 @@ const STATUS_OUTPUT_CAP: usize = 256 * 1024;
 const DIFF_OUTPUT_CAP: usize = 512 * 1024;
 const READ_CHUNK_SIZE: usize = 8 * 1024;
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+#[cfg(unix)]
+const KILL_GROUP_GRACE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GitRefreshReason {
@@ -361,6 +365,7 @@ fn run_bounded_command(
     stdout_cap: usize,
     stderr_cap: usize,
 ) -> std::io::Result<BoundedCommandOutput> {
+    configure_child_cleanup(&mut command);
     let mut child = command.spawn()?;
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
@@ -375,7 +380,7 @@ fn run_bounded_command(
         }
         if Instant::now() >= deadline {
             timed_out = true;
-            let _ = child.kill();
+            terminate_child_tree(&mut child)?;
             break child.wait()?;
         }
         thread::sleep(WAIT_POLL_INTERVAL);
@@ -391,6 +396,46 @@ fn run_bounded_command(
         stderr_truncated: stderr.truncated,
         timed_out,
     })
+}
+
+#[cfg(unix)]
+fn configure_child_cleanup(command: &mut Command) {
+    command.process_group(0);
+}
+
+#[cfg(not(unix))]
+fn configure_child_cleanup(_command: &mut Command) {}
+
+#[cfg(unix)]
+fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> {
+    let pgid = child.id().to_string();
+    let _ = Command::new("/bin/kill")
+        .args(["-TERM", &format!("-{pgid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let grace_deadline = Instant::now() + KILL_GROUP_GRACE;
+    while Instant::now() < grace_deadline {
+        if child.try_wait()?.is_some() {
+            return Ok(());
+        }
+        thread::sleep(WAIT_POLL_INTERVAL);
+    }
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", &format!("-{pgid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> {
+    let _ = child.kill();
+    Ok(())
 }
 
 fn drain_capped(mut reader: impl Read, cap: usize) -> std::io::Result<CappedRead> {
@@ -648,6 +693,24 @@ mod tests {
         assert!(output.timed_out);
         assert!(output.stdout.contains("start"));
         assert!(!output.stdout.contains("end"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_command_timeout_kills_descendant_pipe_holders() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("printf start; sleep 5 & wait")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let started = Instant::now();
+        let output = run_bounded_command(command, Duration::from_millis(50), 1024, 1024).unwrap();
+
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(output.timed_out);
+        assert!(output.stdout.contains("start"));
     }
 
     #[test]

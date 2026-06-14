@@ -16,10 +16,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Reduced active-turn token projection overhead by estimating streamed assistant deltas incrementally and caching base conversation token counts across tool continuations.
 - Reduced session-listing and tool hot-path overhead with streaming session timestamp scans, metadata-only TUI session checks, bounded scoped FFF index caches, and streaming file reads.
 - Tightened dependency feature posture by disabling default `chrono` features and moving the direct `thiserror` dependency to v2 while documenting accepted native/pre-release transitive dependency risk.
+- Trimmed unused `syntect` loader features while preserving embedded syntax/theme highlighting, removing the transitive `yaml-rust` advisory from the dependency graph.
 
 ### Fixed
 
+- Fixed malformed `MC_HOME` handling so empty, relative, and file-backed values fail before runtime paths are used.
+- Fixed OAuth callback query decoding so malformed percent escapes and invalid UTF-8 fail deterministically without lossy replacement text.
+- Fixed tolerant session reads so corrupted JSONL diagnostics are capped while valid events still hydrate.
+- Fixed auth/settings/session persistence races with keyed in-process and cross-process write guards for read-modify-write paths.
 - Fixed Claude Code provider, provider transport, subagent scheduler, self-update, and update-check cleanup paths so silent subprocesses, cancellations, timeouts, and descendant processes are bounded more reliably.
+- Fixed Mission Control Git refreshes to run off the UI loop, coalesce repeated requests, ignore stale results, and keep git subprocess cleanup bounded.
 - Fixed Mission Control model-catalog background loading so stale superseded results cannot mutate the current picker state.
 - Fixed browser tool execution so the shared browser state lock is not held while the external `dev-browser` subprocess runs.
 - Fixed Mission Control transcript panes to use square borders consistently across rendered cards and tests.
@@ -27,6 +33,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Added ADR-0036 and the completed source-audit repair plan documenting the supply-chain gate and accepted native/pre-release dependency policy.
+- Added the completed Rust audit recommended-order execution plan with assessment notes for deferred/no-change optimization items.
 
 ## [0.33.0] - 2026-06-13
 

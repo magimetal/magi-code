@@ -1,5 +1,5 @@
 use crate::{
-    persistence::atomic_write,
+    persistence::{CrossProcessFileLock, atomic_write},
     subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
     thinking::ThinkingLevel,
 };
@@ -623,6 +623,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let _settings_guard = settings_lock
         .lock()
         .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
     let original = read_settings_text_or_empty(&paths.settings_file)?;
     let mut raw: serde_json::Value = serde_json::from_str(&original)?;
     if !raw.is_object() {
@@ -711,6 +712,11 @@ pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
 
 pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
+    let settings_lock = settings_file_lock(&paths.settings_file)?;
+    let _settings_guard = settings_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
     atomic_write(
         &paths.settings_file,
         serde_json::to_string_pretty(settings)?.as_bytes(),

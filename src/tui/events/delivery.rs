@@ -55,7 +55,8 @@ pub(super) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::Done
         | TuiEvent::RunCanceled { .. }
         | TuiEvent::RunFinished
-        | TuiEvent::SessionTitleUpdated { .. } => EventDelivery::Critical,
+        | TuiEvent::SessionTitleUpdated { .. }
+        | TuiEvent::GitRefresh { .. } => EventDelivery::Critical,
     }
 }
 

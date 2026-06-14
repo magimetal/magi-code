@@ -460,21 +460,22 @@ pub(crate) fn refreshed_auth_state(
 }
 
 fn persist_token(paths: &McPaths, token: NormalizedToken) -> anyhow::Result<()> {
-    let mut auth = config::read_auth(paths)?;
-    let previous_refresh = match auth.providers.get(OPENAI_CODEX_PROVIDER) {
-        Some(AuthProviderRecord::OAuth { refresh, .. }) => refresh.clone(),
-        _ => None,
-    };
-    auth.providers.insert(
-        OPENAI_CODEX_PROVIDER.to_string(),
-        AuthProviderRecord::OAuth {
-            access: token.access,
-            refresh: token.refresh.or(previous_refresh),
-            expires: token.expires,
-            account_id: Some(token.account_id),
-        },
-    );
-    config::write_auth(paths, &auth)
+    config::update_auth(paths, |auth| {
+        let previous_refresh = match auth.providers.get(OPENAI_CODEX_PROVIDER) {
+            Some(AuthProviderRecord::OAuth { refresh, .. }) => refresh.clone(),
+            _ => None,
+        };
+        auth.providers.insert(
+            OPENAI_CODEX_PROVIDER.to_string(),
+            AuthProviderRecord::OAuth {
+                access: token.access,
+                refresh: token.refresh.or(previous_refresh),
+                expires: token.expires,
+                account_id: Some(token.account_id),
+            },
+        );
+    })?;
+    Ok(())
 }
 
 fn capture_loopback_or_manual_code(
@@ -600,7 +601,7 @@ fn parse_redirect_target(target: &str, expected_state: &str) -> anyhow::Result<S
     if !path.ends_with("/auth/callback") {
         anyhow::bail!("OAuth callback used an unexpected path")
     }
-    let params = parse_query(query);
+    let params = parse_query(query)?;
     if let Some(error) = params.iter().find(|(k, _)| k == "error").map(|(_, v)| v) {
         anyhow::bail!(
             "OAuth provider rejected login: {}",
@@ -739,34 +740,50 @@ fn pct(input: &str) -> String {
     out
 }
 
-fn parse_query(query: &str) -> Vec<(String, String)> {
+fn parse_query(query: &str) -> anyhow::Result<Vec<(String, String)>> {
     query
         .split('&')
         .filter(|part| !part.is_empty())
         .map(|part| {
             let (k, v) = part.split_once('=').unwrap_or((part, ""));
-            (decode_pct(k), decode_pct(v))
+            Ok((decode_pct(k)?, decode_pct(v)?))
         })
         .collect()
 }
 
-fn decode_pct(input: &str) -> String {
+fn decode_pct(input: &str) -> anyhow::Result<String> {
     let mut out = Vec::new();
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(hex) = u8::from_str_radix(&input[i + 1..i + 3], 16)
-        {
-            out.push(hex);
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                anyhow::bail!("OAuth callback query contains malformed percent escape");
+            }
+            let high = hex_digit(bytes[i + 1]).ok_or_else(|| {
+                anyhow::anyhow!("OAuth callback query contains malformed percent escape")
+            })?;
+            let low = hex_digit(bytes[i + 2]).ok_or_else(|| {
+                anyhow::anyhow!("OAuth callback query contains malformed percent escape")
+            })?;
+            out.push((high << 4) | low);
             i += 3;
             continue;
         }
         out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out)
+        .map_err(|_| anyhow::anyhow!("OAuth callback query contains invalid UTF-8"))
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -855,6 +872,14 @@ mod tests {
             .unwrap(),
             "placeholder"
         );
+        assert_eq!(
+            parse_callback_request_line(
+                "GET /auth/callback?code=hello+world%21&state=s HTTP/1.1",
+                "s"
+            )
+            .unwrap(),
+            "hello world!"
+        );
         let err = parse_callback_request_line(
             &format!("GET /auth/callback?{code_key}=placeholder&state=wrong HTTP/1.1"),
             "s",
@@ -863,6 +888,32 @@ mod tests {
         .to_string();
         assert!(err.contains("state did not match"));
         assert!(!err.contains("placeholder"));
+    }
+
+    #[test]
+    fn callback_parser_rejects_malformed_percent_encoding() {
+        for target in [
+            "GET /auth/callback?code=abc%&state=s HTTP/1.1",
+            "GET /auth/callback?code=abc%G0&state=s HTTP/1.1",
+            "GET /auth/callback?code=abc%é&state=s HTTP/1.1",
+        ] {
+            let error = parse_callback_request_line(target, "s")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("malformed percent"), "{error}");
+            assert!(!error.contains("abc"), "{error}");
+        }
+    }
+
+    #[test]
+    fn callback_parser_rejects_invalid_utf8_query_values() {
+        let error =
+            parse_callback_request_line("GET /auth/callback?code=%FF&state=s HTTP/1.1", "s")
+                .unwrap_err()
+                .to_string();
+
+        assert!(error.contains("invalid UTF-8"), "{error}");
+        assert!(!error.contains("%FF"), "{error}");
     }
 
     #[test]

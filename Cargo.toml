@@ -37,7 +37,7 @@ pulldown-cmark = "0.13"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 tachyonfx = { version = "0.25", default-features = false, features = ["std"] }
 rustyline = { version = "18.0", default-features = false }
-syntect = "5.2"
+syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-onig"] }
 thiserror = "2.0"
 unicode-width = "0.2"
 uuid = { version = "1.8", features = ["v4", "serde"] }

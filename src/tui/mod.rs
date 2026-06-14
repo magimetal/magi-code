@@ -119,6 +119,12 @@ pub(crate) enum TuiEvent {
         title: String,
     },
     UpdateCheck(UpdateCheckResult),
+    GitRefresh {
+        request_id: u64,
+        reason: git::GitRefreshReason,
+        status: Option<git::GitStatusUpdate>,
+        diff: Option<String>,
+    },
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
@@ -185,6 +191,7 @@ struct DrainResult {
     transcript_card_arrival: bool,
     model_catalog_finished: bool,
     git_refresh: Option<git::GitRefreshReason>,
+    git_refresh_finished: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -523,6 +530,7 @@ fn tui_event_flushes_pending(event: &TuiEvent) -> bool {
             | TuiEvent::Done
             | TuiEvent::RunCanceled { .. }
             | TuiEvent::RunFinished
+            | TuiEvent::GitRefresh { .. }
     )
 }
 
@@ -689,9 +697,50 @@ fn apply_control_event_to_state(
         TuiEvent::UpdateCheck(result_value) => {
             state.apply_update_check_result(result_value, Instant::now());
         }
+        TuiEvent::GitRefresh {
+            request_id,
+            reason,
+            status,
+            diff,
+        } => {
+            result.git_refresh_finished = true;
+            if state.pending_git_refresh_request_id != Some(request_id) {
+                return;
+            }
+            state.pending_git_refresh_request_id = None;
+            apply_git_refresh_result(state, reason, status, diff);
+        }
         TuiEvent::Output(_) | TuiEvent::Activity(_) => {}
     }
     result.changed = true;
+}
+
+fn apply_git_refresh_result(
+    state: &mut state::MissionControlState,
+    reason: git::GitRefreshReason,
+    status: Option<git::GitStatusUpdate>,
+    diff: Option<String>,
+) {
+    match reason {
+        git::GitRefreshReason::StatusOnly => {
+            if let Some(update) = status {
+                state.replace_git_status(update.status, update.rows);
+            }
+        }
+        git::GitRefreshReason::StatusAndSelectedDiff => {
+            if let Some(update) = status {
+                state.replace_git_status(update.status, update.rows);
+            }
+            if let Some(diff) = diff {
+                state.replace_git_diff_text(diff);
+            }
+        }
+        git::GitRefreshReason::SelectedDiffOnly => {
+            if let Some(diff) = diff {
+                state.replace_git_diff_text(diff);
+            }
+        }
+    }
 }
 
 fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
@@ -919,6 +968,66 @@ fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GitRefreshRequest {
+    request_id: u64,
+    reason: git::GitRefreshReason,
+    selected: Option<state::GitChangedFile>,
+}
+
+#[derive(Debug, Default)]
+struct GitRefreshCoordinator {
+    next_request_id: u64,
+    in_flight: bool,
+    queued: Option<GitRefreshRequest>,
+}
+
+impl GitRefreshCoordinator {
+    fn request(
+        &mut self,
+        reason: git::GitRefreshReason,
+        selected: Option<state::GitChangedFile>,
+    ) -> GitRefreshRequestAction {
+        self.next_request_id = self.next_request_id.saturating_add(1);
+        let request = GitRefreshRequest {
+            request_id: self.next_request_id,
+            reason,
+            selected,
+        };
+        if self.in_flight {
+            self.queue_latest(request.clone());
+            GitRefreshRequestAction::Queued(request)
+        } else {
+            self.in_flight = true;
+            GitRefreshRequestAction::Start(request)
+        }
+    }
+
+    fn complete(&mut self) -> Option<GitRefreshRequest> {
+        self.in_flight = false;
+        if let Some(request) = self.queued.take() {
+            self.in_flight = true;
+            Some(request)
+        } else {
+            None
+        }
+    }
+
+    fn queue_latest(&mut self, mut request: GitRefreshRequest) {
+        if let Some(existing) = &self.queued {
+            request.reason = strongest_git_refresh(Some(existing.reason), Some(request.reason))
+                .unwrap_or(request.reason);
+        }
+        self.queued = Some(request);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GitRefreshRequestAction {
+    Start(GitRefreshRequest),
+    Queued(GitRefreshRequest),
+}
+
 struct MissionControlApp {
     config: EffectiveConfig,
     instructions: Vec<InstructionFile>,
@@ -931,6 +1040,7 @@ struct MissionControlApp {
     worker: Option<WorkerState>,
     model_catalog_loading: bool,
     next_model_catalog_request_id: u64,
+    git_refresh: GitRefreshCoordinator,
 }
 
 impl MissionControlApp {
@@ -960,6 +1070,7 @@ impl MissionControlApp {
             worker: None,
             model_catalog_loading: false,
             next_model_catalog_request_id: 0,
+            git_refresh: GitRefreshCoordinator::default(),
         }
     }
 
@@ -1062,6 +1173,10 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if drain_result.changed {
+                redraw_intent.request_immediate();
+            }
+            if drain_result.git_refresh_finished {
+                self.handle_git_refresh_completion();
                 redraw_intent.request_immediate();
             }
             if drain_result.model_catalog_finished {
@@ -1335,7 +1450,7 @@ impl MissionControlApp {
     }
 
     fn handle_drain_git_refresh(
-        &self,
+        &mut self,
         ui_state: &mut state::MissionControlState,
         drain_result: &DrainResult,
     ) -> bool {
@@ -1346,31 +1461,76 @@ impl MissionControlApp {
         true
     }
 
+    fn handle_git_refresh_completion(&mut self) {
+        if let Some(request) = self.git_refresh.complete() {
+            self.spawn_git_refresh_worker(request);
+        }
+    }
+
     fn refresh_git_pane(
-        &self,
+        &mut self,
         ui_state: &mut state::MissionControlState,
         reason: git::GitRefreshReason,
     ) {
-        match reason {
-            git::GitRefreshReason::StatusOnly => {
-                let update = git::collect_status(&self.state.cwd);
-                ui_state.replace_git_status(update.status, update.rows);
+        let selected = ui_state.selected_git_file().cloned();
+        let action = self.git_refresh.request(reason, selected);
+        let start_now = matches!(action, GitRefreshRequestAction::Start(_));
+        let request = match action {
+            GitRefreshRequestAction::Start(request) | GitRefreshRequestAction::Queued(request) => {
+                request
             }
-            git::GitRefreshReason::StatusAndSelectedDiff => {
-                let update = git::collect_status(&self.state.cwd);
-                ui_state.replace_git_status(update.status, update.rows);
-                if let Some(row) = ui_state.selected_git_file().cloned() {
-                    let diff = git::collect_diff(&self.state.cwd, &row);
-                    ui_state.replace_git_diff_text(diff);
-                }
+        };
+        ui_state.pending_git_refresh_request_id = Some(request.request_id);
+        match request.reason {
+            git::GitRefreshReason::StatusOnly | git::GitRefreshReason::StatusAndSelectedDiff => {
+                ui_state.replace_git_status(
+                    state::GitPaneStatus::Message("Loading Git status…".to_string()),
+                    Vec::new(),
+                );
             }
             git::GitRefreshReason::SelectedDiffOnly => {
-                if let Some(row) = ui_state.selected_git_file().cloned() {
-                    let diff = git::collect_diff(&self.state.cwd, &row);
-                    ui_state.replace_git_diff_text(diff);
-                }
+                ui_state.replace_git_diff_text("Loading Git diff…".to_string());
             }
         }
+        if start_now {
+            self.spawn_git_refresh_worker(request);
+        }
+    }
+
+    fn spawn_git_refresh_worker(&self, request: GitRefreshRequest) {
+        let cwd = self.state.cwd.clone();
+        let sender = self.events.clone();
+        thread::spawn(move || {
+            let mut status = None;
+            let mut diff = None;
+            match request.reason {
+                git::GitRefreshReason::StatusOnly => {
+                    status = Some(git::collect_status(&cwd));
+                }
+                git::GitRefreshReason::StatusAndSelectedDiff => {
+                    let update = git::collect_status(&cwd);
+                    let selected = request.selected.or_else(|| update.rows.first().cloned());
+                    if let Some(row) = selected {
+                        diff = Some(git::collect_diff(&cwd, &row));
+                    }
+                    status = Some(update);
+                }
+                git::GitRefreshReason::SelectedDiffOnly => {
+                    if let Some(row) = request.selected {
+                        diff = Some(git::collect_diff(&cwd, &row));
+                    }
+                }
+            }
+            let _ = send_tui_event(
+                &sender,
+                TuiEvent::GitRefresh {
+                    request_id: request.request_id,
+                    reason: request.reason,
+                    status,
+                    diff,
+                },
+            );
+        });
     }
 
     fn open_skills_modal(
@@ -2549,6 +2709,123 @@ mod tests {
         }
     }
 
+    #[test]
+    fn git_refresh_result_updates_pane() {
+        let mut state = state::MissionControlState {
+            pending_git_refresh_request_id: Some(7),
+            ..Default::default()
+        };
+        apply_control_event_to_state(
+            &mut state,
+            TuiEvent::GitRefresh {
+                request_id: 7,
+                reason: git::GitRefreshReason::StatusAndSelectedDiff,
+                status: Some(git::GitStatusUpdate {
+                    status: state::GitPaneStatus::Ready,
+                    rows: vec![state::GitChangedFile {
+                        status: "M".to_string(),
+                        path: "src/lib.rs".to_string(),
+                        staged: false,
+                        unstaged: true,
+                        untracked: false,
+                    }],
+                }),
+                diff: Some("diff --git a/src/lib.rs b/src/lib.rs".to_string()),
+            },
+            &mut DrainResult::default(),
+        );
+
+        assert_eq!(state.pending_git_refresh_request_id, None);
+        assert_eq!(state.git_changed_count(), 1);
+        assert!(state.git_pane.diff_text.contains("diff --git"));
+    }
+
+    #[test]
+    fn stale_git_refresh_result_is_ignored() {
+        let mut state = state::MissionControlState {
+            pending_git_refresh_request_id: Some(8),
+            ..Default::default()
+        };
+        apply_control_event_to_state(
+            &mut state,
+            TuiEvent::GitRefresh {
+                request_id: 7,
+                reason: git::GitRefreshReason::StatusOnly,
+                status: Some(git::GitStatusUpdate {
+                    status: state::GitPaneStatus::Ready,
+                    rows: vec![state::GitChangedFile {
+                        status: "M".to_string(),
+                        path: "stale.rs".to_string(),
+                        staged: false,
+                        unstaged: true,
+                        untracked: false,
+                    }],
+                }),
+                diff: None,
+            },
+            &mut DrainResult::default(),
+        );
+
+        assert_eq!(state.pending_git_refresh_request_id, Some(8));
+        assert_eq!(state.git_changed_count(), 0);
+    }
+
+    #[test]
+    fn git_refresh_requests_are_coalesced() {
+        let mut coordinator = GitRefreshCoordinator::default();
+        let selected = state::GitChangedFile {
+            status: "M".to_string(),
+            path: "src/lib.rs".to_string(),
+            staged: false,
+            unstaged: true,
+            untracked: false,
+        };
+
+        let first = coordinator.request(git::GitRefreshReason::StatusOnly, None);
+        let second = coordinator.request(
+            git::GitRefreshReason::SelectedDiffOnly,
+            Some(selected.clone()),
+        );
+        let third = coordinator.request(git::GitRefreshReason::StatusAndSelectedDiff, None);
+
+        assert!(matches!(first, GitRefreshRequestAction::Start(_)));
+        assert!(matches!(second, GitRefreshRequestAction::Queued(_)));
+        assert!(matches!(third, GitRefreshRequestAction::Queued(_)));
+        assert!(coordinator.in_flight);
+        let queued = coordinator.queued.as_ref().unwrap();
+        assert_eq!(queued.request_id, 3);
+        assert_eq!(queued.reason, git::GitRefreshReason::StatusAndSelectedDiff);
+        assert_eq!(queued.selected, None);
+
+        let next = coordinator.complete().unwrap();
+        assert_eq!(next.request_id, 3);
+        assert_eq!(next.reason, git::GitRefreshReason::StatusAndSelectedDiff);
+        assert!(coordinator.in_flight);
+        assert!(coordinator.queued.is_none());
+    }
+
+    #[test]
+    fn git_refresh_completion_is_reported_for_stale_results() {
+        let mut state = state::MissionControlState {
+            pending_git_refresh_request_id: Some(8),
+            ..Default::default()
+        };
+        let mut result = DrainResult::default();
+        apply_control_event_to_state(
+            &mut state,
+            TuiEvent::GitRefresh {
+                request_id: 7,
+                reason: git::GitRefreshReason::StatusOnly,
+                status: None,
+                diff: None,
+            },
+            &mut result,
+        );
+
+        assert!(result.git_refresh_finished);
+        assert_eq!(state.pending_git_refresh_request_id, Some(8));
+    }
+
     fn send_tool_result(sender: &Sender<TuiEvent>, name: &str, success: bool) {
         sender
             .send(TuiEvent::Output(OutputEvent::ToolResult {
@@ -2729,6 +3006,19 @@ mod tests {
             test_area(),
             &mut pacer,
         );
+
+        assert!(matches!(
+            ui_state.git_pane.status,
+            state::GitPaneStatus::Message(ref message) if message.contains("Loading Git status")
+        ));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while ui_state.pending_git_refresh_request_id.is_some() && Instant::now() < deadline {
+            let result = drain_tui_events(&receiver, &mut ui_state);
+            if result.changed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         assert!(
             ui_state

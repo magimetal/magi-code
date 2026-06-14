@@ -12,7 +12,9 @@ pub use auth::{
     Auth, AuthProviderRecord, AuthState, LogoutAuthRemoval, ProviderCredential, read_auth,
     remove_provider_auth, resolve_provider_credential, write_auth,
 };
-pub(crate) use auth::{extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt};
+pub(crate) use auth::{
+    extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt, update_auth,
+};
 pub use custom_provider_config::{
     CustomProviderConfig, CustomProviderRegistration, derive_custom_provider_id,
     looks_like_secret_value, make_custom_provider_config, normalize_custom_provider_base_url,
@@ -1300,6 +1302,48 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_auth_updates_preserve_independent_provider_records() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let left_paths = paths.clone();
+        let right_paths = paths.clone();
+        let left = std::thread::spawn(move || {
+            update_auth(&left_paths, |auth| {
+                auth.providers.insert(
+                    "left".to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "left-key".to_string(),
+                    },
+                );
+            })
+            .unwrap();
+        });
+        let right = std::thread::spawn(move || {
+            update_auth(&right_paths, |auth| {
+                auth.providers.insert(
+                    "right".to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "right-key".to_string(),
+                    },
+                );
+            })
+            .unwrap();
+        });
+        left.join().unwrap();
+        right.join().unwrap();
+
+        let auth = read_auth(&paths).unwrap();
+        assert!(matches!(
+            auth.providers.get("left"),
+            Some(AuthProviderRecord::ApiKey { .. })
+        ));
+        assert!(matches!(
+            auth.providers.get("right"),
+            Some(AuthProviderRecord::ApiKey { .. })
+        ));
+    }
+
+    #[test]
     fn remove_provider_auth_malformed_auth_fails_without_write() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -1570,6 +1614,43 @@ mod tests {
         assert_eq!(paths.root, env_root);
         assert_eq!(paths.prompts, env_root.join("prompts"));
         crate::test_support::env::remove_env_var("MC_HOME");
+    }
+
+    #[test]
+    fn mc_home_rejects_empty_relative_and_existing_file_values() {
+        let _lock = crate::test_support::env::env_lock();
+        let _env = isolate_env();
+        crate::test_support::env::set_env_var("MC_HOME", "");
+        let empty = McPaths::resolve().unwrap_err().to_string();
+        assert!(empty.contains("MC_HOME"), "{empty}");
+        assert!(empty.contains("empty"), "{empty}");
+
+        crate::test_support::env::set_env_var("MC_HOME", "relative-mc-home");
+        let relative = McPaths::resolve().unwrap_err().to_string();
+        assert!(relative.contains("MC_HOME"), "{relative}");
+        assert!(relative.contains("absolute"), "{relative}");
+
+        let temp = TempDir::new().unwrap();
+        let file_path = temp.path().join("not-a-directory");
+        fs::write(&file_path, "not dir").unwrap();
+        crate::test_support::env::set_env_var("MC_HOME", &file_path);
+        let file = McPaths::resolve().unwrap_err().to_string();
+        assert!(file.contains("MC_HOME"), "{file}");
+        assert!(file.contains("directory"), "{file}");
+    }
+
+    #[test]
+    fn mc_home_allows_absolute_missing_directory_without_creating_it() {
+        let _lock = crate::test_support::env::env_lock();
+        let _env = isolate_env();
+        let temp = TempDir::new().unwrap();
+        let missing = temp.path().join("missing-mc-home");
+        crate::test_support::env::set_env_var("MC_HOME", &missing);
+
+        let paths = McPaths::resolve().unwrap();
+
+        assert_eq!(paths.root, missing);
+        assert!(!paths.root.exists());
     }
 
     #[test]

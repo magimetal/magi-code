@@ -1,8 +1,13 @@
-use crate::persistence::atomic_write_with_permissions;
+use crate::persistence::{CrossProcessFileLock, atomic_write_with_permissions};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, env, fmt, fs, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    env, fmt, fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
 
 use super::{CustomProviderConfig, McPaths};
 
@@ -311,6 +316,14 @@ fn standard_chatgpt_account_id_claim(value: &Value) -> Option<&str> {
 }
 
 pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
+    let auth_lock = auth_file_lock(&paths.auth_file)?;
+    let _auth_guard = auth_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("auth lock was poisoned"))?;
+    read_auth_unlocked(paths)
+}
+
+fn read_auth_unlocked(paths: &McPaths) -> anyhow::Result<Auth> {
     validate_auth_file_before_read(&paths.auth_file)?;
     read_json_if_exists(&paths.auth_file).map(|auth| auth.unwrap_or_default())
 }
@@ -342,12 +355,35 @@ fn validate_auth_file_before_read(path: &Path) -> anyhow::Result<()> {
 
 pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.root)?;
+    let auth_lock = auth_file_lock(&paths.auth_file)?;
+    let _auth_guard = auth_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("auth lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.auth_file)?;
+    write_auth_unlocked(paths, auth)
+}
+
+fn write_auth_unlocked(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
+    fs::create_dir_all(&paths.root)?;
     atomic_write_with_permissions(
         &paths.auth_file,
         serde_json::to_string_pretty(auth)?.as_bytes(),
         Some(0o600),
     )?;
     Ok(())
+}
+
+pub(crate) fn update_auth(paths: &McPaths, mutate: impl FnOnce(&mut Auth)) -> anyhow::Result<Auth> {
+    fs::create_dir_all(&paths.root)?;
+    let auth_lock = auth_file_lock(&paths.auth_file)?;
+    let _auth_guard = auth_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("auth lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.auth_file)?;
+    let mut auth = read_auth_unlocked(paths)?;
+    mutate(&mut auth);
+    write_auth_unlocked(paths, &auth)?;
+    Ok(auth)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,10 +397,15 @@ pub fn remove_provider_auth(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LogoutAuthRemoval> {
-    let mut auth = read_auth(paths)?;
+    let auth_lock = auth_file_lock(&paths.auth_file)?;
+    let _auth_guard = auth_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("auth lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.auth_file)?;
+    let mut auth = read_auth_unlocked(paths)?;
     let removed = auth.providers.remove(provider_id).is_some();
     if removed {
-        write_auth(paths, &auth)?;
+        write_auth_unlocked(paths, &auth)?;
     }
     Ok(LogoutAuthRemoval {
         provider_id: provider_id.to_string(),
@@ -373,10 +414,81 @@ pub fn remove_provider_auth(
     })
 }
 
+static AUTH_FILE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+
+fn auth_file_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
+    let key = normalize_auth_lock_path(path);
+    let registry = AUTH_FILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut locks = registry
+        .lock()
+        .map_err(|_| anyhow::anyhow!("auth lock registry was poisoned"))?;
+    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+        return Ok(lock);
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(key, Arc::downgrade(&lock));
+    Ok(lock)
+}
+
+fn normalize_auth_lock_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(parent) = parent.canonicalize()
+    {
+        return parent.join(file_name);
+    }
+    path.to_path_buf()
+}
+
 fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(path)?;
     Ok(Some(serde_json::from_str(&text)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_auth_updates_preserve_independent_providers() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let left = paths.clone();
+        let right = paths.clone();
+
+        let left = std::thread::spawn(move || {
+            update_auth(&left, |auth| {
+                auth.providers.insert(
+                    "provider-a".to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "key-a".to_string(),
+                    },
+                );
+            })
+            .unwrap();
+        });
+        let right = std::thread::spawn(move || {
+            update_auth(&right, |auth| {
+                auth.providers.insert(
+                    "provider-b".to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "key-b".to_string(),
+                    },
+                );
+            })
+            .unwrap();
+        });
+        left.join().unwrap();
+        right.join().unwrap();
+
+        let auth = read_auth(&paths).unwrap();
+        assert!(auth.providers.contains_key("provider-a"));
+        assert!(auth.providers.contains_key("provider-b"));
+    }
 }

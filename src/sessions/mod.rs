@@ -1,6 +1,9 @@
 pub(crate) mod titles;
 
-use crate::output::{is_credential_like_key, redact_sensitive_text};
+use crate::{
+    output::{is_credential_like_key, redact_sensitive_text},
+    persistence::CrossProcessFileLock,
+};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -737,6 +740,39 @@ pub struct TolerantSessionEvents {
     pub diagnostics: Vec<SessionReadDiagnostic>,
 }
 
+const MAX_TOLERANT_READ_DIAGNOSTICS: usize = 64;
+
+fn push_tolerant_read_diagnostic(
+    diagnostics: &mut Vec<SessionReadDiagnostic>,
+    omitted_count: &mut usize,
+    diagnostic: SessionReadDiagnostic,
+) {
+    if diagnostics.len() < MAX_TOLERANT_READ_DIAGNOSTICS {
+        diagnostics.push(diagnostic);
+    } else {
+        *omitted_count = omitted_count.saturating_add(1);
+    }
+}
+
+fn finalize_tolerant_read_diagnostics(
+    mut diagnostics: Vec<SessionReadDiagnostic>,
+    omitted_count: usize,
+) -> Vec<SessionReadDiagnostic> {
+    if omitted_count == 0 {
+        return diagnostics;
+    }
+    if diagnostics.len() == MAX_TOLERANT_READ_DIAGNOSTICS {
+        diagnostics.pop();
+    }
+    diagnostics.push(SessionReadDiagnostic {
+        line: 0,
+        message: format!(
+            "omitted {omitted_count} additional session JSONL diagnostics after cap of {MAX_TOLERANT_READ_DIAGNOSTICS}"
+        ),
+    });
+    diagnostics
+}
+
 trait DurableSessionWriter {
     fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()>;
     fn flush_durable(&mut self) -> std::io::Result<()>;
@@ -841,6 +877,7 @@ impl Session {
         let _append_guard = append_lock
             .lock()
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
+        let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -932,6 +969,7 @@ impl Session {
         }
         let file = fs::File::open(&self.path)?;
         let mut diagnostics = Vec::new();
+        let mut omitted_diagnostics = 0usize;
         let mut total_bytes = 0usize;
         for (index, line) in BufReader::new(file).lines().enumerate() {
             let line_number = index + 1;
@@ -958,27 +996,38 @@ impl Session {
                     }
                     match serde_json::from_str::<SessionEvent>(&line) {
                         Ok(event) => visit(event),
-                        Err(error) => diagnostics.push(SessionReadDiagnostic {
-                            line: line_number,
-                            message: format!(
-                                "failed to parse session JSONL at {} line {}: {error}",
-                                self.path.display(),
-                                line_number
-                            ),
-                        }),
+                        Err(error) => push_tolerant_read_diagnostic(
+                            &mut diagnostics,
+                            &mut omitted_diagnostics,
+                            SessionReadDiagnostic {
+                                line: line_number,
+                                message: format!(
+                                    "failed to parse session JSONL at {} line {}: {error}",
+                                    self.path.display(),
+                                    line_number
+                                ),
+                            },
+                        ),
                     }
                 }
-                Err(error) => diagnostics.push(SessionReadDiagnostic {
-                    line: line_number,
-                    message: format!(
-                        "failed to read session JSONL at {} line {}: {error}",
-                        self.path.display(),
-                        line_number
-                    ),
-                }),
+                Err(error) => push_tolerant_read_diagnostic(
+                    &mut diagnostics,
+                    &mut omitted_diagnostics,
+                    SessionReadDiagnostic {
+                        line: line_number,
+                        message: format!(
+                            "failed to read session JSONL at {} line {}: {error}",
+                            self.path.display(),
+                            line_number
+                        ),
+                    },
+                ),
             }
         }
-        Ok(diagnostics)
+        Ok(finalize_tolerant_read_diagnostics(
+            diagnostics,
+            omitted_diagnostics,
+        ))
     }
 
     pub fn read_recent_events_tolerant(
@@ -996,45 +1045,69 @@ impl Session {
         let file = fs::File::open(&self.path)?;
         let mut retained = VecDeque::new();
         let mut retained_bytes = 0usize;
+        let mut malformed_bytes = 0usize;
         let mut diagnostics = Vec::new();
+        let mut omitted_diagnostics = 0usize;
         for (index, line) in BufReader::new(file).lines().enumerate() {
             let line_number = index + 1;
             match line {
-                Ok(line) => match serde_json::from_str::<SessionEvent>(&line) {
-                    Ok(event) => {
-                        let line_bytes = line.len() + 1;
-                        retained_bytes = retained_bytes.saturating_add(line_bytes);
-                        retained.push_back((event, line_bytes));
-                        while retained.len() > max_events || retained_bytes > max_bytes {
-                            if let Some((_, bytes)) = retained.pop_front() {
-                                retained_bytes = retained_bytes.saturating_sub(bytes);
-                            } else {
-                                break;
+                Ok(line) => {
+                    let line_bytes = line.len() + 1;
+                    match serde_json::from_str::<SessionEvent>(&line) {
+                        Ok(event) => {
+                            retained_bytes = retained_bytes.saturating_add(line_bytes);
+                            retained.push_back((event, line_bytes));
+                            while retained.len() > max_events || retained_bytes > max_bytes {
+                                if let Some((_, bytes)) = retained.pop_front() {
+                                    retained_bytes = retained_bytes.saturating_sub(bytes);
+                                } else {
+                                    break;
+                                }
                             }
                         }
+                        Err(error) => {
+                            malformed_bytes = malformed_bytes.saturating_add(line_bytes);
+                            if malformed_bytes > max_bytes {
+                                anyhow::bail!(
+                                    "session JSONL tolerant recent read limit exceeded at {} line {}: {} malformed bytes > {} bytes",
+                                    self.path.display(),
+                                    line_number,
+                                    malformed_bytes,
+                                    max_bytes
+                                );
+                            }
+                            push_tolerant_read_diagnostic(
+                                &mut diagnostics,
+                                &mut omitted_diagnostics,
+                                SessionReadDiagnostic {
+                                    line: line_number,
+                                    message: format!(
+                                        "failed to parse session JSONL at {} line {}: {error}",
+                                        self.path.display(),
+                                        line_number
+                                    ),
+                                },
+                            );
+                        }
                     }
-                    Err(error) => diagnostics.push(SessionReadDiagnostic {
+                }
+                Err(error) => push_tolerant_read_diagnostic(
+                    &mut diagnostics,
+                    &mut omitted_diagnostics,
+                    SessionReadDiagnostic {
                         line: line_number,
                         message: format!(
-                            "failed to parse session JSONL at {} line {}: {error}",
+                            "failed to read session JSONL at {} line {}: {error}",
                             self.path.display(),
                             line_number
                         ),
-                    }),
-                },
-                Err(error) => diagnostics.push(SessionReadDiagnostic {
-                    line: line_number,
-                    message: format!(
-                        "failed to read session JSONL at {} line {}: {error}",
-                        self.path.display(),
-                        line_number
-                    ),
-                }),
+                    },
+                ),
             }
         }
         Ok(TolerantSessionEvents {
             events: retained.into_iter().map(|(event, _)| event).collect(),
-            diagnostics,
+            diagnostics: finalize_tolerant_read_diagnostics(diagnostics, omitted_diagnostics),
         })
     }
 
@@ -1821,6 +1894,34 @@ mod tests {
     }
 
     #[test]
+    fn tolerant_session_read_caps_malformed_diagnostics() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        let mut lines = Vec::new();
+        for index in 0..(MAX_TOLERANT_READ_DIAGNOSTICS + 10) {
+            lines.push(format!("not json {index}"));
+        }
+        fs::write(session.path(), lines.join("\n")).unwrap();
+
+        let tolerant = session.read_events_tolerant().unwrap();
+
+        assert!(tolerant.events.is_empty());
+        assert_eq!(tolerant.diagnostics.len(), MAX_TOLERANT_READ_DIAGNOSTICS);
+        let summary = tolerant.diagnostics.last().unwrap();
+        assert_eq!(summary.line, 0);
+        assert!(summary.message.contains("omitted 10 additional"));
+        assert!(summary.message.contains("cap of 64"));
+        assert!(
+            !tolerant
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("not json"))
+        );
+    }
+
+    #[test]
     fn read_recent_events_tolerant_preserves_valid_events_after_malformed_line() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -1854,6 +1955,37 @@ mod tests {
         assert_eq!(tolerant.events[1].payload["text"], "recent");
         assert_eq!(tolerant.diagnostics[0].line, 2);
         assert!(!tolerant.diagnostics[0].message.contains("not json"));
+    }
+
+    #[test]
+    fn read_recent_events_tolerant_bounds_malformed_input_bytes() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let valid = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"valid"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        let malformed = "{".repeat(128);
+        fs::write(
+            session.path(),
+            format!("{}\n{malformed}\n", serde_json::to_string(&valid).unwrap()),
+        )
+        .unwrap();
+
+        let error = session
+            .read_recent_events_tolerant(10, 64)
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("tolerant recent read limit exceeded"),
+            "{error}"
+        );
+        assert!(error.contains("malformed bytes"), "{error}");
     }
 
     #[test]

@@ -28,6 +28,8 @@
 
 ## Runtime invariants
 
+- Config/session state single-writer guard lives in `src/persistence.rs::CrossProcessFileLock`; auth/settings read-modify-write and session JSONL append hold it after existing process-local mutexes to prevent cross-process lost updates while preserving JSON formats.
+
 - Bang-prefixed bash mode spans `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs`, `src/tui/state/mod.rs`, and `src/tui/transcript_cards.rs`.
 - Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.
 - Bash Mode inline response rendering in `src/tui/transcript_cards.rs` depends on a linked `bash`/`shell` tool card immediately following a `bash:` transcript entry; normal assistant-initiated bash tool cards keep compact preview.
@@ -46,6 +48,7 @@
 
 ## Mission Control TUI
 
+- TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.
 - When touching detail scrolling, use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)` for keyboard and mouse scrolling; renderer uses same helper before `detail_render_scroll`.
 - When touching activity-tree scrolling, keep keyboard selection visibility through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse wheel uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.
@@ -59,6 +62,7 @@
 - CPU benchmark history for issue #48 follow-up lives in `docs/features/cpu-benchmark-history.md`; default profiling artifacts stay under `target/profiling/issue-48/`.
 - Memory profiling uses `scripts/profile_memory.py`; canonical docs live in `docs/features/memory-usage-profiling.md` and `docs/features/memory-benchmark-history.md`; default artifacts stay under `target/profiling/memory/`.
 - `thiserror` direct dependency is on v2, but `cargo deny check --hide-inclusion-graph` still reports `thiserror` v1/v2 duplicates because `fff-search -> dirs v5 -> dirs-sys v0.4 -> redox_users v0.4` keeps `thiserror v1` on `--target all`; bumping direct `dirs` to v6 adds duplicate `dirs` because `fff-search 0.9.3` still pins/resolves `dirs v5`.
+- Syntect highlighting in `src/rendering/highlight.rs` uses embedded default syntax/theme packdumps only; `Cargo.toml` can keep `syntect` on `default-features = false` with `default-syntaxes`, `default-themes`, and `regex-onig` to preserve `SyntaxSet::load_defaults_newlines()` / `ThemeSet::load_defaults()` while avoiding `yaml-rust` and plist loaders.
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes.
 
 ## Harness and integrations

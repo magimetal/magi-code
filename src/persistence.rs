@@ -1,9 +1,68 @@
 use std::{
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+/// Best-effort cross-process file lock using atomic lock-file creation.
+///
+/// This keeps read-modify-write state updates and JSONL appends single-writer across magi-code
+/// processes without adding platform-specific dependencies. A stale lock file from a killed process
+/// causes a bounded timeout instead of silently risking a lost update.
+pub(crate) struct CrossProcessFileLock {
+    path: PathBuf,
+}
+
+impl CrossProcessFileLock {
+    pub(crate) fn acquire(target: &Path) -> anyhow::Result<Self> {
+        let parent = target.parent().ok_or_else(|| {
+            anyhow::anyhow!("lock target path has no parent: {}", target.display())
+        })?;
+        fs::create_dir_all(parent)?;
+        let path = lock_path(target);
+        let start = Instant::now();
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    writeln!(file, "pid={}", std::process::id())?;
+                    file.flush()?;
+                    return Ok(Self { path });
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    if start.elapsed() >= Duration::from_secs(30) {
+                        anyhow::bail!(
+                            "timed out waiting for file lock {} for {}",
+                            path.display(),
+                            target.display()
+                        );
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+impl Drop for CrossProcessFileLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("state");
+    path.with_file_name(format!(".{name}.lock"))
+}
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     atomic_write_with_permissions(path, bytes, None)

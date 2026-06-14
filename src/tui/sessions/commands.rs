@@ -253,6 +253,9 @@ fn compact_preview_error(error: &str) -> String {
         .join(PADDED_INLINE_SEPARATOR)
 }
 
+pub(crate) const SESSION_SWITCH_MAX_EVENTS: usize = 20_000;
+pub(crate) const SESSION_SWITCH_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 pub(crate) fn execute_switch_session_command(
     shell_state: &mut ShellState,
     ui_state: &mut state::MissionControlState,
@@ -274,7 +277,8 @@ pub(crate) fn execute_switch_session_command(
         ));
     }
     let session = shell_state.session_manager.open(session_id)?;
-    let tolerant = session.read_events_tolerant()?;
+    let tolerant = session
+        .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let events = tolerant.events;
     drain_stale_tui_events(receiver);
     shell_state.current_session = Some(session);
@@ -783,6 +787,108 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("failed to parse session JSONL"))
         );
+    }
+
+    #[test]
+    fn selecting_session_caps_malformed_jsonl_warnings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        let prompt = crate::sessions::SessionEvent::new(
+            "user_input",
+            target.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({"text":"target prompt"}),
+        );
+        fs::create_dir_all(target.path().parent().unwrap()).unwrap();
+        let mut lines = (0..100)
+            .map(|index| format!("not json {index}"))
+            .collect::<Vec<_>>();
+        lines.push(serde_json::to_string(&prompt).unwrap());
+        fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let mut shell_state = ShellState::new(
+            manager,
+            Some(active.clone()),
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: "openai".to_string(),
+            },
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
+            .unwrap();
+
+        assert_eq!(shell_state.active_session_id(), Some(target.id()));
+        assert!(
+            ui_state
+                .transcript
+                .contains(&"you: target prompt".to_string())
+        );
+        let warning_count = ui_state
+            .transcript
+            .iter()
+            .filter(|line| line.contains("failed to parse session JSONL"))
+            .count();
+        assert_eq!(warning_count, 63);
+        assert!(
+            ui_state
+                .transcript
+                .iter()
+                .any(|line| line.contains("omitted 36 additional"))
+        );
+    }
+
+    #[test]
+    fn selecting_oversized_session_fails_before_hydration() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let active = manager.open("active-session").unwrap();
+        let target = manager.open("target-session").unwrap();
+        active
+            .append(&crate::sessions::SessionEvent::new(
+                "diagnostic",
+                active.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({}),
+            ))
+            .unwrap();
+        fs::create_dir_all(target.path().parent().unwrap()).unwrap();
+        fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
+        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let mut shell_state = ShellState::new(
+            manager,
+            Some(active.clone()),
+            temp.path().to_path_buf(),
+            "test-model".to_string(),
+            crate::config::AuthState::Missing {
+                provider: "openai".to_string(),
+            },
+        );
+        let mut ui_state = state::MissionControlState::default();
+
+        let error =
+            execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
+                .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("session JSONL tolerant read limit exceeded")
+        );
+        assert_eq!(shell_state.active_session_id(), Some(active.id()));
+        assert!(ui_state.transcript.is_empty());
     }
 
     #[test]

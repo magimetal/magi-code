@@ -36,6 +36,8 @@ const CLAUDE_CODE_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(600);
 #[cfg(test)]
 const CLAUDE_CODE_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(2);
 const CLAUDE_CODE_EXIT_GRACE_TIMEOUT: Duration = Duration::from_secs(5);
+const STDIN_WRITE_JOIN_TIMEOUT: Duration = Duration::from_secs(1);
+const STDIN_WRITE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const REMOVED_API_KEY_ENV_VARS: [&str; 4] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -111,7 +113,7 @@ impl Provider for ClaudeCodeProvider {
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_rx =
             spawn_bounded_pipe_reader(stderr, STDERR_MAX_BYTES, Arc::clone(&stderr_truncated));
-        write_prompt_to_child(&mut child, &prompt).inspect_err(|_| {
+        write_prompt_to_child(&mut child, &prompt, cancellation).inspect_err(|_| {
             let _ = terminate_child_tree_and_wait(&mut child);
         })?;
         let stdout = child
@@ -243,15 +245,70 @@ fn spawn_claude_code(spec: &ClaudeCommandSpec) -> anyhow::Result<Child> {
     })
 }
 
-fn write_prompt_to_child(child: &mut Child, prompt: &str) -> anyhow::Result<()> {
+fn write_prompt_to_child(
+    child: &mut Child,
+    prompt: &str,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<()> {
+    cancellation.check()?;
     let mut stdin = child
         .stdin
         .take()
         .ok_or_else(|| anyhow::anyhow!("claude-code subprocess stdin pipe unavailable"))?;
-    stdin.write_all(prompt.as_bytes())?;
-    stdin.flush()?;
-    drop(stdin);
-    Ok(())
+    let prompt = prompt.as_bytes().to_vec();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let writer = thread::spawn(move || {
+        let result = (|| -> anyhow::Result<()> {
+            stdin.write_all(&prompt)?;
+            stdin.flush()?;
+            drop(stdin);
+            Ok(())
+        })();
+        let _ = sender.send(result);
+    });
+
+    loop {
+        if let Err(error) = cancellation.check() {
+            let _ = terminate_child_tree_and_wait(child);
+            let _ = join_stdin_writer_bounded(writer);
+            return Err(error);
+        }
+        if let Ok(result) = receiver.recv_timeout(STDIN_WRITE_POLL_INTERVAL) {
+            join_stdin_writer(writer)?;
+            return result;
+        }
+        if let Some(status) = child.try_wait()? {
+            let _ = terminate_child_tree_and_wait(child);
+            join_stdin_writer_bounded(writer)?;
+            if status.success() {
+                anyhow::bail!("claude-code subprocess exited before stdin prompt write completed")
+            }
+            anyhow::bail!(
+                "claude-code subprocess exited with {status} before stdin prompt write completed"
+            )
+        }
+    }
+}
+
+fn join_stdin_writer(writer: thread::JoinHandle<()>) -> anyhow::Result<()> {
+    writer
+        .join()
+        .map_err(|_| anyhow::anyhow!("claude-code stdin writer thread panicked"))
+}
+
+fn join_stdin_writer_bounded(writer: thread::JoinHandle<()>) -> anyhow::Result<()> {
+    let deadline = Instant::now() + STDIN_WRITE_JOIN_TIMEOUT;
+    while !writer.is_finished() && Instant::now() < deadline {
+        thread::sleep(STDIN_WRITE_POLL_INTERVAL);
+    }
+    if writer.is_finished() {
+        join_stdin_writer(writer)
+    } else {
+        anyhow::bail!(
+            "claude-code stdin writer did not exit within {}s after cancellation",
+            STDIN_WRITE_JOIN_TIMEOUT.as_secs_f64()
+        )
+    }
 }
 
 fn spawn_stdout_line_reader(
@@ -960,6 +1017,65 @@ mod tests {
 
         assert!(error.contains("idle timeout"), "{error}");
         thread::sleep(Duration::from_millis(1700));
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_code_cancellation_before_stdin_write_terminates_child() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("started");
+        let fake = write_fake_claude(
+            temp.path(),
+            &format!("printf started > {}; cat >/dev/null", marker.display()),
+        );
+        let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
+        let cancel = Arc::new(AtomicBool::new(true));
+        let cancellation = AgentCancellation::new(Arc::clone(&cancel));
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new_without_tools("sonnet", vec![ChatMessage::user("hello")]),
+                &cancellation,
+                &mut |_| Ok(()),
+            )
+            .unwrap_err();
+
+        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_code_cancellation_during_stdin_write_terminates_child() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("late-marker");
+        let fake = write_fake_claude(
+            temp.path(),
+            "(sleep 1.0; printf late > late-marker) & sleep 5",
+        );
+        let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancellation = AgentCancellation::new(Arc::clone(&cancel));
+        let started = Instant::now();
+        let canceler = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            cancel.store(true, Ordering::SeqCst);
+        });
+        let large_prompt = "x".repeat(2 * 1024 * 1024);
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new_without_tools("sonnet", vec![ChatMessage::user(large_prompt)]),
+                &cancellation,
+                &mut |_| Ok(()),
+            )
+            .unwrap_err();
+        canceler.join().unwrap();
+
+        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(1100));
         assert!(!marker.exists());
     }
 

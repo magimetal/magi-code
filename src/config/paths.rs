@@ -20,7 +20,25 @@ pub struct McPaths {
 impl McPaths {
     pub fn resolve() -> anyhow::Result<Self> {
         let root = match env::var_os(MC_HOME_ENV) {
-            Some(value) => PathBuf::from(value),
+            Some(value) => {
+                if value.is_empty() {
+                    anyhow::bail!("{MC_HOME_ENV} must be an absolute directory path, not empty");
+                }
+                let root = PathBuf::from(value);
+                if !root.is_absolute() {
+                    anyhow::bail!(
+                        "{MC_HOME_ENV} must be an absolute directory path: {}",
+                        root.display()
+                    );
+                }
+                if root.exists() && !root.is_dir() {
+                    anyhow::bail!(
+                        "{MC_HOME_ENV} must point to a directory, not a file: {}",
+                        root.display()
+                    );
+                }
+                root
+            }
             None => dirs::home_dir()
                 .ok_or_else(|| anyhow::anyhow!("could not resolve home directory for ~/.mc"))?
                 .join(".mc"),
