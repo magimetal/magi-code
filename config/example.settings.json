@@ -47,7 +47,8 @@
       "base_url": "https://provider.example/v1",
       "api_key_env_var": "HOSTED_PROVIDER_API_KEY",
       "models_dev_provider": "openrouter",
-      "use_responses_endpoint": true
+      "use_responses_endpoint": true,
+      "extra_models": ["unlisted-model-name"]
     }
   },
   "context": {
