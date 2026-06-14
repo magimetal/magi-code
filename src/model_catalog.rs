@@ -886,8 +886,7 @@ pub fn switch_model(
         .any(|entry| entry.provider == model_id.provider() && entry.model == model_id.model())
     {
         return Err(format!(
-            "model '{}' is not available in the discovered provider catalog",
-            model_id
+            "model '{model_id}' is not available in the discovered provider catalog"
         ));
     }
     persist_selected_model(paths, model_id.provider(), model_id.model())

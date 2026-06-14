@@ -66,8 +66,7 @@ fn fetch_model_catalog_response_text_blocking(
     bounded.read_to_string(&mut text)?;
     if text.len() as u64 > MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES {
         anyhow::bail!(
-            "{provider_id} model discovery response exceeded {} bytes",
-            MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES
+            "{provider_id} model discovery response exceeded {MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES} bytes"
         );
     }
     Ok(text)

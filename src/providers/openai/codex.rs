@@ -102,10 +102,7 @@ impl<T> OpenAiCodexProvider<T> {
         let account_id = self.codex_account_id()?;
         Ok(HttpRequest {
             method: "GET".to_string(),
-            url: format!(
-                "{CODEX_MODELS_URL}?client_version={}",
-                CODEX_MODEL_CATALOG_CLIENT_VERSION
-            ),
+            url: format!("{CODEX_MODELS_URL}?client_version={CODEX_MODEL_CATALOG_CLIENT_VERSION}"),
             headers: codex_model_catalog_headers(&self.access_token, &account_id),
             body: Value::Null,
         })
