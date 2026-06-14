@@ -51,6 +51,8 @@
 ## Mission Control TUI
 
 - TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.
+- Mission Control Git refresh drain handling must apply every `DrainResult.git_refresh_finished` request id before handling `DrainResult.git_refresh`; otherwise same-drain completion plus new refresh can be dropped as already covered, then active state clears with no follow-up.
+- When touching Mission Control submit drain path, use `MissionControlApp::handle_git_refresh_drain` so Git completion ids and refresh triggers are processed in the same order as the main TUI loop.
 - When touching detail scrolling, use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)` for keyboard and mouse scrolling; renderer uses same helper before `detail_render_scroll`.
 - When touching activity-tree scrolling, keep keyboard selection visibility through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse wheel uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.
