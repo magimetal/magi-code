@@ -1,4 +1,4 @@
-use crate::commands::BuiltInCommand;
+use crate::commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum SubmitDecision {
@@ -56,24 +56,26 @@ impl TuiSubmitCommand<'_> {
     }
 }
 
-pub(in crate::tui) fn tui_submit_command(prompt: &str) -> TuiSubmitCommand<'_> {
-    let Some(token) = slash_command_token(prompt) else {
-        return TuiSubmitCommand::None;
-    };
-    let arg = slash_command_arg(prompt);
-    match built_in_command_for_token(token) {
-        Some(BuiltInCommand::Help) => TuiSubmitCommand::Help,
-        Some(BuiltInCommand::Login) => TuiSubmitCommand::Login(arg),
-        Some(BuiltInCommand::Logout) => TuiSubmitCommand::Logout(arg),
-        Some(BuiltInCommand::Compact) => TuiSubmitCommand::Compact(arg),
-        Some(BuiltInCommand::New) => TuiSubmitCommand::New,
-        Some(BuiltInCommand::Model) => TuiSubmitCommand::Model(arg),
-        Some(BuiltInCommand::SystemPrompt) => TuiSubmitCommand::SystemPrompt,
-        Some(BuiltInCommand::Skills) => TuiSubmitCommand::Skills,
-        Some(BuiltInCommand::Sessions) => TuiSubmitCommand::Sessions(arg),
-        Some(BuiltInCommand::PruneSessions) => TuiSubmitCommand::PruneSessions(arg),
-        Some(BuiltInCommand::Quit) => TuiSubmitCommand::Quit,
-        None => TuiSubmitCommand::Unsupported(token),
+pub(in crate::tui) fn tui_submit_command<'a>(
+    prompt: &'a str,
+    commands: &CommandRegistry,
+) -> TuiSubmitCommand<'a> {
+    match parse_slash_command(prompt, commands) {
+        ParsedSlashCommand::Empty | ParsedSlashCommand::Prompt(_) => TuiSubmitCommand::None,
+        ParsedSlashCommand::Unknown { token } => TuiSubmitCommand::Unsupported(token),
+        ParsedSlashCommand::BuiltIn { command, arg } => match command {
+            BuiltInCommand::Help => TuiSubmitCommand::Help,
+            BuiltInCommand::Login => TuiSubmitCommand::Login(arg),
+            BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
+            BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),
+            BuiltInCommand::New => TuiSubmitCommand::New,
+            BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
+            BuiltInCommand::SystemPrompt => TuiSubmitCommand::SystemPrompt,
+            BuiltInCommand::Skills => TuiSubmitCommand::Skills,
+            BuiltInCommand::Sessions => TuiSubmitCommand::Sessions(arg),
+            BuiltInCommand::PruneSessions => TuiSubmitCommand::PruneSessions(arg),
+            BuiltInCommand::Quit => TuiSubmitCommand::Quit,
+        },
     }
 }
 
@@ -87,48 +89,46 @@ pub(in crate::tui) fn submit_decision(active_run: bool, prompt: &str) -> SubmitD
     }
 }
 
+#[cfg(test)]
 pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
-    let trimmed = prompt.trim();
-    if !trimmed.starts_with('/') {
-        return None;
+    match parse_slash_command(prompt, &CommandRegistry::mvp()) {
+        ParsedSlashCommand::BuiltIn { command, .. } => Some(match command {
+            BuiltInCommand::Help => "/help",
+            BuiltInCommand::Login => "/login",
+            BuiltInCommand::Logout => "/logout",
+            BuiltInCommand::Compact => "/compact",
+            BuiltInCommand::New => "/new",
+            BuiltInCommand::Model => "/model",
+            BuiltInCommand::SystemPrompt => "/system-prompt",
+            BuiltInCommand::Skills => "/skills",
+            BuiltInCommand::Sessions => "/sessions",
+            BuiltInCommand::PruneSessions => "/prune-sessions",
+            BuiltInCommand::Quit => "/quit",
+        }),
+        ParsedSlashCommand::Unknown { token } => Some(token),
+        ParsedSlashCommand::Empty | ParsedSlashCommand::Prompt(_) => None,
     }
-    Some(
-        trimmed
-            .split_once(char::is_whitespace)
-            .map(|(command, _)| command)
-            .unwrap_or(trimmed),
-    )
-}
-
-fn slash_command_arg(prompt: &str) -> Option<&str> {
-    prompt
-        .trim()
-        .split_once(char::is_whitespace)
-        .map(|(_, arg)| arg.trim())
-        .filter(|arg| !arg.is_empty())
-}
-
-fn built_in_command_for_token(token: &str) -> Option<BuiltInCommand> {
-    let name = token.strip_prefix('/')?;
-    BuiltInCommand::ALL
-        .iter()
-        .copied()
-        .find(|command| command.name() == name)
 }
 
 #[cfg(test)]
 pub(in crate::tui) fn is_new_session_command(prompt: &str) -> bool {
-    matches!(tui_submit_command(prompt), TuiSubmitCommand::New)
+    matches!(
+        tui_submit_command(prompt, &CommandRegistry::mvp()),
+        TuiSubmitCommand::New
+    )
 }
 
 #[cfg(test)]
 pub(in crate::tui) fn is_quit_command(prompt: &str) -> bool {
-    matches!(tui_submit_command(prompt), TuiSubmitCommand::Quit)
+    matches!(
+        tui_submit_command(prompt, &CommandRegistry::mvp()),
+        TuiSubmitCommand::Quit
+    )
 }
 
 #[cfg(test)]
 pub(in crate::tui) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
-    match tui_submit_command(prompt) {
+    match tui_submit_command(prompt, &CommandRegistry::mvp()) {
         TuiSubmitCommand::Unsupported(command) => Some(command),
         TuiSubmitCommand::Compact(_)
         | TuiSubmitCommand::Help

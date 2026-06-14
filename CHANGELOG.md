@@ -6,9 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced provider continuation and token projection allocation hot paths by reusing shared base conversations, projecting common response items from borrowed fields, and avoiding full assistant-text retention during streaming context updates.
+
 ### Fixed
 
 - Fixed Mission Control Git refresh coalescing so duplicate active requests are dropped and stale worker completions cannot start queued refreshes out of order.
+- Unified slash-command parsing between shell and Mission Control so both entry points share command recognition, argument handling, and unknown-command behavior.
+- Fixed read tool line slicing to stop after requested ranges while reporting unknown total line counts honestly, and centralized existing-path policy for read/search tools.
+- Fixed model catalog discovery to query provider catalogs in parallel while preserving stable display order and mixed failure handling.
 
 ## [0.33.1] - 2026-06-13
 

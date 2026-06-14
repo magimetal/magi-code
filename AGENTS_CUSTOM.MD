@@ -1,5 +1,7 @@
 # Agent Custom Notes
 
+- Provider continuation requests can use `ProviderRequest::from_shared_conversation` to reuse base conversation storage; provider body builders must iterate with `conversation_items_iter()` because shared requests do not expose a contiguous `conversation_items()` slice.
+- Streaming context projection in `src/agent/provider_stream.rs` intentionally tracks pending delta text only, not full assistant text; `force_event_if_changed` flushes pending incremental tokens instead of exact recounting full output.
 - Bang-prefixed bash mode lives in `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs` + `src/tui/state/mod.rs` + `src/tui/transcript_cards.rs`.
 - Bash Mode inline response rendering in `src/tui/transcript_cards.rs` identifies the bash tool response by a linked `bash`/`shell` tool card immediately following a `bash:` transcript entry, so normal assistant-initiated bash tool cards keep the compact preview.
 - Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.

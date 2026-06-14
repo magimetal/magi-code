@@ -1,7 +1,7 @@
 pub(crate) mod runtime;
 
 use crate::{
-    commands::{BuiltInCommand, CommandKind, CommandRegistry},
+    commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command},
     config::{AuthState, EffectiveConfig},
     sessions::{
         Session, SessionEventKind, SessionManager, parse_prune_sessions_days, record_session_event,
@@ -72,27 +72,18 @@ impl ShellState {
 }
 
 pub fn handle_line(line: &str, commands: &CommandRegistry) -> ShellAction {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return ShellAction::Empty;
-    }
-    if trimmed.starts_with('/') {
-        let (command_token, arg) = trimmed
-            .split_once(char::is_whitespace)
-            .map(|(command, arg)| (command, Some(arg.trim().to_string())))
-            .unwrap_or((trimmed, None));
-        return match commands.get(command_token) {
-            Some(command) => match &command.kind {
-                CommandKind::BuiltIn(BuiltInCommand::Quit) => ShellAction::Quit,
-                CommandKind::BuiltIn(command) => ShellAction::BuiltIn {
-                    command: *command,
-                    arg: arg.filter(|value| !value.is_empty()),
-                },
+    match parse_slash_command(line, commands) {
+        ParsedSlashCommand::Empty => ShellAction::Empty,
+        ParsedSlashCommand::Prompt(prompt) => ShellAction::Prompt(prompt.to_string()),
+        ParsedSlashCommand::Unknown { token } => ShellAction::UnknownCommand(token.to_string()),
+        ParsedSlashCommand::BuiltIn { command, arg } => match command {
+            BuiltInCommand::Quit => ShellAction::Quit,
+            command => ShellAction::BuiltIn {
+                command,
+                arg: arg.map(str::to_string),
             },
-            None => ShellAction::UnknownCommand(command_token.to_string()),
-        };
+        },
     }
-    ShellAction::Prompt(trimmed.to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -128,9 +128,36 @@ pub enum ProviderToolMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum ProviderConversation {
+    Owned(Vec<ProviderConversationItem>),
+    Shared {
+        base: Arc<[ProviderConversationItem]>,
+        turn: Vec<ProviderConversationItem>,
+    },
+}
+
+impl ProviderConversation {
+    fn iter(&self) -> Box<dyn Iterator<Item = &ProviderConversationItem> + '_> {
+        match self {
+            Self::Owned(items) => Box::new(items.iter()),
+            Self::Shared { base, turn } => Box::new(base.iter().chain(turn.iter())),
+        }
+    }
+
+    fn as_slice(&self) -> &[ProviderConversationItem] {
+        match self {
+            Self::Owned(items) => items.as_slice(),
+            Self::Shared { .. } => {
+                panic!("shared provider conversations do not have a contiguous slice")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRequest {
     pub model: String,
-    conversation_items: Vec<ProviderConversationItem>,
+    conversation_items: ProviderConversation,
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
@@ -170,13 +197,49 @@ impl ProviderRequest {
         )
     }
 
+    pub(crate) fn from_shared_conversation(
+        model: impl Into<String>,
+        base_items: Arc<[ProviderConversationItem]>,
+        turn_items: &[ProviderConversationItem],
+    ) -> Self {
+        Self::from_conversation_storage(
+            model,
+            ProviderConversation::Shared {
+                base: base_items,
+                turn: turn_items.to_vec(),
+            },
+            ProviderToolMode::Enabled,
+        )
+    }
+
     pub fn conversation_items(&self) -> &[ProviderConversationItem] {
-        &self.conversation_items
+        self.conversation_items.as_slice()
+    }
+
+    pub(crate) fn conversation_items_iter(
+        &self,
+    ) -> Box<dyn Iterator<Item = &ProviderConversationItem> + '_> {
+        self.conversation_items.iter()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_owned_request(&self) -> Self {
+        let mut request = Self::from_conversation_with_tool_mode(
+            self.model.clone(),
+            self.conversation_items_iter().cloned().collect(),
+            self.tool_mode,
+        )
+        .with_thinking_level(self.thinking_level)
+        .with_explicit_reasoning_support(self.explicit_reasoning_supported)
+        .with_parallel_subagents_tool_enabled(self.parallel_subagents_tool_enabled);
+        request.stream = self.stream;
+        request.semantic_progress_timeout = self.semantic_progress_timeout;
+        request.prompt_cache_key.clone_from(&self.prompt_cache_key);
+        request
     }
 
     pub(crate) fn messages(&self) -> Vec<ChatMessage> {
-        self.conversation_items
-            .iter()
+        self.conversation_items_iter()
             .filter_map(|item| match item {
                 ProviderConversationItem::Message(message) => Some(message.clone()),
                 _ => None,
@@ -186,8 +249,7 @@ impl ProviderRequest {
 
     #[cfg(test)]
     pub(crate) fn response_items(&self) -> Vec<Value> {
-        self.conversation_items
-            .iter()
+        self.conversation_items_iter()
             .filter_map(|item| match item {
                 ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
                 ProviderConversationItem::ToolResult(result) => {
@@ -200,8 +262,7 @@ impl ProviderRequest {
 
     #[cfg(test)]
     pub(crate) fn tool_results(&self) -> Vec<ProviderToolResult> {
-        self.conversation_items
-            .iter()
+        self.conversation_items_iter()
             .filter_map(|item| match item {
                 ProviderConversationItem::ToolResult(result) => Some(result.clone()),
                 _ => None,
@@ -219,20 +280,22 @@ impl ProviderRequest {
     pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
         let messages = self.messages();
         let tool_results = self.tool_results();
-        self.conversation_items = messages
-            .into_iter()
-            .map(ProviderConversationItem::Message)
-            .chain(
-                response_items
-                    .into_iter()
-                    .map(ProviderConversationItem::ResponseItem),
-            )
-            .chain(
-                tool_results
-                    .into_iter()
-                    .map(ProviderConversationItem::ToolResult),
-            )
-            .collect();
+        self.conversation_items = ProviderConversation::Owned(
+            messages
+                .into_iter()
+                .map(ProviderConversationItem::Message)
+                .chain(
+                    response_items
+                        .into_iter()
+                        .map(ProviderConversationItem::ResponseItem),
+                )
+                .chain(
+                    tool_results
+                        .into_iter()
+                        .map(ProviderConversationItem::ToolResult),
+                )
+                .collect(),
+        );
         self
     }
 
@@ -242,20 +305,22 @@ impl ProviderRequest {
     pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
         let messages = self.messages();
         let response_items = self.stored_response_items();
-        self.conversation_items = messages
-            .into_iter()
-            .map(ProviderConversationItem::Message)
-            .chain(
-                response_items
-                    .into_iter()
-                    .map(ProviderConversationItem::ResponseItem),
-            )
-            .chain(
-                tool_results
-                    .into_iter()
-                    .map(ProviderConversationItem::ToolResult),
-            )
-            .collect();
+        self.conversation_items = ProviderConversation::Owned(
+            messages
+                .into_iter()
+                .map(ProviderConversationItem::Message)
+                .chain(
+                    response_items
+                        .into_iter()
+                        .map(ProviderConversationItem::ResponseItem),
+                )
+                .chain(
+                    tool_results
+                        .into_iter()
+                        .map(ProviderConversationItem::ToolResult),
+                )
+                .collect(),
+        );
         self
     }
 
@@ -317,6 +382,18 @@ impl ProviderRequest {
         conversation_items: Vec<ProviderConversationItem>,
         tool_mode: ProviderToolMode,
     ) -> Self {
+        Self::from_conversation_storage(
+            model,
+            ProviderConversation::Owned(conversation_items),
+            tool_mode,
+        )
+    }
+
+    fn from_conversation_storage(
+        model: impl Into<String>,
+        conversation_items: ProviderConversation,
+        tool_mode: ProviderToolMode,
+    ) -> Self {
         Self {
             model: model.into(),
             conversation_items,
@@ -332,8 +409,7 @@ impl ProviderRequest {
 
     #[cfg(test)]
     fn stored_response_items(&self) -> Vec<Value> {
-        self.conversation_items
-            .iter()
+        self.conversation_items_iter()
             .filter_map(|item| match item {
                 ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
                 _ => None,
@@ -355,6 +431,48 @@ fn provider_tool_result_response_item(result: &ProviderToolResult) -> Value {
 mod tests {
     use super::*;
     use crate::config::{McPaths, ProviderCredential};
+
+    #[test]
+    fn provider_request_shared_conversation_iterates_base_before_turn() {
+        let base = std::sync::Arc::<[ProviderConversationItem]>::from(vec![
+            ProviderConversationItem::Message(ChatMessage::system("sys")),
+            ProviderConversationItem::Message(ChatMessage::user("prompt")),
+        ]);
+        let turn = vec![
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "read",
+                "arguments": "{}"
+            })),
+            ProviderConversationItem::ToolResult(ProviderToolResult {
+                call_id: "call_1".to_string(),
+                tool_name: "read".to_string(),
+                success: true,
+                output: "ok".to_string(),
+            }),
+        ];
+
+        let request =
+            ProviderRequest::from_shared_conversation("model", std::sync::Arc::clone(&base), &turn);
+        let kinds = request
+            .conversation_items_iter()
+            .map(|item| match item {
+                ProviderConversationItem::Message(message) => message.role.as_api_str(),
+                ProviderConversationItem::ResponseItem(_) => "response_item",
+                ProviderConversationItem::ToolResult(_) => "tool_result",
+                ProviderConversationItem::LegacyReplayNote { .. } => "legacy",
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            kinds,
+            vec!["system", "user", "response_item", "tool_result"]
+        );
+        assert_eq!(request.messages().len(), 2);
+        assert_eq!(request.response_items().len(), 2);
+        assert_eq!(request.tool_results().len(), 1);
+    }
 
     #[test]
     fn provider_request_preserves_ordered_conversation_items() {
