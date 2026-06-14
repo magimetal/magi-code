@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>magi-code Mission Control TUI Design Demo</title>
+<style>
+:root {
+  --background: #000000;
+  --panel: #001a0a;
+  --panel-alt: #00240d;
+  --selection: #003d18;
+  --border-dark: #2b7a3e;
+  --green-dim: #60b875;
+  --green-muted: #77c88a;
+  --green: #00d15f;
+  --green-bright: #00ff66;
+  --green-neon: #66ff99;
+  --bash-yellow: #ffd75f;
+  --bash-yellow-dim: #b8943a;
+  --mint: #b8ffd0;
+  --text: #d9ffe5;
+  --success-bg: #00260f;
+  --pending-bg: #001f0c;
+  --error-bg: #061d22;
+  --cyan-mint: #8fffd2;
+  --lavender-cool: #d6ccff;
+  --shadow: rgba(0, 255, 102, .18);
+}
+* { box-sizing: border-box; }
+html { background: var(--background); color: var(--text); }
+body {
+  margin: 0;
+  min-height: 100vh;
+  font: 15px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  background:
+    radial-gradient(circle at 20% 0%, rgba(0, 255, 102, .08), transparent 28rem),
+    linear-gradient(180deg, #000 0%, #000b04 100%);
+}
+main { width: min(1400px, calc(100vw - 32px)); margin: 0 auto; padding: 28px 0 48px; }
+h1, h2, h3 { margin: 0; color: var(--green-neon); letter-spacing: .02em; }
+h1 { font-size: clamp(28px, 4vw, 48px); text-shadow: 0 0 18px var(--shadow); }
+h2 { font-size: 22px; margin-bottom: 12px; }
+h3 { font-size: 16px; color: var(--green-bright); margin: 14px 0 8px; }
+p { margin: 8px 0; color: var(--green-muted); }
+code, pre { font: inherit; }
+section { margin-top: 28px; }
+.hero {
+  border: 1px solid var(--border-dark);
+  border-radius: 18px;
+  padding: 24px;
+  background: linear-gradient(135deg, rgba(0, 36, 13, .9), rgba(0, 0, 0, .92));
+  box-shadow: 0 0 0 1px rgba(0, 255, 102, .08), 0 24px 80px rgba(0, 0, 0, .55);
+}
+.hero-grid { display: grid; grid-template-columns: 1.4fr .8fr; gap: 20px; align-items: start; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.badge { border: 1px solid var(--border-dark); color: var(--green-bright); background: var(--panel); border-radius: 999px; padding: 4px 10px; }
+.note { border-left: 3px solid var(--bash-yellow); padding-left: 12px; color: var(--mint); }
+.terminal-wrap { overflow-x: auto; border-radius: 14px; border: 1px solid var(--border-dark); background: #000; }
+.terminal {
+  min-width: 1120px;
+  padding: 12px;
+  color: var(--text);
+  background: var(--background);
+  white-space: pre;
+  line-height: 1.18;
+  letter-spacing: 0;
+}
+.frame-green { color: var(--green-bright); }
+.frame-dark { color: var(--border-dark); }
+.muted { color: var(--green-muted); }
+.dim { color: var(--green-dim); }
+.neon { color: var(--green-neon); font-weight: 700; }
+.green-neon { color: var(--green-neon); }
+.text { color: var(--text); }
+.bright { color: var(--green-bright); font-weight: 700; }
+.mint { color: var(--mint); }
+.cyan { color: var(--cyan-mint); }
+.lav { color: var(--lavender-cool); }
+.yellow { color: var(--bash-yellow); font-weight: 700; }
+.selection { background: var(--selection); color: var(--text); }
+.panel-bg { background: var(--panel); }
+.panel-alt-bg { background: var(--panel-alt); }
+.success-bg { background: var(--success-bg); color: var(--green-neon); }
+.pending-bg { background: var(--pending-bg); color: var(--cyan-mint); }
+.error-bg { background: var(--error-bg); color: var(--lavender-cool); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.card {
+  border: 1px solid var(--border-dark);
+  border-radius: 14px;
+  background: rgba(0, 26, 10, .54);
+  padding: 16px;
+}
+.palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.swatch {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--border-dark);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, .45);
+  padding: 10px;
+}
+.chip { height: 44px; border-radius: 8px; border: 1px solid rgba(217, 255, 229, .24); }
+.token { color: var(--green-bright); font-weight: 700; }
+.hex { color: var(--mint); }
+.use { color: var(--green-muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; overflow: hidden; border-radius: 12px; }
+th, td { border: 1px solid var(--border-dark); padding: 9px 10px; text-align: left; vertical-align: top; }
+th { background: var(--panel-alt); color: var(--green-neon); }
+td { background: rgba(0, 26, 10, .34); }
+.sample { color: var(--text); background: #000; border: 1px solid var(--border-dark); border-radius: 10px; padding: 10px; white-space: pre-wrap; }
+.panel-demo { border: 1px solid var(--green-bright); border-radius: 12px; padding: 10px 12px; background: #000; }
+.panel-demo.inactive { border-color: var(--border-dark); }
+.panel-demo.bash { border-color: var(--bash-yellow); }
+.title-line { color: var(--green-bright); font-weight: 700; }
+.title-line .hotkey { color: var(--green-dim); font-weight: 400; }
+.overlay-demo { border: 1px solid var(--green); background: var(--panel-alt); color: var(--text); border-radius: 12px; padding: 12px; box-shadow: 0 0 24px rgba(0, 209, 95, .18); }
+.source { color: var(--green-dim); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="hero">
+    <div class="hero-grid">
+      <div>
+        <h1>🤘MAGI-CODE v0.33.0🤘 Mission Control TUI</h1>
+        <p>Source-mapped static HTML demo for Ratatui Mission Control. Shows exact palette tokens, pane labels, glyphs, strings, and semantic styles from source.</p>
+        <p class="note">Not runtime Ratatui screenshot. Browser font/emoji cell widths can differ from terminal rendering; examples preserve source strings, colors, box glyphs, and layout intent.</p>
+        <div class="badge-row">
+          <span class="badge">Ratatui 0.30</span>
+          <span class="badge">Crossterm 0.29</span>
+          <span class="badge">Matrix Green theme</span>
+          <span class="badge">No external assets/CDNs</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Exact required glyph groups</h2>
+        <p><span class="token">Activity status:</span> <span class="bright">○ ● ✓ ✗ ⊘</span></p>
+        <p><span class="token">Activity kind:</span> <span class="cyan">⚙ ↪ ▣ ◇ ✦ !</span></p>
+        <p><span class="token">Transcript labels:</span> 👤You, 🧠Reasoning Summary, 🤖Assistant, 🔧Tool: Bash Mode Response, ⌘ Bash, [view-activity]</p>
+        <p><span class="token">Autocomplete titles:</span> Slash commands, File tags, Skill tags, Context tags</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Main TUI mock frame</h2>
+    <p>Layout mirrors <code>src/tui/layout.rs</code>: transcript left, one-row right tab strip, activity/git panes stacked, prompt, one-line status.</p>
+    <div class="terminal-wrap">
+<pre class="terminal"><span class="neon"> 📝Session: demo </span>                                                                        <span class="muted">🗄️Context   5%/272k • latest</span>   <span class="selection">[Tab] Activity 4</span> <span class="muted panel-alt-bg">[Tab] Git 1</span>
+<span class="bright">╭─ 👤You──────────────────────────────────────────────────────╮</span>  <span class="frame-green">╭─ Activity Tree <span class="dim">[Alt-1]</span> ───────────────────────────╮</span>
+<span class="bright">│</span> <span class="mint">  create root tui-demo.html with exact colors</span>               <span class="bright">│</span>  <span class="frame-green">│</span> <span class="selection">▾ ● ⚙ bash test -f tui-demo.html • exit 0</span>       <span class="frame-green">│</span>
+<span class="bright">╰─────────────────────────────────────────────────────────────╯</span>  <span class="frame-green">│</span>   <span class="dim">•</span> <span class="green-neon">✓</span> <span class="cyan">▣</span> parallel_subagents • 1 task              <span class="frame-green">│</span>
+                                                                   <span class="frame-green">│</span>   <span class="dim">•</span> <span class="green-neon">✓</span> <span class="mint">◇</span> implement-tui-demo-html             <span class="frame-green">│</span>
+<span class="dim">├─ user turn ─────────────────────────────────────────────────┤</span>  <span class="frame-green">│</span>   <span class="dim">•</span> <span class="lav">✗</span> <span class="lav">!</span> example diagnostic                 <span class="frame-green">│</span>
+<span class="bright">╭─ 🧠Reasoning Summary────────────────────────────────────────╮</span>  <span class="frame-green">╰─────────────────────────────────────────────────╯</span>
+<span class="bright">│</span> <span class="dim">  inspect theme, layout, transcript, activity, git render</span>     <span class="bright">│</span>  <span class="frame-green">╭─ Selected Activity Detail <span class="dim">[Alt-2]</span> ───────────────╮</span>
+<span class="bright">╰─────────────────────────────────────────────────────────────╯</span>  <span class="frame-green">│</span> <span class="bright">status</span><span class="muted">: </span><span class="text">● RUNNING</span>                           <span class="frame-green">│</span>
+<span class="bright">╭─ 🤖Assistant────────────────────────────────────────────────╮</span>  <span class="frame-green">│</span> <span class="bright">id</span><span class="muted">: </span>call_bash                              <span class="frame-green">│</span>
+<span class="bright">│</span> <span class="text">  Static HTML artifact ready; palette source mapped.</span>       <span class="bright">│</span>  <span class="frame-green">│</span> <span class="bright">type</span><span class="muted">: </span>tool                                  <span class="frame-green">│</span>
+<span class="bright">╰─────────────────────────────────────────────────────────────╯</span>  <span class="frame-green">│</span> <span class="bright">label</span><span class="muted">: </span>bash verification                      <span class="frame-green">│</span>
+                                                                   <span class="frame-green">│</span> <span class="neon">Sanitized output preview</span>                 <span class="frame-green">│</span>
+<span class="bright">╭─ 🔧Tool: Bash Mode Response───────────────[view-activity]╮</span>  <span class="frame-green">│</span> STATUS: success                            <span class="frame-green">│</span>
+<span class="bright">│</span> <span class="cyan">  STATUS: success</span>                                      <span class="bright">│</span>  <span class="frame-green">│</span> COMMAND: grep -F '#00ff66' tui-demo.html  <span class="frame-green">│</span>
+<span class="bright">╰─────────────────────────────────────────────────────────────╯</span>  <span class="frame-green">╰─────────────────────────────────────────────────╯</span>
+<span class="frame-green">╭─ Prompt <span class="dim">[Alt-P]</span> <span class="muted">•</span> <span class="dim">[Shift-Tab]</span><span class="muted"> Agent: None </span>──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮</span>
+<span class="frame-green">│</span>Write detailed TUI design demo with source mapping<span class="neon">▌</span>                                                                                                   <span class="frame-green">│</span>
+<span class="frame-green">╰─ <span class="muted">openai-codex • gpt-5.1 • Thinking: high</span> <span class="dim">[Alt-T]</span>───────────────────────────────────────────────────────────────────────────────────────────╯</span>
+<span class="muted">📂Cwd: /repo • 🪾Branch: main</span>                                                                                      <span class="neon">🤘MAGI-CODE v0.33.0🤘</span></pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>Palette tokens and source usage</h2>
+    <div class="palette">
+      <div class="swatch"><div class="chip" style="background:#000000"></div><div><div class="token">background</div><div class="hex">#000000</div><div class="use">App bg, pane bg, status bg.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#001a0a"></div><div><div class="token">panel</div><div class="hex">#001a0a</div><div class="use">Inline/code panel bg via display_role.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#00240d"></div><div><div class="token">panel_alt</div><div class="hex">#00240d</div><div class="use">Overlay fill, inactive tab bg, autocomplete bg.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#003d18"></div><div><div class="token">selection</div><div class="hex">#003d18</div><div class="use">Selected list row, active right tab, text selection.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#2b7a3e"></div><div><div class="token">border_dark</div><div class="hex">#2b7a3e</div><div class="use">Inactive border, inactive alt border.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#60b875"></div><div><div class="token">green_dim</div><div class="hex">#60b875</div><div class="use">Hotkeys, queued/canceled status, code gutters, dim text.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#77c88a"></div><div><div class="token">green_muted</div><div class="hex">#77c88a</div><div class="use">Muted text, inactive titles, block quotes, status line.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#00d15f"></div><div><div class="token">green</div><div class="hex">#00d15f</div><div class="use">Overlay border override.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#00ff66"></div><div><div class="token">green_bright</div><div class="hex">#00ff66</div><div class="use">Active border/title/accent, tools, list markers.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#66ff99"></div><div><div class="token">green_neon</div><div class="hex">#66ff99</div><div class="use">Active tab fg, success, headings, cursor, effects.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#ffd75f"></div><div><div class="token">bash_yellow</div><div class="hex">#ffd75f</div><div class="use">Active Bash Mode border/title/accent.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#b8943a"></div><div><div class="token">bash_yellow_dim</div><div class="hex">#b8943a</div><div class="use">Inactive Bash Mode border/title.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#b8ffd0"></div><div><div class="token">mint</div><div class="hex">#b8ffd0</div><div class="use">User/Bash transcript body, strings, subagent task kind.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#d9ffe5"></div><div><div class="token">text</div><div class="hex">#d9ffe5</div><div class="use">Base readable foreground.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#00260f"></div><div><div class="token">success_bg</div><div class="hex">#00260f</div><div class="use">Diff inserted, prompt submit flash.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#001f0c"></div><div><div class="token">pending_bg</div><div class="hex">#001f0c</div><div class="use">Diff changed background.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#061d22"></div><div><div class="token">error_bg</div><div class="hex">#061d22</div><div class="use">Transcript error bg, diff removed bg.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#8fffd2"></div><div><div class="token">cyan_mint</div><div class="hex">#8fffd2</div><div class="use">Tool body, subagent batch kind, inline code, numbers, diff hunk.</div></div></div>
+      <div class="swatch"><div class="chip" style="background:#d6ccff"></div><div><div class="token">lavender_cool</div><div class="hex">#d6ccff</div><div class="use">Errors, diagnostics, types, diff removed.</div></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Component examples</h2>
+    <div class="grid">
+      <div class="panel-demo">
+        <div class="title-line">Activity Tree <span class="hotkey">[Alt-1]</span></div>
+        <div><span class="dim">▾</span> <span class="bright">●</span> <span class="bright">⚙</span> bash grep • exit 0</div>
+        <div><span class="dim">•</span> <span class="neon">✓</span> <span class="cyan">▣</span> parallel_subagents • 1 task</div>
+        <div><span class="dim">•</span> <span class="dim">○</span> <span class="mint">◇</span> queued child</div>
+        <div><span class="dim">•</span> <span class="lav">✗</span> <span class="lav">!</span> diagnostic</div>
+        <p class="source">src/tui/render/activity.rs: title, status marks, kind marks.</p>
+      </div>
+      <div class="panel-demo inactive">
+        <div class="title-line muted">Selected Activity Detail <span class="hotkey">[Alt-2]</span></div>
+        <div><span class="bright">status</span><span class="muted">: </span>✓ SUCCESS</div>
+        <div><span class="bright">id</span><span class="muted">: </span>call_read</div>
+        <div><span class="bright">type</span><span class="muted">: </span>tool</div>
+        <div><span class="neon">Sanitized output preview</span></div>
+        <p class="source">src/tui/activity.rs + src/tui/render/activity.rs.</p>
+      </div>
+      <div class="panel-demo bash">
+        <div class="title-line yellow">Bash Mode <span class="hotkey">[Alt-P]</span> <span class="yellow">•</span> <span class="hotkey">[Shift-Tab]</span><span class="muted"> Agent: None</span></div>
+        <div>!git status<span class="neon">▌</span></div>
+        <p class="source">src/tui/render/prompt.rs: bang input switches Prompt to Bash Mode and yellow border.</p>
+      </div>
+      <div class="panel-demo">
+        <div class="title-line">Git Changes <span class="hotkey">[Alt-1]</span></div>
+        <div><span class="muted">M  </span>src/tui/theme.rs</div>
+        <div><span class="muted">?? </span>tui-demo.html</div>
+        <div class="title-line" style="margin-top:8px">Git Diff <span class="hotkey">[Alt-2]</span> tui-demo.html</div>
+        <div class="success-bg">+new html artifact</div>
+        <div class="error-bg">-old missing artifact</div>
+        <p class="source">src/tui/render/git.rs + display_role diff colors.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Transcript card strings and styles</h2>
+    <div class="terminal-wrap"><pre class="terminal"><span class="bright">╭─ 👤You────────────────────────────────────────────────────────╮</span>
+<span class="bright">│</span> <span class="mint">  User prompt body uses transcript_user_body = mint on background.</span> <span class="bright">│</span>
+<span class="bright">╰───────────────────────────────────────────────────────────────╯</span>
+
+<span class="bright">╭─ ⌘ Bash───────────────────────────────────────────────────────╮</span>
+<span class="bright">│</span> <span class="mint">  !cargo test tui::render::prompt</span>                            <span class="bright">│</span>
+<span class="bright">╰───────────────────────────────────────────────────────────────╯</span>
+
+<span class="bright">╭─ 🔧Tool: Bash Mode Response───────────────[view-activity]╮</span>
+<span class="bright">│</span> <span class="cyan">  STATUS: success</span>                                        <span class="bright">│</span>
+<span class="bright">│</span> <span class="cyan">  COMMAND: grep -F '#00ff66' tui-demo.html</span>              <span class="bright">│</span>
+<span class="bright">╰───────────────────────────────────────────────────────────────╯</span>
+
+<span class="bright">╭─ 🤖Assistant──────────────────────────────────────────────────╮</span>
+<span class="bright">│</span> <span class="neon">  Heading</span> <span class="bright">•</span> <span class="cyan panel-bg">inline_code</span> <span class="mint panel-bg">"string"</span> <span class="lav panel-bg">Type</span>        <span class="bright">│</span>
+<span class="bright">╰───────────────────────────────────────────────────────────────╯</span></pre></div>
+  </section>
+
+  <section>
+    <h2>Semantic style map</h2>
+    <table>
+      <thead><tr><th>Semantic function / role</th><th>Foreground</th><th>Background</th><th>Example</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>app(), pane()</td><td>text #d9ffe5</td><td>background #000000</td><td class="sample">Base panel text</td><td>src/tui/theme.rs</td></tr>
+        <tr><td>border(active)</td><td>green_bright #00ff66</td><td>background</td><td class="sample"><span class="bright">╭─ active ─╮</span></td><td>theme.rs + render/mod.rs themed_block</td></tr>
+        <tr><td>border(false)</td><td>border_dark #2b7a3e</td><td>background</td><td class="sample"><span class="frame-dark">╭─ inactive ─╮</span></td><td>theme.rs</td></tr>
+        <tr><td>bash_border(true), bash_title(true)</td><td>bash_yellow #ffd75f</td><td>background</td><td class="sample"><span class="yellow">Bash Mode</span></td><td>src/tui/render/prompt.rs</td></tr>
+        <tr><td>right_tab(active)</td><td>green_neon #66ff99</td><td>selection #003d18</td><td class="sample"><span class="selection neon">[Tab] Activity 4</span></td><td>src/tui/render/mod.rs</td></tr>
+        <tr><td>hotkey_style()</td><td>green_dim #60b875</td><td>background</td><td class="sample"><span class="dim">[Alt-1]</span></td><td>src/tui/render/mod.rs</td></tr>
+        <tr><td>transcript_user_body()</td><td>mint #b8ffd0</td><td>background</td><td class="sample"><span class="mint">prompt text</span></td><td>src/tui/theme.rs</td></tr>
+        <tr><td>transcript_tool_body()</td><td>cyan_mint #8fffd2 dim</td><td>background</td><td class="sample"><span class="cyan">STATUS: success</span></td><td>src/tui/theme.rs</td></tr>
+        <tr><td>transcript_error_body()</td><td>lavender_cool #d6ccff dim</td><td>error_bg #061d22</td><td class="sample error-bg">Error body</td><td>src/tui/theme.rs</td></tr>
+        <tr><td>DisplayRole::DiffInserted</td><td>green_neon</td><td>success_bg #00260f</td><td class="sample success-bg">+added line</td><td>src/tui/theme.rs</td></tr>
+        <tr><td>DisplayRole::DiffChanged</td><td>cyan_mint</td><td>pending_bg #001f0c</td><td class="sample pending-bg">~changed line</td><td>src/tui/theme.rs</td></tr>
+        <tr><td>DisplayRole::DiffRemoved</td><td>lavender_cool</td><td>error_bg #061d22</td><td class="sample error-bg">-removed line</td><td>src/tui/theme.rs</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Overlays and modals</h2>
+    <div class="grid">
+      <div class="overlay-demo"><strong>Current System Prompt</strong><br><span class="dim">[Esc]/[q] close  [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PgUp]/[PgDn]/[Home]/[End]/wheel scroll</span><br>Provider-visible instructions preview.</div>
+      <div class="overlay-demo"><strong>Sessions • Preview</strong><br><span class="dim">[Tab] focus • [Up]/[Down] move/scroll • Mouse wheel scroll • [Enter] switch • [Esc] close</span><br><span class="neon">● current</span> demo-session</div>
+      <div class="overlay-demo"><strong>Skills</strong><br><span class="dim">[Up]/[Down] move • [Enter] toggle • [Esc] close</span><br>[x] ratatui-rust-development</div>
+      <div class="overlay-demo"><strong>Model Picker</strong><br>current: gpt-5.1<br><span class="neon">● gpt-5.1</span> ctx:272000</div>
+      <div class="overlay-demo"><strong>Login Providers</strong><br><span class="dim">[Enter] connect  [Esc] cancel</span><br>OpenAI Codex (openai-codex) [not connected]&nbsp;&nbsp;OAuth login</div>
+      <div class="overlay-demo"><strong>Confirm Logout</strong><br>Remove local auth for OpenAI Codex (openai-codex)?<br><span class="dim">[Enter] remove local auth   [Esc] cancel</span></div>
+      <div class="overlay-demo"><strong>Replace Custom Provider</strong><br>Replace local gateway (custom-local-gateway) with new metadata?<br><br>New label: local gateway<br>New base URL: http://localhost:1234/v1<br>API key: MC_LOCAL_KEY<br><br><span class="dim">[Enter] replace   [Esc] cancel</span></div>
+      <div class="overlay-demo"><strong>Set up custom provider</strong><br>Step 1/3 Provider label<br><br>Label: local gateway<br>Type a readable name. Provider ID is derived automatically.<br>Provider ID: custom-local-gateway<br><br><span class="dim">[Enter] continue/save   [Esc] cancel</span><br>Saved config stores metadata only; never enter an API-key value.</div>
+      <div class="overlay-demo"><strong>OpenAI Codex Login</strong><br><span class="dim">[Ctrl-Y] copy URL  [Ctrl-O] open browser  [Esc] cancel</span><br>Open this URL in your browser, or use [Ctrl-O].<br>If needed, paste the redirect URL or authorization code below.<br><br>Manual fallback input is transient and redacted.<br><span class="dim">&lt;paste redirect URL or authorization code, then [Enter]&gt;</span><br><span class="dim">[Enter] submit fallback  [Esc] cancel without writing credentials</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Source mapping table</h2>
+    <table>
+      <thead><tr><th>Design element</th><th>Exact labels/glyphs</th><th>Source file</th></tr></thead>
+      <tbody>
+        <tr><td>Palette</td><td>background, panel, panel_alt, selection, border_dark, green_dim, green_muted, green, green_bright, green_neon, bash_yellow, bash_yellow_dim, mint, text, success_bg, pending_bg, error_bg, cyan_mint, lavender_cool</td><td>src/tui/theme.rs MATRIX_GREEN</td></tr>
+        <tr><td>Main layout</td><td>Transcript, right tabs, Activity Tree, Selected Activity Detail, Prompt, Status</td><td>src/tui/layout.rs layout_for</td></tr>
+        <tr><td>Right tabs</td><td>[Tab] Activity 4; [Tab] Git 1</td><td>src/tui/render/mod.rs right_tab_labels</td></tr>
+        <tr><td>Transcript title</td><td>📝Session: demo</td><td>src/tui/render/transcript.rs transcript_title</td></tr>
+        <tr><td>Transcript cards</td><td>👤You; 🧠Reasoning Summary; 🤖Assistant; 🔧Tool: Bash Mode Response after ⌘ Bash response; 🔧Tool: bash otherwise; ⌘ Bash; [view-activity]</td><td>src/tui/transcript_cards.rs</td></tr>
+        <tr><td>Activity panes</td><td>Activity Tree [Alt-1]; Selected Activity Detail [Alt-2]</td><td>src/tui/render/activity.rs</td></tr>
+        <tr><td>Activity status</td><td>○ ● ✓ ✗ ⊘</td><td>src/tui/activity.rs activity_status_mark</td></tr>
+        <tr><td>Activity kind</td><td>⚙ ↪ ▣ ◇ ✦ !</td><td>src/tui/render/activity.rs kind_mark</td></tr>
+        <tr><td>Prompt title</td><td>Prompt [Alt-P] • [Shift-Tab] Agent: None; Bash Mode</td><td>src/tui/render/prompt.rs prompt_agent_title</td></tr>
+        <tr><td>Footer/status</td><td>📂Cwd: /repo • 🪾Branch: main; 🤘MAGI-CODE v0.33.0🤘</td><td>src/tui/render/header.rs + Cargo.toml version</td></tr>
+        <tr><td>Git panes</td><td>Git Changes [Alt-1]; Git Diff [Alt-2]</td><td>src/tui/render/git.rs</td></tr>
+        <tr><td>Autocomplete</td><td>Slash commands; File tags; Skill tags; Context tags</td><td>src/tui/render/prompt.rs draw_autocomplete</td></tr>
+        <tr><td>Effects</td><td>run ◐, run ◓, run ◑, run ◒, focus border, prompt submit, card reveal</td><td>src/tui/effects.rs</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

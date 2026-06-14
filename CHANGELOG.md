@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added a standalone Mission Control TUI design demo HTML artifact that maps the Matrix-green palette, layout regions, transcript cards, overlays, and source files for visual review.
 - Added a `cargo-deny` supply-chain policy and CI gate for advisories, licenses, sources, yanked crates, wildcard dependencies, and duplicate-version warnings.
 
 ### Changed
