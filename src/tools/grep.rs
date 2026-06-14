@@ -37,10 +37,9 @@ impl ToolRuntime {
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
-        let path = self.resolve_existing_with_policy(
+        let path = self.resolve_existing_path(
             &path_arg,
-            self.ffgrep_absolute_paths,
-            "tools.ffgrep.absolute_paths",
+            super::fs::ExistingPathPolicy::ffgrep(self.ffgrep_absolute_paths),
         )?;
         cancellation.check()?;
         if let Ok(result) = self.ffgrep_fff_adapter(args.clone(), FffContentSearchMode::Regex)
@@ -68,10 +67,9 @@ impl ToolRuntime {
         mode: FffContentSearchMode,
     ) -> anyhow::Result<ToolResult> {
         let path_arg = args.path.unwrap_or_else(|| ".".to_string());
-        let resolved = self.resolve_existing_with_policy(
+        let resolved = self.resolve_existing_path(
             &path_arg,
-            self.ffgrep_absolute_paths,
-            "tools.ffgrep.absolute_paths",
+            super::fs::ExistingPathPolicy::ffgrep(self.ffgrep_absolute_paths),
         )?;
         if !resolved.starts_with(&self.cwd_canonical) {
             anyhow::bail!("ffgrep fff path must be under cwd");

@@ -9,6 +9,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Unified slash-command parsing between shell and Mission Control so both entry points share command recognition, argument handling, and unknown-command behavior.
+- Fixed read tool line slicing to stop after requested ranges while reporting unknown total line counts honestly, and centralized existing-path policy for read/search tools.
+- Fixed model catalog discovery to query provider catalogs in parallel while preserving stable display order and mixed failure handling.
 
 ## [0.33.1] - 2026-06-13
 
