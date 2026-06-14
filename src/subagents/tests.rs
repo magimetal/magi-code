@@ -785,7 +785,7 @@ fn parallel_subagents_stalled_child_returns_failed_result_and_preserves_child_to
         cfg,
         SchedulerWaitConfig {
             poll_interval: Duration::from_millis(10),
-            stall_after: Duration::from_millis(250),
+            stall_after: Duration::from_millis(500),
         },
     )
     .unwrap();

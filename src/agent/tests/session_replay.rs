@@ -1,0 +1,1144 @@
+use super::*;
+
+#[test]
+fn session_persistence_warning_is_emitted_once_per_run() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = SessionBreakingProvider {
+        session_path: session.path().to_path_buf(),
+    };
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "prompt",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "still runs");
+    let warnings = sink
+        .outputs
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                OutputEvent::Diagnostic { level, message }
+                    if level == "warning"
+                        && message.contains("session persistence failed")
+                        && message.contains("future resume may be incomplete")
+            )
+        })
+        .count();
+    assert_eq!(warnings, 1);
+}
+
+#[test]
+fn session_replay_read_diagnostics_emit_local_warning_without_provider_leak() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.open("safe").unwrap();
+    let previous_user = SessionEvent::new(
+        "user_input",
+        session.id().to_string(),
+        temp.path().to_path_buf(),
+        json!({"text":"previous user text"}),
+    );
+    let previous_assistant = SessionEvent::new(
+        "assistant_output",
+        session.id().to_string(),
+        temp.path().to_path_buf(),
+        json!({"text":"previous assistant text"}),
+    );
+    std::fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+    std::fs::write(
+        session.path(),
+        format!(
+            "{}\n{{\"access_token\":\"MALFORMED_LEAK_MARKER\",\n{}\n{{\"event_type\":\"truncated\"\n",
+            serde_json::to_string(&previous_user).unwrap(),
+            serde_json::to_string(&previous_assistant).unwrap()
+        ),
+    )
+    .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "current prompt",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let request_debug = format!("{:?}", requests[0]);
+    assert!(request_debug.contains("previous user text"));
+    assert!(request_debug.contains("previous assistant text"));
+    assert!(request_debug.contains("current prompt"));
+    let diagnostic_messages = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::Diagnostic { level, message } if level == "warning" => {
+                Some(message.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostic_messages
+            .iter()
+            .any(|message| message.contains("session replay") && message.contains("2"))
+    );
+    for forbidden in [
+        "MALFORMED_LEAK_MARKER",
+        "failed to parse",
+        "line 2",
+        "line 4",
+        "session replay",
+    ] {
+        assert!(
+            !request_debug.contains(forbidden),
+            "request leaked {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = ActiveCancelingProvider::new(Arc::clone(&cancel), 100);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "stream forever",
+                tools: None,
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::new(cancel),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert_eq!(
+        assistant_chunk_text(&session.read_events().unwrap()),
+        "chunk-0"
+    );
+    assert!(
+        session
+            .read_events()
+            .unwrap()
+            .iter()
+            .all(|event| event.event_type != "assistant_output")
+    );
+}
+
+#[test]
+fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            show_in_tui: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("successful".into()),
+                command: "true".into(),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let mut sink = ProbeActivitySink::new(|_| {});
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    assert!(sink.sender_events.lock().unwrap().iter().any(|event| {
+        matches!(
+            event,
+            ActivityEvent::Finished {
+                status: ActivityStatus::Success,
+                ..
+            }
+        )
+    }));
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::HookDiagnostic { .. }))
+    );
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .iter()
+        .map(|event| event.event_type.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec![
+            "user_input",
+            "tool_call",
+            "hook_lifecycle",
+            "hook_lifecycle",
+            "tool_result",
+            "assistant_output",
+        ]
+    );
+    assert!(
+        !event_types
+            .iter()
+            .any(|event_type| event_type == "hook_diagnostic")
+    );
+    assert_eq!(provider.requests()[1].tool_results()[0].output, "hello");
+}
+
+#[test]
+fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let target = temp.path().join("blocked.txt");
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            write_call("call_write", "blocked.txt", "should-not-write"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("strict".into()),
+                command: "printf before-secret; exit 9".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Fail),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "write file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("before_tool"));
+    assert!(!error.contains("before-secret"));
+    assert!(!target.exists());
+    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(
+        sink.outputs
+            .iter()
+            .filter(|event| matches!(event, OutputEvent::HookDiagnostic { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. }))
+    );
+    assert!(sink.activities.iter().any(|event| matches!(
+        event,
+        ActivityEvent::Finished {
+            status: ActivityStatus::Failed,
+            ..
+        }
+    )));
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "user_input",
+            "tool_call",
+            "hook_lifecycle",
+            "hook_lifecycle",
+            "hook_diagnostic",
+        ]
+    );
+    let hook_event = events
+        .iter()
+        .find(|event| event.event_type == "hook_diagnostic")
+        .unwrap();
+    assert_eq!(hook_event.payload["phase"], "before_tool");
+    assert_eq!(hook_event.payload["policy"], "fail");
+    assert_eq!(hook_event.payload["target_ran"], false);
+    assert!(
+        !hook_event.payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("before-secret")
+    );
+    let request_debug = format!("{:?}", provider.requests());
+    let cache_material = conversation_cache_material(
+        "provider",
+        "model",
+        agent.system_prompt(),
+        provider.requests()[0].conversation_items(),
+    );
+    for forbidden in [
+        "before-secret",
+        "hook_diagnostic",
+        "before_tool",
+        "hook exited with status",
+    ] {
+        assert!(
+            !request_debug.contains(forbidden),
+            "request leaked {forbidden}"
+        );
+        assert!(
+            !cache_material.contains(forbidden),
+            "material leaked {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn reasoning_summary_event_reaches_sink_and_session_without_answer_pollution() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::ReasoningSummaryDelta("provider ".to_string()),
+        ProviderEvent::ReasoningSummaryComplete("provider summary".to_string()),
+        ProviderEvent::ResponseItem(json!({
+            "id":"rs_1",
+            "type":"reasoning",
+            "summary":[{"type":"summary_text","text":"provider summary"}],
+            "encrypted_content":"opaque"
+        })),
+        ProviderEvent::TextDelta("answer".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "answer");
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ThinkingSummaryComplete { text } if text == "provider summary"
+    )));
+    let events = session.read_events().unwrap();
+    let reasoning_events = events
+        .iter()
+        .filter(|event| event.event_type == "reasoning_summary")
+        .collect::<Vec<_>>();
+    assert_eq!(reasoning_events.len(), 1);
+    assert_eq!(reasoning_events[0].payload["text"], "provider summary");
+    assert!(events.iter().any(|event| {
+        event.event_type == "provider_response_item"
+            && event.payload["item"]["encrypted_content"] == "opaque"
+    }));
+    let assistant_output = events
+        .iter()
+        .find(|event| event.event_type == "assistant_output")
+        .unwrap();
+    assert_eq!(assistant_output.payload["text"], "answer");
+}
+
+#[test]
+fn assistant_delta_reaches_sink_before_best_effort_session_chunk_recording() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("hello".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut event_types_seen_by_sink = Vec::new();
+    let mut sink = |delta: &str| {
+        assert_eq!(delta, "hello");
+        event_types_seen_by_sink = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.event_type)
+            .collect::<Vec<_>>();
+        Ok(())
+    };
+
+    let output = agent
+        .run_print_with_tools_streaming(
+            &provider,
+            "say hi",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "hello");
+    assert_eq!(event_types_seen_by_sink, vec!["user_input"]);
+    let final_event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        final_event_types,
+        vec!["user_input", "assistant_chunk", "assistant_output"]
+    );
+}
+
+#[test]
+fn agent_streaming_batches_assistant_chunk_persistence() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let deltas = (0..100)
+        .map(|index| ProviderEvent::TextDelta(format!("{index},")))
+        .chain(std::iter::once(ProviderEvent::Done))
+        .collect::<Vec<_>>();
+    let provider = ScriptedProvider::new(vec![deltas]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "count",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let expected = (0..100)
+        .map(|index| format!("{index},"))
+        .collect::<String>();
+    assert_eq!(output.text, expected);
+    let streamed = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(streamed.len(), 100);
+    assert_eq!(streamed.concat(), expected);
+    let events = session.read_events().unwrap();
+    let assistant_chunks = events
+        .iter()
+        .filter(|event| event.event_type == "assistant_chunk")
+        .count();
+    assert!(assistant_chunks < 100);
+    assert_eq!(assistant_chunk_text(&events), expected);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "assistant_output")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn agent_skips_whitespace_only_assistant_persistence() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("\n\n".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "blank",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "");
+    assert!(
+        sink.outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::AssistantDelta { text } if text == "\n\n"))
+    );
+    assert!(
+        sink.outputs.iter().any(
+            |event| matches!(event, OutputEvent::AssistantComplete { text } if text == "\n\n")
+        )
+    );
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect::<Vec<_>>(),
+        vec!["user_input"]
+    );
+}
+
+#[test]
+fn streaming_tool_turn_preserves_session_event_order() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("read ".to_string()),
+            ProviderEvent::TextDelta("complete".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut streamed = String::new();
+    let mut sink = |delta: &str| {
+        streamed.push_str(delta);
+        Ok(())
+    };
+
+    let output = agent
+        .run_print_with_tools_streaming(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(streamed, "read complete");
+    assert_eq!(output.text, "read complete");
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec![
+            "user_input",
+            "tool_call",
+            "tool_result",
+            "assistant_chunk",
+            "assistant_output"
+        ]
+    );
+}
+
+#[test]
+fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchanged() {
+    struct FileAbsentOnStartSink {
+        target: std::path::PathBuf,
+        outputs: Vec<OutputEvent>,
+        activities: Vec<ActivityEvent>,
+    }
+
+    impl AgentOutputSink for FileAbsentOnStartSink {
+        fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+            self.outputs.push(event);
+            Ok(())
+        }
+
+        fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+            if matches!(event, ActivityEvent::Started { .. }) {
+                assert!(
+                    !self.target.exists(),
+                    "write executed before started activity event"
+                );
+            }
+            self.activities.push(event);
+            Ok(())
+        }
+
+        fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let target = temp.path().join("new.txt");
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            write_call("call_write", "new.txt", "hello"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = FileAbsentOnStartSink {
+        target,
+        outputs: Vec::new(),
+        activities: Vec::new(),
+    };
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "write file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert!(matches!(
+        sink.activities.as_slice(),
+        [
+            ActivityEvent::Started { .. },
+            ActivityEvent::Finished { .. }
+        ]
+    ));
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec!["user_input", "tool_call", "tool_result", "assistant_output"]
+    );
+}
+
+#[test]
+fn lifecycle_events_wrap_tool_result_without_persistence_or_provider_changes() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert!(matches!(sink.outputs[0], OutputEvent::UserPrompt { .. }));
+    assert!(
+        matches!(sink.activities[0], ActivityEvent::Started { ref id, .. } if id.as_str() == "call_1")
+    );
+    assert!(
+        matches!(sink.activities[1], ActivityEvent::Finished { ref id, status: ActivityStatus::Success, .. } if id.as_str() == "call_1")
+    );
+    assert_eq!(sink.activities.len(), 2);
+    assert!(matches!(
+        sink.outputs
+            .iter()
+            .find(|event| matches!(event, OutputEvent::ToolResult { .. })),
+        Some(OutputEvent::ToolResult { .. })
+    ));
+
+    let requests = provider.requests();
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec![
+            "user_input",
+            "tool_call",
+            "tool_result",
+            "assistant_chunk",
+            "assistant_output"
+        ]
+    );
+}
+
+#[test]
+fn agent_continues_after_one_tool_result_and_records_session_events() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("read complete".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "read complete");
+    assert_eq!(output.tool_results[0].content, "hello");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].tool_results().is_empty());
+    assert_eq!(requests[1].response_items()[0]["type"], "function_call");
+    assert_eq!(requests[1].response_items()[0]["call_id"], "call_1");
+    assert_eq!(
+        requests[1].response_items()[1]["type"],
+        "function_call_output"
+    );
+    assert_eq!(requests[1].response_items()[1]["output"], "hello");
+    assert_eq!(requests[1].tool_results()[0].call_id, "call_1");
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
+
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        event_types,
+        vec![
+            "user_input",
+            "tool_call",
+            "tool_result",
+            "assistant_chunk",
+            "assistant_output"
+        ]
+    );
+}
+
+#[test]
+fn visible_tool_blocks_preserve_session_tool_result_content() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let events = session.read_events().unwrap();
+    let tool_result = events
+        .iter()
+        .find(|event| event.event_type == "tool_result")
+        .unwrap();
+    assert_eq!(tool_result.payload["result"]["content"], "hello");
+    assert!(!tool_result.payload.to_string().contains("TOOL START"));
+}
+
+#[test]
+fn provider_response_items_are_persisted_for_replay() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let response_item = json!({
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "read",
+        "arguments": "{\"path\":\"file.txt\"}",
+        "status": "completed"
+    });
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ResponseItem(response_item.clone()),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools(&provider, "read", Some(&tools), Some(&session), temp.path())
+        .unwrap();
+
+    let events = session.read_events().unwrap();
+    assert!(events.iter().any(|event| {
+        event.event_type == "provider_response_item" && event.payload["item"] == response_item
+    }));
+}
+
+#[test]
+fn current_turn_replay_preserves_text_response_item_tool_result_order() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file body").unwrap();
+    let response_item = json!({
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "read",
+        "arguments": "{\"path\":\"file.txt\"}",
+        "status": "completed"
+    });
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("I'll read.".to_string()),
+            ProviderEvent::ResponseItem(response_item.clone()),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let continuation = requests[1].conversation_items();
+    let assistant_index = continuation
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                ProviderConversationItem::Message(message)
+                    if message.role == crate::providers::MessageRole::Assistant
+                        && message.content == "I'll read."
+            )
+        })
+        .unwrap();
+    let response_index = continuation
+        .iter()
+        .position(|item| item == &ProviderConversationItem::ResponseItem(response_item.clone()))
+        .unwrap();
+    let tool_result_index = continuation
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                ProviderConversationItem::ToolResult(result)
+                    if result.call_id == "call_1" && result.output == "file body"
+            )
+        })
+        .unwrap();
+
+    assert!(assistant_index < response_index);
+    assert!(response_index < tool_result_index);
+}
+
+#[test]
+fn agent_session_normalizes_empty_provider_and_model() {
+    let agent = AgentSession::new("  ", &[], &SkillDiscovery::default()).with_provider_id("  ");
+
+    assert_eq!(agent.model, "model");
+    assert_eq!(agent.provider_id, "provider");
+}
+
+#[test]
+fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persistence() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths,
+    };
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let skills = SkillDiscovery::default();
+    let mut sink = CapturingOutputSink::default();
+
+    let output = runner::run_bash_mode_once(
+        &config,
+        &skills,
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf hi",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            invocation_mode: crate::output::InvocationMode::Shell,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(
+        output.tool_results[0].success,
+        "{}",
+        output.tool_results[0].content
+    );
+    assert_eq!(output.tool_results[0].metadata["stdout"], "hi");
+    assert!(matches!(sink.outputs[0], OutputEvent::SessionHeader { .. }));
+    assert!(
+        matches!(sink.outputs[1], OutputEvent::BashCommand { ref command } if command == "printf hi")
+    );
+    assert!(
+        !sink
+            .outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::UserPrompt { .. }))
+    );
+    assert!(sink.outputs.iter().any(
+        |event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.name == "bash")
+    ));
+    assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["stdout"] == "hi")));
+    let events = session.read_events().unwrap();
+    assert!(events.is_empty(), "events: {events:?}");
+}
+
+#[test]
+fn bash_mode_runner_failure_stays_transient_to_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    crate::config::write_settings(&paths, &crate::config::Settings::default()).unwrap();
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths,
+    };
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let skills = SkillDiscovery::default();
+    let mut sink = CapturingOutputSink::default();
+
+    let output = runner::run_bash_mode_once(
+        &config,
+        &skills,
+        runner::ProviderRunOptions {
+            settings: Some(crate::config::Settings::default()),
+            prompt: "!printf err >&2; exit 7",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            invocation_mode: crate::output::InvocationMode::Shell,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(!output.tool_results[0].success);
+    assert_eq!(output.tool_results[0].metadata["exit_code"], 7);
+    assert!(sink.outputs.iter().any(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.name == "bash" && result.metadata["exit_code"] == 7)));
+    let events = session.read_events().unwrap();
+    assert!(events.is_empty(), "events: {events:?}");
+}
+
+#[test]
+fn bash_mode_hook_diagnostic_stays_transient_to_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let settings = crate::config::Settings {
+        hooks: crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("warn-hook".to_string()),
+                command: "printf hookfail >&2; exit 2".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let config = crate::config::EffectiveConfig {
+        provider: Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string()),
+        model: Some("test-model".to_string()),
+        no_color: false,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: std::collections::BTreeMap::new(),
+        thinking_level: crate::thinking::ThinkingLevel::Default,
+        api_key: None,
+        auth: None,
+        paths,
+    };
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let skills = SkillDiscovery::default();
+    let mut sink = CapturingOutputSink::default();
+
+    runner::run_bash_mode_once(
+        &config,
+        &skills,
+        runner::ProviderRunOptions {
+            settings: Some(settings),
+            prompt: "!printf hi",
+            session: Some(&session),
+            cwd: temp.path(),
+            output_sink: Some(&mut sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            invocation_mode: crate::output::InvocationMode::Shell,
+        },
+    )
+    .unwrap();
+
+    assert!(sink.outputs.iter().any(
+        |event| matches!(event, OutputEvent::HookDiagnostic { diagnostic } if diagnostic.label == "warn-hook")
+    ));
+    let events = session.read_events().unwrap();
+    assert!(events.is_empty(), "events: {events:?}");
+}

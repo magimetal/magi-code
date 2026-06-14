@@ -1,13 +1,13 @@
 mod agent;
 mod bash_mode;
 mod cli;
-pub mod commands;
+mod commands;
 mod compaction;
 pub mod config;
 pub mod context;
 mod herdr;
 mod hooks;
-pub mod instructions;
+mod instructions;
 mod login;
 mod model_catalog;
 mod output;
@@ -18,7 +18,7 @@ mod rendering;
 mod self_update;
 pub mod sessions;
 mod shell;
-pub mod skills;
+mod skills;
 mod subagents;
 #[cfg(test)]
 mod test_support;
@@ -28,17 +28,14 @@ mod tools;
 mod tui;
 mod update_check;
 
-// Intentional public API surface for the MVP library crate:
-// - `run_from_env()` is the supported binary entrypoint.
-// - `commands`, `config`, `context`, `instructions`, `sessions`, and `skills` remain
-//   public for conservative library compatibility until external usage is known; see
-//   `tests/foundation.rs` for compile-time import coverage of this compatibility surface.
-// - `ChatMessage`, `MessageRole`, and `Usage` are re-exported provider data types used by
-//   the public context helpers.
-// - `ThinkingLevel` is exposed because it is part of the public `config::Settings` and
-//   `config::EffectiveConfig` field types.
-// Provider, agent, shell, subagent, TUI, rendering, and tool runtime internals stay private
-// to the crate; binaries reach them through `run_from_env()`.
+// Intentional public API surface for the CLI crate:
+// - `run_from_env()` is the supported binary entrypoint used by `src/bin/magi-code.rs`.
+// - `config`, `context`, and `sessions` stay public because they expose durable settings,
+//   context-budget/token helpers, and JSONL session IDs used by integration coverage.
+// - `ChatMessage`, `MessageRole`, `Usage`, and `ThinkingLevel` stay public because public
+//   config/context types use them directly.
+// Command, instruction, skill, provider, agent, shell, subagent, TUI, rendering, and tool
+// runtime internals stay private to the crate.
 
 pub use providers::{ChatMessage, MessageRole, Usage};
 pub use thinking::ThinkingLevel;

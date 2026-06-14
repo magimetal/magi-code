@@ -1,0 +1,548 @@
+use super::*;
+use crate::{
+    context::project_provider_request_input_tokens,
+    output::{ActivityKind, ActivityStatus},
+    providers::{ProviderEvent, ProviderToolResult},
+    sessions::SessionEvent,
+};
+use serde_json::json;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+#[derive(Default)]
+struct CapturingOutputSink {
+    text: String,
+    blocks: Vec<String>,
+    outputs: Vec<OutputEvent>,
+    activities: Vec<ActivityEvent>,
+}
+
+impl AgentOutputSink for CapturingOutputSink {
+    fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()> {
+        self.text.push_str(text);
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        match &event {
+            OutputEvent::AssistantDelta { text } => self.text.push_str(text),
+            OutputEvent::BashCommand { .. }
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ThinkingSummaryDelta { .. }
+            | OutputEvent::ThinkingSummaryComplete { .. }
+            | OutputEvent::Diagnostic { .. }
+            | OutputEvent::HookDiagnostic { .. }
+            | OutputEvent::ToolStarted { .. } => {}
+            OutputEvent::ToolResult { call, result, .. } => {
+                self.blocks.push(format_tool_block(call, result));
+            }
+            OutputEvent::SessionHeader { .. } | OutputEvent::UserPrompt { .. } => {}
+        }
+        self.outputs.push(event);
+        Ok(())
+    }
+
+    fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        self.activities.push(event);
+        Ok(())
+    }
+
+    fn tool_block(&mut self, block: &str) -> anyhow::Result<()> {
+        self.blocks.push(block.to_string());
+        Ok(())
+    }
+}
+
+struct ProbeActivitySink {
+    outputs: Vec<OutputEvent>,
+    activities: Vec<ActivityEvent>,
+    sender_events: Arc<Mutex<Vec<ActivityEvent>>>,
+    probe: Arc<dyn Fn(&ActivityEvent) + Send + Sync>,
+}
+
+impl ProbeActivitySink {
+    fn new(probe: impl Fn(&ActivityEvent) + Send + Sync + 'static) -> Self {
+        Self {
+            outputs: Vec::new(),
+            activities: Vec::new(),
+            sender_events: Arc::new(Mutex::new(Vec::new())),
+            probe: Arc::new(probe),
+        }
+    }
+}
+
+impl AgentOutputSink for ProbeActivitySink {
+    fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        self.outputs.push(event);
+        Ok(())
+    }
+
+    fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        self.activities.push(event);
+        Ok(())
+    }
+
+    fn activity_sender(&self) -> Option<ActivitySender> {
+        let events = Arc::clone(&self.sender_events);
+        let probe = Arc::clone(&self.probe);
+        Some(Arc::new(move |event| {
+            probe(&event);
+            events.lock().unwrap().push(event);
+        }))
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SinkFailurePoint {
+    ActivityStarted,
+    ActivityFinished,
+    ToolResult,
+}
+
+struct FailingOutputSink {
+    failure_point: SinkFailurePoint,
+    activities: Vec<ActivityEvent>,
+    outputs: Vec<OutputEvent>,
+}
+
+impl FailingOutputSink {
+    fn new(failure_point: SinkFailurePoint) -> Self {
+        Self {
+            failure_point,
+            activities: Vec::new(),
+            outputs: Vec::new(),
+        }
+    }
+}
+
+impl AgentOutputSink for FailingOutputSink {
+    fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+        if matches!(
+            (&self.failure_point, &event),
+            (SinkFailurePoint::ToolResult, OutputEvent::ToolResult { .. })
+        ) {
+            anyhow::bail!("sink tool result broke");
+        }
+        self.outputs.push(event);
+        Ok(())
+    }
+
+    fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        if matches!(
+            (&self.failure_point, &event),
+            (
+                SinkFailurePoint::ActivityStarted,
+                ActivityEvent::Started { .. }
+            ) | (
+                SinkFailurePoint::ActivityFinished,
+                ActivityEvent::Finished { .. }
+            )
+        ) {
+            anyhow::bail!("sink activity broke");
+        }
+        self.activities.push(event);
+        Ok(())
+    }
+
+    fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+struct ScriptedProvider {
+    responses: Mutex<Vec<Vec<ProviderEvent>>>,
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ScriptedProvider {
+    fn new(responses: Vec<Vec<ProviderEvent>>) -> Self {
+        Self {
+            responses: Mutex::new(responses.into_iter().rev().collect()),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for ScriptedProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        let events = self.responses.lock().unwrap().pop().unwrap_or_default();
+        for event in events {
+            on_event(event)?;
+        }
+        Ok(())
+    }
+}
+
+struct CancelingProvider {
+    cancel: Arc<AtomicBool>,
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl CancelingProvider {
+    fn new(cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            cancel,
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Provider for CancelingProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        on_event(read_call("cancel_read"))?;
+        self.cancel.store(true, Ordering::SeqCst);
+        on_event(ProviderEvent::TextDelta("ignored".to_string()))?;
+        Ok(())
+    }
+}
+
+struct ActiveCancelingProvider {
+    cancel: Arc<AtomicBool>,
+    sent_events: Arc<Mutex<usize>>,
+    total_events: usize,
+}
+
+impl ActiveCancelingProvider {
+    fn new(cancel: Arc<AtomicBool>, total_events: usize) -> Self {
+        Self {
+            cancel,
+            sent_events: Arc::new(Mutex::new(0)),
+            total_events,
+        }
+    }
+
+    fn sent_events(&self) -> usize {
+        *self.sent_events.lock().unwrap()
+    }
+}
+
+impl Provider for ActiveCancelingProvider {
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        for index in 0..self.total_events {
+            *self.sent_events.lock().unwrap() += 1;
+            on_event(ProviderEvent::TextDelta(format!("chunk-{index}")))?;
+            if index == 0 {
+                self.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct FailingProvider {
+    events: Vec<ProviderEvent>,
+}
+
+struct PostToolContinuationFailingProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl PostToolContinuationFailingProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for PostToolContinuationFailingProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let is_continuation = !request.tool_results().is_empty();
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        if is_continuation {
+            anyhow::bail!("provider stream no semantic progress before timeout");
+        }
+        on_event(read_call("call_final"))?;
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct ParentSubagentProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ParentSubagentProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for ParentSubagentProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let is_tool_continuation = !request.tool_results().is_empty();
+        let is_child = request
+            .messages()
+            .last()
+            .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        if is_tool_continuation {
+            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+        } else if is_child {
+            on_event(ProviderEvent::TextDelta("child raw output".to_string()))?;
+        } else {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "parent_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
+            }))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct ParentSubagentMixedToolProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl Provider for ParentSubagentMixedToolProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let tool_results = request.tool_results();
+        let is_child_prompt = request
+            .messages()
+            .iter()
+            .any(|message| message.content.contains("Subagent g1 task intent"));
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        if tool_results
+            .iter()
+            .any(|result| result.call_id == "parent_subagents")
+        {
+            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+        } else if tool_results
+            .iter()
+            .any(|result| result.call_id == "child_read")
+        {
+            on_event(ProviderEvent::TextDelta(" child done".to_string()))?;
+        } else if is_child_prompt {
+            on_event(ProviderEvent::TextDelta("child will read".to_string()))?;
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "child_read".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"file.txt"}),
+            }))?;
+        } else {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "parent_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"child intent"}],"concurrency":1}),
+            }))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct ParentSubagentHookFailureProvider {
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ParentSubagentHookFailureProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Provider for ParentSubagentHookFailureProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let is_tool_continuation = !request.tool_results().is_empty();
+        let is_child = request
+            .messages()
+            .last()
+            .is_some_and(|message| message.content.contains("Subagent g1 task intent"));
+        self.requests
+            .lock()
+            .unwrap()
+            .push(request.to_owned_request());
+        if is_tool_continuation {
+            on_event(ProviderEvent::TextDelta("parent done".to_string()))?;
+        } else if is_child {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "child_write".to_string(),
+                name: "write".to_string(),
+                arguments: json!({"path":"child.txt","content":"child write"}),
+            }))?;
+        } else {
+            on_event(ProviderEvent::ToolCall(ToolCall {
+                id: "parent_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"child hook fail"}],"concurrency":1}),
+            }))?;
+        }
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+struct SessionBreakingProvider {
+    session_path: std::path::PathBuf,
+}
+
+impl Provider for SessionBreakingProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let _ = request;
+        if self.session_path.exists() {
+            std::fs::remove_file(&self.session_path)?;
+        }
+        std::fs::create_dir(&self.session_path)?;
+        on_event(ProviderEvent::TextDelta("still runs".to_string()))?;
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+impl Provider for FailingProvider {
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        for event in self.events.clone() {
+            on_event(event)?;
+        }
+        anyhow::bail!("provider broke")
+    }
+}
+
+fn assistant_chunk_text(events: &[SessionEvent]) -> String {
+    events
+        .iter()
+        .filter(|event| event.event_type == "assistant_chunk")
+        .filter_map(|event| event.payload["text"].as_str())
+        .collect::<String>()
+}
+
+fn read_call(id: &str) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_string(),
+        name: "read".to_string(),
+        arguments: json!({"path":"file.txt"}),
+    })
+}
+
+fn herdr_statuses(lines: &Arc<Mutex<Vec<String>>>) -> Vec<(String, String, String)> {
+    lines
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            (
+                value["params"]["state"].as_str().unwrap().to_string(),
+                value["params"]["custom_status"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+                value["params"]["message"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn expected_prompt_cache_key_for_session_id(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(session_id.as_bytes());
+    format!("magi-code-session-{digest:x}")
+        .chars()
+        .take("magi-code-session-".len() + 32)
+        .collect()
+}
+
+fn write_call(id: &str, path: &str, content: &str) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_string(),
+        name: "write".to_string(),
+        arguments: json!({"path": path, "content": content}),
+    })
+}
+
+fn bash_call(id: &str, command: &str) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_string(),
+        name: "bash".to_string(),
+        arguments: json!({"command": command}),
+    })
+}
+
+fn edit_call(id: &str, path: &str, old_text: &str, new_text: &str) -> ProviderEvent {
+    ProviderEvent::ToolCall(ToolCall {
+        id: id.to_string(),
+        name: "edit".to_string(),
+        arguments: json!({"path": path, "edits": [{"oldText": old_text, "newText": new_text}]}),
+    })
+}
+
+mod cancellation;
+mod hooks_redaction;
+mod misc;
+mod prompt_context;
+mod session_replay;
+mod titles_herdr;
+mod tools_continuation;
