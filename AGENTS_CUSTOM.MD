@@ -72,6 +72,7 @@
 - Memory profiling uses `scripts/profile_memory.py`; canonical docs live in `docs/features/memory-usage-profiling.md` and `docs/features/memory-benchmark-history.md`; default artifacts stay under `target/profiling/memory/`.
 - `thiserror` direct dependency is on v2, but `cargo deny check --hide-inclusion-graph` still reports `thiserror` v1/v2 duplicates because `fff-search -> dirs v5 -> dirs-sys v0.4 -> redox_users v0.4` keeps `thiserror v1` on `--target all`; bumping direct `dirs` to v6 adds duplicate `dirs` because `fff-search 0.9.3` still pins/resolves `dirs v5`.
 - Syntect highlighting in `src/rendering/highlight.rs` uses embedded default syntax/theme packdumps only; `Cargo.toml` can keep `syntect` on `default-features = false` with `default-syntaxes`, `default-themes`, and `regex-onig` to preserve `SyntaxSet::load_defaults_newlines()` / `ThemeSet::load_defaults()` while avoiding `yaml-rust` and plist loaders.
+- CI pins Rust toolchain at 1.88.0; `cargo-semver-checks` 0.44.0 has `rust-version: 1.88`, while latest 0.48.0 requires newer rustc, so Public API SemVer install should stay version-pinned unless toolchain policy changes.
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes.
 
 ## Harness and integrations
