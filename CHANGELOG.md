@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-06-14
+
 ### Changed
 
 - Removed the `fff-search` dependency and local FFF-backed `ffgrep` adapter; `fffind` now uses a local bounded Rust path search while `ffgrep` keeps `rg` first with the existing Rust fallback.

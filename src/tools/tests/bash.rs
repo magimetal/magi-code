@@ -160,7 +160,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
         fffind["description"]
             .as_str()
             .unwrap()
-            .contains("Fuzzy-search")
+            .contains("fuzzy matching")
     );
 
     let skill = definitions
