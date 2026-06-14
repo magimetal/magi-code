@@ -1130,9 +1130,19 @@ impl MissionControlApp {
         state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
         record_primary_agent_startup_diagnostics(&mut state, &primary_agent_discovery.diagnostics);
         record_primary_agent_startup_diagnostics(&mut state, &persisted_resolution.diagnostics);
+        let active_latest_title = self.state.active_session_id().and_then(|active_id| {
+            self.state
+                .session_manager
+                .list_metadata_summaries()
+                .ok()?
+                .into_iter()
+                .find(|summary| summary.session.id() == active_id)
+                .and_then(|summary| summary.latest_title)
+        });
         apply_footer_context(
             &mut state,
             self.state.current_session.as_ref(),
+            active_latest_title.as_deref(),
             &self.state.cwd,
         );
         self.refresh_git_pane(&mut state, git::GitRefreshReason::StatusOnly);

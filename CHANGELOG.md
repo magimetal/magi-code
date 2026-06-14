@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Added a rebuildable non-authoritative session metadata sidecar (ADR-0037) so session listing, `--continue`, picker labels, and pruning use indexed activity/title data while JSONL remains authoritative.
+
 ## [0.33.1] - 2026-06-13
 
 ### Added

@@ -2,8 +2,7 @@ use super::history;
 use crate::{
     commands::BuiltInCommand,
     sessions::{
-        Session, SessionEvent, SessionEventKind, SessionManager, latest_session_title,
-        parse_prune_sessions_days,
+        Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
     },
     shell::{ShellState, handle_builtin},
     tui::{PADDED_INLINE_SEPARATOR, TuiEvent, state},
@@ -23,14 +22,14 @@ pub(crate) fn session_picker_rows(
     manager: &SessionManager,
     active_session_id: Option<&str>,
 ) -> anyhow::Result<Vec<state::SessionPickerRow>> {
-    let mut sessions = manager.list_metadata_activity()?;
+    let mut sessions = manager.list_metadata_summaries()?;
     sessions.reverse();
     Ok(sessions
         .into_iter()
-        .map(|session| {
-            let id = session.id().to_string();
+        .map(|summary| {
+            let id = summary.session.id().to_string();
             state::SessionPickerRow {
-                label: session_title_label(&session),
+                label: session_title_label(summary.session.id(), summary.latest_title.as_deref()),
                 is_current: active_session_id == Some(id.as_str()),
                 preview: None,
                 id,
@@ -262,13 +261,14 @@ pub(crate) fn execute_switch_session_command(
     session_id: &str,
     receiver: &Receiver<TuiEvent>,
 ) -> anyhow::Result<String> {
-    let sessions = shell_state.session_manager.list_metadata_activity()?;
-    if !sessions
+    let sessions = shell_state.session_manager.list_metadata_summaries()?;
+    let target_summary = sessions
         .iter()
-        .any(|session| session.id() == session_id && session.path().exists())
-    {
+        .find(|summary| summary.session.id() == session_id && summary.session.path().exists());
+    let Some(target_summary) = target_summary else {
         anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
-    }
+    };
+    let target_latest_title = target_summary.latest_title.clone();
     if shell_state.active_session_id() == Some(session_id) {
         ui_state.close_session_picker();
         return Ok(format!(
@@ -293,6 +293,7 @@ pub(crate) fn execute_switch_session_command(
     apply_footer_context(
         ui_state,
         shell_state.current_session.as_ref(),
+        target_latest_title.as_deref(),
         &shell_state.cwd,
     );
     Ok(format!(
@@ -310,6 +311,7 @@ pub(crate) fn execute_new_session_command(
     apply_footer_context(
         ui_state,
         shell_state.current_session.as_ref(),
+        None,
         &shell_state.cwd,
     );
     Ok(status)
@@ -344,9 +346,19 @@ pub(crate) fn execute_prune_sessions_command(
             }
         }
     }
+    let active_latest_title = shell_state.active_session_id().and_then(|active_id| {
+        shell_state
+            .session_manager
+            .list_metadata_summaries()
+            .ok()?
+            .into_iter()
+            .find(|summary| summary.session.id() == active_id)
+            .and_then(|summary| summary.latest_title)
+    });
     apply_footer_context(
         ui_state,
         shell_state.current_session.as_ref(),
+        active_latest_title.as_deref(),
         &shell_state.cwd,
     );
     Ok(report.summary())
@@ -355,20 +367,21 @@ pub(crate) fn execute_prune_sessions_command(
 pub(crate) fn apply_footer_context(
     ui_state: &mut state::MissionControlState,
     session: Option<&Session>,
+    latest_title: Option<&str>,
     cwd: &Path,
 ) {
     ui_state.footer_session_id = session.map(|session| session.id().to_string());
     ui_state.footer_session = session
-        .map(session_title_label)
+        .map(|session| session_title_label(session.id(), latest_title))
         .unwrap_or_else(|| "<disabled>".to_string());
     ui_state.footer_cwd = cwd.display().to_string();
     ui_state.footer_git_branch = current_git_branch(cwd);
 }
 
-fn session_title_label(session: &Session) -> String {
-    match latest_session_title(session).ok().flatten() {
-        Some(title) => format!("{}  [{}]", title, short_session_id(session.id())),
-        None => short_session_id(session.id()),
+fn session_title_label(session_id: &str, latest_title: Option<&str>) -> String {
+    match latest_title {
+        Some(title) => format!("{}  [{}]", title, short_session_id(session_id)),
+        None => short_session_id(session_id),
     }
 }
 
@@ -500,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn session_picker_rows_use_full_session_title_lookup() {
+    fn session_picker_rows_use_indexed_session_title_lookup() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.open("titled-session").unwrap();
@@ -907,6 +920,14 @@ mod tests {
             .unwrap();
         target
             .append(&crate::sessions::SessionEvent::new(
+                "session_title",
+                target.id().to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"title":"Target durable title"}),
+            ))
+            .unwrap();
+        target
+            .append(&crate::sessions::SessionEvent::new(
                 "user_input",
                 target.id().to_string(),
                 temp.path().to_path_buf(),
@@ -962,6 +983,11 @@ mod tests {
                 .unwrap();
 
         assert_eq!(shell_state.active_session_id(), Some(target.id()));
+        assert_eq!(ui_state.footer_session_id.as_deref(), Some(target.id()));
+        assert_eq!(
+            ui_state.footer_session,
+            "Target durable title  [targ...sion]"
+        );
         assert!(status.contains("switched session"));
         assert_eq!(
             ui_state.transcript,
