@@ -672,12 +672,12 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert!(find_text(buffer, "🔧").is_some());
         assert!(find_text(buffer, "Tool: read").is_some());
-        assert!(find_text(buffer, "╭─ read").is_none());
+        assert!(find_text(buffer, "┌─ read").is_none());
         assert!(find_text(buffer, "read src/lib.rs").is_none());
         let button = find_text(buffer, "[view-activity]").expect("activity button");
         assert_eq!(
             buffer[(button.0 + "[view-activity]".len() as u16, button.1)].symbol(),
-            "╯"
+            "┘"
         );
         assert!(
             button.0 > 40,
@@ -951,7 +951,7 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "╭─ 👤").is_some());
+        assert!(find_text(buffer, "┌─ 👤").is_some());
         assert!(find_text(buffer, "You").is_some());
         let row_start = find_text(buffer, "│   hello").expect("decorated body row");
         assert_eq!(buffer[row_start].symbol(), "│");

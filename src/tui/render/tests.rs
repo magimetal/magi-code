@@ -428,11 +428,11 @@ fn render_body_starts_with_transcript_title_strip() {
     assert!(find_text(buffer, "MAGI-CODE").is_some());
     assert_ne!(
         buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
-        "╭"
+        "┌"
     );
     assert_ne!(
         buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
-        "╰"
+        "└"
     );
 }
 
@@ -1241,13 +1241,13 @@ fn rendered_text_in_area(buffer: &Buffer, area: Rect) -> String {
     rendered
 }
 
-fn assert_rounded_corners(buffer: &Buffer, area: Rect) {
-    assert_eq!(buffer[(area.x, area.y)].symbol(), "╭");
-    assert_eq!(buffer[(area.x + area.width - 1, area.y)].symbol(), "╮");
-    assert_eq!(buffer[(area.x, area.y + area.height - 1)].symbol(), "╰");
+fn assert_square_corners(buffer: &Buffer, area: Rect) {
+    assert_eq!(buffer[(area.x, area.y)].symbol(), "┌");
+    assert_eq!(buffer[(area.x + area.width - 1, area.y)].symbol(), "┐");
+    assert_eq!(buffer[(area.x, area.y + area.height - 1)].symbol(), "└");
     assert_eq!(
         buffer[(area.x + area.width - 1, area.y + area.height - 1)].symbol(),
-        "╯"
+        "┘"
     );
 }
 
@@ -1484,7 +1484,7 @@ fn active_style_tracks_exact_focused_pane() {
 }
 
 #[test]
-fn render_pane_borders_use_rounded_corners_and_padded_titles() {
+fn render_pane_borders_use_square_corners_and_padded_titles() {
     let state = MissionControlState {
         status: "Recent action/status".to_string(),
         focus_pane: crate::tui::state::TuiFocusPane::Prompt,
@@ -1500,7 +1500,7 @@ fn render_pane_borders_use_rounded_corners_and_padded_titles() {
     let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
 
     for area in [layout.activity_tree, layout.detail, layout.prompt] {
-        assert_rounded_corners(buffer, area);
+        assert_square_corners(buffer, area);
     }
 
     let transcript = rendered_text_in_area(buffer, layout.transcript);

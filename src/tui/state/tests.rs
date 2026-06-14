@@ -862,8 +862,8 @@ fn cached_transcript_lines_reuses_width_cache() {
         cached_render_line_text(&second),
         cached_render_line_text(&narrow)
     );
-    assert!(cached_render_line_text(&second).contains('╭'));
-    assert!(!cached_render_line_text(&narrow).contains('╭'));
+    assert!(cached_render_line_text(&second).contains('┌'));
+    assert!(!cached_render_line_text(&narrow).contains('┌'));
 }
 
 #[test]
