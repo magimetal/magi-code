@@ -1116,7 +1116,7 @@ mod tests {
         let fake = write_fake_claude(
             temp.path(),
             &format!(
-                "printf '%s\n' '{{\"type\":\"result\",\"subtype\":\"success\"}}'; cat > {}",
+                "cat > {}; printf '%s\n' '{{\"type\":\"result\",\"subtype\":\"success\"}}'",
                 prompt_path.display()
             ),
         );
