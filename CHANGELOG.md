@@ -21,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed Claude Code provider, provider transport, subagent scheduler, self-update, and update-check cleanup paths so silent subprocesses, cancellations, timeouts, and descendant processes are bounded more reliably.
 - Fixed Mission Control model-catalog background loading so stale superseded results cannot mutate the current picker state.
 - Fixed browser tool execution so the shared browser state lock is not held while the external `dev-browser` subprocess runs.
+- Fixed Mission Control transcript panes to use square borders consistently across rendered cards and tests.
 
 ### Documentation
 

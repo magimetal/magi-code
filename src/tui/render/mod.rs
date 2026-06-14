@@ -16,7 +16,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
 #[cfg(test)]
@@ -405,7 +405,6 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
         Block::default()
             .title("Sessions")
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
             .border_style(MATRIX_GREEN.border(list_focused))
             .style(MATRIX_GREEN.pane()),
         list_block_area,
@@ -423,7 +422,6 @@ fn draw_sessions_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControl
             Block::default()
                 .title("Preview")
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
                 .border_style(MATRIX_GREEN.border(preview_focused))
                 .style(MATRIX_GREEN.pane()),
             preview_block_area,
@@ -974,9 +972,7 @@ pub(super) fn hotkey_line(text: impl Into<String>, base_style: Style) -> Line<'s
 const PANE_TEXT_HORIZONTAL_PADDING: u16 = 1;
 
 pub(super) fn bordered_block() -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+    Block::default().borders(Borders::ALL)
 }
 
 pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'static> {

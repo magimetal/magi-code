@@ -1056,11 +1056,11 @@ fn append_wide_card_lines(
     let label_style = role_label_style(card.role, active);
     let body_style = role_body_style(card.role, active);
     let title = card_header_title(card);
-    let title_text = format!("╭─ {title}");
+    let title_text = format!("┌─ {title}");
     lines.push(TranscriptVisualLine {
         card_id: card.id.clone(),
         line: Line::from(Span::styled(
-            pad_wide_edge(title_text, width, '╮'),
+            pad_wide_edge(title_text, width, '┐'),
             label_style,
         )),
         copy_text: title,
@@ -1617,14 +1617,14 @@ fn wide_bottom_visual_line(
         let button_width = UnicodeWidthStr::width(ACTIVITY_BUTTON_LABEL);
         let left_edge_width = width.saturating_sub(1 + button_width + 1);
         Line::from(vec![
-            Span::styled("╰", style),
+            Span::styled("└", style),
             Span::styled("─".repeat(left_edge_width), style),
             Span::styled(ACTIVITY_BUTTON_LABEL.to_string(), button_style),
-            Span::styled("╯", style),
+            Span::styled("┘", style),
         ])
     } else {
         Line::from(Span::styled(
-            format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+            format!("└{}┘", "─".repeat(width.saturating_sub(2))),
             style,
         ))
     };
@@ -2100,8 +2100,8 @@ mod tests {
 
         let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
         let wide_header = line_text(&wide_lines[0].line);
-        assert!(wide_header.starts_with("╭─ 🔧Tool: read"), "{wide_header}");
-        assert!(!wide_header.starts_with("╭─ read"), "{wide_header}");
+        assert!(wide_header.starts_with("┌─ 🔧Tool: read"), "{wide_header}");
+        assert!(!wide_header.starts_with("┌─ read"), "{wide_header}");
         assert!(!wide_header.contains('✓'), "{wide_header}");
         assert!(
             !wide_header.contains("src/tui/transcript_cards.rs"),
@@ -2142,7 +2142,7 @@ mod tests {
             copied.contains("🔧Tool: read\n  STATUS: success"),
             "{copied}"
         );
-        assert!(!copied.contains('╭'), "{copied}");
+        assert!(!copied.contains('┌'), "{copied}");
     }
 
     #[test]
@@ -2158,8 +2158,8 @@ mod tests {
 
         let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
         let wide_header = line_text(&wide_lines[0].line);
-        assert!(wide_header.starts_with("╭─ 🔧Tool: bash"), "{wide_header}");
-        assert!(!wide_header.starts_with("╭─ bash"), "{wide_header}");
+        assert!(wide_header.starts_with("┌─ 🔧Tool: bash"), "{wide_header}");
+        assert!(!wide_header.starts_with("┌─ bash"), "{wide_header}");
         assert!(!wide_header.contains("cargo check"), "{wide_header}");
 
         let visual = state.transcript_visual_text();
@@ -2179,8 +2179,8 @@ mod tests {
         );
         let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
         let wide_header = line_text(&wide_lines[0].line);
-        assert!(wide_header.starts_with("╭─ 🔧Tool: skill"), "{wide_header}");
-        assert!(!wide_header.starts_with("╭─ skill"), "{wide_header}");
+        assert!(wide_header.starts_with("┌─ 🔧Tool: skill"), "{wide_header}");
+        assert!(!wide_header.starts_with("┌─ skill"), "{wide_header}");
         assert!(
             !wide_header.contains("ratatui-rust-development"),
             "{wide_header}"
@@ -2223,7 +2223,7 @@ mod tests {
         let wide_lines = visual_lines(&state, CARD_LAYOUT_MIN_WIDTH);
         let wide_header = line_text(&wide_lines[0].line);
         assert!(
-            wide_header.starts_with("╭─ 🔧Tool: parallel_subagents"),
+            wide_header.starts_with("┌─ 🔧Tool: parallel_subagents"),
             "{wide_header}"
         );
         assert!(!wide_header.contains("2 tasks"), "{wide_header}");
@@ -2328,9 +2328,9 @@ mod tests {
             usize::from(CARD_LAYOUT_MIN_WIDTH) - 1 - ACTIVITY_BUTTON_LABEL.len(),
             "{wide_text}"
         );
-        assert!(wide_text.starts_with('╰'), "{wide_text}");
+        assert!(wide_text.starts_with('└'), "{wide_text}");
         assert!(
-            wide_text.ends_with(&format!("{ACTIVITY_BUTTON_LABEL}╯")),
+            wide_text.ends_with(&format!("{ACTIVITY_BUTTON_LABEL}┘")),
             "{wide_text}"
         );
         assert_eq!(
@@ -2361,7 +2361,7 @@ mod tests {
             compact_text.starts_with(&format!("  {ACTIVITY_BUTTON_LABEL}")),
             "{compact_text}"
         );
-        assert!(!compact_text.contains('╰'));
+        assert!(!compact_text.contains('└'));
     }
 
     #[test]
@@ -2539,7 +2539,7 @@ mod tests {
         let text = visual_text(&state);
         assert!(text.contains("👤You\n  hello"));
         assert!(text.contains("🤖Assistant\n  world"));
-        assert!(!text.contains('╭'));
+        assert!(!text.contains('┌'));
         assert!(!text.contains('│'));
     }
 
@@ -2580,10 +2580,10 @@ mod tests {
             .map(|line| line_text(&line.line))
             .collect::<Vec<_>>();
 
-        assert!(rendered.first().is_some_and(|line| line.starts_with('╭')));
-        assert!(rendered.first().is_some_and(|line| line.ends_with('╮')));
-        assert!(rendered.last().is_some_and(|line| line.starts_with('╰')));
-        assert!(rendered.last().is_some_and(|line| line.ends_with('╯')));
+        assert!(rendered.first().is_some_and(|line| line.starts_with('┌')));
+        assert!(rendered.first().is_some_and(|line| line.ends_with('┐')));
+        assert!(rendered.last().is_some_and(|line| line.starts_with('└')));
+        assert!(rendered.last().is_some_and(|line| line.ends_with('┘')));
         for line in &rendered {
             assert_eq!(
                 UnicodeWidthStr::width(line.as_str()),
@@ -2747,7 +2747,7 @@ mod tests {
 
         assert!(copy_text.contains("👤You"));
         assert!(copy_text.contains("copy text without decoration"));
-        for border in ['╭', '╮', '╰', '╯', '│', '─'] {
+        for border in ['┌', '┐', '└', '┘', '│', '─'] {
             assert!(
                 !copy_text.contains(border),
                 "copy text leaked {border}: {copy_text}"
@@ -2771,7 +2771,7 @@ mod tests {
                 .map(|line| line_text(&line.line))
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(!rendered.contains('╭'), "width {width}");
+            assert!(!rendered.contains('┌'), "width {width}");
             assert!(!rendered.contains('│'), "width {width}");
             assert!(!rendered.contains('─'), "width {width}");
 
@@ -2790,7 +2790,7 @@ mod tests {
                 .expect("copied text");
             assert!(copied.contains("hello compact copy"));
             assert!(copied.contains("plain assistant answer"));
-            assert!(!copied.contains('╭'));
+            assert!(!copied.contains('┌'));
             assert!(!copied.contains('│'));
             assert!(!copied.contains('─'));
             assert!(!copied.contains(STREAMING_ASSISTANT_PREVIEW_MARKER));
@@ -2814,18 +2814,18 @@ mod tests {
             threshold
                 .iter()
                 .map(|line| line_text(&line.line))
-                .any(|text| text.starts_with('╭'))
+                .any(|text| text.starts_with('┌'))
         );
         assert!(
             wide.iter()
                 .map(|line| line_text(&line.line))
-                .any(|text| text.starts_with('╭'))
+                .any(|text| text.starts_with('┌'))
         );
         assert!(
             compact
                 .iter()
                 .map(|line| line_text(&line.line))
-                .all(|text| !text.starts_with('╭') && !text.starts_with('│'))
+                .all(|text| !text.starts_with('┌') && !text.starts_with('│'))
         );
         assert_ne!(
             compact
