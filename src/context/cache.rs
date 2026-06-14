@@ -1,4 +1,6 @@
-use crate::{ChatMessage, persistence::atomic_write, providers::ProviderConversationItem};
+use crate::{
+    persistence::atomic_write, providers::ChatMessage, providers::ProviderConversationItem,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

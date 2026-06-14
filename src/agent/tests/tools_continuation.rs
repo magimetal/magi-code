@@ -1,0 +1,1549 @@
+use super::*;
+
+#[test]
+fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() {
+    // Large count is fixture data for optimization measurement, not a runtime ceiling.
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let tool_call_count = 128;
+    let first_turn = (0..tool_call_count)
+        .map(|index| read_call(&format!("call_{index}")))
+        .chain(std::iter::once(ProviderEvent::Done))
+        .collect::<Vec<_>>();
+    let provider = ScriptedProvider::new(vec![
+        first_turn,
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read many files",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+    let requests = provider.requests();
+
+    assert_eq!(output.tool_results.len(), tool_call_count);
+    assert!(output.tool_results.iter().all(|result| result.success));
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].tool_results().len(), tool_call_count);
+    assert!(
+        requests[1]
+            .tool_results()
+            .iter()
+            .any(|result| result.call_id == format!("call_{}", tool_call_count - 1))
+    );
+}
+
+#[test]
+fn mixed_text_tool_turn_defers_assistant_complete_until_tools_finish() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("I will inspect.".to_string()),
+            read_call("call_mixed"),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta(" done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "I will inspect. done");
+    let assistant_delta = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::AssistantDelta { text } if text == "I will inspect."))
+        .expect("live assistant delta");
+    let tool_started = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_mixed"))
+        .expect("tool started");
+    let tool_result = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolResult { call, .. } if call.id == "call_mixed"))
+        .expect("tool result");
+    let first_complete = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::AssistantComplete { text } if text == "I will inspect."))
+        .expect("mixed-turn assistant complete");
+
+    assert!(assistant_delta < tool_started);
+    assert!(tool_started < tool_result);
+    assert!(tool_result < first_complete);
+}
+
+#[test]
+fn post_tool_continuation_no_progress_error_preserves_tool_result_output() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "final tool text").unwrap();
+    let provider = PostToolContinuationFailingProvider {
+        requests: Mutex::new(Vec::new()),
+    };
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read final file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("no semantic progress"), "{error}");
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ToolResult { result, .. }
+            if result.tool_name == "read" && result.content == "final tool text"
+    )));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].tool_results().len(), 1);
+    assert_eq!(requests[1].tool_results()[0].call_id, "call_final");
+    assert_eq!(requests[1].tool_results()[0].output, "final tool text");
+    assert!(requests[1].conversation_items().iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ToolResult(result)
+            if result.call_id == "call_final" && result.output == "final tool text"
+    )));
+}
+
+#[test]
+fn parallel_subagents_final_result_is_sent_to_parent_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(ParentSubagentProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        provider_override: None,
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        subagent_profiles_prompt: None,
+        sessions_root: None,
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks: None,
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let parent_continuation = requests
+        .iter()
+        .find(|request| {
+            request
+                .tool_results()
+                .iter()
+                .any(|result| result.call_id == "parent_subagents")
+        })
+        .expect("parent continuation with parallel_subagents result");
+    let parent_tool_results = parent_continuation.tool_results();
+    let result = parent_tool_results
+        .iter()
+        .find(|result| result.call_id == "parent_subagents")
+        .unwrap();
+    assert_eq!(result.tool_name, "parallel_subagents");
+    assert!(
+        result.output.contains("child raw output"),
+        "{}",
+        result.output
+    );
+    for display_only in ["--- TOOL START", "STATUS:", "TASK_COUNT:"] {
+        assert!(
+            !result.output.contains(display_only),
+            "{display_only} leaked"
+        );
+    }
+}
+
+#[test]
+fn subagent_activity_finishes_tools_before_assistant_finished() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "child file text").unwrap();
+    let provider = Arc::new(ParentSubagentMixedToolProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        provider_override: None,
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        subagent_profiles_prompt: None,
+        sessions_root: None,
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks: None,
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+    let mut sink = ProbeActivitySink::new(|_| {});
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let events = sink.sender_events.lock().unwrap();
+    let assistant_started = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                ActivityEvent::Started {
+                    kind: ActivityKind::Assistant,
+                    ..
+                }
+            )
+        })
+        .expect("assistant started");
+    let assistant_delta = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::Delta { preview, .. } if preview == "child will read"))
+        .expect("assistant delta");
+    let tool_preview = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::FinalPreview { id, .. } if id.as_str().contains("child_read")))
+        .expect("child tool final preview");
+    let tool_finished = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().contains("child_read")))
+        .expect("child tool finished");
+    let assistant_finished = events
+        .iter()
+        .position(|event| matches!(event, ActivityEvent::Finished { id, .. } if id.as_str().ends_with("/assistant")))
+        .expect("assistant finished");
+
+    assert!(assistant_started < assistant_delta);
+    assert!(assistant_delta < tool_preview);
+    assert!(tool_finished < assistant_finished);
+    assert!(tool_preview < assistant_finished);
+}
+
+#[test]
+fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(ParentSubagentHookFailureProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("PARENT_PROVIDER_LEAK_MARKER".into()),
+                command: "printf CHILD_STDOUT_PROVIDER_POISON; printf CHILD_STDERR_PROVIDER_POISON >&2; exit 7".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Fail),
+                include_tools: vec!["write".into()],
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        provider_override: None,
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        subagent_profiles_prompt: None,
+        sessions_root: Some(temp.path().join("sessions")),
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks: Some(hooks),
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let parent_continuation = requests
+        .iter()
+        .find(|request| {
+            request
+                .tool_results()
+                .iter()
+                .any(|result| result.call_id == "parent_subagents")
+        })
+        .expect("parent continuation with parallel_subagents result");
+    let result = parent_continuation
+        .tool_results()
+        .into_iter()
+        .find(|result| result.call_id == "parent_subagents")
+        .unwrap();
+    assert!(
+        result
+            .output
+            .contains("child subagent stopped by local hook policy"),
+        "{}",
+        result.output
+    );
+    for marker in [
+        "PARENT_PROVIDER_LEAK_MARKER",
+        "CHILD_STDOUT_PROVIDER_POISON",
+        "CHILD_STDERR_PROVIDER_POISON",
+        "hook_lifecycle",
+        "hook_diagnostic",
+    ] {
+        assert!(
+            !result.output.contains(marker),
+            "{marker} leaked: {}",
+            result.output
+        );
+        assert!(
+            !format!("{parent_continuation:?}").contains(marker),
+            "{marker} leaked in request"
+        );
+    }
+}
+
+#[test]
+fn tool_output_compression_changes_provider_output_only() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("before.txt"), "before\n").unwrap();
+    std::fs::write(temp.path().join("after.txt"), "RAW_PROVIDER_POISON\n").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![bash_call(
+            "call_diff",
+            "git diff --no-index before.txt after.txt",
+        )],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new_with_settings(
+        temp.path(),
+        crate::tools::ToolSettings {
+            output_compression: crate::tools::ToolOutputCompressionSettings { enabled: true },
+            ..crate::tools::ToolSettings::default()
+        },
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "diff files",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(output.tool_results.len(), 1);
+    assert!(
+        output.tool_results[0]
+            .content
+            .contains("RAW_PROVIDER_POISON")
+    );
+    assert!(
+        sink.blocks
+            .iter()
+            .any(|block| block.contains("RAW_PROVIDER_POISON"))
+    );
+    let requests = provider.requests();
+    assert_eq!(requests[1].tool_results().len(), 1);
+    let provider_output = &requests[1].tool_results()[0].output;
+    assert!(provider_output.contains("[tool_output_compression]"));
+    assert!(provider_output.contains("rule: bash.git_diff"));
+    assert!(!provider_output.contains("RAW_PROVIDER_POISON"));
+}
+
+#[test]
+fn cancellation_during_provider_callback_stops_before_tool_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "secret").unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = CancelingProvider::new(Arc::clone(&cancel));
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::new(cancel),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert!(sink.blocks.is_empty());
+    assert!(sink.outputs.iter().all(|event| !matches!(
+        event,
+        OutputEvent::ToolStarted { .. } | OutputEvent::ToolResult { .. }
+    )));
+}
+
+#[test]
+fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("noisy".into()),
+                command: "printf hook-secret; exit 7".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Warn),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: None,
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
+    assert!(!format!("{:?}", requests[1]).contains("hook-secret"));
+    assert!(
+        sink.outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::HookDiagnostic { .. }))
+    );
+}
+
+#[test]
+fn before_hook_block_prevents_target_tool_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let target = temp.path().join("blocked.txt");
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            write_call("call_write", "blocked.txt", "should-not-write"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            before_tool: vec![crate::config::HookDefinition {
+                label: Some("gate".into()),
+                command: "exit 9".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Block),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "write file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    assert!(!target.exists());
+    let requests = provider.requests();
+    assert!(
+        requests[1].tool_results()[0]
+            .output
+            .contains("blocked by local before_tool hook policy")
+    );
+    assert!(!requests[1].tool_results()[0].output.contains("exit 9"));
+}
+
+#[test]
+fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("should-not-continue".into()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            after_tool: vec![crate::config::HookDefinition {
+                label: Some("strict".into()),
+                command: "printf after-secret; exit 4".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Fail),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("after_tool"));
+    assert!(!error.contains("after-secret"));
+    assert_eq!(provider.requests().len(), 1);
+}
+
+#[test]
+fn after_hook_block_action_stops_before_provider_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("should-not-continue".into()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            after_tool: vec![crate::config::HookDefinition {
+                label: Some("invalid-after-block".into()),
+                command: "exit 4".into(),
+                failure_policy: Some(crate::config::HookFailurePolicy::Block),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("after_tool"));
+    assert_eq!(provider.requests().len(), 1);
+}
+
+#[test]
+fn thinking_level_is_attached_to_initial_and_continuation_requests() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("gpt-5", &[], &SkillDiscovery::default())
+        .with_thinking_level(crate::thinking::ThinkingLevel::High);
+
+    agent
+        .run_print_with_tools(&provider, "read file", Some(&tools), None, temp.path())
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.thinking_level == crate::thinking::ThinkingLevel::High)
+    );
+}
+
+#[test]
+fn text_then_tool_flushes_assistant_chunk_before_tool_call() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("before ".to_string()),
+            ProviderEvent::TextDelta("tool".to_string()),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools(&provider, "read", Some(&tools), Some(&session), temp.path())
+        .unwrap();
+
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(event_types[1], "assistant_chunk");
+    assert_eq!(event_types[2], "tool_call");
+}
+
+#[test]
+fn sink_error_during_activity_finished_stops_without_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = FailingOutputSink::new(SinkFailurePoint::ActivityFinished);
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "sink activity broke");
+    assert_eq!(provider.requests().len(), 1);
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
+}
+
+#[test]
+fn sink_error_during_tool_result_stops_without_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = FailingOutputSink::new(SinkFailurePoint::ToolResult);
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "sink tool result broke");
+    assert_eq!(provider.requests().len(), 1);
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(event_types, vec!["user_input", "tool_call", "tool_result"]);
+}
+
+#[test]
+fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("I'll read.".to_string()),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("Done.".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "inspect file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "I'll read.Done.");
+    assert_eq!(sink.text, "I'll read.Done.");
+    assert!(matches!(
+        sink.outputs.as_slice(),
+        [
+            OutputEvent::UserPrompt { .. },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::AssistantDelta { text: first },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::ToolStarted { .. },
+            OutputEvent::ToolResult { .. },
+            OutputEvent::AssistantComplete { text: first_complete },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::AssistantDelta { text: second },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::AssistantComplete { text: complete },
+        ] if first == "I'll read."
+            && first_complete == "I'll read."
+            && second == "Done."
+            && complete == "Done."
+    ));
+    assert!(matches!(
+        provider.requests()[1].conversation_items()[2],
+        ProviderConversationItem::Message(ref message)
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == "I'll read."
+    ));
+    assert!(matches!(
+        provider.requests()[1].conversation_items()[3],
+        ProviderConversationItem::ResponseItem(ref item)
+            if item["type"] == "function_call" && item["call_id"] == "call_1"
+    ));
+    assert!(matches!(
+        provider.requests()[1].conversation_items()[4],
+        ProviderConversationItem::ToolResult(ref result)
+            if result.call_id == "call_1" && result.output == "file contents"
+    ));
+}
+
+#[test]
+fn assistant_complete_emitted_after_tool_result_for_pre_tool_segment_recovery() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file contents").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::TextDelta("I'll read.".to_string()),
+            read_call("call_1"),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("Done.".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "inspect file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "I'll read.Done.");
+    assert!(matches!(
+        sink.outputs.as_slice(),
+        [
+            OutputEvent::UserPrompt { .. },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::AssistantDelta { text: first_delta },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::ToolStarted { .. },
+            OutputEvent::ToolResult { .. },
+            OutputEvent::AssistantComplete { text: first_complete },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::AssistantDelta { text: second_delta },
+            OutputEvent::ContextUsage { .. },
+            OutputEvent::AssistantComplete { text: second_complete },
+        ] if first_delta == "I'll read."
+            && first_complete == "I'll read."
+            && second_delta == "Done."
+            && second_complete == "Done."
+    ));
+}
+
+#[test]
+fn write_tool_start_event_precedes_result_and_provider_gets_raw_output() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let target = temp.path().join("new.txt");
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            write_call("call_write", "new.txt", "secret payload"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "write file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let start_position = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_write"))
+        .unwrap();
+    let result_position = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolResult { call, .. } if call.id == "call_write"))
+        .unwrap();
+    assert!(start_position < result_position);
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "secret payload");
+    let requests = provider.requests();
+    assert!(requests[1].tool_results()[0].output.contains("wrote"));
+    assert!(!requests[1].tool_results()[0].output.contains("RUNNING"));
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
+}
+
+#[test]
+fn edit_tool_start_event_precedes_failure_result_and_provider_gets_raw_error() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            edit_call("call_edit", "file.txt", "missing", "secret replacement"),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "edit file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let start_position = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolStarted { call, .. } if call.id == "call_edit"))
+        .unwrap();
+    let result_position = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolResult { call, result, .. } if call.id == "call_edit" && !result.success))
+        .unwrap();
+    assert!(start_position < result_position);
+    let requests = provider.requests();
+    assert_eq!(
+        requests[1].tool_results()[0].output,
+        sink.outputs
+            .iter()
+            .find_map(|event| match event {
+                OutputEvent::ToolResult { result, .. } => Some(result.content.clone()),
+                _ => None,
+            })
+            .unwrap()
+    );
+    assert!(!requests[1].tool_results()[0].output.contains("RUNNING"));
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
+}
+
+#[test]
+fn tool_result_reconciliation_does_not_emit_redundant_final_activity_delta() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert!(
+        sink.activities
+            .iter()
+            .all(|event| !matches!(event, ActivityEvent::Delta { .. }))
+    );
+    assert!(
+        sink.outputs
+            .iter()
+            .any(|event| matches!(event, OutputEvent::ToolResult { .. }))
+    );
+}
+
+#[test]
+fn fallback_tool_result_uses_display_activity_id_without_provider_continuation_change() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call(""), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert!(matches!(
+        sink.outputs.iter().find(|event| matches!(event, OutputEvent::ToolResult { .. })),
+        Some(OutputEvent::ToolResult { call, .. }) if call.id == "turn-0/tool-0-read"
+    ));
+    let requests = provider.requests();
+    assert_eq!(requests[1].tool_results()[0].call_id, "");
+}
+
+#[test]
+fn visible_tool_blocks_do_not_change_provider_continuation() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(sink.blocks.len(), 1);
+    assert!(!sink.blocks[0].contains("TOOL START"));
+    assert!(sink.blocks[0].contains("OUTPUT:\nhello"));
+    assert_eq!(output.tool_results[0].content, "hello");
+    assert!(!output.tool_results[0].content.contains("TOOL START"));
+    let requests = provider.requests();
+    assert_eq!(requests[1].tool_results()[0].output, "hello");
+    assert_eq!(requests[1].response_items()[1]["output"], "hello");
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
+}
+
+#[test]
+fn visible_tool_blocks_capture_two_iterations_in_order() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    std::fs::write(temp.path().join("other.txt"), "world").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "call_2".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"other.txt"}),
+            }),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read twice",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(sink.blocks.len(), 2);
+    assert!(sink.blocks[0].contains("PATH: file.txt"));
+    assert!(sink.blocks[1].contains("PATH: other.txt"));
+    assert!(sink.blocks[0].contains("OUTPUT:\nhello"));
+    assert!(sink.blocks[1].contains("OUTPUT:\nworld"));
+}
+
+#[test]
+fn visible_tool_blocks_display_failures_and_preserve_raw_failure_content() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "call_bad".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"missing.txt"}),
+            }),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("handled".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read missing",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert_eq!(sink.blocks.len(), 1);
+    assert!(sink.blocks[0].contains("STATUS: failure"));
+    assert!(sink.blocks[0].contains("OUTPUT:"));
+    assert_eq!(output.tool_results.len(), 1);
+    let requests = provider.requests();
+    assert_eq!(
+        requests[1].tool_results()[0].output,
+        output.tool_results[0].content
+    );
+    assert!(!requests[1].tool_results()[0].output.contains("TOOL START"));
+}
+
+#[test]
+fn agent_executes_parallel_subagents_tool_call_and_continues() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "call_subagents".to_string(),
+                name: "parallel_subagents".to_string(),
+                arguments: json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+            }),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::TextDelta("aggregated".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let captured_args = Arc::new(Mutex::new(Vec::new()));
+    let captured_args_for_runner = Arc::clone(&captured_args);
+    let tools = ToolRuntime::new(temp.path())
+        .unwrap()
+        .with_parallel_subagents(move |arguments, _context| {
+            captured_args_for_runner.lock().unwrap().push(arguments);
+            ToolResult {
+                tool_name: "parallel_subagents".to_string(),
+                success: true,
+                content: "{\"summary\":{\"total\":1,\"completed\":1}}".to_string(),
+                metadata: json!({}),
+                display: crate::tools::ToolResultDisplay::default(),
+            }
+        });
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools(&provider, "delegate", Some(&tools), None, temp.path())
+        .unwrap();
+
+    assert_eq!(output.text, "aggregated");
+    assert_eq!(
+        captured_args.lock().unwrap()[0]["tasks"][0]["intent"],
+        "inspect"
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].tool_results()[0].call_id, "call_subagents");
+    assert_eq!(
+        requests[1].tool_results()[0].tool_name,
+        "parallel_subagents"
+    );
+}
+
+#[test]
+fn duplicate_tool_call_is_blocked_before_second_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("unreachable".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read twice",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "duplicate tool call suppressed");
+    assert_eq!(provider.requests().len(), 2);
+    assert_eq!(sink.activities.len(), 2);
+    assert_eq!(sink.blocks.len(), 1);
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "tool_call")
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "tool_result")
+            .count(),
+        1
+    );
+    assert!(!error.contains("file.txt"));
+    assert!(!error.contains("hello"));
+}
+
+#[test]
+fn same_turn_duplicate_tool_call_is_blocked() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        read_call("call_1"),
+        read_call("call_1"),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read twice",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(error, "duplicate tool call suppressed");
+    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(sink.activities.len(), 2);
+    let events = session.read_events().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "tool_call")
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event_type == "tool_result")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn tool_calls_with_different_ids_are_not_duplicates() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "call_1".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"file.txt","offset":0}),
+            }),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "call_2".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"file.txt","offset":1}),
+            }),
+            ProviderEvent::Done,
+        ],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools(&provider, "read offsets", Some(&tools), None, temp.path())
+        .unwrap();
+
+    assert_eq!(output.tool_results.len(), 2);
+    assert_eq!(provider.requests().len(), 3);
+}
+
+#[test]
+fn conflicting_duplicate_tool_call_id_stops_before_second_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "same_id".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"file.txt","offset":0}),
+            }),
+            ProviderEvent::Done,
+        ],
+        vec![
+            ProviderEvent::ToolCall(ToolCall {
+                id: "same_id".to_string(),
+                name: "read".to_string(),
+                arguments: json!({"path":"file.txt","offset":1}),
+            }),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools(&provider, "read offsets", Some(&tools), None, temp.path())
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("conflicting duplicate tool call id"));
+    assert_eq!(provider.requests().len(), 2);
+}
+
+#[test]
+fn agent_supports_multiple_tool_iterations() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![read_call("call_2"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools(&provider, "read twice", Some(&tools), None, temp.path())
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert_eq!(output.tool_results.len(), 2);
+    assert_eq!(provider.requests().len(), 3);
+}
+
+#[test]
+fn agent_continues_past_eight_tool_iterations() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let mut responses = (0..9)
+        .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
+        .collect::<Vec<_>>();
+    responses.push(vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]);
+    let provider = ScriptedProvider::new(responses);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools(&provider, "loop", Some(&tools), Some(&session), temp.path())
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert_eq!(output.tool_results.len(), 9);
+    assert_eq!(provider.requests().len(), 10);
+    let events = session.read_events().unwrap();
+    assert!(!events.iter().any(|event| event.event_type == "diagnostic"));
+}
+
+#[test]
+fn continuation_over_window_fails_before_provider_dispatch() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "x".repeat(60_000)).unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![ProviderEvent::Done],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 20_000,
+            reserve_tokens: 10_000,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+
+    let error = agent
+        .run_print_with_tools(&provider, "read", Some(&tools), None, temp.path())
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("no history was omitted"));
+    assert_eq!(provider.requests().len(), 1);
+}

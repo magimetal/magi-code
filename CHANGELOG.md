@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Narrowed the public library surface to the runtime entrypoint plus documented config, context, and session contracts, and split oversized module-local Rust test files into focused test modules for issue #116.
 - Decomposed Mission Control TUI controller responsibilities into focused controller modules while preserving display behavior.
 - Split the OpenAI provider implementation into focused variant, request body, header, catalog, and test modules while preserving provider behavior.
 - Added a rebuildable non-authoritative session metadata sidecar (ADR-0037) so session listing, `--continue`, picker labels, and pruning use indexed activity/title data while JSONL remains authoritative.

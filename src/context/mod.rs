@@ -13,9 +13,8 @@ pub(crate) use tokens::{
 };
 
 use crate::{
-    ChatMessage,
     output::redact_sensitive_text,
-    providers::{ProviderConversationItem, ProviderToolResult},
+    providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
         Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
         latest_valid_compaction_checkpoint,
