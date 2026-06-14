@@ -16,7 +16,6 @@ pub(crate) const BROWSER_STDERR_MAX_BYTES: usize = 16 * 1024;
 
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
-pub(crate) const FFGREP_OUTPUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_READ_MAX_LINES: usize = 2_000;
 pub(crate) const FILE_READ_MAX_FILES: usize = 8;
@@ -26,7 +25,6 @@ pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
 pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
 pub(crate) const FFFIND_DEFAULT_LIMIT: usize = 50;
 pub(crate) const FFFIND_MAX_LIMIT: usize = 200;
-pub(crate) const FFFIND_DEFAULT_WAIT_MS: u64 = 1000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

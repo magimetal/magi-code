@@ -7,13 +7,12 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 ignore = [
-  { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 is transitive via syntect and fff-search/heed; advisory is unmaintained with no safe upgrade, defer dependency replacement outside supply-chain gate batch" },
+  { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 remains only through syntect embedded default syntax/theme packdump loading; replacing syntect would reduce highlighting coverage beyond this surgical dependency repair" },
 ]
 
 [licenses]
 version = 2
-# Current graph includes notify 9.0.0-rc.4 through fff-search with CC0-1.0 metadata.
-# Keep this explicit so future license drift fails review instead of broadening silently.
+# Current graph intentionally avoids the removed fff-search native/search-index subtree.
 allow = [
   "Apache-2.0",
   "BSD-2-Clause",
@@ -37,12 +36,11 @@ ignore = true
 registries = []
 
 [bans]
+# Current accepted native advisory surface is syntect -> bincode packdump loading;
 # cargo-deny 0.19.8 does not expose a native/build-script/proc-macro or
 # pre-release-version lint. Keep those risks visible in the audit plan instead
-# of hiding them behind broad dependency churn: current accepted surfaces are
-# fff-search -> git2/libgit2-sys/lmdb-master-sys/blake3/notify 9.0.0-rc.4 and
-# syntect -> onig/onig_sys. Source/advisory/license checks still fail on
-# untrusted registries, yanked crates, advisories, and license drift.
+# of hiding them behind broad dependency churn. Source/advisory/license checks
+# still fail on untrusted registries, yanked crates, advisories, and license drift.
 multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"

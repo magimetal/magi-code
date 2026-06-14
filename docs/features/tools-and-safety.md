@@ -17,8 +17,8 @@ The model can request these built-in tools:
 | `browser` | Control a browser through external `dev-browser` CLI with strict commands, serialized session state, and bounded stdout/stderr. Supports headless/headed managed Chromium and connect mode. |
 | `edit` | Apply up to 64 exact text replacements to a UTF-8 file up to 1 MiB. Multiple matches for the same `oldText` fail by default; `allow_multiple_matches: true` explicitly replaces every non-overlapping occurrence. |
 | `write` | Create/overwrite a file and create parent directories as needed, with content limited to 1 MiB. |
-| `ffgrep` | Search file contents with FFF by default, falling back to ripgrep and then a Rust regex walker when needed. |
-| `fffind` | Fuzzy-search indexed cwd-relative file and directory paths with bounded output. |
+| `ffgrep` | Search file contents with ripgrep (`rg`) first, falling back to a bounded Rust regex walker when `rg` is unavailable or cannot run. |
+| `fffind` | Search cwd-relative file and directory paths with local bounded Rust fuzzy matching and bounded output. |
 | `skill` | Load a discovered skill's full `SKILL.md` or one relative reference file from that skill directory, up to 1 MiB. |
 | `parallel_subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
 | `web_search` | Search current public web information through EXA REST `/search`. Accepts `query` or up to 5 `queries`, `numResults` 1–10 (default 5), `includeContent` (default false), `recencyFilter` `day`/`week`/`month`/`year`, and up to 20 bare-domain include/exclude filters (`-domain.com` excludes). Requires `EXA_API_KEY`. |
@@ -130,7 +130,7 @@ Rules:
 - `kind` defaults to `files`; `directories` results end with `/` in output, and `mixed` can return both files and directories.
 - `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
 - `path` is optional and must resolve to an existing directory under cwd. Output stays cwd-relative and slash-normalized.
-- `fffind` is read-only, FFF-backed, and does not replace `ffgrep` content search.
+- `fffind` is read-only, implemented as local bounded Rust path search, and does not replace `ffgrep` content search.
 
 `ffgrep` searches file contents:
 
@@ -138,10 +138,10 @@ Rules:
 { "pattern": "fn run", "path": "src", "limit": 20, "context": 2 }
 ```
 
-- FFF is the default backend. If FFF initialization/search/regex handling fails, `ffgrep` falls back to the previous `rg` behavior; if `rg` cannot spawn, it uses the Rust regex walker.
-- Output remains newline-separated `path:line:content` with cwd-relative, slash-normalized paths for FFF-backed searches under runtime cwd, a hard visible `limit` after context expansion, and a 64 KiB provider-visible output byte cap. If absolute paths are allowed and FFF falls back to `rg`/Rust outside cwd, fallback path text follows that backend's existing behavior.
-- FFF result ordering is deterministic for the same cwd/index/query/path/context/limit, but it does not promise exact `rg` traversal order. With context plus small limits, the visible subset may differ from old `rg`-first output.
-- Metadata includes `engine`; default success reports `fff`, fallback reports `rg` or `rust`.
+- `ffgrep` tries `rg` first. If `rg` cannot spawn or run, it uses the bounded Rust regex walker.
+- Output remains newline-separated `path:line:content`, with cwd-relative slash-normalized paths when results are under runtime cwd, a hard visible `limit` after context expansion, and a 64 KiB provider-visible output byte cap.
+- Result ordering follows the active backend (`rg` or Rust fallback) and should not be treated as a stable API across backends.
+- Metadata includes `engine`; success reports `rg` or `rust`.
 
 `edit` replaces exact UTF-8 text and stays ambiguity-safe by default:
 

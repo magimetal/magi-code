@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Removed the `fff-search` dependency and local FFF-backed `ffgrep` adapter; `fffind` now uses a local bounded Rust path search while `ffgrep` keeps `rg` first with the existing Rust fallback.
+- Switched `syntect` from native Oniguruma (`regex-onig`) to the pure-Rust `regex-fancy` backend and narrowed the RustSec `bincode` advisory ignore to the retained `syntect` packdump path.
+
 ### Documentation
 
 - Regenerated hierarchical `AGENTS.md` guidance, including root, source, provider, tool, TUI, docs, and prompt knowledge bases.

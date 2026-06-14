@@ -1,33 +1,26 @@
-# FFF benchmarks
+# FFF benchmark history
 
-Maintainer harnesses for credential-free, network-free FFF performance checks. FFF-backed `ffgrep` is now production default after contract, fallback, docs, deterministic fixture, scoped stress, and fair target-corpus gates passed. `ffgrep` keeps `rg`/Rust fallback; `fffind` path search remains separate from content search.
+Maintainer-only historical benchmark notes for the removed FFF content-search experiment and current `fffind` path-search comparisons. Current shipped behavior: `ffgrep` uses `rg` first with bounded Rust fallback; `fffind` uses local bounded Rust path search. This page is benchmark history, not shipped tool-contract truth.
 
 ## Current status
 
-| Area | Status | Evidence | Gate |
+| Area | Status | Evidence | Current implication |
 | --- | --- | --- | --- |
-| `fffind` path search | Promising for large focused corpora | Third-party focused path run: `fffind` beat substring-walk baseline in cold, warm, filtered, and repeated scenarios. | Step 4 may use path results as discovery evidence; not a `ffgrep` replacement. |
-| FFF content search | Production default for `ffgrep` with fallback | Plain: 50/50 wins, median p95 speedup `3.544x`. Regex: 30/30 wins, median p95 speedup `5.306x`. Fair target-corpus adapter gate: 28/28 wins, median speedup `8.978x`. Failures: `0`. | Default switch completed; keep fallback and contract tests. |
-| Compatibility | Contract change accepted and shipped for FFF backend | FFF preserves `ffgrep` schema/safety without exact `rg` traversal ordering or exact `rg` context+small-limit visible-line identity. See [ADR-0034](../adr/0034-accept-deterministic-ffgrep-contract-for-future-fff-backend.md). | Ordering/context differences are documented behavior. |
-| Resources | No growth observed in recorded runs | Path benchmark resource deltas stayed stable; content focused rerun reported no failure/resource gate blocker. | Re-check during prototype and longer runs. |
+| `fffind` path search | Retained as local Rust path discovery | Third-party focused path runs beat substring-walk baseline in cold, warm, filtered, and repeated scenarios. | Useful for path discovery; not content search. |
+| FFF content-search experiment | Removed from production `ffgrep` | Historical runs showed promising content-search latency, but the adapter/dependency path was removed. | Do not treat FFF as a shipped `ffgrep` backend. |
+| `ffgrep` content search | `rg` first, Rust fallback | Current implementation no longer has an FFF adapter. | README, prompt, and tool docs should describe `rg`/Rust only. |
 
-## Accepted `ffgrep` contract
+## Accepted historical contract
 
-ADR-0034 accepts the shipped FFF-backed `ffgrep` contract change. Production `ffgrep` uses FFF first, then falls back to `rg`, then to the Rust regex walker when `rg` cannot spawn.
+ADR-0034 recorded a prior accepted contract for a possible FFF-backed `ffgrep` backend. That contract is historical after removal of the adapter. Current `ffgrep` keeps the same tool name/schema and safety guarantees through `rg` plus bounded Rust fallback.
 
-FFF-backed `ffgrep` keeps the same tool name/schema and safety guarantees without matching incidental `rg` traversal order or exact `rg` context+small-limit visible-line identity.
-
-Required visible contract:
+Current visible contract:
 
 - Output lines stay `path:line:content`.
-- Paths stay cwd-relative and slash-normalized for FFF-backed searches under runtime cwd; absolute-path fallback behavior remains governed by `tools.ffgrep.absolute_paths`.
-- `limit` remains a hard visible-line cap after backend ordering and context flattening.
-- `context` may include a different visible subset when backend order/ranking or small limits differ.
-- Ordering must be deterministic for the same cwd/index/query/path/context/limit, but need not match `rg` traversal order.
-- Metadata and truncation/readiness/engine fields remain safe and bounded.
+- Paths are cwd-relative and slash-normalized when results are under runtime cwd.
+- `limit` remains a hard visible-line cap after context expansion.
+- Metadata includes `engine`; current success reports `rg` or `rust`.
 - `fffind` remains separate path discovery; `ffgrep` remains content search.
-
-Default-switch documentation is now in README, tool docs, ADR-0034, and changelog.
 
 ## `fffind` path benchmark
 
@@ -69,7 +62,9 @@ cargo test fffind_benchmark -- --ignored --nocapture
 
 Local small-repo path run: baseline won overall, but `fffind` won warm unfiltered. Interpretation: large/focused corpora show stronger `fffind` value; small repos can favor current simple walk baseline.
 
-## FFF content-search benchmark
+## Historical content-search benchmark
+
+These commands and environment variables remain diagnostic harness history. They do not imply a production FFF-backed `ffgrep` backend.
 
 ### Local repo run
 
@@ -83,7 +78,7 @@ FFF_CONTENT_BENCH_CONTEXTS='0,2' \
 cargo test content_search_benchmark -- --ignored --nocapture
 ```
 
-### Focused third-party rerun used for current gate
+### Focused third-party rerun used for historical gate
 
 ```sh
 FFF_CONTENT_BENCH_ROOT=/path/to/third-party-corpus \
@@ -94,14 +89,14 @@ FFF_CONTENT_BENCH_BASELINE=both \
 cargo test content_search_benchmark -- --ignored --nocapture
 ```
 
-### Latest content results
+### Historical content results
 
-| Mode | Wins | Median p95 speedup vs current `ffgrep`/`rg` | Failures |
+| Mode | Wins | Median p95 speedup vs then-current `ffgrep`/`rg` | Failures |
 | --- | ---: | ---: | ---: |
 | Plain | `50/50` | `3.544x` | `0` |
 | Regex | `30/30` | `5.306x` | `0` |
 
-Interpretation: FFF content search passed the performance gate and was promoted to production `ffgrep` default after focused contract/fallback verification. The shipped behavior keeps `rg`/Rust fallback and documents accepted context/order differences under ADR-0034.
+Interpretation at time of run: FFF content search passed performance gates. Current implementation later removed that backend, so these results remain historical only.
 
 ## Environment knobs
 
@@ -118,7 +113,7 @@ Interpretation: FFF content search passed the performance gate and was promoted 
 | `FFFIND_BENCH_BASELINE` | `ignore_walk` | `ignore_walk` or `none`. Baseline is substring file-path walk, not fuzzy ranking. |
 | `FFFIND_BENCH_SHOW_RESULTS` | unset | Set `1` to include top 10 cold result paths in JSON output. |
 
-### Content benchmark
+### Historical content benchmark
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -129,8 +124,8 @@ Interpretation: FFF content search passed the performance gate and was promoted 
 | `FFF_CONTENT_BENCH_REPETITIONS` | `25` | Warm iterations per scenario; minimum `1`. |
 | `FFF_CONTENT_BENCH_LIMITS` | `20,100` | Comma-separated page limits. |
 | `FFF_CONTENT_BENCH_CONTEXTS` | `0,2` | Comma-separated before/after context counts. |
-| `FFF_CONTENT_BENCH_BASELINE` | `both` | `ffgrep`, `fff`, or `both`. |
-| `FFF_CONTENT_BENCH_CONTENT_INDEXING` | `1` | FFF picker content indexing flag. |
+| `FFF_CONTENT_BENCH_BASELINE` | `both` | `ffgrep`, candidate engine, or `both`. |
+| `FFF_CONTENT_BENCH_CONTENT_INDEXING` | `1` | Historical candidate content-indexing flag. |
 | `FFF_CONTENT_BENCH_CWD_CHURN` | `0` | Optional child-scope churn count for resource growth checks. |
 | `FFF_CONTENT_BENCH_SHOW_PATTERNS` | unset | Set `1` to print pattern text; default output uses hashes/labels only. |
 
@@ -140,7 +135,7 @@ Stdout lines start with a prefix followed by JSON:
 
 ```text
 fffind_benchmark {"schema":1,"scenario":"warm_unfiltered_files","root_label":"magi-code","root_hash":"...","query":"tools","kind":"files","path":null,"iterations":30,"elapsed_ms":{"min":4.1,"p50":6.2,"p95":11.8,"max":14.0},"matches_returned":50,"total_matched":134,"truncated":true,"index_ready":true,"rss_kb_delta":18432,"fd_delta":4,"thread_delta":3,"baseline":{"engine":"ignore_walk","p50_ms":41.0,"p95_ms":62.0,"matches_returned":50,"total_matched":134}}
-content_search_benchmark {"schema":1,"scenario":"warm_scoped_plain","root_label":"_third-party","root_hash":"...","path_label":"Lumen","pattern_label":"plain_01","pattern_hash":"...","mode":"plain","engine":"fff_plain","iterations":2,"limit":100,"context":0,"elapsed_ms":{"min":3.2,"p50":5.8,"p95":11.4,"max":18.1},"successes":2,"failures":0,"matches_returned":100,"truncated":true,"timed_out":false,"index_ready":true,"rss_kb_delta":32768,"fd_delta":3,"thread_delta":4}
+content_search_benchmark {"schema":1,"scenario":"warm_scoped_plain","root_label":"_third-party","root_hash":"...","path_label":"Lumen","pattern_label":"plain_01","pattern_hash":"...","mode":"plain","engine":"candidate_plain","iterations":2,"limit":100,"context":0,"elapsed_ms":{"min":3.2,"p50":5.8,"p95":11.4,"max":18.1},"successes":2,"failures":0,"matches_returned":100,"truncated":true,"timed_out":false,"index_ready":true,"rss_kb_delta":32768,"fd_delta":3,"thread_delta":4}
 ```
 
 Rules:
@@ -153,6 +148,6 @@ Rules:
 
 ## Interpretation gates
 
-- Step 4 (`ffgrep` FFF backend exploration): completed. Warm content/path p95 improved materially, failures stayed `0`, contract risk was accepted in ADR-0034, and focused fixture/stress tests covered hard limit, cwd-relative output, deterministic ordering, and fallback.
-- Production `ffgrep` replacement: completed as an FFF-first default with `rg`/Rust fallback. Required maintenance evidence: keep focused `ffgrep_fff` contract tests, `cargo test ffgrep`, `cargo test tools`, and benchmark harnesses passing before release. Exact `rg` traversal/context+small-limit visible-line identity remains diagnostic evidence, not a blocker by itself.
-- Step 5 (TUI autocomplete exploration): use path-search results only. Continue only if warm filtered/mixed p95 and repeated same-query p95 remain low enough for interactive use and cwd-churn resources stay stable.
+- `ffgrep` FFF backend exploration: historical and no longer production truth.
+- Production `ffgrep`: current implementation is `rg` first with bounded Rust fallback.
+- TUI autocomplete exploration: use path-search results only. Continue only if warm filtered/mixed p95 and repeated same-query p95 remain low enough for interactive use and cwd-churn resources stay stable.

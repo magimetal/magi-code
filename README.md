@@ -48,7 +48,7 @@ The crate builds one command-line binary: `magi-code`. If you prefer shorter com
 
 ## Quick start
 
-Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex`, `anthropic`, or configured custom provider. `rg`/ripgrep is optional; content search uses FFF by default and falls back when needed.
+Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials for `openai-codex`, `anthropic`, or configured custom provider. `rg`/ripgrep is optional but preferred for content search; `ffgrep` uses a bounded Rust fallback when `rg` is unavailable.
 
 Install latest stable release tag:
 

@@ -26,7 +26,7 @@ pub struct ToolRuntime {
     pub(super) output_compression: crate::config::ToolOutputCompressionSettings,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    pub(super) fff_search: Arc<fff::FffSearchService>,
+    pub(super) path_search: Arc<fff::FffSearchService>,
     pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     pub(super) parallel_subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
@@ -56,7 +56,7 @@ impl std::fmt::Debug for ToolRuntime {
             )
             .field("output_compression", &self.output_compression)
             .field("subagent_depth", &self.subagent_depth)
-            .field("fff_index_count", &self.fff_search.index_count())
+            .field("path_index_count", &self.path_search.index_count())
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .field("browser_state", &self.browser_state)
@@ -96,7 +96,7 @@ impl ToolRuntime {
             output_compression: settings.output_compression,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
-            fff_search: Arc::new(fff::FffSearchService::default()),
+            path_search: Arc::new(fff::FffSearchService),
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
@@ -143,7 +143,7 @@ impl ToolRuntime {
             output_compression: self.output_compression.clone(),
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
-            fff_search: Arc::clone(&self.fff_search),
+            path_search: Arc::clone(&self.path_search),
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
             browser_state: Arc::clone(&self.browser_state),
