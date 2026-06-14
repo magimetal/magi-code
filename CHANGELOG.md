@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced provider continuation and token projection allocation hot paths by reusing shared base conversations, projecting common response items from borrowed fields, and avoiding full assistant-text retention during streaming context updates.
+
 ## [0.33.1] - 2026-06-13
 
 ### Added

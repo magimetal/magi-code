@@ -130,7 +130,7 @@ fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
 
 pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) -> Value {
     let mut state = AnthropicBodyBuildState::default();
-    for item in request.conversation_items() {
+    for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
     let mut body = json!({
