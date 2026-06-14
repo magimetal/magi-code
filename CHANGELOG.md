@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added generated `settings.json` JSON Schema support at startup, including safe `$schema` metadata insertion for valid settings files.
+
+### Documentation
+
+- Documented the generated settings schema location and non-secret runtime-file behavior.
 ### Changed
 
 - Added a rebuildable non-authoritative session metadata sidecar (ADR-0037) so session listing, `--continue`, picker labels, and pruning use indexed activity/title data while JSONL remains authoritative.

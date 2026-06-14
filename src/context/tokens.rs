@@ -3,9 +3,10 @@ use crate::{
     output::ContextUsageSource,
     providers::{ProviderConversationItem, ProviderRequest},
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ContextBudget {
     #[serde(default = "default_context_enabled")]
     pub enabled: bool,

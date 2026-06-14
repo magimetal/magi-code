@@ -129,6 +129,7 @@ pub fn run(args: CliArgs) -> Result<()> {
     }
     let paths = McPaths::resolve()?;
     paths.ensure_runtime_dirs()?;
+    crate::config::ensure_settings_schema_files(&paths)?;
     let (config, settings) = crate::config::load_config_with_settings(
         paths.clone(),
         CliConfigOverrides {
