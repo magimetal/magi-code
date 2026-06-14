@@ -1,5 +1,7 @@
 # Agent Custom Notes
 
+- Provider continuation requests can use `ProviderRequest::from_shared_conversation` to reuse base conversation storage; provider body builders must iterate with `conversation_items_iter()` because shared requests do not expose a contiguous `conversation_items()` slice.
+- Streaming context projection in `src/agent/provider_stream.rs` intentionally tracks pending delta text only, not full assistant text; `force_event_if_changed` flushes pending incremental tokens instead of exact recounting full output.
 - Bang-prefixed bash mode lives in `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs` + `src/tui/state/mod.rs` + `src/tui/transcript_cards.rs`.
 - Bash Mode inline response rendering in `src/tui/transcript_cards.rs` identifies the bash tool response by a linked `bash`/`shell` tool card immediately following a `bash:` transcript entry, so normal assistant-initiated bash tool cards keep the compact preview.
 - Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.
@@ -49,6 +51,8 @@
 ## Mission Control TUI
 
 - TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.
+- Mission Control Git refresh drain handling must apply every `DrainResult.git_refresh_finished` request id before handling `DrainResult.git_refresh`; otherwise same-drain completion plus new refresh can be dropped as already covered, then active state clears with no follow-up.
+- When touching Mission Control submit drain path, use `MissionControlApp::handle_git_refresh_drain` so Git completion ids and refresh triggers are processed in the same order as the main TUI loop.
 - When touching detail scrolling, use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)` for keyboard and mouse scrolling; renderer uses same helper before `detail_render_scroll`.
 - When touching activity-tree scrolling, keep keyboard selection visibility through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse wheel uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.

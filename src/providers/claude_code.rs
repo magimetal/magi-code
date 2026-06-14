@@ -414,8 +414,7 @@ fn wait_for_child_after_stream(
 pub(crate) fn render_claude_code_prompt(request: &ProviderRequest) -> String {
     let mut out = String::new();
     let system = request
-        .conversation_items()
-        .iter()
+        .conversation_items_iter()
         .filter_map(|item| match item {
             ProviderConversationItem::Message(ChatMessage {
                 role: MessageRole::System,
@@ -430,7 +429,7 @@ pub(crate) fn render_claude_code_prompt(request: &ProviderRequest) -> String {
         out.push_str("\n\n");
     }
     out.push_str("Conversation transcript:\n");
-    for item in request.conversation_items() {
+    for item in request.conversation_items_iter() {
         match item {
             ProviderConversationItem::Message(message) if message.role != MessageRole::System => {
                 out.push_str(role_label(&message.role));
