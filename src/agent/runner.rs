@@ -454,8 +454,7 @@ pub(crate) fn run_provider_once_streaming(
                 sink.output_event(OutputEvent::Diagnostic {
                     level: "warning".to_string(),
                     message: format!(
-                        "session persistence failed; future resume may be incomplete: {}",
-                        persistence_error
+                        "session persistence failed; future resume may be incomplete: {persistence_error}",
                     ),
                 })?;
             }

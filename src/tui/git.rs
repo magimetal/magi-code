@@ -408,9 +408,14 @@ fn configure_child_cleanup(_command: &mut Command) {}
 
 #[cfg(unix)]
 fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> {
-    let pgid = child.id().to_string();
+    let child_pid = child.id();
+    if child_process_group_id(child_pid) != Some(child_pid) {
+        let _ = child.kill();
+        return Ok(());
+    }
+    let pgid = child_pid.to_string();
     let _ = Command::new("/bin/kill")
-        .args(["-TERM", &format!("-{pgid}")])
+        .args(["-TERM", "--", &format!("-{pgid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -423,13 +428,28 @@ fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> 
         thread::sleep(WAIT_POLL_INTERVAL);
     }
     let _ = Command::new("/bin/kill")
-        .args(["-KILL", &format!("-{pgid}")])
+        .args(["-KILL", "--", &format!("-{pgid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
     let _ = child.kill();
     Ok(())
+}
+
+#[cfg(unix)]
+fn child_process_group_id(pid: u32) -> Option<u32> {
+    let output = Command::new("/bin/ps")
+        .args(["-o", "pgid=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u32>()
+        .ok()
 }
 
 #[cfg(not(unix))]

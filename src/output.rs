@@ -1812,7 +1812,7 @@ mod tests {
                 ("failed".to_string(), "1".to_string()),
             ]
         );
-        assert!(!format!("{:?}", summary).contains(secret));
+        assert!(!format!("{summary:?}").contains(secret));
     }
 
     #[test]
@@ -2072,7 +2072,7 @@ mod tests {
             summary.metadata,
             vec![("bytes".to_string(), "14".to_string())]
         );
-        assert!(!format!("{:?}", summary).contains(secret));
+        assert!(!format!("{summary:?}").contains(secret));
     }
 
     #[test]
@@ -2089,7 +2089,7 @@ mod tests {
             summary.metadata,
             vec![("edit_count".to_string(), "1".to_string())]
         );
-        let debug = format!("{:?}", summary);
+        let debug = format!("{summary:?}");
         assert!(!debug.contains("oldText"));
         assert!(!debug.contains("newText"));
         assert!(!debug.contains("secret"));

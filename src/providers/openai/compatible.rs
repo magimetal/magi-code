@@ -1,0 +1,127 @@
+use crate::{
+    agent::cancellation::AgentCancellation,
+    model_catalog::ModelCatalogEntry,
+    providers::{
+        HttpRequest, HttpTransport, ProviderEvent, ProviderRequest,
+        openai_stream::{PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport},
+    },
+};
+use serde_json::Value;
+
+use super::{
+    Provider,
+    bodies::{openai_compatible_chat_completions_body, openai_compatible_responses_body},
+    catalog::{
+        fetch_model_catalog_response_text_cancellable,
+        parse_openai_compatible_model_catalog_response,
+    },
+    headers::{model_catalog_headers, sse_json_headers},
+};
+
+#[derive(Debug, Clone)]
+pub struct OpenAiCompatibleProvider<T> {
+    model: String,
+    api_key: Option<String>,
+    chat_completions_url: String,
+    responses_url: String,
+    models_url: String,
+    use_responses_endpoint: bool,
+    provider_id: String,
+    transport: T,
+}
+
+impl<T> OpenAiCompatibleProvider<T> {
+    pub fn custom(
+        provider_id: impl Into<String>,
+        model: impl Into<String>,
+        api_key: Option<String>,
+        base_url: impl Into<String>,
+        use_responses_endpoint: bool,
+        transport: T,
+    ) -> Self {
+        let base_url = base_url.into();
+        Self {
+            model: model.into(),
+            api_key,
+            chat_completions_url: format!("{base_url}/chat/completions"),
+            responses_url: format!("{base_url}/responses"),
+            models_url: format!("{base_url}/models"),
+            use_responses_endpoint,
+            provider_id: provider_id.into(),
+            transport,
+        }
+    }
+
+    pub fn build_http_request(&self, request: &ProviderRequest) -> HttpRequest {
+        let (url, body) = if self.use_responses_endpoint {
+            (
+                self.responses_url.clone(),
+                openai_compatible_responses_body(&self.model, request),
+            )
+        } else {
+            (
+                self.chat_completions_url.clone(),
+                openai_compatible_chat_completions_body(&self.model, request),
+            )
+        };
+        HttpRequest {
+            method: "POST".to_string(),
+            url,
+            headers: sse_json_headers(self.api_key.as_deref()),
+            body,
+        }
+    }
+
+    pub fn build_model_catalog_request(&self) -> HttpRequest {
+        HttpRequest {
+            method: "GET".to_string(),
+            url: self.models_url.clone(),
+            headers: model_catalog_headers(self.api_key.as_deref()),
+            body: Value::Null,
+        }
+    }
+
+    pub fn discover_model_catalog(&self) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        self.discover_model_catalog_cancellable(&AgentCancellation::default())
+    }
+
+    pub fn discover_model_catalog_cancellable(
+        &self,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+        let text = fetch_model_catalog_response_text_cancellable(
+            self.build_model_catalog_request(),
+            &self.provider_id,
+            cancellation,
+        )?;
+        parse_openai_compatible_model_catalog_response(&self.provider_id, &text)
+    }
+}
+
+impl<T: HttpTransport + Send + Sync> Provider for OpenAiCompatibleProvider<T> {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let semantic_progress_timeout = request
+            .semantic_progress_timeout()
+            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        stream_with_transport(
+            &self.transport,
+            self.build_http_request(&request),
+            cancellation,
+            semantic_progress_timeout,
+            on_event,
+        )
+    }
+}

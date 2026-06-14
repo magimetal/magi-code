@@ -1,0 +1,51 @@
+mod bodies;
+mod catalog;
+mod codex;
+mod compatible;
+mod headers;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use codex::CodexRefreshedAuth;
+pub use codex::OpenAiCodexProvider;
+pub use compatible::OpenAiCompatibleProvider;
+
+pub(crate) use bodies::response_instructions;
+pub(crate) use catalog::fetch_model_catalog_response_text_cancellable;
+#[cfg(test)]
+pub(crate) use catalog::{
+    extract_chatgpt_account_id, parse_codex_model_catalog_response,
+    parse_openai_compatible_model_catalog_response,
+};
+pub(crate) use headers::package_user_agent;
+
+use crate::{
+    agent::cancellation::AgentCancellation,
+    providers::{ProviderEvent, ProviderRequest},
+};
+
+/// ChatGPT/Codex backend compatibility version for model catalog discovery.
+///
+/// The Codex `/models` endpoint gates the returned account-available catalog by
+/// client version. The crate package version is not a Codex client version and
+/// can cause the backend to return an artificially narrow catalog.
+pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.128.0";
+
+pub trait Provider: Send + Sync {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()>;
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        cancellation.check()?;
+        self.stream(request, on_event)
+    }
+}
