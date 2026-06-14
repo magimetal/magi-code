@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control Git refresh coalescing so duplicate active requests are dropped and stale worker completions cannot start queued refreshes out of order.
+
 ## [0.33.1] - 2026-06-13
 
 ### Added
