@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-06-14
+
 ### Added
 
 - Added generated `settings.json` JSON Schema support at startup, including safe `$schema` metadata insertion for valid settings files.

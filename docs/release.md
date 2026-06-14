@@ -44,6 +44,32 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.34.0`
+
+`v0.34.0` is a minor release because it adds generated `settings.json` JSON Schema support and ships notable subagent, public API, Mission Control, OpenAI provider, session metadata, provider allocation, slash-command, read/search, and model-catalog improvements.
+
+Before tagging `v0.34.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.34.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.34.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.34.0` changelog calls out:
+   - Generated `settings.json` JSON Schema startup support with safe `$schema` metadata insertion.
+   - Focused subagent runtime modules preserving `parallel_subagents` behavior.
+   - Narrowed public library surface and focused Rust test module splits for issue #116.
+   - Mission Control TUI controller decomposition preserving display behavior.
+   - OpenAI provider implementation split into focused modules preserving provider behavior.
+   - ADR-0037 non-authoritative session metadata sidecar for session listing, `--continue`, picker labels, and pruning.
+   - Provider continuation and token projection allocation reductions.
+   - Mission Control Git refresh coalescing, unified slash-command parsing, read/search tool line slicing/path-policy fixes, and parallel model catalog discovery.
+   - Generated settings schema documentation updates.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.34.0`.
+8. Publish a GitHub Release for `v0.34.0` using the changelog notes.
+
+Do not tag `v0.34.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.33.1`, or from a dirty working tree.
+
 ## Release `v0.33.1`
 
 `v0.33.1` is a minor release because it adds a standalone Mission Control TUI design demo and a `cargo-deny` supply-chain gate, plus performance, persistence, provider cleanup, dependency-feature, and Mission Control reliability fixes.
