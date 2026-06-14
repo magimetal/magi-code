@@ -1,0 +1,880 @@
+use super::*;
+
+#[test]
+fn agent_prompt_cache_key_session_requests_reuse_bounded_hash() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("cache_read"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let expected = expected_prompt_cache_key_for_session_id(session.id());
+    assert_eq!(requests.len(), 2);
+    assert_eq!(expected.len(), "magi-code-session-".len() + 32);
+    assert!(expected.starts_with("magi-code-session-"));
+    assert!(!expected.contains(session.id()));
+    assert_eq!(requests[0].prompt_cache_key(), Some(expected.as_str()));
+    assert_eq!(requests[1].prompt_cache_key(), Some(expected.as_str()));
+}
+
+#[test]
+fn agent_prompt_cache_key_sessionless_requests_omit_key() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output(&provider, "prompt", None, None, temp.path(), None)
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].prompt_cache_key(), None);
+}
+
+#[test]
+fn top_level_prompt_context_injections_reach_provider_and_session() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::from_system_prompt(
+        String::new(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: false,
+            ..ContextBudget::default()
+        }),
+    );
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "inspect #git-status",
+                tools: Some(&tools),
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let messages = requests[0].messages();
+    let prompt = &messages.last().unwrap().content;
+    assert!(prompt.starts_with("inspect #git-status\n\n<context_injections>"));
+    assert!(prompt.contains("name=\"git-status\""));
+    assert!(prompt.contains("command=\"git status\""));
+    assert!(prompt.contains("success=\"false\""));
+    let events = session.read_events().unwrap();
+    assert_eq!(events[0].event_type, "user_input");
+    assert_eq!(events[0].payload["text"], *prompt);
+}
+
+#[test]
+fn subagent_invocation_does_not_expand_hash_context_tags() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::from_system_prompt(
+        String::new(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: false,
+            ..ContextBudget::default()
+        }),
+    );
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "child sees #git-status",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Subagent,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(
+        requests[0].messages().last().unwrap().content,
+        "child sees #git-status"
+    );
+}
+
+#[test]
+fn context_budget_checks_effective_injected_prompt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::from_system_prompt(
+        String::new(),
+        AgentSessionConfig::for_model("model").with_context_budget(ContextBudget {
+            enabled: true,
+            max_tokens: 10,
+            reserve_tokens: 0,
+            keep_recent_tokens: 0,
+        }),
+    );
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "#git-status",
+                tools: Some(&tools),
+                hooks: None,
+                session: None,
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Shell,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("exceeding threshold 10 tokens"), "{error}");
+    assert!(provider.requests().is_empty());
+}
+
+#[test]
+fn cancellation_during_provider_callback_stops_active_stream_promptly() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = ActiveCancelingProvider::new(Arc::clone(&cancel), 100);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                prompt: "stream forever",
+                tools: None,
+                hooks: None,
+                session: None,
+                cwd: Path::new("."),
+                output_sink: None,
+                cancellation: AgentCancellation::new(cancel),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap_err();
+
+    assert!(is_run_canceled(&error));
+    assert!(
+        provider.sent_events() < 100,
+        "provider should stop when cancellation is observed instead of draining the script"
+    );
+}
+
+#[test]
+fn context_usage_estimate_emits_before_first_provider_response_with_budget_max() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("hello".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 1_200,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert!(matches!(sink.outputs[0], OutputEvent::UserPrompt { .. }));
+    assert!(matches!(
+        sink.outputs[1],
+        OutputEvent::ContextUsage {
+            current_tokens,
+            max_tokens: 1_200,
+            ..
+        } if current_tokens > 0
+    ));
+    assert!(matches!(
+        sink.outputs[2],
+        OutputEvent::AssistantDelta { .. }
+    ));
+}
+
+#[test]
+fn streaming_context_usage_projection_updates_during_assistant_delta() {
+    let long_delta = "tokenized streaming output ".repeat(80);
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta(long_delta.clone()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 1_200,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let delta_position = sink
+        .outputs
+        .iter()
+        .position(
+            |event| matches!(event, OutputEvent::AssistantDelta { text } if text == &long_delta),
+        )
+        .unwrap();
+    let projection_position = sink
+        .outputs
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                OutputEvent::ContextUsage {
+                    source: crate::output::ContextUsageSource::TokenizerProjection,
+                    request_sequence: 0,
+                    ..
+                }
+            )
+        })
+        .expect("streaming projection event");
+    assert!(delta_position < projection_position);
+}
+
+#[test]
+fn streaming_context_usage_projection_counts_pending_delta_batch() {
+    let provider = ScriptedProvider::new(vec![
+        (0..6)
+            .map(|_| ProviderEvent::TextDelta("x".repeat(100)))
+            .chain(std::iter::once(ProviderEvent::Done))
+            .collect(),
+    ]);
+    let agent =
+        AgentSession::new("model", &[], &SkillDiscovery::default()).with_provider_id("local-ai");
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let projected_tokens = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::ContextUsage {
+                current_tokens,
+                source: crate::output::ContextUsageSource::FallbackProjection,
+                ..
+            } => Some(*current_tokens),
+            _ => None,
+        })
+        .max()
+        .expect("fallback projection event");
+
+    assert!(
+        projected_tokens >= 150,
+        "projected_tokens={projected_tokens}"
+    );
+}
+
+#[test]
+fn streaming_context_usage_projection_is_coalesced_for_small_deltas() {
+    let provider = ScriptedProvider::new(vec![
+        (0..10)
+            .map(|_| ProviderEvent::TextDelta("a".to_string()))
+            .chain(std::iter::once(ProviderEvent::Done))
+            .collect(),
+    ]);
+    let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let projections = sink
+        .outputs
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                OutputEvent::ContextUsage {
+                    source: crate::output::ContextUsageSource::TokenizerProjection,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(projections, 1);
+}
+
+#[test]
+fn context_usage_emits_again_before_tool_continuation_request() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 1_200,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let usage_positions = sink
+        .outputs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            OutputEvent::ContextUsage {
+                max_tokens,
+                source:
+                    crate::output::ContextUsageSource::FallbackEstimate
+                    | crate::output::ContextUsageSource::TokenizerEstimate,
+                ..
+            } => {
+                assert_eq!(*max_tokens, 1_200);
+                Some(index)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(usage_positions.len(), 2);
+    let tool_result_position = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolResult { .. }))
+        .unwrap();
+    let second_delta_position = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::AssistantDelta { text } if text == "done"))
+        .unwrap();
+    assert!(tool_result_position < usage_positions[1]);
+    assert!(usage_positions[1] < second_delta_position);
+}
+
+#[test]
+fn context_usage_refreshes_from_provider_usage_input_tokens() {
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::Usage(Usage {
+            input: 42,
+            output: 9000,
+            total: 9042,
+            ..Usage::default()
+        }),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 1200,
+            reserve_tokens: 0,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "usage",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::ContextUsage {
+            current_tokens: 42,
+            max_tokens: 1200,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn agent_continues_past_former_provider_tool_budget() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    let mut responses = (0..40)
+        .map(|index| vec![read_call(&format!("call_{index}")), ProviderEvent::Done])
+        .collect::<Vec<_>>();
+    responses.push(vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]);
+    let provider = ScriptedProvider::new(responses);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools(&provider, "loop", Some(&tools), None, temp.path())
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert_eq!(output.tool_results.len(), 40);
+    assert!(output.tool_results.iter().all(|result| result.success));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 41);
+    let continuation_call_ids = requests
+        .iter()
+        .skip(1)
+        .map(|request| request.tool_results().last().unwrap().call_id.clone())
+        .collect::<Vec<_>>();
+    let expected_call_ids = (0..40)
+        .map(|index| format!("call_{index}"))
+        .collect::<Vec<_>>();
+    assert_eq!(continuation_call_ids, expected_call_ids);
+    assert_eq!(
+        requests[32].tool_results().last().unwrap().call_id,
+        "call_31"
+    );
+    assert_eq!(
+        requests[33].tool_results().last().unwrap().call_id,
+        "call_32"
+    );
+    assert!(requests[33].response_items().len() >= requests[32].response_items().len());
+    assert!(requests[33].response_items().iter().any(|item| {
+        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")
+            && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
+    }));
+    assert!(requests[33].response_items().iter().any(|item| {
+        item.get("type").and_then(serde_json::Value::as_str) == Some("function_call_output")
+            && item.get("call_id").and_then(serde_json::Value::as_str) == Some("call_32")
+    }));
+}
+
+#[test]
+fn resumed_session_replays_prior_history_before_current_prompt() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"prior request"})),
+        ("assistant_output", json!({"text":"prior answer"})),
+    ] {
+        session
+            .append(&SessionEvent::new(
+                event_type,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    }
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools(
+            &provider,
+            "current request",
+            None,
+            Some(&session),
+            temp.path(),
+        )
+        .unwrap();
+
+    let items = provider.requests()[0].conversation_items().to_vec();
+    assert!(matches!(
+        &items[0],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::System
+    ));
+    assert!(matches!(
+        &items[1],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User && message.content == "prior request"
+    ));
+    assert!(matches!(
+        &items[2],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::Assistant && message.content == "prior answer"
+    ));
+    assert!(matches!(
+        items.last().unwrap(),
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User && message.content == "current request"
+    ));
+}
+
+#[test]
+fn prompt_context_replays_full_structured_session_events() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let old_type = format!("{}_{}", "context", "compaction");
+    session
+        .append(&SessionEvent::new(
+            old_type.clone(),
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"summary":"old summary line"}),
+        ))
+        .unwrap();
+    session
+        .append(&SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"recent line"}),
+        ))
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools(&provider, "next", None, Some(&session), temp.path())
+        .unwrap();
+
+    let requests = provider.requests();
+    assert!(matches!(
+        &requests[0].conversation_items()[0],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::System
+                && !message.content.contains("Session context for continuity")
+    ));
+    assert!(requests[0].conversation_items().iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User
+                && message.content == "recent line"
+    )));
+    assert!(matches!(
+        requests[0].conversation_items().last().unwrap(),
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User && message.content == "next"
+    ));
+}
+
+#[test]
+fn context_cache_entry_reuses_material_for_key() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let response_item = json!({
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "read",
+        "arguments": "{\"path\":\"a.txt\"}",
+        "status": "completed"
+    });
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"prior request"})),
+        (
+            "provider_response_item",
+            json!({"item": response_item.clone()}),
+        ),
+        (
+            "tool_call",
+            json!({"id":"call_1","name":"read","arguments":{"path":"a.txt"}}),
+        ),
+        (
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
+        ),
+        ("assistant_output", json!({"text":"done"})),
+    ] {
+        session
+            .append(&SessionEvent::new(
+                event_type,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+    }
+    let cache_dir = temp.path().join("cache");
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_provider_id("provider")
+        .with_context_cache_dir(cache_dir.clone());
+    let conversation = agent
+        .build_initial_conversation("next request", Some(&session))
+        .unwrap();
+    let expected_material = conversation_cache_material(
+        &agent.provider_id,
+        &agent.model,
+        &agent.system_prompt,
+        &conversation.conversation,
+    );
+    let expected_key = ContextCache::key_for_material(&expected_material, &[]);
+
+    agent
+        .run_print_with_tools(&provider, "next request", None, Some(&session), temp.path())
+        .unwrap();
+
+    let cache_event = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "context_cache")
+        .unwrap();
+    assert_eq!(cache_event.payload["status"], "miss_write");
+    assert_eq!(cache_event.payload["key"], expected_key);
+    let entry = ContextCache::new(cache_dir)
+        .read(&expected_key)
+        .unwrap()
+        .unwrap();
+    assert_eq!(entry.key, expected_key);
+    assert_eq!(entry.input_material, expected_material);
+}
+
+#[test]
+fn context_cache_records_write_error_status() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let cache_file = temp.path().join("cache-file");
+    std::fs::write(&cache_file, "not a directory").unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_context_cache_dir(cache_file);
+
+    agent
+        .run_print_with_tools(&provider, "same", None, Some(&session), temp.path())
+        .unwrap();
+
+    let cache_event = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "context_cache")
+        .unwrap();
+    assert_eq!(cache_event.payload["status"], "write_error");
+    assert!(cache_event.payload["key"].as_str().is_some());
+    assert!(cache_event.payload["token_estimate"].as_u64().is_some());
+    let diagnostic = cache_event.payload.to_string();
+    assert!(!diagnostic.contains("same"));
+    assert!(!diagnostic.contains("not a directory"));
+}
+
+#[test]
+fn context_cache_records_read_error_status() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let cache_dir = temp.path().join("cache");
+    std::fs::create_dir(&cache_dir).unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_context_cache_dir(cache_dir.clone());
+    let conversation = agent
+        .build_initial_conversation("same", Some(&session))
+        .unwrap();
+    let key = ContextCache::key_for_conversation(
+        &agent.provider_id,
+        &agent.model,
+        &agent.system_prompt,
+        &conversation.conversation,
+        &[],
+    );
+    std::fs::write(cache_dir.join(format!("{key}.json")), "not json").unwrap();
+
+    agent
+        .run_print_with_tools(&provider, "same", None, Some(&session), temp.path())
+        .unwrap();
+
+    let cache_event = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "context_cache")
+        .unwrap();
+    assert_eq!(cache_event.payload["status"], "read_error");
+    assert_eq!(cache_event.payload["key"], key);
+    assert!(!cache_event.payload.to_string().contains("same"));
+}
+
+#[test]
+fn context_cache_records_provider_aware_keys() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let openai_session = manager.create().unwrap();
+    let codex_session = manager.create().unwrap();
+    let cache_dir = temp.path().join("cache");
+    let openai_provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let codex_provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let openai_agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_provider_id("openai")
+        .with_context_cache_dir(cache_dir.clone());
+    let codex_agent = AgentSession::new("model", &[], &SkillDiscovery::default())
+        .with_provider_id("openai-codex")
+        .with_context_cache_dir(cache_dir);
+
+    openai_agent
+        .run_print_with_tools(
+            &openai_provider,
+            "same",
+            None,
+            Some(&openai_session),
+            temp.path(),
+        )
+        .unwrap();
+    codex_agent
+        .run_print_with_tools(
+            &codex_provider,
+            "same",
+            None,
+            Some(&codex_session),
+            temp.path(),
+        )
+        .unwrap();
+
+    let openai_key = openai_session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "context_cache")
+        .unwrap()
+        .payload["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let codex_key = codex_session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "context_cache")
+        .unwrap()
+        .payload["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(openai_key, codex_key);
+}
+
+#[test]
+fn extremely_small_context_budget_fails_before_provider() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    session
+        .append(&SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"tiny"}),
+        ))
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![ProviderEvent::Done]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
+        crate::context::ContextBudget {
+            max_tokens: 1,
+            reserve_tokens: 0,
+            keep_recent_tokens: 1,
+            ..crate::context::ContextBudget::default()
+        },
+    );
+
+    let error = agent
+        .run_print_with_tools(&provider, "next", None, Some(&session), temp.path())
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("full session history request is estimated"));
+    assert!(error.contains("exceeding threshold"));
+    assert!(provider.requests().is_empty());
+}

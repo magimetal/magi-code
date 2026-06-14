@@ -1,0 +1,1388 @@
+use super::*;
+
+#[test]
+fn transcript_skips_whitespace_only_assistant_output() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "\n\n".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "\n\n".to_string(),
+    });
+
+    assert!(state.transcript.is_empty());
+
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "\nvisible\n".to_string(),
+    });
+
+    assert_eq!(state.transcript, vec!["assistant: \nvisible\n"]);
+}
+
+#[test]
+fn transcript_cache_invalidates_after_assistant_delta_and_label_change() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "**hello**".to_string(),
+    });
+    let visual = state.transcript_visual_text();
+    assert!(visual.contains("🤖Assistant …"));
+    assert!(state.transcript_cache.borrow().visual_text.is_some());
+
+    state.finish_assistant_streaming();
+    assert!(state.transcript_cache.borrow().visual_text.is_none());
+    assert!(state.transcript_visual_text().contains("🤖Assistant\n"));
+    assert!(!state.transcript_visual_text().contains("🤖Assistant …"));
+}
+
+#[test]
+fn transcript_cache_invalidates_after_tool_error_and_reset_entries() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "hi".to_string(),
+    });
+    let _ = state.cached_transcript_lines(80);
+    let _ = state.transcript_visual_rows(8);
+    assert!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_lines
+            .contains_key(&80)
+    );
+    assert!(state.transcript_cache.borrow().visual_rows.contains_key(&8));
+
+    apply_tool_started(
+        &mut state,
+        test_tool_call(
+            "call_write",
+            "write",
+            serde_json::json!({"path":"file.txt","content":"hi"}),
+        ),
+        "write file.txt",
+    );
+    assert!(state.transcript_cache.borrow().visual_lines.is_empty());
+
+    let _ = state.transcript_visual_text();
+    state.record_error_transcript("boom");
+    assert!(state.transcript_cache.borrow().visual_text.is_none());
+
+    let _ = state.transcript_visual_rows(8);
+    state.reset_for_new_session();
+    assert!(state.transcript_cache.borrow().visual_rows.is_empty());
+}
+
+#[test]
+fn cached_transcript_lines_match_uncached_projection() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "show markdown".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "# Title\n\n- item".to_string(),
+    });
+
+    let cached = state.cached_transcript_lines(80);
+    let uncached = crate::tui::render::transcript::uncached_transcript_lines(&state, 80);
+    assert_eq!(
+        cached_render_line_text(&cached),
+        cached_render_line_text(&uncached)
+    );
+}
+
+#[test]
+fn cached_transcript_lines_reuses_width_cache() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "first".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "one".to_string(),
+    });
+    let first = state.cached_transcript_lines(80);
+    assert!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_lines
+            .contains_key(&80)
+    );
+
+    let second = state.cached_transcript_lines(80);
+    assert_eq!(
+        cached_render_line_text(&first),
+        cached_render_line_text(&second)
+    );
+
+    let narrow = state.cached_transcript_lines(20);
+    assert!(
+        state
+            .transcript_cache
+            .borrow()
+            .visual_lines
+            .contains_key(&20)
+    );
+    assert_ne!(
+        cached_render_line_text(&second),
+        cached_render_line_text(&narrow)
+    );
+    assert!(cached_render_line_text(&second).contains('┌'));
+    assert!(!cached_render_line_text(&narrow).contains('┌'));
+}
+
+#[test]
+fn activity_events_reproject_only_affected_linked_transcript_card() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "first".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "historical answer".to_string(),
+    });
+    let call = test_tool_call(
+        "call_read",
+        "read",
+        serde_json::json!({"path":"src/lib.rs"}),
+    );
+    let id = ActivityId::new(call.id.clone());
+    apply_tool_started(&mut state, call, "read src/lib.rs");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("read src/lib.rs"),
+    });
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: id.clone(),
+        preview: "initial preview".to_string(),
+    });
+    let _ = state.cached_transcript_lines(80);
+
+    reset_project_entry_count_for_test();
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: id.clone(),
+        preview: "\nfresh preview".to_string(),
+    });
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_eq!(project_entry_count_for_test(), 1);
+    assert!(rendered.contains("historical answer"), "{rendered}");
+    assert!(rendered.contains("fresh preview"), "{rendered}");
+
+    reset_project_entry_count_for_test();
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: id.clone(),
+        status: ActivityStatus::Success,
+        metadata: None,
+    });
+    let _ = state.cached_transcript_lines(80);
+
+    assert_eq!(project_entry_count_for_test(), 1);
+    assert_eq!(
+        projected_card_status(&state, 2),
+        Some(crate::tui::transcript_cards::TranscriptCardStatus::Success)
+    );
+
+    reset_project_entry_count_for_test();
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: ActivityId::new("unrelated"),
+        preview: "noise".to_string(),
+    });
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_eq!(project_entry_count_for_test(), 0);
+    assert!(rendered.contains("historical answer"), "{rendered}");
+    assert!(rendered.contains("fresh preview"), "{rendered}");
+}
+
+#[test]
+fn descendant_activity_event_reprojects_only_parent_linked_transcript_card() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "historical answer".to_string(),
+    });
+    let call = parallel_subagents_call();
+    let parent = ActivityId::new(call.id.clone());
+    let child = ActivityId::new("call_subagents/g1");
+    apply_tool_started(&mut state, call, "parallel_subagents • 2 tasks");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("parallel_subagents • 2 tasks"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+    let _ = state.cached_transcript_lines(80);
+
+    reset_project_entry_count_for_test();
+    state.apply_activity_event(ActivityEvent::Delta {
+        id: child,
+        preview: "child preview".to_string(),
+    });
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_eq!(project_entry_count_for_test(), 1);
+    assert!(rendered.contains("historical answer"), "{rendered}");
+    assert!(rendered.contains("child preview"), "{rendered}");
+}
+
+#[test]
+fn cached_transcript_lines_reprojects_only_changed_transcript_card() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "first".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "historical answer".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "second".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "draft".to_string(),
+    });
+    let _ = state.cached_transcript_lines(80);
+
+    reset_project_entry_count_for_test();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: " update".to_string(),
+    });
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_eq!(project_entry_count_for_test(), 1);
+    assert!(rendered.contains("historical answer"));
+    assert!(rendered.contains("draft update"));
+
+    let call = test_tool_call(
+        "call_read",
+        "read",
+        serde_json::json!({"path":"src/lib.rs"}),
+    );
+    apply_tool_started(&mut state, call.clone(), "read src/lib.rs");
+    let _ = state.cached_transcript_lines(80);
+
+    reset_project_entry_count_for_test();
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result("read", true, "done", serde_json::json!({"bytes":4})),
+    );
+    let rendered = cached_render_line_text(&state.cached_transcript_lines(80));
+
+    assert_eq!(project_entry_count_for_test(), 1);
+    assert!(rendered.contains("historical answer"));
+    assert!(rendered.contains("read"));
+}
+
+#[test]
+fn transcript_selection_uses_cached_visual_text() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "hello world".to_string(),
+    });
+    let text = state.transcript_visual_text();
+    let start = text.find("hello").unwrap();
+    let end = start + "hello".len();
+    state.start_selection(TuiPane::Transcript, TextPosition::new(start, 0, 0));
+    state.update_selection(TuiPane::Transcript, TextPosition::new(end, 0, 5));
+
+    assert_eq!(
+        state.finish_selection(TuiPane::Transcript).as_deref(),
+        Some("hello")
+    );
+}
+
+#[test]
+fn activity_tree_render_scroll_keeps_viewport_when_selection_is_offscreen() {
+    let mut state = MissionControlState::default();
+    for index in 0..10 {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("tool-{index}")),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(format!("tool {index}")),
+        });
+    }
+    state.selected = 0;
+    state.activity_scroll = 5;
+
+    assert_eq!(state.activity_tree_render_scroll(3), 5);
+    assert_eq!(state.selected_activity_id().unwrap().as_str(), "tool-0");
+}
+
+#[test]
+fn activity_tree_append_preserves_manual_selection() {
+    let mut state = MissionControlState::default();
+    for index in 0..4 {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("tool-{index}")),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(format!("tool {index}")),
+        });
+    }
+    state.selected = 1;
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("tool-4"),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("tool 4"),
+    });
+
+    assert_eq!(state.selected, 1);
+}
+
+#[test]
+fn write_tool_transcript_pending_row_resolves_to_success_without_duplicate() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_write",
+        "write",
+        serde_json::json!({"path":"file.txt","content":"secret payload"}),
+    );
+
+    apply_tool_started(&mut state, call.clone(), "write file.txt");
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("tool: ⟳ write file.txt • writing • 14 bytes"));
+    assert!(!state.transcript[0].contains("secret payload"));
+
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "write",
+            true,
+            "wrote 14 bytes",
+            serde_json::json!({"bytes":14}),
+        ),
+    );
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("tool: ✓ write file.txt • 14 bytes"));
+    assert!(state.active_tool_transcripts.is_empty());
+}
+
+#[test]
+fn edit_tool_transcript_pending_row_resolves_to_failure_without_duplicate() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_edit",
+        "edit",
+        serde_json::json!({"path":"file.txt","edits":[{"oldText":"secret","newText":"other"}]}),
+    );
+
+    apply_tool_started(&mut state, call.clone(), "edit file.txt");
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("tool: ⟳ edit file.txt • running • 1 edit"));
+    assert!(!state.transcript[0].contains("oldText"));
+    assert!(!state.transcript[0].contains("newText"));
+    assert!(!state.transcript[0].contains("secret"));
+
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result("edit", false, "missing text", serde_json::json!({})),
+    );
+    assert_eq!(state.transcript.len(), 1);
+    assert!(state.transcript[0].contains("tool: ✗ edit file.txt • 1 edit"));
+    assert!(state.active_tool_transcripts.is_empty());
+}
+
+#[test]
+fn skill_reference_tool_started_transcript_includes_reference_path() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_skill_ref",
+        "skill",
+        serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+    );
+
+    apply_tool_started(&mut state, call, "skill rust-dev");
+
+    assert_eq!(state.transcript.len(), 1);
+    assert_eq!(
+        state.transcript[0],
+        "tool: ⟳ skill rust-dev • running • reference references/checklist.md"
+    );
+}
+
+#[test]
+fn skill_reference_tool_result_transcript_includes_reference_path() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_skill_ref",
+        "skill",
+        serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+    );
+
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "skill",
+            true,
+            "# Checklist",
+            serde_json::json!({"kind":"reference","reference":"references/checklist.md"}),
+        ),
+    );
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✓ skill rust-dev • reference references/checklist.md".to_string()]
+    );
+}
+
+#[test]
+fn skill_reference_activity_start_keeps_running_transcript_metadata() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_skill_ref",
+        "skill",
+        serde_json::json!({"name":"rust-dev","reference":"references/checklist.md"}),
+    );
+    let id = ActivityId::new("call_skill_ref");
+
+    apply_tool_started(&mut state, call, "skill rust-dev");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata {
+            label: "skill rust-dev".to_string(),
+            detail: None,
+            fields: vec![(
+                "reference".to_string(),
+                "references/checklist.md".to_string(),
+            )],
+        },
+    });
+
+    assert_eq!(
+        state.transcript[0],
+        "tool: ⟳ skill rust-dev • running • reference references/checklist.md"
+    );
+    assert_eq!(
+        state.nodes[&id].metadata.fields,
+        vec![(
+            "reference".to_string(),
+            "references/checklist.md".to_string()
+        )]
+    );
+    let detail = state.selected_activity_text();
+    assert!(
+        detail.contains("reference: references/checklist.md"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn skill_tool_transcript_card_omits_duplicate_metadata_prefix_and_truncation_marker() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_skill_ref",
+        "skill",
+        serde_json::json!({"name":"cli-defuddle","reference":"SKILL.md"}),
+    );
+
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "skill",
+            true,
+            &"# Skill body\n".repeat(300),
+            serde_json::json!({"kind":"skill","reference":"SKILL.md"}),
+        ),
+    );
+
+    let visual = state.transcript_visual_text();
+    assert!(
+        visual.contains("Status: success\n  \n  Tool metadata\n    Skill: cli-defuddle"),
+        "{visual}"
+    );
+    assert!(!visual.contains("reference SKILL.md\n  Status"), "{visual}");
+    assert!(!visual.contains("TOOL START"), "{visual}");
+    assert!(!visual.contains("activity preview truncated"), "{visual}");
+    assert!(!visual.contains("# Skill body"), "{visual}");
+}
+
+#[test]
+fn parallel_subagents_transcript_start_creates_live_task_rows() {
+    let mut state = MissionControlState::default();
+
+    apply_tool_started(
+        &mut state,
+        parallel_subagents_call(),
+        "parallel_subagents • 2 tasks",
+    );
+
+    assert_eq!(state.transcript.len(), 1);
+    let entry = &state.transcript[0];
+    assert!(entry.contains("tool: ⟳ parallel_subagents • 2 tasks • starting"));
+    assert!(entry.contains("├─ g1 • identity frontend-dev • queued"));
+    assert!(entry.contains("└─ g2 • agent reviewer • queued"));
+}
+
+#[test]
+fn parallel_subagents_transcript_usage_update_renders_live_task_context() {
+    let mut state = MissionControlState::default();
+    apply_tool_started(
+        &mut state,
+        parallel_subagents_call(),
+        "parallel_subagents • 2 tasks",
+    );
+    let task = ActivityId::new("call_subagents/g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(ActivityId::new("call_subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+
+    state.apply_activity_event(ActivityEvent::UsageUpdate {
+        id: task.clone(),
+        current_tokens: 13_000,
+        max_tokens: 128_000,
+        reasoning_tokens: Some(99),
+        source: ContextUsageSource::ProviderExact,
+        request_sequence: 1,
+    });
+    state.apply_activity_event(ActivityEvent::UsageUpdate {
+        id: task,
+        current_tokens: 10,
+        max_tokens: 128_000,
+        reasoning_tokens: None,
+        source: ContextUsageSource::FallbackProjection,
+        request_sequence: 1,
+    });
+
+    let entry = &state.transcript[0];
+    assert!(entry.contains("g1 • identity frontend-dev • running • ctx 10%/128k • thinking 99"));
+    assert!(entry.contains("g2 • agent reviewer • queued"));
+}
+
+#[test]
+fn parallel_subagents_result_transcript_includes_total_tokens() {
+    let mut state = MissionControlState::default();
+    let call = parallel_subagents_call();
+    apply_tool_started(&mut state, call.clone(), "parallel_subagents • 2 tasks");
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "parallel_subagents",
+            true,
+            "child output sk-childSecret123456",
+            serde_json::json!({"summary":{"total":2,"completed":2,"failed":0,"total_tokens":12345}}),
+        ),
+    );
+
+    let entry = &state.transcript[0];
+    assert!(entry.contains("12345 tokens"), "{entry}");
+    assert!(!entry.contains("sk-childSecret123456"), "{entry}");
+}
+
+#[test]
+fn parallel_subagents_transcript_read_start_stays_single_line() {
+    let mut state = MissionControlState::default();
+
+    apply_tool_started(
+        &mut state,
+        test_tool_call(
+            "call_read",
+            "read",
+            serde_json::json!({"path":"src/lib.rs"}),
+        ),
+        "read src/lib.rs",
+    );
+
+    assert_eq!(state.transcript, vec!["tool: ⟳ read src/lib.rs • starting"]);
+}
+
+#[test]
+fn parallel_subagents_transcript_tracks_recent_activity_and_bounds_to_three() {
+    let mut state = MissionControlState::default();
+    apply_tool_started(
+        &mut state,
+        parallel_subagents_call(),
+        "parallel_subagents • 2 tasks",
+    );
+    let parent = ActivityId::new("call_subagents");
+    let task = ActivityId::new("call_subagents/g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+
+    for (index, label) in ["read a", "bash b", "assistant", "read d"]
+        .iter()
+        .enumerate()
+    {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("call_subagents/g1/activity-{index}")),
+            parent_id: Some(task.clone()),
+            kind: if *label == "assistant" {
+                ActivityKind::Assistant
+            } else {
+                ActivityKind::Tool
+            },
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(*label),
+        });
+    }
+
+    let entry = &state.transcript[0];
+    assert!(entry.contains("g1 • identity frontend-dev • running"));
+    assert!(!entry.contains("started g1 inspect"));
+    assert!(!entry.contains("tool: read a"));
+    assert!(entry.contains("tool: bash b"));
+    assert!(entry.contains("assistant: assistant"));
+    assert!(entry.contains("tool: read d"));
+    assert_eq!(entry.matches("  │  • ").count(), 3);
+}
+
+#[test]
+fn parallel_subagents_transcript_maps_parent_id_child_activity_to_owner_task() {
+    let mut state = MissionControlState::default();
+    apply_tool_started(
+        &mut state,
+        parallel_subagents_call(),
+        "parallel_subagents • 2 tasks",
+    );
+    let parent = ActivityId::new("call_subagents");
+    let task = ActivityId::new("call_subagents/g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(parent),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("write_1"),
+        parent_id: Some(task),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("write src/lib.rs"),
+    });
+
+    let entry = &state.transcript[0];
+    assert!(entry.contains("g1 • identity frontend-dev • running"));
+    assert!(entry.contains("tool: write src/lib.rs"));
+    assert!(!entry.contains("g2 • agent reviewer • running"));
+}
+
+#[test]
+fn parallel_subagents_transcript_failed_task_updates_row_and_keeps_recent_bounded() {
+    let mut state = MissionControlState::default();
+    apply_tool_started(
+        &mut state,
+        parallel_subagents_call(),
+        "parallel_subagents • 2 tasks",
+    );
+    let task = ActivityId::new("call_subagents/g1");
+    state.apply_activity_event(ActivityEvent::Started {
+        id: task.clone(),
+        parent_id: Some(ActivityId::new("call_subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+    for index in 0..3 {
+        state.apply_activity_event(ActivityEvent::FinalPreview {
+            id: ActivityId::new(format!("call_subagents/g1/final-{index}")),
+            preview: "secret child output should not be used here".to_string(),
+            metadata: Some(ActivityMetadata {
+                label: format!("child {index}"),
+                detail: Some(format!("detail {index}")),
+                fields: Vec::new(),
+            }),
+            status: Some(ActivityStatus::Success),
+        });
+    }
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: task,
+        status: ActivityStatus::Failed,
+        metadata: None,
+    });
+
+    let entry = &state.transcript[0];
+    assert!(entry.contains("g1 • identity frontend-dev • failed"));
+    assert!(entry.contains("finished: failed"));
+    assert!(!entry.contains("secret child output"));
+    assert!(entry.matches("  │  • ").count() <= 3);
+}
+
+#[test]
+fn parallel_subagents_transcript_tool_result_replaces_live_rows() {
+    let mut state = MissionControlState::default();
+    apply_tool_started(
+        &mut state,
+        parallel_subagents_call(),
+        "parallel_subagents • 2 tasks",
+    );
+    state.apply_activity_event(ActivityEvent::Started {
+        id: ActivityId::new("call_subagents/g1"),
+        parent_id: Some(ActivityId::new("call_subagents")),
+        kind: ActivityKind::SubagentTask,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("g1 inspect"),
+    });
+
+    apply_tool_result(
+        &mut state,
+        parallel_subagents_call(),
+        test_tool_result(
+            "parallel_subagents",
+            true,
+            "safe aggregate",
+            serde_json::json!({"completed":2}),
+        ),
+    );
+
+    assert_eq!(state.transcript.len(), 1);
+    let entry = &state.transcript[0];
+    assert!(entry.starts_with("tool: ✓ parallel_subagents"));
+    assert!(!entry.contains("queued"));
+    assert!(!entry.contains("running"));
+    assert!(!entry.contains("g1 inspect"));
+}
+
+#[test]
+fn multi_file_read_result_detail_and_transcript_show_path_values() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_read_multi",
+        "read",
+        serde_json::json!({"paths":["a.txt", "b.txt"],"limit":2}),
+    );
+
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "read",
+            true,
+            "--- FILE: a.txt ---\na\n--- FILE: b.txt ---\nb",
+            serde_json::json!({}),
+        ),
+    );
+
+    let detail = state.selected_activity_text();
+    assert!(detail.contains("Status: success"), "{detail}");
+    assert!(detail.contains("Paths: a.txt, b.txt"), "{detail}");
+    assert!(detail.contains("Limit: 2"), "{detail}");
+    assert!(!detail.contains("TOOL START"), "{detail}");
+    assert!(!detail.contains("TOOL END"), "{detail}");
+    assert!(!detail.contains("activity preview truncated"), "{detail}");
+
+    let visual = state.transcript_visual_text();
+    assert!(visual.contains("Paths: a.txt, b.txt"), "{visual}");
+    assert!(!visual.contains("TOOL START"), "{visual}");
+    assert!(!visual.contains("activity preview truncated"), "{visual}");
+}
+
+#[test]
+fn thinking_summary_event_appends_distinct_transcript_entry() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "provider summary".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: provider summary".to_string()]
+    );
+    assert!(
+        state
+            .transcript_visual_text()
+            .contains("🧠Reasoning Summary")
+    );
+}
+
+#[test]
+fn thinking_summary_deltas_update_one_active_transcript_entry() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "think".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "ing".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "thinking".to_string(),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: thinking".to_string()]);
+}
+
+#[test]
+fn context_usage_event_updates_state_without_transcript_line() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ContextUsage {
+        current_tokens: 12345,
+        max_tokens: 128000,
+        reasoning_tokens: None,
+        source: ContextUsageSource::FallbackEstimate,
+        request_sequence: 0,
+    });
+
+    assert_eq!(
+        state.context_usage,
+        Some(ContextUsageState {
+            current_tokens: 12345,
+            max_tokens: 128000,
+            reasoning_tokens: None,
+            source: ContextUsageSource::FallbackEstimate,
+            request_sequence: 0,
+        })
+    );
+    assert!(state.transcript.is_empty());
+}
+
+#[test]
+fn error_transcript_rows_are_sanitized_compact_and_deduplicated() {
+    let mut state = MissionControlState::default();
+    state.record_error_transcript(
+        "\u{1b}[31mprovider failed\u{1b}[0m\ntoken=tokensecret\napi_key='secret-value'\nignored detail",
+    );
+    state.record_error_transcript(
+        "provider failed\ntoken=tokensecret\napi_key='secret-value'\nignored detail",
+    );
+
+    assert_eq!(state.transcript.len(), 1);
+    assert_eq!(
+        state.transcript[0],
+        "error: provider failed • token=<redacted> • api_key=<redacted>"
+    );
+    assert!(!state.transcript[0].contains('\u{1b}'));
+    assert!(!state.transcript[0].contains("tokensecret"));
+    assert!(!state.transcript[0].contains("secret-value"));
+    assert!(!state.transcript[0].contains("ignored detail"));
+}
+
+#[test]
+fn transient_running_status_does_not_add_error_transcript_spam() {
+    let mut state = MissionControlState::default();
+    state.record_error_transcript("running prompt…");
+    assert!(state.transcript.is_empty());
+}
+
+#[test]
+fn consecutive_assistant_deltas_append_to_one_transcript_message() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "Hel".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "lo".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: " world".to_string(),
+    });
+
+    assert_eq!(state.transcript, vec!["assistant: Hello world".to_string()]);
+}
+
+#[test]
+fn assistant_deltas_redact_split_secret_preview_without_buffering_safe_text() {
+    let secret = "sentinelAssistantPreview123";
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "Answer: ".to_string(),
+    });
+
+    assert_eq!(state.transcript, vec!["assistant: Answer: ".to_string()]);
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "api_".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "key=".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: format!("{secret}\n"),
+    });
+
+    let joined = state.transcript.join("\n");
+    assert!(joined.contains("api_key=<redacted>"), "{joined}");
+    assert!(!joined.contains(secret), "{joined}");
+}
+
+#[test]
+fn transcript_visual_text_adds_scannable_role_blocks() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "inspect\nthen summarize".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "I'll read.".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript_visual_text(),
+        "👤You\n  inspect\n  then summarize\n\n🤖Assistant …\n  I'll read."
+    );
+}
+
+#[test]
+fn assistant_complete_restores_normal_transcript_label() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "Streaming".to_string(),
+    });
+
+    assert!(state.assistant_streaming);
+    assert_eq!(state.transcript_visual_text(), "🤖Assistant …\n  Streaming");
+
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "Streaming done".to_string(),
+    });
+
+    assert!(!state.assistant_streaming);
+    assert_eq!(
+        state.transcript_visual_text(),
+        "🤖Assistant\n  Streaming done"
+    );
+}
+
+#[test]
+fn transcript_run_finish_reset_clears_streaming_assistant_label() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "Still running".to_string(),
+    });
+
+    state.finish_assistant_streaming();
+
+    assert!(!state.assistant_streaming);
+    assert_eq!(
+        state.transcript_visual_text(),
+        "🤖Assistant\n  Still running"
+    );
+}
+
+#[test]
+fn transcript_visual_text_adds_separator_before_later_user_turns() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "first".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "answer".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "second".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript_visual_text(),
+        "👤You\n  first\n\n🤖Assistant\n  answer\n\n── user turn ──\n👤You\n  second"
+    );
+}
+
+#[test]
+fn user_prompt_starts_new_transcript_boundary_after_assistant_delta() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "First".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "Next prompt".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "Second".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec![
+            "assistant: First".to_string(),
+            "you: Next prompt".to_string(),
+            "assistant: Second".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn transcript_render_scroll_tails_overflow_and_supports_manual_scrollback() {
+    let mut state = MissionControlState::default();
+    for line in 0..10 {
+        state.push_transcript(format!("line {line}"));
+    }
+
+    let expected_overflow = state.transcript_visual_rows(80).saturating_sub(4);
+
+    assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
+
+    assert!(state.scroll_transcript_mouse_up(4, 80));
+    assert_eq!(
+        state.transcript_scroll,
+        usize::from(MOUSE_WHEEL_SCROLL_ROWS)
+    );
+    assert_eq!(
+        state.transcript_render_scroll(4, 80),
+        expected_overflow.saturating_sub(usize::from(MOUSE_WHEEL_SCROLL_ROWS))
+    );
+
+    assert!(state.scroll_transcript_mouse_down(4, 80));
+    assert_eq!(state.transcript_scroll, 0);
+    assert_eq!(state.transcript_render_scroll(4, 80), expected_overflow);
+}
+
+#[test]
+fn transcript_render_scroll_counts_wrapped_visual_rows() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "abcdefghijabcdefghijabcdefghijabcdefghij".to_string(),
+    });
+
+    let visual_rows = state.transcript_visual_rows(10);
+    let initial_scroll = state.transcript_render_scroll(3, 10);
+    assert!(visual_rows > 5);
+    assert!(initial_scroll > 0);
+
+    assert!(state.scroll_transcript_mouse_up(3, 10));
+    assert!(state.transcript_render_scroll(3, 10) < initial_scroll);
+}
+
+#[test]
+fn transcript_render_scroll_counts_word_wrapped_rows() {
+    let state = MissionControlState {
+        transcript: vec![
+            "assistant: alpha beta gamma delta epsilon zeta eta theta iota SENTINEL".to_string(),
+        ],
+        ..Default::default()
+    };
+
+    let raw_rows = prompt::visual_rows(&state.transcript.join("\n"), 18);
+    let display_rows = state.transcript_visual_rows(18);
+    let expected_overflow = display_rows.saturating_sub(3);
+
+    assert_eq!(raw_rows, 4);
+    assert!(display_rows > raw_rows);
+    assert_eq!(state.transcript_scroll_overflow(3, 18), expected_overflow);
+    assert_eq!(state.transcript_render_scroll(3, 18), expected_overflow);
+}
+
+#[test]
+fn transcript_render_scroll_keeps_usize_offsets_above_u16_max() {
+    let state = MissionControlState {
+        transcript: vec![format!("error: {}", "x".repeat(70_000))],
+        ..Default::default()
+    };
+
+    let scroll = state.transcript_render_scroll(1, 1);
+
+    assert!(scroll > usize::from(u16::MAX), "scroll was {scroll}");
+}
+
+#[test]
+fn transcript_mouse_hit_testing_uses_word_wrap_for_spaces_and_long_words() {
+    let state = MissionControlState {
+        transcript: vec!["assistant: alpha beta supercalifragilistic".to_string()],
+        ..Default::default()
+    };
+    let visual = state.transcript_visual_text();
+
+    assert_eq!(state.transcript_visual_rows(8), 7);
+    assert_eq!(
+        state
+            .transcript_text_position_for_cell(2, 0, 10, 8)
+            .map(|position| position.byte),
+        Some(visual.find("alpha").unwrap().saturating_sub(2))
+    );
+    assert_eq!(
+        state
+            .transcript_text_position_for_cell(2, 2, 10, 8)
+            .map(|position| position.byte),
+        visual.find("alpha")
+    );
+    assert_eq!(
+        state
+            .transcript_text_position_for_cell(3, 0, 10, 8)
+            .map(|position| position.byte),
+        visual.find("beta")
+    );
+    assert_eq!(
+        state
+            .transcript_text_position_for_cell(4, 0, 10, 8)
+            .map(|position| position.byte),
+        visual.find("superca")
+    );
+    assert_eq!(
+        state
+            .transcript_text_position_for_cell(5, 0, 10, 8)
+            .map(|position| position.byte),
+        Some(visual.find("superca").unwrap() + 8)
+    );
+}
+
+#[test]
+fn bash_tool_result_transcript_uses_compact_label_but_detail_keeps_command() {
+    let mut state = MissionControlState::default();
+    let command = "printf 'a very long command that belongs in detail, not transcript'";
+    let call = crate::providers::ToolCall {
+        id: "call_bash_long".to_string(),
+        name: "bash".to_string(),
+        arguments: serde_json::json!({"command": command}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "bash".to_string(),
+        success: true,
+        content: "ok\n".to_string(),
+        metadata: serde_json::json!({"exit_code":0}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    let summary = crate::output::tool_display_summary(&call, &result);
+
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✓ bash • exit 0 • 1 line".to_string()]
+    );
+    assert!(!state.transcript[0].contains(command));
+
+    let node = state
+        .nodes
+        .get(&ActivityId::new("call_bash_long"))
+        .expect("tool result should upsert an activity node");
+    assert_eq!(node.metadata.label, format!("bash {command}"));
+
+    let detail = state.selected_activity_text();
+    assert!(detail.contains(&format!("label: bash {command}")));
+    assert!(detail.contains("ok"));
+}
+
+#[test]
+fn successful_read_tool_result_transcript_shows_status_label_and_lines() {
+    let mut state = MissionControlState::default();
+    let call = crate::providers::ToolCall {
+        id: "call_read_lines".to_string(),
+        name: "read".to_string(),
+        arguments: serde_json::json!({"path":"src/lib.rs"}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "read".to_string(),
+        success: true,
+        content: "one\ntwo\n".to_string(),
+        metadata: serde_json::json!({}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    let summary = crate::output::tool_display_summary(&call, &result);
+
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✓ read src/lib.rs • 2 lines".to_string()]
+    );
+}
+
+#[test]
+fn transcript_tool_metadata_uses_singular_and_plural_count_labels() {
+    assert_eq!(
+        transcript_tool_metadata_part("output_lines", "1"),
+        Some("1 line".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("output_lines", "2"),
+        Some("2 lines".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("edit_count", "1"),
+        Some("1 edit".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("edit_count", "3"),
+        Some("3 edits".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("matches_returned", "1"),
+        Some("1 match".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("matches_returned", "4"),
+        Some("4 matches".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("tasks", "1"),
+        Some("1 task".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("tasks", "5"),
+        Some("5 tasks".to_string())
+    );
+    assert_eq!(
+        transcript_tool_metadata_part("reference", "references/checklist.md"),
+        Some("reference references/checklist.md".to_string())
+    );
+}
+
+#[test]
+fn parallel_subagents_transcript_omits_duplicate_task_metadata() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(crate::providers::ToolCall {
+            id: "call_subagents".to_string(),
+            name: "parallel_subagents".to_string(),
+            arguments: serde_json::json!({}),
+        }),
+        result: Box::new(crate::tools::ToolResult {
+            tool_name: "parallel_subagents".to_string(),
+            success: true,
+            content: "done".to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        }),
+        summary: Box::new(crate::output::ToolDisplaySummary {
+            tool_name: "parallel_subagents".to_string(),
+            status: crate::output::ToolStatus::Success,
+            unicode_mark: "✓",
+            ascii_mark: "OK",
+            label: "parallel_subagents • 2 tasks".to_string(),
+            metadata: vec![
+                ("tasks".to_string(), "2".to_string()),
+                ("completed".to_string(), "2".to_string()),
+            ],
+        }),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✓ parallel_subagents • 2 tasks • 2 completed".to_string()]
+    );
+}
+
+#[test]
+fn parallel_subagents_transcript_includes_selected_task_identities() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(crate::providers::ToolCall {
+            id: "call_subagents_identity".to_string(),
+            name: "parallel_subagents".to_string(),
+            arguments: serde_json::json!({}),
+        }),
+        result: Box::new(crate::tools::ToolResult {
+            tool_name: "parallel_subagents".to_string(),
+            success: true,
+            content: "done".to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        }),
+        summary: Box::new(crate::output::ToolDisplaySummary {
+            tool_name: "parallel_subagents".to_string(),
+            status: crate::output::ToolStatus::Success,
+            unicode_mark: "✓",
+            ascii_mark: "OK",
+            label: "parallel_subagents • 2 tasks".to_string(),
+            metadata: vec![
+                ("tasks".to_string(), "2".to_string()),
+                ("identities".to_string(), "g1=frontend-dev".to_string()),
+                ("completed".to_string(), "2".to_string()),
+            ],
+        }),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec![
+            "tool: ✓ parallel_subagents • 2 tasks • identities g1=frontend-dev • 2 completed"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn parallel_subagents_transcript_uses_singular_task_label_without_duplicate_metadata() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(crate::providers::ToolCall {
+            id: "call_subagents_one".to_string(),
+            name: "parallel_subagents".to_string(),
+            arguments: serde_json::json!({}),
+        }),
+        result: Box::new(crate::tools::ToolResult {
+            tool_name: "parallel_subagents".to_string(),
+            success: true,
+            content: "done".to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        }),
+        summary: Box::new(crate::output::ToolDisplaySummary {
+            tool_name: "parallel_subagents".to_string(),
+            status: crate::output::ToolStatus::Success,
+            unicode_mark: "✓",
+            ascii_mark: "OK",
+            label: "parallel_subagents • 1 task".to_string(),
+            metadata: vec![
+                ("tasks".to_string(), "1".to_string()),
+                ("completed".to_string(), "1".to_string()),
+            ],
+        }),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✓ parallel_subagents • 1 task • 1 completed".to_string()]
+    );
+}
+
+#[test]
+fn failed_bash_tool_result_transcript_shows_status_exit_and_lines_without_command() {
+    let mut state = MissionControlState::default();
+    let command = "cargo test super_secret_token=sk-testcredential";
+    let call = crate::providers::ToolCall {
+        id: "call_bash_fail".to_string(),
+        name: "bash".to_string(),
+        arguments: serde_json::json!({"command": command, "timeout": 10}),
+    };
+    let result = crate::tools::ToolResult {
+        tool_name: "bash".to_string(),
+        success: false,
+        content: "error\nmore\n".to_string(),
+        metadata: serde_json::json!({"exit_code":101,"timed_out":false}),
+        display: crate::tools::ToolResultDisplay::default(),
+    };
+    let summary = crate::output::tool_display_summary(&call, &result);
+
+    state.apply_output_event(&OutputEvent::ToolResult {
+        call: Box::new(call),
+        result: Box::new(result),
+        summary: Box::new(summary),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✗ bash • exit 101 • 2 lines".to_string()]
+    );
+    assert!(!state.transcript[0].contains(command));
+    assert!(!state.transcript[0].contains("sk-testcredential"));
+}
