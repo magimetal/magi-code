@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split the subagent runtime into focused DTO, scheduler, worker, activity, configuration, and cwd-safety modules while preserving `parallel_subagents` behavior.
 - Decomposed Mission Control TUI controller responsibilities into focused controller modules while preserving display behavior.
 - Added a rebuildable non-authoritative session metadata sidecar (ADR-0037) so session listing, `--continue`, picker labels, and pruning use indexed activity/title data while JSONL remains authoritative.
 - Reduced provider continuation and token projection allocation hot paths by reusing shared base conversations, projecting common response items from borrowed fields, and avoiding full assistant-text retention during streaming context updates.
