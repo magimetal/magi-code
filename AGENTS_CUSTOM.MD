@@ -41,6 +41,7 @@
 - Implemented `claude-code` provider path lives in `src/providers/claude_code.rs`; it spawns `claude -p --output-format stream-json --verbose --include-partial-messages --model <model>` directly, writes prompt over stdin, removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, and `MC_API_KEY` from child env, keeps `CLAUDE_CODE_OAUTH_TOKEN` inherited, and treats tool/permission stream events as fail-closed text-only errors.
 - Tools facade keeps schema/test surface in `src/tools/mod.rs`; runtime state/constructors live in `src/tools/runtime.rs`, result DTOs in `src/tools/result.rs`, and JSON dispatch routing in `src/tools/dispatch.rs`.
 - OpenAI retry/no-progress/cancellable stream transport loop lives in `src/providers/openai_stream.rs`; `src/providers/openai.rs` keeps provider structs, auth, request body construction, headers, and model catalog parsing.
+- Provider/subagent cancellation ownership repair batch keeps blocking runtime: provider header/stream workers use named `JoinHandle`s and join only when already finished; subagent scheduler owns worker handles and waits a bounded grace after stall cancellation before annotating results as still shutting down.
 - First-class Anthropic API-key provider id is `anthropic`; use `ANTHROPIC_API_KEY` or provider-keyed `auth.json` API-key record. Do not route `OPENAI_API_KEY`, `MC_API_KEY`, `--api-key`, Claude Code subscription OAuth, or Claude credential files into Anthropic Messages API support.
 
 ## Mission Control TUI
@@ -52,9 +53,12 @@
 
 ## Workspace maintenance
 
+- Audit repair planning note: `docs/plans/src-audit-recommended-order-repairs.md` targets Claude Code provider hangs (`src/providers/claude_code.rs`), provider/subagent cancellation ownership (`src/providers/transport.rs`, `src/subagents/mod.rs`), bounded updater execution (`src/self_update.rs`), stale TUI model catalog status (`src/tui/mod.rs` hardcoded stale false), supply-chain `cargo deny` gate (`docs/adr/0036-add-cargo-deny-supply-chain-ci-gate.md`), session-list cold start (`src/sessions/mod.rs` activity timestamp path), token projection hot paths (`src/agent/provider_stream.rs`, `src/agent/mod.rs`), native/pre-release dependency review, and low pedantic cleanup.
+- cargo-deny 0.19.8 has no dedicated lint for native/build-script/proc-macro crates or SemVer pre-release versions; native/pre-release policy is documented in `deny.toml` and `docs/plans/src-audit-recommended-order-repairs.md`, while `cargo deny check --hide-inclusion-graph` enforces advisories, yanked crates, licenses, source registries, wildcards, and duplicate warnings.
 - Context budget/token estimation lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.
 - CPU benchmark history for issue #48 follow-up lives in `docs/features/cpu-benchmark-history.md`; default profiling artifacts stay under `target/profiling/issue-48/`.
 - Memory profiling uses `scripts/profile_memory.py`; canonical docs live in `docs/features/memory-usage-profiling.md` and `docs/features/memory-benchmark-history.md`; default artifacts stay under `target/profiling/memory/`.
+- `thiserror` direct dependency is on v2, but `cargo deny check --hide-inclusion-graph` still reports `thiserror` v1/v2 duplicates because `fff-search -> dirs v5 -> dirs-sys v0.4 -> redox_users v0.4` keeps `thiserror v1` on `--target all`; bumping direct `dirs` to v6 adds duplicate `dirs` because `fff-search 0.9.3` still pins/resolves `dirs v5`.
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes.
 
 ## Harness and integrations

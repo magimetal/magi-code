@@ -170,6 +170,7 @@ pub(crate) struct MissionControlState {
     pub(crate) autocomplete_dismissed_token: Option<String>,
     pub(crate) selection: Option<ActiveSelection>,
     pub(crate) toast: Option<ToastState>,
+    pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) modals: ModalState,
     pub(crate) primary_agents: Vec<PrimaryAgentEntry>,
     pub(crate) selected_primary_agent: Option<usize>,

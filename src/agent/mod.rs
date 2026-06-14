@@ -27,7 +27,7 @@ use crate::{
     context::{
         ContextBudget, ContextCache, ContextCacheEntry, ContextTokenCount,
         build_conversation_replay, conversation_cache_material,
-        project_provider_request_input_tokens,
+        project_provider_conversation_items_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
     hooks::HookRuntime,
@@ -249,30 +249,56 @@ impl Drop for TitleGenerationGuard {
     }
 }
 
-#[derive(Default)]
 struct RequestTokenProjectionCache {
-    last: Option<(ProviderRequest, ContextTokenCount)>,
+    provider_id: String,
+    model: String,
+    base_projection: ContextTokenCount,
+    projected_turn_items: usize,
+    projected_turn_tokens: usize,
 }
 
 impl RequestTokenProjectionCache {
-    fn project(&mut self, provider_id: &str, request: &ProviderRequest) -> ContextTokenCount {
-        self.project_with(request, |request| {
-            project_provider_request_input_tokens(provider_id, request)
-        })
+    fn new(provider_id: &str, model: &str, base_items: &[ProviderConversationItem]) -> Self {
+        Self {
+            provider_id: provider_id.to_string(),
+            model: model.to_string(),
+            base_projection: project_provider_conversation_items_tokens(
+                provider_id,
+                model,
+                base_items,
+            ),
+            projected_turn_items: 0,
+            projected_turn_tokens: 0,
+        }
     }
 
-    fn project_with<F>(&mut self, request: &ProviderRequest, mut project: F) -> ContextTokenCount
-    where
-        F: FnMut(&ProviderRequest) -> ContextTokenCount,
-    {
-        if let Some((cached_request, projection)) = &self.last
-            && cached_request == request
-        {
-            return *projection;
+    fn initial_projection(&self) -> ContextTokenCount {
+        self.base_projection
+    }
+
+    fn project_turn_items(&mut self, turn_items: &[ProviderConversationItem]) -> ContextTokenCount {
+        if turn_items.len() < self.projected_turn_items {
+            self.projected_turn_items = 0;
+            self.projected_turn_tokens = 0;
         }
-        let projection = project(request);
-        self.last = Some((request.clone(), projection));
-        projection
+        if self.projected_turn_items < turn_items.len() {
+            let new_projection = project_provider_conversation_items_tokens(
+                &self.provider_id,
+                &self.model,
+                &turn_items[self.projected_turn_items..],
+            );
+            self.projected_turn_tokens = self
+                .projected_turn_tokens
+                .saturating_add(new_projection.tokens);
+            self.projected_turn_items = turn_items.len();
+        }
+        ContextTokenCount {
+            tokens: self
+                .base_projection
+                .tokens
+                .saturating_add(self.projected_turn_tokens),
+            source: self.base_projection.source,
+        }
     }
 }
 
@@ -552,15 +578,11 @@ impl AgentSession {
             prompt_cache_key.as_deref(),
             run.tools,
         );
-        let mut request_projection_cache = RequestTokenProjectionCache::default();
+        let mut request_projection_cache =
+            RequestTokenProjectionCache::new(&self.provider_id, &self.model, &base_conversation);
         let initial_context_projection = (self.context_budget.enabled
             || self.context_cache_dir.is_some())
-        .then(|| {
-            self.project_and_ensure_request_context_fits(
-                &initial_request,
-                &mut request_projection_cache,
-            )
-        })
+        .then(|| self.ensure_request_context_fits(request_projection_cache.initial_projection()))
         .transpose()?;
         let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
         if let Some(initial_context_projection) = initial_context_projection
@@ -629,15 +651,16 @@ impl AgentSession {
         loop {
             cancellation.check()?;
             let mut request_conversation = base_conversation.clone();
-            request_conversation.extend(turn_state.request_items());
+            request_conversation.extend_from_slice(turn_state.request_items_slice());
             let request = self.request_from_conversation(
                 request_conversation,
                 run.semantic_progress_timeout,
                 prompt_cache_key.as_deref(),
                 run.tools,
             );
-            let context_projection = self
-                .project_and_ensure_request_context_fits(&request, &mut request_projection_cache)?;
+            let context_projection = self.ensure_request_context_fits(
+                request_projection_cache.project_turn_items(turn_state.request_items_slice()),
+            )?;
             let current_request_sequence = request_sequence;
             request_sequence = request_sequence.saturating_add(1);
             if let Some(sink) = run.output_sink.as_deref_mut() {
@@ -769,12 +792,10 @@ impl AgentSession {
         }
     }
 
-    fn project_and_ensure_request_context_fits(
+    fn ensure_request_context_fits(
         &self,
-        request: &ProviderRequest,
-        projection_cache: &mut RequestTokenProjectionCache,
+        projection: ContextTokenCount,
     ) -> anyhow::Result<ContextTokenCount> {
-        let projection = projection_cache.project(&self.provider_id, request);
         if !self.context_budget.enabled {
             return Ok(projection);
         }

@@ -200,6 +200,7 @@ pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String
 pub struct AggregatedCatalogForUi {
     pub entries: Vec<ModelCatalogEntry>,
     pub notices: Vec<String>,
+    pub stale: bool,
 }
 
 pub fn load_aggregated_catalog(
@@ -232,6 +233,7 @@ fn load_aggregated_catalog_with_models_dev(
 ) -> AggregatedCatalogForUi {
     let mut entries = Vec::new();
     let mut notices = Vec::new();
+    let mut stale = false;
     entries.extend(claude_code_static_catalog());
     let settings = match read_settings(paths) {
         Ok(settings) => settings,
@@ -264,6 +266,7 @@ fn load_aggregated_catalog_with_models_dev(
         Ok(result) => {
             entries.extend(result.entries);
             if let CatalogSource::StaleCache { diagnostic } = result.source {
+                stale = true;
                 notices.push(diagnostic);
             }
         }
@@ -283,6 +286,7 @@ fn load_aggregated_catalog_with_models_dev(
         Ok(result) => {
             entries.extend(result.entries);
             if let CatalogSource::StaleCache { diagnostic } = result.source {
+                stale = true;
                 notices.push(diagnostic);
             }
         }
@@ -337,6 +341,7 @@ fn load_aggregated_catalog_with_models_dev(
                         read_custom_provider_catalog_cache(paths, &provider, &custom)
                 {
                     entries.extend(cached.entries);
+                    stale = true;
                     notices.push(format!(
                         "using stale {provider} model catalog; live refresh failed: {error}"
                     ));
@@ -346,7 +351,11 @@ fn load_aggregated_catalog_with_models_dev(
             }
         }
     }
-    AggregatedCatalogForUi { entries, notices }
+    AggregatedCatalogForUi {
+        entries,
+        notices,
+        stale,
+    }
 }
 
 fn custom_provider_catalog_api_key(

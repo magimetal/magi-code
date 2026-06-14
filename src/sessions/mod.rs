@@ -697,7 +697,7 @@ fn redact_json_value(value: Value) -> Value {
 }
 
 fn session_activity_time(session: &Session) -> SystemTime {
-    latest_valid_event_timestamp(session).unwrap_or_else(|| {
+    latest_valid_event_timestamp_streaming(session).unwrap_or_else(|| {
         session
             .path
             .metadata()
@@ -706,14 +706,23 @@ fn session_activity_time(session: &Session) -> SystemTime {
     })
 }
 
-fn latest_valid_event_timestamp(session: &Session) -> Option<SystemTime> {
-    session
-        .read_events_tolerant()
-        .ok()?
-        .events
-        .into_iter()
-        .map(|event| SystemTime::from(event.timestamp))
-        .max()
+fn latest_valid_event_timestamp_streaming(session: &Session) -> Option<SystemTime> {
+    let file = fs::File::open(&session.path).ok()?;
+    let mut latest = None;
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else {
+            continue;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<SessionEvent>(&line) else {
+            continue;
+        };
+        let timestamp = SystemTime::from(event.timestamp);
+        latest = Some(latest.map_or(timestamp, |current: SystemTime| current.max(timestamp)));
+    }
+    latest
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1525,27 +1534,85 @@ mod tests {
         let z_old = manager.open("zzzz").unwrap();
         let a_new = manager.open("aaaa").unwrap();
 
-        let mut old_event = SessionEvent::new(
-            "diagnostic",
-            z_old.id().to_string(),
-            temp.path().to_path_buf(),
-            json!({}),
-        );
-        old_event.timestamp = Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap();
-        z_old.append(&old_event).unwrap();
+        let z_old_event = event_at(&z_old, temp.path(), 2024, 1, 3);
+        fs::write(
+            z_old.path(),
+            format!("{}\n", serde_json::to_string(&z_old_event).unwrap()),
+        )
+        .unwrap();
 
-        let mut new_event = SessionEvent::new(
-            "diagnostic",
-            a_new.id().to_string(),
-            temp.path().to_path_buf(),
-            json!({}),
-        );
-        new_event.timestamp = Utc.with_ymd_and_hms(2024, 1, 2, 0, 0, 0).unwrap();
-        a_new.append(&new_event).unwrap();
+        let a_latest_outside_tail = event_at(&a_new, temp.path(), 2024, 1, 4);
+        let a_tail_older = event_at(&a_new, temp.path(), 2024, 1, 2);
+        fs::write(
+            a_new.path(),
+            format!(
+                "{}\n{}\n{}\n",
+                serde_json::to_string(&a_latest_outside_tail).unwrap(),
+                "not-json".repeat(300 * 1024),
+                serde_json::to_string(&a_tail_older).unwrap()
+            ),
+        )
+        .unwrap();
 
         let sessions = manager.list().unwrap();
         assert_eq!(sessions.last().unwrap().id(), "aaaa");
         assert_eq!(manager.most_recent().unwrap().unwrap().id(), "aaaa");
+    }
+
+    #[test]
+    fn session_list_activity_streams_latest_valid_timestamp_without_event_vec() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let older = manager.open("older").unwrap();
+        let newer = manager.open("newer").unwrap();
+        let older_event = event_at(&older, temp.path(), 2024, 1, 1);
+        let newer_event = event_at(&newer, temp.path(), 2024, 1, 2);
+        fs::create_dir_all(newer.path().parent().unwrap()).unwrap();
+        fs::write(
+            older.path(),
+            format!("{}\n", serde_json::to_string(&older_event).unwrap()),
+        )
+        .unwrap();
+        fs::write(
+            newer.path(),
+            format!(
+                "not json\n{}\n",
+                serde_json::to_string(&newer_event).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let sessions = manager.list().unwrap();
+
+        assert_eq!(sessions.last().unwrap().id(), "newer");
+        assert_eq!(
+            latest_valid_event_timestamp_streaming(&newer),
+            Some(SystemTime::from(newer_event.timestamp))
+        );
+    }
+
+    #[test]
+    fn session_activity_streaming_uses_latest_valid_event_across_full_file() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("tail-session").unwrap();
+        let old = event_at(&session, temp.path(), 2024, 1, 1);
+        let recent = event_at(&session, temp.path(), 2024, 1, 2);
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\n{}\nnot json\n",
+                serde_json::to_string(&old).unwrap(),
+                serde_json::to_string(&recent).unwrap()
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(
+            latest_valid_event_timestamp_streaming(&session),
+            Some(SystemTime::from(recent.timestamp))
+        );
     }
 
     #[test]

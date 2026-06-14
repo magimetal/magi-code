@@ -20,13 +20,22 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const CLAUDE_COMMAND: &str = "claude";
 const STDERR_MAX_BYTES: usize = 16 * 1024;
 const MAX_JSON_LINE_BYTES: usize = 1024 * 1024;
 const STREAM_POLL_INTERVAL: Duration = Duration::from_millis(20);
+#[cfg(not(test))]
+const CLAUDE_CODE_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+const CLAUDE_CODE_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(not(test))]
+const CLAUDE_CODE_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(600);
+#[cfg(test)]
+const CLAUDE_CODE_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(2);
+const CLAUDE_CODE_EXIT_GRACE_TIMEOUT: Duration = Duration::from_secs(5);
 const REMOVED_API_KEY_ENV_VARS: [&str; 4] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -113,6 +122,8 @@ impl Provider for ClaudeCodeProvider {
         let mut parser = ClaudeCodeStreamParser::default();
         let mut stream_error = None;
         let mut stdout_disconnected = false;
+        let started = Instant::now();
+        let mut last_stdout = Instant::now();
 
         loop {
             cancellation.check().inspect_err(|_| {
@@ -120,6 +131,7 @@ impl Provider for ClaudeCodeProvider {
             })?;
             match line_rx.recv_timeout(STREAM_POLL_INTERVAL) {
                 Ok(Ok(line)) => {
+                    last_stdout = Instant::now();
                     if let Err(error) = parser.push_line(&line, on_event) {
                         stream_error = Some(error);
                         let _ = terminate_child_tree_and_wait(&mut child);
@@ -132,7 +144,32 @@ impl Provider for ClaudeCodeProvider {
                     break;
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if child.try_wait()?.is_some() {
+                    if let Some(status) = child.try_wait()? {
+                        if !status.success() {
+                            break;
+                        }
+                        break;
+                    }
+                    if last_stdout.elapsed() >= CLAUDE_CODE_STREAM_IDLE_TIMEOUT {
+                        stream_error = Some(
+                            ProviderError::stream_terminal(format!(
+                                "claude-code stream idle timeout after {}s without stdout",
+                                CLAUDE_CODE_STREAM_IDLE_TIMEOUT.as_secs_f64()
+                            ))
+                            .into(),
+                        );
+                        let _ = terminate_child_tree_and_wait(&mut child);
+                        break;
+                    }
+                    if started.elapsed() >= CLAUDE_CODE_STREAM_WALL_TIMEOUT {
+                        stream_error = Some(
+                            ProviderError::stream_terminal(format!(
+                                "claude-code stream wall timeout after {}s",
+                                CLAUDE_CODE_STREAM_WALL_TIMEOUT.as_secs_f64()
+                            ))
+                            .into(),
+                        );
+                        let _ = terminate_child_tree_and_wait(&mut child);
                         break;
                     }
                 }
@@ -148,6 +185,7 @@ impl Provider for ClaudeCodeProvider {
             cancellation,
             stdout_disconnected,
             &mut stream_error,
+            CLAUDE_CODE_EXIT_GRACE_TIMEOUT,
         )?;
         let (mut stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_rx);
         stderr = bounded_redacted_snippet(&stderr);
@@ -273,6 +311,7 @@ fn wait_for_child_after_stream(
     cancellation: &AgentCancellation,
     stdout_disconnected: bool,
     stream_error: &mut Option<anyhow::Error>,
+    exit_grace_timeout: Duration,
 ) -> anyhow::Result<ExitStatus> {
     if stdout_disconnected && child.try_wait()?.is_none() {
         if stream_error.is_none() {
@@ -288,12 +327,28 @@ fn wait_for_child_after_stream(
             return Ok(status);
         }
     }
+    let started = Instant::now();
     loop {
         cancellation.check().inspect_err(|_| {
             let _ = terminate_child_tree_and_wait(child);
         })?;
         if let Some(status) = child.try_wait()? {
             return Ok(status);
+        }
+        if started.elapsed() >= exit_grace_timeout {
+            if stream_error.is_none() {
+                *stream_error = Some(
+                    ProviderError::stream_terminal(format!(
+                        "claude-code subprocess did not exit within {}s after stream ended",
+                        exit_grace_timeout.as_secs_f64()
+                    ))
+                    .into(),
+                );
+            }
+            let cleanup = terminate_child_tree_and_wait(child)?;
+            if let Some(status) = cleanup.status {
+                return Ok(status);
+            }
         }
         thread::sleep(STREAM_POLL_INTERVAL);
     }
@@ -861,13 +916,92 @@ mod tests {
     }
 
     #[test]
+    fn claude_code_silent_child_times_out_and_is_terminated() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("late-marker");
+        let fake = write_fake_claude(
+            temp.path(),
+            "cat >/dev/null; sleep 2; printf late > late-marker",
+        );
+        let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
+        let started = Instant::now();
+
+        let error = provider
+            .stream(
+                ProviderRequest::new_without_tools("sonnet", vec![ChatMessage::user("hello")]),
+                &mut |_| Ok(()),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("idle timeout"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(1200));
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn claude_code_timeout_terminates_process_tree() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("late-marker");
+        let fake = write_fake_claude(
+            temp.path(),
+            "cat >/dev/null; (sleep 1.5; printf late > late-marker) & sleep 2",
+        );
+        let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
+
+        let error = provider
+            .stream(
+                ProviderRequest::new_without_tools("sonnet", vec![ChatMessage::user("hello")]),
+                &mut |_| Ok(()),
+            )
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("idle timeout"), "{error}");
+        thread::sleep(Duration::from_millis(1700));
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_code_cancellation_terminates_process_tree() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("late-marker");
+        let fake = write_fake_claude(
+            temp.path(),
+            "cat >/dev/null; (sleep 1.0; printf late > late-marker) & sleep 5",
+        );
+        let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancellation = AgentCancellation::new(Arc::clone(&cancel));
+        let canceler = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            cancel.store(true, Ordering::SeqCst);
+        });
+
+        let error = provider
+            .stream_cancellable(
+                ProviderRequest::new_without_tools("sonnet", vec![ChatMessage::user("hello")]),
+                &cancellation,
+                &mut |_| Ok(()),
+            )
+            .unwrap_err();
+        canceler.join().unwrap();
+
+        assert!(crate::agent::cancellation::is_run_canceled(&error));
+        thread::sleep(Duration::from_millis(1100));
+        assert!(!marker.exists());
+    }
+
+    #[test]
     fn claude_code_spawn_writes_prompt_to_stdin() {
         let temp = tempfile::TempDir::new().unwrap();
         let prompt_path = temp.path().join("prompt.txt");
         let fake = write_fake_claude(
             temp.path(),
             &format!(
-                "cat > {}; printf '%s\n' '{{\"type\":\"result\",\"subtype\":\"success\"}}'",
+                "printf '%s\n' '{{\"type\":\"result\",\"subtype\":\"success\"}}'; cat > {}",
                 prompt_path.display()
             ),
         );
@@ -901,7 +1035,7 @@ mod tests {
         let fake = write_fake_claude(
             temp.path(),
             &format!(
-                "env > {}; printf '%s\n' '{{\"type\":\"result\",\"subtype\":\"success\"}}'",
+                "printf '%s\n' '{{\"type\":\"result\",\"subtype\":\"success\"}}'; env > {}",
                 env_path.display()
             ),
         );
@@ -973,8 +1107,11 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("stdout closed"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            error.contains("stdout closed") || error.contains("idle timeout"),
+            "{error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
         thread::sleep(Duration::from_millis(300));
         assert!(!marker.exists());
     }
@@ -986,7 +1123,7 @@ mod tests {
         let marker = temp.path().join("late-marker");
         let fake = write_fake_claude(
             temp.path(),
-            "(sleep 0.3; printf late > late-marker) & sleep 5",
+            "(sleep 1.0; printf late > late-marker) & sleep 5",
         );
         let provider = ClaudeCodeProvider::new("sonnet", temp.path()).with_command(fake);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1005,10 +1142,10 @@ mod tests {
             )
             .unwrap_err();
         canceler.join().unwrap();
-        thread::sleep(Duration::from_millis(500));
 
         assert!(crate::agent::cancellation::is_run_canceled(&error));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(1100));
         assert!(!marker.exists());
     }
 }

@@ -211,7 +211,10 @@ struct ContextProjectionTracker<'a> {
     request_input_tokens: usize,
     max_tokens: usize,
     assistant_text: String,
+    pending_delta_text: String,
     bytes_since_recount: usize,
+    projected_output_tokens: usize,
+    projection_source: ContextUsageSource,
     last_emitted_tokens: usize,
 }
 
@@ -233,19 +236,29 @@ impl<'a> ContextProjectionTracker<'a> {
             request_input_tokens,
             max_tokens,
             assistant_text: String::new(),
+            pending_delta_text: String::new(),
             bytes_since_recount: 0,
+            projected_output_tokens: 0,
+            projection_source: ContextUsageSource::FallbackProjection,
             last_emitted_tokens: request_input_tokens,
         }
     }
 
     fn update_after_delta(&mut self, delta: &str) -> Option<OutputEvent> {
         self.assistant_text.push_str(delta);
+        self.pending_delta_text.push_str(delta);
         self.bytes_since_recount = self.bytes_since_recount.saturating_add(delta.len());
         if self.bytes_since_recount < Self::RECOUNT_BYTES {
             return None;
         }
         self.bytes_since_recount = 0;
-        let event = self.project_event();
+        let pending_delta = std::mem::take(&mut self.pending_delta_text);
+        let projection = project_text_tokens(self.provider_id, self.model, &pending_delta);
+        self.projected_output_tokens = self
+            .projected_output_tokens
+            .saturating_add(projection.tokens);
+        self.projection_source = projection.source;
+        let event = self.project_event_from_incremental();
         let current_tokens = event_current_tokens(&event);
         (current_tokens.abs_diff(self.last_emitted_tokens) >= Self::EMIT_TOKEN_DELTA).then(|| {
             self.last_emitted_tokens = current_tokens;
@@ -258,7 +271,8 @@ impl<'a> ContextProjectionTracker<'a> {
             return None;
         }
         self.bytes_since_recount = 0;
-        let event = self.project_event();
+        self.pending_delta_text.clear();
+        let event = self.project_event_exact();
         let current_tokens = event_current_tokens(&event);
         (current_tokens != self.last_emitted_tokens).then(|| {
             self.last_emitted_tokens = current_tokens;
@@ -266,8 +280,22 @@ impl<'a> ContextProjectionTracker<'a> {
         })
     }
 
-    fn project_event(&self) -> OutputEvent {
+    fn project_event_from_incremental(&self) -> OutputEvent {
+        OutputEvent::ContextUsage {
+            current_tokens: self
+                .request_input_tokens
+                .saturating_add(self.projected_output_tokens),
+            max_tokens: self.max_tokens,
+            reasoning_tokens: None,
+            source: self.projection_source,
+            request_sequence: self.request_sequence,
+        }
+    }
+
+    fn project_event_exact(&mut self) -> OutputEvent {
         let projection = project_text_tokens(self.provider_id, self.model, &self.assistant_text);
+        self.projected_output_tokens = projection.tokens;
+        self.projection_source = projection.source;
         OutputEvent::ContextUsage {
             current_tokens: self.request_input_tokens.saturating_add(projection.tokens),
             max_tokens: self.max_tokens,

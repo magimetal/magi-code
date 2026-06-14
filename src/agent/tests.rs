@@ -1,13 +1,14 @@
 use super::*;
 use crate::{
+    context::project_provider_request_input_tokens,
     output::{ActivityKind, ActivityStatus},
-    providers::ProviderEvent,
+    providers::{ProviderEvent, ProviderToolResult},
     sessions::SessionEvent,
 };
 use serde_json::json;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Default)]
@@ -197,34 +198,49 @@ impl Provider for ScriptedProvider {
 }
 
 #[test]
-fn request_token_projection_cache_reuses_only_identical_provider_request() {
-    let request = ProviderRequest::from_conversation(
-        "gpt-5.5",
-        vec![ProviderConversationItem::Message(ChatMessage::user(
-            "hello",
-        ))],
+fn request_token_projection_cache_projects_only_appended_turn_items() {
+    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user(
+        "hello",
+    ))];
+    let first_turn_item = ProviderConversationItem::Message(ChatMessage::assistant("reading"));
+    let second_turn_item = ProviderConversationItem::ToolResult(ProviderToolResult {
+        call_id: "call_1".to_string(),
+        tool_name: "read".to_string(),
+        success: true,
+        output: "file text".to_string(),
+    });
+    let mut turn_items = vec![first_turn_item.clone()];
+    let mut cache = RequestTokenProjectionCache::new("local-ai", "model", &base_items);
+
+    let initial = cache.initial_projection();
+    let first = cache.project_turn_items(&turn_items);
+    let first_again = cache.project_turn_items(&turn_items);
+    turn_items.push(second_turn_item.clone());
+    let second = cache.project_turn_items(&turn_items);
+
+    let full_first = ProviderRequest::from_conversation(
+        "model",
+        base_items
+            .iter()
+            .cloned()
+            .chain(std::iter::once(first_turn_item))
+            .collect(),
     );
-    let mut different_request = request.clone();
-    different_request = different_request.with_parallel_subagents_tool_enabled(false);
-    let mut cache = RequestTokenProjectionCache::default();
-    let calls = AtomicUsize::new(0);
-    let project = |_: &ProviderRequest| {
-        let call = calls.fetch_add(1, Ordering::SeqCst) + 1;
-        ContextTokenCount {
-            tokens: call * 10,
-            source: crate::output::ContextUsageSource::FallbackEstimate,
-        }
-    };
+    let full_second = ProviderRequest::from_conversation(
+        "model",
+        base_items.into_iter().chain(turn_items).collect(),
+    );
 
-    assert_eq!(cache.project_with(&request, project).tokens, 10);
-    assert_eq!(cache.project_with(&request, project).tokens, 10);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-
-    assert_eq!(cache.project_with(&different_request, project).tokens, 20);
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
-
-    assert_eq!(cache.project_with(&request, project).tokens, 30);
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(initial.tokens, 6);
+    assert_eq!(
+        first,
+        project_provider_request_input_tokens("local-ai", &full_first)
+    );
+    assert_eq!(first_again, first);
+    assert_eq!(
+        second,
+        project_provider_request_input_tokens("local-ai", &full_second)
+    );
 }
 
 struct CancelingProvider {
@@ -3084,6 +3100,49 @@ fn streaming_context_usage_projection_updates_during_assistant_delta() {
         })
         .expect("streaming projection event");
     assert!(delta_position < projection_position);
+}
+
+#[test]
+fn streaming_context_usage_projection_counts_pending_delta_batch() {
+    let provider = ScriptedProvider::new(vec![
+        (0..6)
+            .map(|_| ProviderEvent::TextDelta("x".repeat(100)))
+            .chain(std::iter::once(ProviderEvent::Done))
+            .collect(),
+    ]);
+    let agent =
+        AgentSession::new("model", &[], &SkillDiscovery::default()).with_provider_id("local-ai");
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "say hi",
+            None,
+            None,
+            Path::new("."),
+            Some(&mut sink),
+        )
+        .unwrap();
+
+    let projected_tokens = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::ContextUsage {
+                current_tokens,
+                source: crate::output::ContextUsageSource::FallbackProjection,
+                ..
+            } => Some(*current_tokens),
+            _ => None,
+        })
+        .max()
+        .expect("fallback projection event");
+
+    assert!(
+        projected_tokens >= 150,
+        "projected_tokens={projected_tokens}"
+    );
 }
 
 #[test]

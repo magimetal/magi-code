@@ -8,7 +8,8 @@ pub use tokens::{
     ContextBudget, estimate_messages_tokens, estimate_text_tokens, usage_input_tokens,
 };
 pub(crate) use tokens::{
-    ContextTokenCount, project_provider_request_input_tokens, project_text_tokens,
+    ContextTokenCount, project_provider_conversation_items_tokens,
+    project_provider_request_input_tokens, project_text_tokens,
 };
 
 use crate::{

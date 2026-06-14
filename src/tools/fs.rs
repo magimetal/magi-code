@@ -11,6 +11,7 @@ use crate::persistence::atomic_write;
 use serde_json::json;
 use std::{
     fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -241,22 +242,25 @@ impl ToolRuntime {
         if byte_len > FILE_READ_MAX_BYTES {
             anyhow::bail!("file is {byte_len} bytes; read limit is {FILE_READ_MAX_BYTES} bytes");
         }
-        let text = fs::read_to_string(&path)?;
-        let lines = text.lines().collect::<Vec<_>>();
+        let file = fs::File::open(&path)?;
+        let reader = BufReader::new(file);
         let start = offset.saturating_sub(1);
-        let selected = lines
-            .iter()
-            .skip(start)
-            .take(limit)
-            .copied()
-            .collect::<Vec<_>>()
-            .join("\n");
-        let truncated = start + limit < lines.len();
+        let end = start.saturating_add(limit);
+        let mut selected = Vec::new();
+        let mut total_lines = 0usize;
+        for (index, line) in reader.lines().enumerate() {
+            let line = line?;
+            if index >= start && index < end {
+                selected.push(line);
+            }
+            total_lines = index + 1;
+        }
+        let truncated = end < total_lines;
         Ok(ReadFile {
             path,
-            content: selected,
+            content: selected.join("\n"),
             byte_len,
-            total_lines: lines.len(),
+            total_lines,
             truncated,
         })
     }

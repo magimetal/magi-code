@@ -1,3 +1,4 @@
+use crate::tools::process::terminate_child_tree_and_wait;
 use serde::Deserialize;
 use std::{
     fmt, io,
@@ -5,6 +6,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 pub(crate) const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const REPOSITORY: &str = "magimetal/magi-code";
@@ -272,6 +276,10 @@ fn authenticated_git_tags_command() -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "true")
         .env("GIT_SSH_COMMAND", GIT_SSH_COMMAND);
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
     command
 }
 
@@ -290,8 +298,7 @@ fn run_command_with_timeout(
             return child.wait_with_output();
         }
         if start.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = terminate_child_tree_and_wait(&mut child);
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("{description} timed out after {}s", timeout.as_secs()),
@@ -450,8 +457,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_timeout_returns_before_slow_process_can_hang_startup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("late-marker");
         let mut command = Command::new("sh");
-        command.args(["-c", "sleep 1"]);
+        command.args(["-c", "(sleep 0.3; printf late > late-marker) & sleep 1"]);
+        #[cfg(unix)]
+        {
+            command.current_dir(temp.path()).process_group(0);
+        }
 
         let start = Instant::now();
         let error =
@@ -460,6 +473,11 @@ mod tests {
 
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(1));
+        thread::sleep(Duration::from_millis(500));
+        assert!(
+            !marker.exists(),
+            "timeout cleanup must kill descendant ssh/git helper processes"
+        );
     }
 
     #[test]

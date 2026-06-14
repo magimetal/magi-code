@@ -259,7 +259,7 @@ pub(crate) fn execute_switch_session_command(
     session_id: &str,
     receiver: &Receiver<TuiEvent>,
 ) -> anyhow::Result<String> {
-    let sessions = shell_state.session_manager.list()?;
+    let sessions = shell_state.session_manager.list_metadata_activity()?;
     if !sessions
         .iter()
         .any(|session| session.id() == session_id && session.path().exists())

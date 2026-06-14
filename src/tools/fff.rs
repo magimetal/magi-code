@@ -20,6 +20,8 @@ use std::{
     time::Duration,
 };
 
+const FFF_INDEX_CACHE_LIMIT: usize = 16;
+
 #[derive(Debug, Default)]
 pub(super) struct FffSearchService {
     indexes: Mutex<HashMap<PathBuf, Arc<FffIndex>>>,
@@ -136,6 +138,7 @@ impl FffSearchService {
         if let Some(index) = indexes.get(cwd) {
             return Ok(Arc::clone(index));
         }
+        evict_one_index_if_full(&mut indexes, cwd);
         let index = Arc::new(FffIndex::new(cwd.to_path_buf(), false)?);
         indexes.insert(cwd.to_path_buf(), Arc::clone(&index));
         Ok(index)
@@ -149,6 +152,7 @@ impl FffSearchService {
         if let Some(index) = indexes.get(cwd) {
             return Ok(Arc::clone(index));
         }
+        evict_one_index_if_full(&mut indexes, cwd);
         let index = Arc::new(FffIndex::new(cwd.to_path_buf(), true)?);
         indexes.insert(cwd.to_path_buf(), Arc::clone(&index));
         Ok(index)
@@ -238,6 +242,16 @@ pub(super) struct FffContentSearchResult {
 pub(super) enum FffPathKind {
     File,
     Directory,
+}
+
+fn evict_one_index_if_full(indexes: &mut HashMap<PathBuf, Arc<FffIndex>>, next_key: &Path) {
+    if indexes.len() < FFF_INDEX_CACHE_LIMIT || indexes.contains_key(next_key) {
+        return;
+    }
+    let Some(evicted) = indexes.keys().next().cloned() else {
+        return;
+    };
+    indexes.remove(&evicted);
 }
 
 #[derive(Debug)]
@@ -714,6 +728,55 @@ mod tests {
         service.path_search(request(temp.path().join("."))).unwrap();
 
         assert_eq!(service.index_count(), 1);
+    }
+
+    #[test]
+    fn service_bounds_path_index_cache() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let service = FffSearchService::default();
+
+        for index in 0..(FFF_INDEX_CACHE_LIMIT + 2) {
+            let dir = temp.path().join(format!("scope-{index}"));
+            fs::create_dir(&dir).unwrap();
+            service
+                .path_search(FffPathSearchRequest {
+                    cwd: dir,
+                    query: "none".to_string(),
+                    path_filter: None,
+                    kind: FffFindKind::Files,
+                    offset: 0,
+                    limit: 1,
+                    wait: Duration::from_millis(1),
+                })
+                .unwrap();
+        }
+
+        assert_eq!(service.index_count(), FFF_INDEX_CACHE_LIMIT);
+    }
+
+    #[test]
+    fn service_bounds_content_index_cache() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let service = FffSearchService::default();
+
+        for index in 0..(FFF_INDEX_CACHE_LIMIT + 2) {
+            let dir = temp.path().join(format!("scope-{index}"));
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("file.txt"), "needle\n").unwrap();
+            service
+                .content_search(FffContentSearchRequest {
+                    cwd: dir,
+                    path_filter: None,
+                    pattern: "needle".to_string(),
+                    mode: FffContentSearchMode::PlainText,
+                    limit: 1,
+                    context: 0,
+                    wait: Duration::from_millis(1),
+                })
+                .unwrap();
+        }
+
+        assert_eq!(service.content_index_count(), FFF_INDEX_CACHE_LIMIT);
     }
 
     #[test]

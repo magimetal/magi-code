@@ -68,6 +68,7 @@ pub(crate) struct ContextTokenCount {
     pub(crate) source: ContextUsageSource,
 }
 
+#[cfg(test)]
 pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
     request
         .conversation_items()
@@ -80,15 +81,29 @@ pub(crate) fn project_provider_request_input_tokens(
     provider_id: &str,
     request: &ProviderRequest,
 ) -> ContextTokenCount {
-    let Some(bpe) = tokenizer_for_provider_model(provider_id, &request.model) else {
+    project_provider_conversation_items_tokens(
+        provider_id,
+        &request.model,
+        request.conversation_items(),
+    )
+}
+
+pub(crate) fn project_provider_conversation_items_tokens(
+    provider_id: &str,
+    model: &str,
+    items: &[ProviderConversationItem],
+) -> ContextTokenCount {
+    let Some(bpe) = tokenizer_for_provider_model(provider_id, model) else {
         return ContextTokenCount {
-            tokens: estimate_provider_request_input_tokens(request),
+            tokens: items
+                .iter()
+                .map(fallback_estimate_conversation_item_tokens)
+                .sum(),
             source: ContextUsageSource::FallbackEstimate,
         };
     };
     ContextTokenCount {
-        tokens: request
-            .conversation_items()
+        tokens: items
             .iter()
             .map(|item| tokenizer_count_conversation_item_tokens(bpe, item))
             .sum(),

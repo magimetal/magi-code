@@ -15,8 +15,8 @@ pub(super) struct AgentTurnState {
 }
 
 impl AgentTurnState {
-    pub(super) fn request_items(&self) -> Vec<ProviderConversationItem> {
-        self.current_turn_items.clone()
+    pub(super) fn request_items_slice(&self) -> &[ProviderConversationItem] {
+        &self.current_turn_items
     }
 
     pub(super) fn iteration(&self) -> usize {

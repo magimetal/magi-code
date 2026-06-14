@@ -1,13 +1,34 @@
-use crate::update_check::{CURRENT_VERSION, UpdateCheckResult, check_github_releases};
+use crate::{
+    tools::process::{
+        recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
+    },
+    update_check::{CURRENT_VERSION, UpdateCheckResult, check_github_releases},
+};
 use anyhow::{Context, Result};
 use regex::Regex;
-use std::{fmt, io::Write, process::Command};
+use std::{
+    fmt,
+    io::Write,
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 type ReleaseSource<'a> = dyn Fn() -> UpdateCheckResult + 'a;
 type CommandRunner<'a> = dyn Fn(&InstallCommand) -> Result<CommandOutput> + 'a;
 
 pub(crate) const AUTHENTICATED_GIT_URL: &str = "ssh://git@github.com/magimetal/magi-code.git";
 const PACKAGE_NAME: &str = env!("CARGO_PKG_NAME");
 const OUTPUT_LIMIT_BYTES: usize = 16 * 1024;
+#[cfg(not(test))]
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
+#[cfg(test)]
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(1);
+const UPDATE_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const GIT_SSH_COMMAND: &str = "ssh -o BatchMode=yes -o NumberOfPasswordPrompts=0 -o StrictHostKeyChecking=yes -o ConnectTimeout=2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstallCommand {
@@ -119,15 +140,115 @@ pub(crate) fn run_with<W: Write>(
 }
 
 fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
-    let output = Command::new(command.program())
-        .args(command.args())
-        .output()
+    let mut command_process = install_process(command);
+    let mut child = command_process
+        .spawn()
         .with_context(|| "cargo install process failed to start")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("cargo install stdout pipe unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("cargo install stderr pipe unavailable"))?;
+    let stdout_truncated = Arc::new(AtomicBool::new(false));
+    let stderr_truncated = Arc::new(AtomicBool::new(false));
+    let stdout_rx =
+        spawn_bounded_pipe_reader(stdout, OUTPUT_LIMIT_BYTES, Arc::clone(&stdout_truncated));
+    let stderr_rx =
+        spawn_bounded_pipe_reader(stderr, OUTPUT_LIMIT_BYTES, Arc::clone(&stderr_truncated));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() >= UPDATE_TIMEOUT {
+            let cleanup = terminate_child_tree_and_wait(&mut child)?;
+            let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_rx);
+            let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_rx);
+            let mut stderr = annotate_bounded_output(
+                stderr,
+                stderr_truncated.load(Ordering::Relaxed),
+                stderr_reader_timed_out,
+            );
+            if let Some(warning) = cleanup.cleanup_warning {
+                if !stderr.is_empty() {
+                    stderr.push('\n');
+                }
+                stderr.push_str(&warning);
+            }
+            if !stderr.is_empty() {
+                stderr.push('\n');
+            }
+            stderr.push_str(&format!(
+                "cargo install timed out after {}s and was terminated",
+                UPDATE_TIMEOUT.as_secs_f64()
+            ));
+            return Ok(CommandOutput::new(
+                cleanup
+                    .status
+                    .and_then(|status| status.code())
+                    .unwrap_or(124),
+                annotate_bounded_output(
+                    stdout,
+                    stdout_truncated.load(Ordering::Relaxed),
+                    stdout_reader_timed_out,
+                ),
+                stderr,
+            ));
+        }
+        thread::sleep(UPDATE_POLL_INTERVAL);
+    };
+    let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_rx);
+    let (stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_rx);
     Ok(CommandOutput::new(
-        output.status.code().unwrap_or(1),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+        status.code().unwrap_or(1),
+        annotate_bounded_output(
+            stdout,
+            stdout_truncated.load(Ordering::Relaxed),
+            stdout_reader_timed_out,
+        ),
+        annotate_bounded_output(
+            stderr,
+            stderr_truncated.load(Ordering::Relaxed),
+            stderr_reader_timed_out,
+        ),
     ))
+}
+
+fn install_process(command: &InstallCommand) -> Command {
+    let mut command_process = Command::new(command.program());
+    command_process
+        .args(command.args())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "true")
+        .env("GIT_SSH_COMMAND", GIT_SSH_COMMAND);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command_process.process_group(0);
+    }
+    command_process
+}
+
+fn annotate_bounded_output(mut output: String, truncated: bool, reader_timed_out: bool) -> String {
+    if truncated {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str("[output truncated while process was running]");
+    }
+    if reader_timed_out {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str("[output reader timed out]");
+    }
+    output
 }
 
 fn truncate_output(text: &str) -> String {
@@ -182,6 +303,86 @@ mod tests {
             version: tag.trim_start_matches('v').to_string(),
             command: "ignored".to_string(),
         })
+    }
+
+    fn write_fake_command(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
+        let path = dir.join("fake-cargo.sh");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn cargo_install_process_is_non_interactive_for_git_and_ssh() {
+        let command = InstallCommand::for_tag("v1.2.3");
+        let process = install_process(&command);
+        let envs = process
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        assert_eq!(
+            envs.get("GIT_TERMINAL_PROMPT"),
+            Some(&Some("0".to_string()))
+        );
+        assert_eq!(envs.get("GIT_ASKPASS"), Some(&Some("true".to_string())));
+        let ssh_command = envs
+            .get("GIT_SSH_COMMAND")
+            .and_then(Option::as_deref)
+            .expect("GIT_SSH_COMMAND should be configured");
+        assert!(ssh_command.contains("BatchMode=yes"));
+        assert!(ssh_command.contains("NumberOfPasswordPrompts=0"));
+        assert!(ssh_command.contains("StrictHostKeyChecking=yes"));
+        assert!(ssh_command.contains("ConnectTimeout=2"));
+    }
+
+    #[test]
+    fn updater_bounds_child_output() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let fake = write_fake_command(temp.path(), "head -c 20000 /dev/zero | tr '\\0' x; exit 7");
+        let output = run_cargo_install(&InstallCommand {
+            program: fake.display().to_string(),
+            args: Vec::new(),
+        })
+        .unwrap();
+
+        assert_eq!(output.status, 7);
+        assert!(output.stdout.contains("output truncated"));
+        assert!(output.stdout.len() < OUTPUT_LIMIT_BYTES + 256);
+    }
+
+    #[test]
+    fn updater_timeout_terminates_process_tree() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("late-marker");
+        let marker_target = marker.display();
+        let fake = write_fake_command(
+            temp.path(),
+            &format!("(sleep 1.5; printf late > {marker_target}) & sleep 5"),
+        );
+        let started = std::time::Instant::now();
+        let output = run_cargo_install(&InstallCommand {
+            program: fake.display().to_string(),
+            args: Vec::new(),
+        })
+        .unwrap();
+
+        assert_eq!(output.status, 124);
+        assert!(output.stderr.contains("timed out"), "{}", output.stderr);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        assert!(!marker.exists());
     }
 
     #[test]

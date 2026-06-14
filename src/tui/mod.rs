@@ -97,6 +97,7 @@ pub(crate) enum TuiEvent {
     Activity(ActivityEvent),
     Error(String),
     ModelCatalog {
+        request_id: u64,
         result: Result<crate::model_catalog::CatalogForUi, String>,
         visible_rows: usize,
     },
@@ -604,9 +605,14 @@ fn apply_control_event_to_state(
             state.status = error;
         }
         TuiEvent::ModelCatalog {
+            request_id,
             result: catalog_result,
             visible_rows,
         } => {
+            if state.pending_model_catalog_request_id != Some(request_id) {
+                return;
+            }
+            state.pending_model_catalog_request_id = None;
             result.model_catalog_finished = true;
             match catalog_result {
                 Ok(catalog) => {
@@ -924,6 +930,7 @@ struct MissionControlApp {
     active_run: bool,
     worker: Option<WorkerState>,
     model_catalog_loading: bool,
+    next_model_catalog_request_id: u64,
 }
 
 impl MissionControlApp {
@@ -952,6 +959,7 @@ impl MissionControlApp {
             active_run: false,
             worker: None,
             model_catalog_loading: false,
+            next_model_catalog_request_id: 0,
         }
     }
 
@@ -2467,6 +2475,9 @@ impl MissionControlApp {
     ) {
         ui_state.status = "loading model catalogs…".to_string();
         self.model_catalog_loading = true;
+        self.next_model_catalog_request_id += 1;
+        let request_id = self.next_model_catalog_request_id;
+        ui_state.pending_model_catalog_request_id = Some(request_id);
         let paths = self.config.paths.clone();
         let sender = self.events.clone();
         thread::spawn(move || {
@@ -2482,12 +2493,13 @@ impl MissionControlApp {
             let visible_rows = model_picker_visible_rows(terminal_area, notice.is_some());
             let result = Ok(crate::model_catalog::CatalogForUi {
                 entries: agg.entries,
-                stale: false,
+                stale: agg.stale,
                 notice,
             });
             let _ = send_critical(
                 &sender,
                 TuiEvent::ModelCatalog {
+                    request_id,
                     result,
                     visible_rows,
                 },
@@ -2761,10 +2773,12 @@ mod tests {
         let mut ui_state = state::MissionControlState {
             provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
             model: "gpt-5".to_string(),
+            pending_model_catalog_request_id: Some(7),
             ..Default::default()
         };
         sender
             .send(TuiEvent::ModelCatalog {
+                request_id: 7,
                 result: Ok(crate::model_catalog::CatalogForUi {
                     entries: (0..6)
                         .map(|index| {
@@ -2783,9 +2797,86 @@ mod tests {
         let result = drain_tui_events(&receiver, &mut ui_state);
 
         assert!(result.changed);
+        assert_eq!(ui_state.pending_model_catalog_request_id, None);
         let picker = ui_state.modals.model_picker.as_ref().unwrap();
         assert_eq!(picker.selected, 5);
         assert_eq!(picker.scroll, 4);
+    }
+
+    #[test]
+    fn model_catalog_stale_cache_sets_stale_status() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut ui_state = state::MissionControlState {
+            pending_model_catalog_request_id: Some(11),
+            ..Default::default()
+        };
+        sender
+            .send(TuiEvent::ModelCatalog {
+                request_id: 11,
+                result: Ok(crate::model_catalog::CatalogForUi {
+                    entries: vec![crate::model_catalog::ModelCatalogEntry::new_codex(
+                        "gpt-stale",
+                    )],
+                    stale: true,
+                    notice: Some("using stale openai-codex model catalog".to_string()),
+                }),
+                visible_rows: 4,
+            })
+            .unwrap();
+
+        let result = drain_tui_events(&receiver, &mut ui_state);
+
+        assert!(result.changed);
+        assert_eq!(ui_state.pending_model_catalog_request_id, None);
+        assert_eq!(ui_state.status, "model catalog loaded from stale cache");
+        assert_eq!(
+            ui_state
+                .modals
+                .model_picker
+                .as_ref()
+                .unwrap()
+                .notice
+                .as_deref(),
+            Some("using stale openai-codex model catalog")
+        );
+    }
+
+    #[test]
+    fn stale_model_catalog_event_does_not_mutate_picker() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut ui_state = state::MissionControlState {
+            pending_model_catalog_request_id: Some(2),
+            ..Default::default()
+        };
+        ui_state.open_model_picker(
+            vec![crate::model_catalog::ModelCatalogEntry::new_codex(
+                "gpt-current",
+            )],
+            Some("current notice".to_string()),
+            4,
+        );
+        sender
+            .send(TuiEvent::ModelCatalog {
+                request_id: 1,
+                result: Ok(crate::model_catalog::CatalogForUi {
+                    entries: vec![crate::model_catalog::ModelCatalogEntry::new_codex(
+                        "gpt-stale",
+                    )],
+                    stale: false,
+                    notice: Some("stale notice".to_string()),
+                }),
+                visible_rows: 4,
+            })
+            .unwrap();
+
+        let result = drain_tui_events(&receiver, &mut ui_state);
+
+        assert!(!result.model_catalog_finished);
+        assert_eq!(ui_state.pending_model_catalog_request_id, Some(2));
+        assert_eq!(ui_state.status, "");
+        let picker = ui_state.modals.model_picker.as_ref().unwrap();
+        assert_eq!(picker.entries[0].model, "gpt-current");
+        assert_eq!(picker.notice.as_deref(), Some("current notice"));
     }
 
     fn test_paths(root: &std::path::Path) -> crate::config::McPaths {

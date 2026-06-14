@@ -118,11 +118,13 @@ impl ToolRuntime {
         let args = args.validate()?;
         let transport = BrowserTransport::from_args(&args);
         let parsed = parse_command(&args.command)?;
-        let browser_lock = self
-            .browser_state
-            .lock()
-            .expect("browser state mutex poisoned");
-        let browser_name = browser_lock.name.clone();
+        let browser_name = {
+            let browser_lock = self
+                .browser_state
+                .lock()
+                .expect("browser state mutex poisoned");
+            browser_lock.name.clone()
+        };
         let built = build_command(&parsed, &browser_name)?;
         cancellation.check()?;
         let temp = TempScriptDir::create(&built.script)?;
@@ -138,7 +140,10 @@ impl ToolRuntime {
         if let Ok(tool_result) = &mut result {
             merge_cleanup_warning(tool_result, temp_cleanup_warning);
             if tool_result.success {
-                let mut state = browser_lock;
+                let mut state = self
+                    .browser_state
+                    .lock()
+                    .expect("browser state mutex poisoned");
                 state.used_browser = true;
                 state.page_open = built.action != "close";
             }
@@ -1041,7 +1046,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn runtime_concurrent_calls_serialize_on_browser_state() {
+    fn runtime_concurrent_calls_do_not_hold_browser_state_mutex_across_process() {
         let temp = tempfile::TempDir::new().unwrap();
         let fake = temp.path().join("dev-browser");
         let log = temp.path().join("order.log");
@@ -1086,7 +1091,7 @@ mod tests {
         let order = fs::read_to_string(log).unwrap();
         assert_eq!(
             order.lines().collect::<Vec<_>>(),
-            vec!["start", "end", "start", "end"]
+            vec!["start", "start", "end", "end"]
         );
     }
 

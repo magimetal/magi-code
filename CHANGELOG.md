@@ -6,6 +6,26 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added a `cargo-deny` supply-chain policy and CI gate for advisories, licenses, sources, yanked crates, wildcard dependencies, and duplicate-version warnings.
+
+### Changed
+
+- Reduced active-turn token projection overhead by estimating streamed assistant deltas incrementally and caching base conversation token counts across tool continuations.
+- Reduced session-listing and tool hot-path overhead with streaming session timestamp scans, metadata-only TUI session checks, bounded scoped FFF index caches, and streaming file reads.
+- Tightened dependency feature posture by disabling default `chrono` features and moving the direct `thiserror` dependency to v2 while documenting accepted native/pre-release transitive dependency risk.
+
+### Fixed
+
+- Fixed Claude Code provider, provider transport, subagent scheduler, self-update, and update-check cleanup paths so silent subprocesses, cancellations, timeouts, and descendant processes are bounded more reliably.
+- Fixed Mission Control model-catalog background loading so stale superseded results cannot mutate the current picker state.
+- Fixed browser tool execution so the shared browser state lock is not held while the external `dev-browser` subprocess runs.
+
+### Documentation
+
+- Added ADR-0036 and the completed source-audit repair plan documenting the supply-chain gate and accepted native/pre-release dependency policy.
+
 ## [0.33.0] - 2026-06-13
 
 ### Added

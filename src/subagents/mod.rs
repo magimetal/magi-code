@@ -42,6 +42,7 @@ const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration
 
 const DEFAULT_SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const DEFAULT_SCHEDULER_STALL_AFTER: Duration = Duration::from_secs(300);
+const DEFAULT_WORKER_SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
 const SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
 const SUBAGENT_RESULT_ERROR_CHAR_LIMIT: usize = 8_000;
 const SUBAGENT_TRUNCATION_MARKER: &str = "\n[subagent result truncated: original_chars=";
@@ -440,8 +441,9 @@ impl SubagentScheduler {
 
     fn run(mut self) -> anyhow::Result<ParallelSubagentsOutput> {
         let (sender, receiver) = mpsc::channel();
+        let mut workers = Vec::new();
         for _ in 0..self.concurrency {
-            Self::spawn_worker(
+            workers.push(Self::spawn_worker(
                 Arc::clone(&self.queue),
                 self.config.clone(),
                 self.batch_id.clone(),
@@ -450,7 +452,7 @@ impl SubagentScheduler {
                     .iter()
                     .map(|state| state.finisher.clone())
                     .collect(),
-            );
+            ));
         }
         drop(sender);
 
@@ -482,6 +484,9 @@ impl SubagentScheduler {
         }
 
         self.config.cancellation.check()?;
+        if observed_stall && !self.wait_for_worker_shutdown(&mut workers, &receiver, &mut results) {
+            annotate_shutdown_pending(&mut results);
+        }
         if let Some(error) = worker_error {
             return Err(error);
         }
@@ -501,7 +506,7 @@ impl SubagentScheduler {
         batch_id: ActivityId,
         sender: mpsc::Sender<WorkerEvent>,
         finishers: Vec<TaskActivityFinisher>,
-    ) {
+    ) -> thread::JoinHandle<()> {
         thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 Self::run_worker(queue, config, batch_id, sender.clone(), finishers)
@@ -517,7 +522,29 @@ impl SubagentScheduler {
                     ));
                 }
             }
-        });
+        })
+    }
+
+    fn wait_for_worker_shutdown(
+        &mut self,
+        workers: &mut Vec<thread::JoinHandle<()>>,
+        receiver: &mpsc::Receiver<WorkerEvent>,
+        results: &mut [Option<SubagentTaskResult>],
+    ) -> bool {
+        let deadline = Instant::now() + DEFAULT_WORKER_SHUTDOWN_GRACE;
+        let mut remaining = usize::MAX;
+        while Instant::now() < deadline {
+            while let Ok(event) = receiver.try_recv() {
+                let _ = self.apply_worker_event(event, results, &mut remaining);
+            }
+            join_finished_workers(workers);
+            if workers.is_empty() {
+                return true;
+            }
+            thread::sleep(self.wait.poll_interval.min(Duration::from_millis(10)));
+        }
+        join_finished_workers(workers);
+        workers.is_empty()
     }
 
     fn run_worker(
@@ -734,6 +761,33 @@ impl SubagentScheduler {
                 result.ok_or_else(|| anyhow::anyhow!("subagent result missing at index {index}"))
             })
             .collect()
+    }
+}
+
+fn annotate_shutdown_pending(results: &mut [Option<SubagentTaskResult>]) {
+    for result in results.iter_mut().flatten() {
+        if result.status != SubagentStatus::Failed {
+            continue;
+        }
+        let Some(error) = &mut result.error else {
+            continue;
+        };
+        if error.contains("worker still shutting down") {
+            continue;
+        }
+        error.push_str("; cancellation requested and worker still shutting down");
+    }
+}
+
+fn join_finished_workers(workers: &mut Vec<thread::JoinHandle<()>>) {
+    let mut index = 0;
+    while index < workers.len() {
+        if workers[index].is_finished() {
+            let handle = workers.swap_remove(index);
+            let _ = handle.join();
+        } else {
+            index += 1;
+        }
     }
 }
 

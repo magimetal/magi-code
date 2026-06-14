@@ -122,12 +122,19 @@ where
     F: FnOnce() -> anyhow::Result<T> + Send + 'static,
 {
     let (sender, receiver) = mpsc::sync_channel(1);
-    thread::spawn(move || {
-        let _ = sender.send(operation());
-    });
+    let worker = thread::Builder::new()
+        .name("provider-header-wait".to_string())
+        .spawn(move || {
+            let _ = sender.send(operation());
+        })
+        .map_err(|error| ProviderError::transport(error.to_string()))?;
 
     match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
-        Ok(result) => result,
+        Ok(result) => {
+            let mut worker = Some(worker);
+            join_provider_worker_if_finished(&mut worker);
+            result
+        }
         Err(mpsc::RecvTimeoutError::Timeout) => Err(ProviderError::transport(format!(
             "provider response header timeout after {}s without bytes",
             idle_timeout.as_secs()
@@ -144,6 +151,17 @@ where
             "provider response header wait worker disconnected".to_string(),
         )
         .into()),
+    }
+}
+
+fn join_provider_worker_if_finished(worker: &mut Option<thread::JoinHandle<()>>) {
+    let Some(handle) = worker.take() else {
+        return;
+    };
+    if handle.is_finished() {
+        let _ = handle.join();
+    } else {
+        *worker = Some(handle);
     }
 }
 
@@ -184,30 +202,39 @@ where
     R: Read + Send + 'static,
 {
     let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
-    // Blocking reads cannot be force-cancelled safely. The caller is still released
-    // after the idle window; the worker exits when the read returns or the stream ends.
-    thread::spawn(move || {
-        let mut buffer = [0_u8; 8192];
-        loop {
-            let message = match reader.read(&mut buffer) {
-                Ok(0) => Ok(Vec::new()),
-                Ok(read) => Ok(buffer[..read].to_vec()),
-                Err(error) => Err(error),
-            };
-            let done = matches!(&message, Ok(bytes) if bytes.is_empty()) || message.is_err();
-            if sender.send(message).is_err() || done {
-                break;
+    let worker = thread::Builder::new()
+        .name("provider-stream-reader".to_string())
+        .spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            loop {
+                let message = match reader.read(&mut buffer) {
+                    Ok(0) => Ok(Vec::new()),
+                    Ok(read) => Ok(buffer[..read].to_vec()),
+                    Err(error) => Err(error),
+                };
+                let done = matches!(&message, Ok(bytes) if bytes.is_empty()) || message.is_err();
+                if sender.send(message).is_err() || done {
+                    break;
+                }
             }
-        }
-    });
+        })
+        .map_err(|error| ProviderError::transport(error.to_string()))?;
 
+    let mut worker = Some(worker);
     let mut pending_utf8 = Vec::new();
     loop {
         match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
-            Ok(Ok(bytes)) if bytes.is_empty() => break,
+            Ok(Ok(bytes)) if bytes.is_empty() => {
+                join_provider_worker_if_finished(&mut worker);
+                break;
+            }
             Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
-            Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
+            Ok(Err(error)) => {
+                join_provider_worker_if_finished(&mut worker);
+                return Err(ProviderError::transport(error.to_string()).into());
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                join_provider_worker_if_finished(&mut worker);
                 return Err(ProviderError::stream_terminal(format!(
                     "provider stream idle timeout after {}s without bytes",
                     idle_timeout.as_secs()
@@ -215,10 +242,14 @@ where
                 .into());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
+                join_provider_worker_if_finished(&mut worker);
                 cancellation.check()?;
                 break;
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                join_provider_worker_if_finished(&mut worker);
+                break;
+            }
         }
     }
     if !pending_utf8.is_empty() {
