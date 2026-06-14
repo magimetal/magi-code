@@ -77,6 +77,47 @@ pub struct SlashCommand {
     pub kind: CommandKind,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParsedSlashCommand<'a> {
+    Empty,
+    Prompt(&'a str),
+    BuiltIn {
+        command: BuiltInCommand,
+        arg: Option<&'a str>,
+    },
+    Unknown {
+        token: &'a str,
+    },
+}
+
+pub(crate) fn parse_slash_command<'a>(
+    input: &'a str,
+    commands: &CommandRegistry,
+) -> ParsedSlashCommand<'a> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return ParsedSlashCommand::Empty;
+    }
+    if !trimmed.starts_with('/') {
+        return ParsedSlashCommand::Prompt(trimmed);
+    }
+    let (token, arg) = split_slash_command(trimmed);
+    match commands.get(token).map(|command| &command.kind) {
+        Some(CommandKind::BuiltIn(command)) => ParsedSlashCommand::BuiltIn {
+            command: *command,
+            arg,
+        },
+        None => ParsedSlashCommand::Unknown { token },
+    }
+}
+
+fn split_slash_command(input: &str) -> (&str, Option<&str>) {
+    input
+        .split_once(char::is_whitespace)
+        .map(|(token, arg)| (token, Some(arg.trim()).filter(|arg| !arg.is_empty())))
+        .unwrap_or((input, None))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandRegistry {
     commands: BTreeMap<String, SlashCommand>,
@@ -120,6 +161,48 @@ mod tests {
     use crate::skills::{SkillRoots, discover_skills};
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn slash_command_parser_is_canonical_for_shell_and_tui() {
+        let registry = CommandRegistry::mvp();
+        assert_eq!(
+            parse_slash_command("", &registry),
+            ParsedSlashCommand::Empty
+        );
+        assert_eq!(
+            parse_slash_command("  \n  ", &registry),
+            ParsedSlashCommand::Empty
+        );
+        assert_eq!(
+            parse_slash_command("  hello  ", &registry),
+            ParsedSlashCommand::Prompt("hello")
+        );
+        assert_eq!(
+            parse_slash_command(" /login openai-codex ", &registry),
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Login,
+                arg: Some("openai-codex")
+            }
+        );
+        assert_eq!(
+            parse_slash_command("/compact keep file paths", &registry),
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::Compact,
+                arg: Some("keep file paths")
+            }
+        );
+        assert_eq!(
+            parse_slash_command("/new\ntext", &registry),
+            ParsedSlashCommand::BuiltIn {
+                command: BuiltInCommand::New,
+                arg: Some("text")
+            }
+        );
+        assert_eq!(
+            parse_slash_command("/missing arg", &registry),
+            ParsedSlashCommand::Unknown { token: "/missing" }
+        );
+    }
 
     #[test]
     fn command_registry_registers_mvp_builtins() {
