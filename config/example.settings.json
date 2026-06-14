@@ -16,9 +16,6 @@
   ],
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
-  "tui": {
-    "effects": "standard"
-  },
   "integrations": {
     "herdr": {
       "enabled": false

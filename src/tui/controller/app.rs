@@ -126,21 +126,15 @@ impl MissionControlApp {
         let mut pending_input_events = VecDeque::new();
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
-        let mut last_effect_draw = Instant::now() - EFFECT_FRAME_INTERVAL;
         let mut clipboard = input::clipboard::Osc52Clipboard;
-        let mut effects = effects::TuiEffects::new(configured_tui_effect_mode(&self.config));
         let mut pacer = VisualPacer::default();
         loop {
             let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
             if self.handle_git_refresh_drain(&mut state, &drain_result) {
                 redraw_intent.request_immediate();
             }
-            let mut assistant_reveal_from_worker_fallback = false;
             if drain_result.run_finished {
-                let worker_finished = self.join_completed_worker(&mut state);
-                assistant_reveal_from_worker_fallback |= worker_finished
-                    && state.status == "run complete"
-                    && has_current_run_completed_assistant_entry(&state);
+                self.join_completed_worker(&mut state);
                 self.active_run = false;
             }
             if self
@@ -148,10 +142,7 @@ impl MissionControlApp {
                 .as_ref()
                 .is_some_and(|worker| worker.handle.is_finished())
             {
-                let worker_finished = self.finish_worker_if_ready(&mut state);
-                assistant_reveal_from_worker_fallback |= worker_finished
-                    && state.status == "run complete"
-                    && has_current_run_completed_assistant_entry(&state);
+                self.finish_worker_if_ready(&mut state);
                 redraw_intent.request_immediate();
             }
             if drain_result.changed {
@@ -159,22 +150,6 @@ impl MissionControlApp {
             }
             if drain_result.model_catalog_finished {
                 self.model_catalog_loading = false;
-            }
-            effects.trigger_activity_completion_batch(
-                last_area,
-                &state,
-                &drain_result.activity_completions,
-            );
-            effects.trigger_activity_movement_batch(
-                last_area,
-                &state,
-                &drain_result.activity_movements,
-            );
-            if drain_result.transcript_card_arrival {
-                effects.trigger_latest_transcript_card(last_area, &state);
-            }
-            if drain_result.assistant_reveal || assistant_reveal_from_worker_fallback {
-                effects.trigger_assistant_reveal(last_area, &state);
             }
             if state.expire_toast(Instant::now()) {
                 redraw_intent.request_immediate();
@@ -184,18 +159,11 @@ impl MissionControlApp {
                 last_prompt_cursor_blink = Instant::now();
                 redraw_intent.request_immediate();
             }
-            effects.sync_running_prompt(state.running_prompt.is_some(), last_area, &state);
-            effects.update_timers();
-            let effects_need_redraw = effects.needs_redraw();
-            if should_draw_frame(redraw_intent, effects_need_redraw, last_effect_draw) {
-                let effect_elapsed = effects.begin_frame();
-                let effect_frame = effects.frame();
+            if should_draw_frame(redraw_intent) {
                 terminal.draw(|frame| {
                     last_area = frame.area();
-                    render::draw_with_effects(frame, &state, effect_frame);
-                    effects.process_after_draw(effect_elapsed, frame, &state);
+                    render::draw(frame, &state);
                 })?;
-                last_effect_draw = Instant::now();
                 redraw_intent.clear();
             }
             let poll_interval = event_poll_interval(PollTimeoutContext {
@@ -203,10 +171,8 @@ impl MissionControlApp {
                 worker_active: self.worker.is_some(),
                 model_catalog_loading: self.model_catalog_loading,
                 pending_visual_pacer: pacer.has_pending(),
-                effects_active: effects.needs_redraw(),
                 toast_active: state.toast.is_some(),
                 prompt_cursor_blink_due: prompt_cursor_blink_due(&state, last_prompt_cursor_blink),
-                running_status_animation_active: effects.running_prompt_animating(),
                 pending_throttled_redraw: redraw_intent.is_throttled(),
             });
             let input_event = if let Some(event) = pending_input_events.pop_front() {
@@ -228,11 +194,9 @@ impl MissionControlApp {
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
-                            if self.submit_with_pacer(
+                            self.submit_with_pacer(
                                 prompt, &mut state, &receiver, last_area, &mut pacer,
-                            ) {
-                                effects.trigger_prompt_submit(last_area, &state);
-                            }
+                            );
                         }
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
@@ -361,9 +325,7 @@ impl MissionControlApp {
                     if state.session_picker_visible() {
                         self.refresh_selected_session_preview(&mut state);
                     }
-                    if state.focus_pane != focus_before {
-                        effects.trigger_focus_border(last_area, &state);
-                    }
+                    let _ = focus_before;
                     redraw_intent.request_immediate();
                 }
                 crossterm::event::Event::Paste(text) => {
@@ -415,9 +377,7 @@ impl MissionControlApp {
                         self.refresh_git_pane(&mut state, reason);
                         redraw_intent.request_immediate();
                     }
-                    if state.focus_pane != focus_before {
-                        effects.trigger_focus_border(last_area, &state);
-                    }
+                    let _ = focus_before;
                 }
                 crossterm::event::Event::Resize(_, _) => redraw_intent.request_immediate(),
                 _ => {}

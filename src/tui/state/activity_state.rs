@@ -259,45 +259,6 @@ use super::MissionControlState;
 use crate::tui::activity::{self, ActivityNode};
 use std::collections::HashSet;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ActivityCompletionTrigger {
-    pub(crate) id: ActivityId,
-    pub(crate) status: ActivityStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ActivityMovementTrigger {
-    pub(crate) id: ActivityId,
-}
-
-impl ActivityMovementTrigger {
-    pub(crate) fn new(id: ActivityId) -> Self {
-        Self { id }
-    }
-}
-
-impl ActivityCompletionTrigger {
-    fn from_transition(
-        id: &ActivityId,
-        previous: Option<ActivityStatus>,
-        next: ActivityStatus,
-    ) -> Option<Self> {
-        (previous.is_some_and(is_non_terminal_activity_status)
-            && matches!(next, ActivityStatus::Success | ActivityStatus::Failed))
-        .then(|| Self {
-            id: id.clone(),
-            status: next,
-        })
-    }
-}
-
-fn is_non_terminal_activity_status(status: ActivityStatus) -> bool {
-    matches!(
-        status,
-        ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
-    )
-}
-
 fn activity_id_has_path_ancestor(id: &ActivityId, ancestor: &ActivityId) -> bool {
     id.as_str()
         .strip_prefix(ancestor.as_str())
@@ -305,17 +266,13 @@ fn activity_id_has_path_ancestor(id: &ActivityId, ancestor: &ActivityId) -> bool
 }
 
 impl MissionControlState {
-    pub(crate) fn apply_activity_event(
-        &mut self,
-        event: ActivityEvent,
-    ) -> Option<ActivityCompletionTrigger> {
+    pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
         let previous_visible_len = self.visible_node_count();
         let previous_selected = self.selected_activity_id();
         let was_following_activity_tail = previous_visible_len == 0
             || self.selected >= previous_visible_len.saturating_sub(1)
             || (self.activity_follow_tail && self.activity_scroll != usize::MAX);
 
-        let mut completion_trigger = None;
         let mut invalidate_visible_nodes = false;
         let mut invalidate_selected_detail = false;
         let activity_event_id = match &event {
@@ -422,7 +379,6 @@ impl MissionControlState {
                 invalidate_visible_nodes |= new_node;
                 invalidate_selected_detail |=
                     self.activity_update_affects_selected_detail(&previous_selected, &id);
-                let previous_status = self.nodes.get(&id).map(|node| node.status);
                 let metadata = metadata.unwrap_or_else(|| {
                     self.nodes
                         .get(&id)
@@ -435,8 +391,6 @@ impl MissionControlState {
                         .map(|node| node.status)
                         .unwrap_or(ActivityStatus::Success)
                 });
-                completion_trigger =
-                    ActivityCompletionTrigger::from_transition(&id, previous_status, status);
                 self.upsert_activity_final_preview(id.clone(), &preview, metadata.clone(), status);
                 self.aggregate_parent_status(&id);
                 self.update_subagent_transcript_final_preview(&id, &metadata, status);
@@ -450,9 +404,6 @@ impl MissionControlState {
                 invalidate_visible_nodes |= new_node;
                 invalidate_selected_detail |=
                     self.activity_update_affects_selected_detail(&previous_selected, &id);
-                let previous_status = self.nodes.get(&id).map(|node| node.status);
-                completion_trigger =
-                    ActivityCompletionTrigger::from_transition(&id, previous_status, status);
                 if new_node {
                     self.attach(&id, None);
                     self.nodes.insert(
@@ -498,7 +449,6 @@ impl MissionControlState {
         }
         self.invalidate_transcript_activity_caches_for_event(&activity_event_id);
         self.follow_activity_tail_after_append(previous_visible_len, was_following_activity_tail);
-        completion_trigger
     }
 
     fn activity_update_affects_selected_detail(

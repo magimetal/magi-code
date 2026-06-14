@@ -15,16 +15,11 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Wrap},
 };
 
-pub(super) fn draw_prompt(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &MissionControlState,
-    running_status: Option<&'static str>,
-) {
+pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&state.input).is_some();
     let block = prompt_block(state.is_prompt_focused(), is_bash_mode)
         .title(prompt_agent_title(state, is_bash_mode))
-        .title_bottom(prompt_status_title(state, running_status, is_bash_mode))
+        .title_bottom(prompt_status_title(state, is_bash_mode))
         .title_bottom(prompt_metadata_title(state).alignment(Alignment::Right));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -183,12 +178,8 @@ fn prompt_agent_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'
     ])
 }
 
-fn prompt_status_title(
-    state: &MissionControlState,
-    running_status: Option<&'static str>,
-    is_bash_mode: bool,
-) -> Line<'static> {
-    if state.status.is_empty() && !state.running_prompt_cancelable() && running_status.is_none() {
+fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'static> {
+    if state.status.is_empty() && !state.running_prompt_cancelable() {
         return Line::default();
     }
 
@@ -197,16 +188,8 @@ fn prompt_status_title(
     } else {
         MATRIX_GREEN.title(state.is_prompt_focused())
     };
-    let accent_style = if is_bash_mode {
-        MATRIX_GREEN.bash_accent(state.is_prompt_focused())
-    } else {
-        MATRIX_GREEN.accent(state.is_prompt_focused())
-    };
     let mut spans = Vec::new();
     spans.push(Span::styled(" ", title_style));
-    if let Some(running_status) = running_status {
-        spans.push(Span::styled(format!("{running_status} "), accent_style));
-    }
     if !state.status.is_empty() {
         spans.push(Span::styled(state.status.clone(), title_style));
     }
@@ -361,7 +344,7 @@ mod tests {
         let backend = TestBackend::new(80, 6);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| draw_prompt(frame, Rect::new(0, 0, 80, 6), state, None))
+            .draw(|frame| draw_prompt(frame, Rect::new(0, 0, 80, 6), state))
             .unwrap();
         terminal.backend().buffer().clone()
     }

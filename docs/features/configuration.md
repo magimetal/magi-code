@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
 | `~/.mc/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
@@ -50,9 +50,6 @@ Configuration precedence:
   },
   "no_color": false,
   "file_autocomplete_respects_gitignore": true,
-  "tui": {
-    "effects": "standard"
-  },
   "integrations": {
     "herdr": {
       "enabled": false
@@ -148,12 +145,7 @@ Notes:
 - Mission Control displays a friendly title when present and falls back to the short session ID otherwise.
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
 - `integrations.herdr.enabled` is disabled by default. Set `"integrations": { "herdr": { "enabled": true } }` to opt in to best-effort local agent-state reporting when magi-code is already running inside Herdr. Runtime env must also provide `HERDR_ENV=1` and `HERDR_PANE_ID`; optional `HERDR_SOCKET_PATH` overrides the Unix socket path, otherwise magi-code uses `~/.config/herdr/herdr.sock`. The integration sends only coarse lifecycle status (`thinking`, tool running, done, stopped) through Herdr-valid agent states, never launches Herdr, never changes stdout/stderr, and never writes Herdr data into provider requests, prompts, tool payloads, or session replay. Socket/reporting failures are ignored and never fail agent execution.
-- `tui.effects` controls display-only TachyonFX behavior for Mission Control and defaults to `standard`. Implemented effects: running prompt indicator in the prompt lower-left border, focus border flash, prompt submit pulse, activity completion row flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal after run completion. Valid values are `off`, `reduced`, `standard`, and `full`:
-  - `off`: disables TachyonFX effect creation, ticking, processing, and animation.
-  - `reduced`: keeps a static running indicator in the prompt lower-left border while a prompt is active, plus finite focus border, prompt submit, and activity completion color flashes. It does not run activity shimmer/sparkle motion or assistant reveal.
-  - `standard`: enables animated running prompt indicator, finite focus border flash, finite prompt submit pulse, finite visible activity completion flash, rate-limited activity row shimmer/branch sweep for starts and selected/non-terminal status refreshes, and finite final assistant reveal.
-  - `full`: currently matches `standard` for shipped effects. The mode remains accepted for settings compatibility and future opt-in effects, but it no longer starts any header startup animation.
-  Activity completion and movement effects target only visible activity tree rows; assistant reveal targets only visible final assistant transcript rows after `Done`/worker final reconciliation, never streamed assistant deltas. Hidden modal/help states, scrolled-away rows, active transcript selection, and too-small targets skip or cancel without animation. Success flashes green; failure flashes lavender. Canceled activity does not trigger completion flash. Activity movement never triggers for preview deltas or preview-only final previews. Effect state stays out of sessions, provider payloads, tool payloads, hook payloads, and subagent results.
+- TachyonFX Mission Control effects and the supported `tui.effects` setting were removed by issue #128 / ADR-0040. `settings.json` currently has no documented Mission Control effects setting; any leftover nested `tui.effects` value from older files is historical and has no active user-facing behavior.
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `tools.parallel_subagents.max_depth` defaults to `2`, allowing one nested subagent batch from a child and hiding the `parallel_subagents` provider schema at the limit. Accepted settings are bounded to `1` through `4`; set `1` to restore top-level-only subagents. Mission Control subagent task activity includes depth metadata for nested visibility.
@@ -182,7 +174,6 @@ Notes:
 | Compaction provider/model | `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Optional non-secret ids for `/compact`; absent settings inherit the active assistant provider/model, while partial or blank overrides fail locally. |
 | Thinking level selected in settings or Mission Control | `selected_model.thinking_level` | None | Optional non-secret reasoning-effort label: `default`, `low`, `medium`, or `high`; unsupported providers/models omit provider reasoning fields. |
 | Herdr agent-state reporting | `integrations.herdr.enabled` | None | Optional local integration. Requires `HERDR_ENV=1` and `HERDR_PANE_ID`; `HERDR_SOCKET_PATH` optionally selects Unix socket. Disabled by default and best-effort only. |
-| TUI effects mode | `tui.effects` | None | Optional non-secret Mission Control display setting: `off`, `reduced`, `standard`, or `full`. Defaults to `standard`; `standard` includes activity completion flash, rate-limited activity row shimmer/branch sweep, and final assistant reveal; `full` currently matches `standard` for shipped effects. |
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |
 | Configured markdown instructions | `instructions.additional_markdown_paths` | None | Optional non-secret absolute `.md` file paths appended after `AGENTS.md` in configured order and inherited by subagents. Invalid paths fail locally before provider requests. |
 | Disabled skill names | `skills.disabled` | None | Optional non-secret skill-name list maintained by `/skills`; skill files are not edited or deleted. |

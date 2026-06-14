@@ -3,8 +3,10 @@
 - **Status:** Completed
 - **Date:** 2026-05-27
 - **Author:** Magi Metal
-- **Related:** [PRD-0048](0048-configurable-mission-control-tui-effects.md), [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md)
+- **Related:** [PRD-0048](0048-configurable-mission-control-tui-effects.md), [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md), [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md)
 - **Supersedes:** N/A
+
+> Historical status: issue #128 / ADR-0040 removed TachyonFX and active Mission Control effect behavior. This PRD records completed May 2026 advanced effects scope only; it is not current user-facing behavior.
 
 ## Problem Statement
 
@@ -90,6 +92,8 @@ Users now need the next visible effects phase to make long-running agent work ea
 - Header startup sweep was removed after visual quality rejection; `full` now matches `standard` for PRD-0049 shipped effects while preserving the accepted settings value.
 
 ## Revision History
+
+- 2026-06-14: Marked historical after issue #128 / ADR-0040 removed TachyonFX, active Mission Control effects, and supported `tui.effects` settings. Completed advanced effects scope remains preserved as prior implementation history.
 
 - 2026-05-27: Removed the full-mode Matrix/header startup sweep after visual quality rejection. The `tui.effects = "full"` value remains accepted and currently behaves like `standard` for shipped effects; TachyonFX architecture, activity effects, and assistant reveal remain unchanged.
 

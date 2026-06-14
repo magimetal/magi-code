@@ -1,6 +1,6 @@
 use super::*;
 use crate::tui::transcript_cards::{
-    project_entry_count_for_test, projected_card_status, reset_project_entry_count_for_test,
+    project_cards, project_entry_count_for_test, reset_project_entry_count_for_test,
 };
 
 fn cached_render_line_text(lines: &[Line<'static>]) -> String {

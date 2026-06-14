@@ -6,10 +6,8 @@ pub(crate) struct PollTimeoutContext {
     pub(crate) worker_active: bool,
     pub(crate) model_catalog_loading: bool,
     pub(crate) pending_visual_pacer: bool,
-    pub(crate) effects_active: bool,
     pub(crate) toast_active: bool,
     pub(crate) prompt_cursor_blink_due: bool,
-    pub(crate) running_status_animation_active: bool,
     pub(crate) pending_throttled_redraw: bool,
 }
 
@@ -19,10 +17,8 @@ impl PollTimeoutContext {
             || self.worker_active
             || self.model_catalog_loading
             || self.pending_visual_pacer
-            || self.effects_active
             || self.toast_active
             || self.prompt_cursor_blink_due
-            || self.running_status_animation_active
             || self.pending_throttled_redraw
     }
 }
@@ -72,18 +68,8 @@ impl RedrawIntent {
     }
 }
 
-pub(crate) fn should_draw_frame(
-    intent: RedrawIntent,
-    effects_need_redraw: bool,
-    last_effect_draw: Instant,
-) -> bool {
-    match intent {
-        RedrawIntent::Immediate => true,
-        RedrawIntent::ScrollOnly => last_effect_draw.elapsed() >= EFFECT_FRAME_INTERVAL,
-        RedrawIntent::None => {
-            effects_need_redraw && last_effect_draw.elapsed() >= EFFECT_FRAME_INTERVAL
-        }
-    }
+pub(crate) fn should_draw_frame(intent: RedrawIntent) -> bool {
+    matches!(intent, RedrawIntent::Immediate | RedrawIntent::ScrollOnly)
 }
 
 pub(crate) fn coalesce_mouse_scroll_event(
@@ -230,10 +216,6 @@ impl DrainResult {
     pub(crate) fn merge(&mut self, other: DrainResult) {
         self.changed |= other.changed;
         self.run_finished |= other.run_finished;
-        self.activity_completions.extend(other.activity_completions);
-        self.activity_movements.extend(other.activity_movements);
-        self.assistant_reveal |= other.assistant_reveal;
-        self.transcript_card_arrival |= other.transcript_card_arrival;
         self.model_catalog_finished |= other.model_catalog_finished;
         self.git_refresh = strongest_git_refresh(self.git_refresh, other.git_refresh);
         self.git_refresh_finished.extend(other.git_refresh_finished);

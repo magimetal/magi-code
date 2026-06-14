@@ -1,5 +1,4 @@
 mod activity;
-pub(crate) mod effects;
 mod events;
 mod git;
 mod input;
@@ -54,9 +53,9 @@ use crate::{
         new_parent_agent_with_subagent_profiles, run_bash_mode_once, run_provider_once_streaming,
     },
     commands::CommandRegistry,
-    config::{EffectiveConfig, TuiEffectMode},
+    config::EffectiveConfig,
     instructions::InstructionFile,
-    output::{ActivityEvent, ActivitySender, ActivityStatus, OutputEvent},
+    output::{ActivityEvent, ActivitySender, OutputEvent},
     sessions::{Session, SessionEventKind, SessionManager, record_session_event},
     shell::ShellState,
     skills::{SkillDiscovery, filter_enabled_skills},
@@ -130,7 +129,6 @@ pub(crate) enum TuiEvent {
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const IDLE_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
-const EFFECT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
 pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
@@ -187,6 +185,7 @@ use controller::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::ActivityStatus;
 
     fn test_area() -> ratatui::layout::Rect {
         ratatui::layout::Rect::new(0, 0, 100, 30)
@@ -1119,13 +1118,6 @@ mod tests {
         );
         assert_eq!(
             event_poll_interval(PollTimeoutContext {
-                effects_active: true,
-                ..Default::default()
-            }),
-            LOW_LATENCY_EVENT_POLL_INTERVAL
-        );
-        assert_eq!(
-            event_poll_interval(PollTimeoutContext {
                 pending_visual_pacer: true,
                 ..Default::default()
             }),
@@ -1158,21 +1150,10 @@ mod tests {
     }
 
     #[test]
-    fn redraw_intent_paces_scroll_only_and_effect_only_frames() {
-        let recent = Instant::now();
-        assert!(should_draw_frame(RedrawIntent::Immediate, true, recent));
-        assert!(!should_draw_frame(RedrawIntent::ScrollOnly, true, recent));
-        assert!(should_draw_frame(
-            RedrawIntent::ScrollOnly,
-            true,
-            Instant::now() - EFFECT_FRAME_INTERVAL
-        ));
-        assert!(!should_draw_frame(RedrawIntent::None, true, recent));
-        assert!(should_draw_frame(
-            RedrawIntent::None,
-            true,
-            Instant::now() - EFFECT_FRAME_INTERVAL
-        ));
+    fn redraw_intent_draws_immediate_and_scroll() {
+        assert!(should_draw_frame(RedrawIntent::Immediate));
+        assert!(should_draw_frame(RedrawIntent::ScrollOnly));
+        assert!(!should_draw_frame(RedrawIntent::None));
     }
 
     #[test]
@@ -1210,12 +1191,11 @@ mod tests {
 
         let mut state = state::MissionControlState::default();
         let mut pacer = VisualPacer::default();
-        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let _result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
 
         let node = state.nodes.get(&id).unwrap();
         assert_eq!(node.preview, "ab");
         assert_eq!(node.status, ActivityStatus::Success);
-        assert_eq!(result.activity_completions.len(), 1);
         assert!(!pacer.has_pending());
     }
 
@@ -1240,7 +1220,6 @@ mod tests {
         let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
         assert!(result.changed);
         assert_eq!(state.visible_nodes().len(), 3);
-        assert_eq!(result.activity_movements.len(), 3);
         assert!(!pacer.has_pending());
     }
 
@@ -1268,16 +1247,11 @@ mod tests {
         let mut state = state::MissionControlState::default();
         let mut pacer = VisualPacer::default();
 
-        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let _result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
         assert_eq!(
             state.nodes.get(&id).unwrap().status,
             ActivityStatus::Success
         );
-        assert_eq!(
-            result.activity_movements,
-            vec![state::ActivityMovementTrigger::new(id.clone())]
-        );
-        assert_eq!(result.activity_completions.len(), 1);
         assert!(!pacer.has_pending());
     }
 
@@ -1333,7 +1307,7 @@ mod tests {
     }
 
     #[test]
-    fn drain_tui_events_reports_activity_movement_for_limited_trigger_set() {
+    fn drain_tui_events_applies_activity_updates_without_effect_triggers() {
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let id = crate::output::ActivityId::new("tool-1");
         sender
@@ -1368,21 +1342,17 @@ mod tests {
                 status: None,
             }))
             .unwrap();
-
         let mut state = state::MissionControlState::default();
-        let result = drain_tui_events(&receiver, &mut state);
-
+        let _result = drain_tui_events(&receiver, &mut state);
         assert_eq!(
-            result.activity_movements,
-            vec![
-                state::ActivityMovementTrigger::new(id.clone()),
-                state::ActivityMovementTrigger::new(id),
-            ]
+            state.nodes.get(&id).unwrap().status,
+            ActivityStatus::Running
         );
+        assert_eq!(state.nodes.get(&id).unwrap().preview, "preview only");
     }
 
     #[test]
-    fn drain_tui_events_reports_selected_metadata_refresh_movement() {
+    fn drain_tui_events_applies_selected_metadata_refresh() {
         let (sender, receiver) = bounded::<TuiEvent>(1);
         let id = crate::output::ActivityId::new("tool-1");
         let mut state = state::MissionControlState::default();
@@ -1403,13 +1373,8 @@ mod tests {
             }))
             .unwrap();
 
-        let result = drain_tui_events(&receiver, &mut state);
-
-        assert_eq!(
-            result.activity_movements,
-            vec![state::ActivityMovementTrigger::new(id)]
-        );
-        assert!(result.activity_completions.is_empty());
+        let _result = drain_tui_events(&receiver, &mut state);
+        assert_eq!(state.nodes.get(&id).unwrap().metadata.label, "after");
     }
 
     #[test]
@@ -1447,133 +1412,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn drain_tui_events_reports_assistant_reveal_only_after_done() {
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        sender
-            .send(TuiEvent::Output(
-                crate::output::OutputEvent::AssistantDelta {
-                    text: "partial".to_string(),
-                },
-            ))
-            .unwrap();
-        sender
-            .send(TuiEvent::Output(
-                crate::output::OutputEvent::AssistantComplete {
-                    text: "final".to_string(),
-                },
-            ))
-            .unwrap();
-
-        let mut state = state::MissionControlState::default();
-        let result = drain_tui_events(&receiver, &mut state);
-        assert!(!result.assistant_reveal);
-        assert_eq!(state.transcript, vec!["assistant: final".to_string()]);
-
-        sender.send(TuiEvent::Done).unwrap();
-        let result = drain_tui_events(&receiver, &mut state);
-        assert!(result.assistant_reveal);
-    }
-
-    #[test]
-    fn drain_tui_events_reveals_current_run_assistant_complete_after_user_prompt() {
-        let (sender, receiver) = bounded::<TuiEvent>(3);
-        sender
-            .send(TuiEvent::Output(crate::output::OutputEvent::UserPrompt {
-                text: "next prompt".to_string(),
-            }))
-            .unwrap();
-        sender
-            .send(TuiEvent::Output(
-                crate::output::OutputEvent::AssistantComplete {
-                    text: "current answer".to_string(),
-                },
-            ))
-            .unwrap();
-        sender.send(TuiEvent::Done).unwrap();
-
-        let mut state = state::MissionControlState::default();
-        let result = drain_tui_events(&receiver, &mut state);
-
-        assert!(result.assistant_reveal);
-        assert_eq!(state.status, "run complete");
-    }
-
-    #[test]
-    fn drain_tui_events_does_not_reveal_stale_assistant_after_new_user_prompt_done() {
-        let (sender, receiver) = bounded::<TuiEvent>(2);
-        sender
-            .send(TuiEvent::Output(crate::output::OutputEvent::UserPrompt {
-                text: "next prompt".to_string(),
-            }))
-            .unwrap();
-        sender.send(TuiEvent::Done).unwrap();
-
-        let mut state = state::MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "old answer".to_string(),
-        });
-        let result = drain_tui_events(&receiver, &mut state);
-
-        assert!(result.changed);
-        assert!(!result.assistant_reveal);
-        assert_eq!(
-            state.transcript,
-            vec![
-                "assistant: old answer".to_string(),
-                "you: next prompt".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn drain_tui_events_skips_assistant_reveal_for_delta_only_done() {
-        let (sender, receiver) = bounded::<TuiEvent>(3);
-        sender
-            .send(TuiEvent::Output(crate::output::OutputEvent::UserPrompt {
-                text: "next prompt".to_string(),
-            }))
-            .unwrap();
-        sender
-            .send(TuiEvent::Output(
-                crate::output::OutputEvent::AssistantDelta {
-                    text: "partial".to_string(),
-                },
-            ))
-            .unwrap();
-        sender.send(TuiEvent::Done).unwrap();
-
-        let mut state = state::MissionControlState::default();
-        let result = drain_tui_events(&receiver, &mut state);
-
-        assert!(result.changed);
-        assert!(!result.assistant_reveal);
-        assert_eq!(state.status, "run complete");
-    }
-
-    #[test]
-    fn drain_tui_events_skips_assistant_reveal_for_delta_only_cancel_and_error() {
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        sender
-            .send(TuiEvent::Output(
-                crate::output::OutputEvent::AssistantDelta {
-                    text: "partial".to_string(),
-                },
-            ))
-            .unwrap();
-        sender
-            .send(TuiEvent::RunCanceled {
-                prompt: "inspect".to_string(),
-            })
-            .unwrap();
-        sender.send(TuiEvent::Error("failed".to_string())).unwrap();
-
-        let mut state = state::MissionControlState::default();
-        let result = drain_tui_events(&receiver, &mut state);
-
-        assert!(!result.assistant_reveal);
-        assert_eq!(state.status, "failed");
-    }
     #[test]
     fn drain_tui_events_reports_run_finished_without_overwriting_status() {
         let (sender, receiver) = bounded::<TuiEvent>(2);

@@ -3,8 +3,10 @@
 - **Status:** Completed
 - **Date:** 2026-05-31
 - **Author:** Magi Metal
-- **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0005](0005-live-tui-streaming-assistant-tool-events.md), [PRD-0011](0011-assistant-markdown-code-rendering.md), [PRD-0014](0014-mission-control-tui-mouse-selection-copy-and-cursor-placement.md), [PRD-0048](0048-configurable-mission-control-tui-effects.md), [PRD-0049](0049-mission-control-advanced-tui-effects.md), [PRD-0056](0056-expose-codex-reasoning-summaries-and-thinking-usage-by-default.md), [PRD-0057](0057-add-tabbed-right-column-panes-to-mission-control-tui.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md), [ADR-0032](../adr/0032-display-only-derived-transcript-cards.md)
+- **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0005](0005-live-tui-streaming-assistant-tool-events.md), [PRD-0011](0011-assistant-markdown-code-rendering.md), [PRD-0014](0014-mission-control-tui-mouse-selection-copy-and-cursor-placement.md), [PRD-0048](0048-configurable-mission-control-tui-effects.md), [PRD-0049](0049-mission-control-advanced-tui-effects.md), [PRD-0056](0056-expose-codex-reasoning-summaries-and-thinking-usage-by-default.md), [PRD-0057](0057-add-tabbed-right-column-panes-to-mission-control-tui.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md), [ADR-0032](../adr/0032-display-only-derived-transcript-cards.md), [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md)
 - **Supersedes:** N/A
+
+> Historical status: issue #128 / ADR-0040 removed TachyonFX effects and the supported `tui.effects` setting. This PRD remains current for static transcript card/timeline behavior, while TachyonFX/card-effect requirements are historical only.
 
 ## Problem Statement
 
@@ -20,7 +22,7 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 - As a Mission Control user running `parallel_subagents`, I want a special batch card that summarizes child agents, labels their statuses, and preserves child result readability so that parallel work is understandable at a glance.
 - As a Mission Control user in a narrow terminal, I want the transcript to degrade to a simple readable timeline without broken borders or clipped essential text.
 - As a user copying transcript text, I want card styling and effects to never corrupt selected/copied content.
-- As a maintainer, I want the revamp to preserve activity pane behavior and keep TachyonFX as display-only polish after the static card layout is correct.
+- As a maintainer, I want the revamp to preserve activity pane behavior and keep transcript presentation display-only. Historical TachyonFX polish from the original implementation was later removed by issue #128 / ADR-0040.
 
 ## Scope
 
@@ -43,7 +45,7 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 - Preserve transcript scrolling, bottom-pinned latest behavior, scrollback labels, and prompt-focused transcript scroll shortcuts.
 - Preserve mouse selection and copy behavior from PRD-0014; copied text must be plain readable transcript content, not box-drawing garbage or animation artifacts.
 - Provide a narrow-terminal fallback that uses plain labels, indentation, and minimal separators instead of wide bordered cards when pane width is too small.
-- Add display-only TachyonFX polish only after static card/timeline layout passes acceptance, using existing `tui.effects` modes and ADR-0029 boundaries.
+- Historical implementation added display-only TachyonFX polish only after static card/timeline layout passed acceptance, using then-existing `tui.effects` modes and ADR-0029 boundaries. Issue #128 / ADR-0040 later removed that polish and the active setting.
 - Keep all card layout, grouping, effect targets, focus markers, scroll positions, and animation state display-only.
 - Add focused automated tests for card grouping/rendering, narrow fallback, wrap/scroll math, selection/copy text integrity, activity pane compatibility, and effect gating/target safety.
 - Document user-visible Mission Control transcript changes in README or feature docs when implementation ships.
@@ -52,10 +54,10 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 
 - Changing provider request construction, provider event ordering, tool continuation semantics, duplicate tool-call suppression, or subagent dispatch behavior.
 - Changing JSONL session schema solely to store visual card layout, grouping, scroll, selection, or effect state.
-- Sending card labels, box drawing, timeline glyphs, TachyonFX state, or display-only grouping metadata to providers, tools, hooks, or subagents.
+- Sending card labels, box drawing, timeline glyphs, animation state, or display-only grouping metadata to providers, tools, hooks, or subagents.
 - Replacing the Activity pane, Selected Activity Detail pane, or right-column Activity/Git tabs.
 - Adding collapsible transcript cards, transcript filtering, search, or per-card keyboard navigation unless needed for basic scroll/selection correctness.
-- Adding new TachyonFX modes, user-authored effects, long-running decorative animation, or full-screen animation.
+- Adding or reintroducing TachyonFX modes, user-authored effects, long-running decorative animation, or full-screen animation without a new ADR.
 - Changing classic shell, `--print`, non-TTY output, or README examples unrelated to Mission Control transcript behavior.
 - Deferring any listed in-scope transcript entry type to a later PRD; prompt, reasoning, tool, `parallel_subagents`, and assistant coverage all belong to this revamp.
 
@@ -77,10 +79,10 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 - [ ] Copying selected transcript text produces plain readable content with labels and body text, excluding decorative borders, timeline glyph noise, and TachyonFX artifacts.
 - [ ] Activity pane tree/detail behavior remains compatible and unchanged except for any necessary shared event-to-display mapping reuse.
 - [ ] Right-column Activity/Git tabs from PRD-0057 remain usable while card transcript is active.
-- [ ] Display-only TachyonFX polish triggers only after static layout is stable and targets safe card areas; `off` disables card effects and `reduced` avoids broad/continuous motion.
-- [ ] Card effects never alter stored transcript text, selection/copy text, scroll math, provider payloads, session JSONL, tool output, hook payloads, or subagent summaries.
-- [ ] Automated tests cover prompt, reasoning, tool, `parallel_subagents`, assistant, session/error card rendering, narrow fallback, wrap/scroll behavior, selection/copy integrity, activity pane compatibility, and effect mode gating.
-- [ ] Manual real-TTY verification confirms card/timeline transcript readability in normal and narrow terminal sizes, live streaming/tool/subagent runs, mouse selection/copy, scrolling, and each `tui.effects` mode.
+- [ ] Historical TachyonFX polish from the original implementation was removed by issue #128 / ADR-0040; current transcript cards have no active card effects or `tui.effects` mode checks.
+- [ ] Static card rendering never alters stored transcript text, selection/copy text, scroll math, provider payloads, session JSONL, tool output, hook payloads, or subagent summaries.
+- [ ] Automated tests cover prompt, reasoning, tool, `parallel_subagents`, assistant, session/error card rendering, narrow fallback, wrap/scroll behavior, selection/copy integrity, and activity pane compatibility.
+- [ ] Manual real-TTY verification confirms card/timeline transcript readability in normal and narrow terminal sizes, live streaming/tool/subagent runs, mouse selection/copy, and scrolling. Historical `tui.effects` mode checks no longer apply after issue #128 / ADR-0040.
 
 ## Technical Surface
 
@@ -89,11 +91,11 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 - **Output events (`src/output.rs`, `src/tui/events/*`):** Reuse existing prompt, reasoning summary, assistant, tool, hook/local diagnostic, and subagent events without changing provider-visible semantics.
 - **Activity integration (`src/tui/activity.rs`, `src/tui/render/activity.rs`, `src/tui/state/activity*`):** Reuse safe display metadata where useful while preserving Activity pane tree/detail behavior and right-column tab compatibility.
 - **Subagents (`src/subagents/`, `src/tools/parallel_subagents*` if present, `src/tui/state/*`):** Ensure `parallel_subagents` transcript projection can identify parent batch and child results from existing events/session replay data without widening subagent limits or exposing child-local secrets.
-- **Effects (`src/tui/effects.rs`, `src/tui/mod.rs`, `src/tui/render/mod.rs`):** Add card-targeted TachyonFX polish only through existing `tui.effects` modes and ADR-0029 processing rules. Effects process final buffers only and remain finite/display-only.
+- **Effects:** No active TachyonFX/card-effect surface remains after issue #128 / ADR-0040. Static card rendering stays display-only through normal Ratatui rendering; any future animation subsystem requires new governance.
 - **Selection/copy (`src/tui/input/selection.rs`, `src/tui/input/mouse.rs`, transcript visual text helpers):** Keep visual coordinate mapping and copied transcript text aligned after cards, wrapping, and narrow fallback are introduced.
-- **Layout (`src/tui/layout.rs`, transcript pane sizing helpers):** Define width thresholds for wide card versus compact fallback and guard small rectangles before rendering borders/effects.
+- **Layout (`src/tui/layout.rs`, transcript pane sizing helpers):** Define width thresholds for wide card versus compact fallback and guard small rectangles before rendering borders.
 - **Documentation/tests (`README.md`, focused `src/tui/*` tests):** Document shipped user-visible transcript behavior and cover deterministic rendering/state boundaries with tests.
-- **Related ADRs:** [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md) remains the governing Mission Control display boundary. [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md) remains the governing effects boundary. [ADR-0032](../adr/0032-display-only-derived-transcript-cards.md) governs the display-only derived transcript card architecture. Create a new ADR only if implementation changes persistence, provider payloads, runtime architecture, or TachyonFX/settings architecture.
+- **Related ADRs:** [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md) remains the governing Mission Control display boundary. [ADR-0032](../adr/0032-display-only-derived-transcript-cards.md) governs the display-only derived transcript card architecture. [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md) supersedes [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md) and governs TachyonFX removal. Create a new ADR only if implementation changes persistence, provider payloads, runtime architecture, or reintroduces an effects architecture.
 
 ## UX Notes
 
@@ -102,7 +104,7 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 - `parallel_subagents` needs a stronger visual treatment than normal tools because child work is concurrent. Parent card summarizes batch state; child rows show who ran and what happened.
 - Narrow fallback should prefer labels and indentation over Unicode borders. Readability beats decoration. Oxygen before upholstery.
 - Existing Matrix-green theme stays. Use contrast, spacing, and labels before adding motion.
-- TachyonFX polish should be small-target and finite: subtle card arrival/finalization/focus feedback is acceptable; animation that changes perceived text order or copy boundaries is not.
+- Current card/timeline behavior is static Ratatui rendering. Historical TachyonFX polish was required to be small-target and finite; issue #128 / ADR-0040 removed that polish and the active `tui.effects` setting.
 - Selection/copy is a product requirement, not an implementation afterthought. If users copy a card, they should get useful text, not terminal confetti.
 
 ## Open Questions
@@ -111,6 +113,7 @@ Users need the transcript to become a card/timeline surface: each turn should pr
 
 ## Revision History
 
+- 2026-06-14: Marked TachyonFX/card-effect scope historical after issue #128 / ADR-0040 removed TachyonFX and supported `tui.effects` behavior. Static transcript card/timeline requirements remain current.
 - 2026-05-31: Completed after implementation review PASS; wide/compact transcript cards, prompt/reasoning/tool/`parallel_subagents`/assistant/session/diagnostic/cancel/error card coverage, selection/copy integrity, display-only finite TachyonFX polish, and automated verification delivered. Manual real-TTY smoke remains unverified in this harness.
 - 2026-05-31: Status moved to Active after plan review PASS; implementation phase approved to begin.
 - 2026-05-31: Draft created for Mission Control transcript card/timeline revamp covering prompt, reasoning, tools, `parallel_subagents`, assistant turns, narrow fallback, selection/copy integrity, activity pane compatibility, and display-only TachyonFX polish.

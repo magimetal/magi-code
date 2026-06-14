@@ -22,7 +22,6 @@ SCENARIOS = {
     "provider_sse_parser": "profile_cpu_sse_parser",
     "rendering_heavy_transcript": "profile_cpu_rendering_heavy_transcript",
     "tui_streaming_simulation": "profile_cpu_tui_streaming_simulation",
-    "tui_effects": "profile_cpu_tui_effects",
     "tool_timeout_cleanup": "profile_cpu_tool_timeout_cleanup",
 }
 SENSITIVE_ENV_NAMES = {

@@ -14,7 +14,7 @@ src/tui/
 ├── render/                           # pane rendering and transcript/activity projection
 ├── events/                           # delivery/backpressure contracts
 ├── sessions/ screens/                # session switcher and startup screens
-└── effects.rs theme.rs toast.rs      # visual-only behavior
+└── theme.rs toast.rs                # visual styling and transient notices
 ```
 
 ## WHERE TO LOOK

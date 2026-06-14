@@ -107,12 +107,10 @@ pub(crate) struct TranscriptActivityButton {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TranscriptVisualLine {
-    pub(crate) card_id: TranscriptCardId,
     pub(crate) line: Line<'static>,
     pub(crate) copy_text: String,
     pub(crate) copyable: bool,
     pub(crate) copy_continuation: bool,
-    pub(crate) is_body: bool,
     pub(crate) visual_copy_column_offset: u16,
     pub(crate) activity_button: Option<TranscriptActivityButton>,
 }
@@ -140,14 +138,6 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
         .enumerate()
         .map(|(entry_index, entry)| cached_project_entry(state, entry_index, entry))
         .collect()
-}
-
-pub(crate) fn projected_card_status(
-    state: &MissionControlState,
-    entry_index: usize,
-) -> Option<TranscriptCardStatus> {
-    let entry = state.transcript.get(entry_index)?;
-    Some(cached_project_entry(state, entry_index, entry).status)
 }
 
 fn cached_project_entry(
@@ -371,14 +361,6 @@ pub(crate) fn visible_visual_lines_windowed(
         scroll_offset,
         has_overflow_above: visible_start > 0,
     }
-}
-
-pub(crate) fn visible_tail_visual_lines(
-    state: &MissionControlState,
-    width: u16,
-    visible_rows: u16,
-) -> VisibleTranscriptVisualLines {
-    visible_scrollback_visual_lines(state, width, visible_rows, 0)
 }
 
 pub(crate) fn visible_scrollback_visual_lines(
@@ -1034,12 +1016,10 @@ fn append_compact_card_lines(
     let body_style = role_body_style(card.role, active);
     let title = card_header_title(card);
     lines.push(TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(Span::styled(title.clone(), label_style)),
         copy_text: title,
         copyable: true,
         copy_continuation: false,
-        is_body: false,
         visual_copy_column_offset: 0,
         activity_button: None,
     });
@@ -1058,7 +1038,6 @@ fn append_wide_card_lines(
     let title = card_header_title(card);
     let title_text = format!("┌─ {title}");
     lines.push(TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(Span::styled(
             pad_wide_edge(title_text, width, '┐'),
             label_style,
@@ -1066,7 +1045,6 @@ fn append_wide_card_lines(
         copy_text: title,
         copyable: true,
         copy_continuation: false,
-        is_body: false,
         visual_copy_column_offset: 3,
         activity_button: None,
     });
@@ -1115,12 +1093,10 @@ fn append_card_body_lines(
                 push_wide_assistant_spans(lines, card, spans, true, width, border_style);
             } else {
                 lines.push(TranscriptVisualLine {
-                    card_id: card.id.clone(),
                     line: indent_display_line(line.clone(), "  "),
                     copy_text: format!("  {copy_text}"),
                     copyable: true,
                     copy_continuation: false,
-                    is_body: true,
                     visual_copy_column_offset: code_block_gutter_copy_offset(line),
                     activity_button: None,
                 });
@@ -1203,12 +1179,10 @@ fn push_text_line(
     }
 
     lines.push(TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(Span::styled(text.clone(), style)),
         copy_text: text,
         copyable: true,
         copy_continuation: false,
-        is_body,
         visual_copy_column_offset: 0,
         activity_button: None,
     });
@@ -1234,7 +1208,6 @@ fn push_activity_button_line(
     };
 
     lines.push(TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(vec![
             Span::styled("  ", edge_style),
             Span::styled(button.to_string(), button_style),
@@ -1242,7 +1215,6 @@ fn push_activity_button_line(
         copy_text: String::new(),
         copyable: true,
         copy_continuation: true,
-        is_body: false,
         visual_copy_column_offset: 0,
         activity_button: Some(activity_button(2)),
     });
@@ -1259,9 +1231,9 @@ fn card_activity_button_id(card: &TranscriptCard) -> Option<ActivityId> {
 
 fn push_wide_spans(
     lines: &mut Vec<TranscriptVisualLine>,
-    card: &TranscriptCard,
+    _card: &TranscriptCard,
     spans: Vec<Span<'static>>,
-    is_body: bool,
+    _is_body: bool,
     width: u16,
     edge_style: Style,
 ) {
@@ -1271,12 +1243,10 @@ fn push_wide_spans(
     {
         let copy_text = spans_text(&row_spans);
         lines.push(TranscriptVisualLine {
-            card_id: card.id.clone(),
             line: wide_body_line(row_spans, width, edge_style),
             copy_text,
             copyable: true,
             copy_continuation: index > 0,
-            is_body,
             visual_copy_column_offset: 2,
             activity_button: None,
         });
@@ -1306,9 +1276,9 @@ impl AssistantVisualSpan {
 
 fn push_wide_assistant_spans(
     lines: &mut Vec<TranscriptVisualLine>,
-    card: &TranscriptCard,
+    _card: &TranscriptCard,
     spans: Vec<AssistantVisualSpan>,
-    is_body: bool,
+    _is_body: bool,
     width: u16,
     edge_style: Style,
 ) {
@@ -1320,7 +1290,6 @@ fn push_wide_assistant_spans(
         let visual_copy_column_offset =
             2u16.saturating_add(assistant_code_gutter_width(&row_spans));
         lines.push(TranscriptVisualLine {
-            card_id: card.id.clone(),
             line: wide_body_line(
                 row_spans
                     .into_iter()
@@ -1332,7 +1301,6 @@ fn push_wide_assistant_spans(
             copy_text,
             copyable: true,
             copy_continuation: index > 0,
-            is_body,
             visual_copy_column_offset,
             activity_button: None,
         });
@@ -1549,22 +1517,19 @@ fn spans_display_width(spans: &[Span<'static>]) -> usize {
         .sum()
 }
 
-fn blank_visual_line(card: &TranscriptCard) -> TranscriptVisualLine {
+fn blank_visual_line(_card: &TranscriptCard) -> TranscriptVisualLine {
     TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(""),
         copy_text: String::new(),
         copyable: true,
         copy_continuation: false,
-        is_body: false,
         visual_copy_column_offset: 0,
         activity_button: None,
     }
 }
 
-fn separator_visual_line(card: &TranscriptCard) -> TranscriptVisualLine {
+fn separator_visual_line(_card: &TranscriptCard) -> TranscriptVisualLine {
     TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(Span::styled(
             TRANSCRIPT_TURN_SEPARATOR,
             MATRIX_GREEN.dim(false).add_modifier(Modifier::DIM),
@@ -1572,15 +1537,13 @@ fn separator_visual_line(card: &TranscriptCard) -> TranscriptVisualLine {
         copy_text: TRANSCRIPT_TURN_SEPARATOR.to_string(),
         copyable: true,
         copy_continuation: false,
-        is_body: false,
         visual_copy_column_offset: 0,
         activity_button: None,
     }
 }
 
-fn wide_separator_visual_line(card: &TranscriptCard, width: u16) -> TranscriptVisualLine {
+fn wide_separator_visual_line(_card: &TranscriptCard, width: u16) -> TranscriptVisualLine {
     TranscriptVisualLine {
-        card_id: card.id.clone(),
         line: Line::from(Span::styled(
             pad_wide_edge("├─ user turn ".to_string(), width, '┤'),
             MATRIX_GREEN.dim(false).add_modifier(Modifier::DIM),
@@ -1588,7 +1551,6 @@ fn wide_separator_visual_line(card: &TranscriptCard, width: u16) -> TranscriptVi
         copy_text: TRANSCRIPT_TURN_SEPARATOR.to_string(),
         copyable: true,
         copy_continuation: false,
-        is_body: false,
         visual_copy_column_offset: 0,
         activity_button: None,
     }
@@ -1630,12 +1592,10 @@ fn wide_bottom_visual_line(
     };
 
     TranscriptVisualLine {
-        card_id: card.id.clone(),
         line,
         copy_text: String::new(),
         copyable: false,
         copy_continuation: false,
-        is_body: false,
         visual_copy_column_offset: 0,
         activity_button: button,
     }

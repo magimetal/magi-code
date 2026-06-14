@@ -1,14 +1,14 @@
 # PRD-0056: CPU Hotspot Profiling Workflow
 
-- **Status:** Completed
+- **Status:** Completed; TachyonFX effects profiling removed by ADR-0040
 - **Date:** 2026-05-31
 - **Author:** Magi Metal
-- **Related:** [Issue #48](https://github.com/magimetal/magi-code/issues/48)
+- **Related:** [Issue #48](https://github.com/magimetal/magi-code/issues/48); [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md)
 - **Supersedes:** N/A
 
 ## Problem Statement
 
-`magi-code` has accumulated CPU-sensitive paths across Mission Control rendering, TUI effects, provider stream parsing, tool cleanup, startup discovery, and transcript rendering. Performance work is currently hard to prioritize because there is no reproducible workflow that identifies hotspots with file/function evidence, compares scenarios across platforms, or produces baseline numbers that future optimization PRs can measure against.
+`magi-code` has accumulated CPU-sensitive paths across Mission Control static rendering, provider stream parsing, tool cleanup, startup discovery, and transcript rendering. Performance work is currently hard to prioritize because there is no reproducible workflow that identifies hotspots with file/function evidence, compares scenarios across platforms, or produces baseline numbers that future optimization PRs can measure against.
 
 Maintainers need a credential-free profiling workflow that can run on a clean checkout, exercise realistic high-cost behaviors without live provider access, and produce enough evidence to rank CPU-reduction work. This matters before optimization because blind tuning risks changing safety-critical runtime behavior, provider ordering, TUI rendering semantics, or tool cleanup guarantees without proof of measurable impact.
 
@@ -16,7 +16,7 @@ Maintainers need a credential-free profiling workflow that can run on a clean ch
 
 - As a maintainer, I want one documented profiling workflow for `magi-code` so that CPU hotspot analysis can be reproduced before and after optimization work.
 - As a contributor, I want default profiling commands that do not require provider credentials so that I can analyze performance on a clean local checkout.
-- As a Mission Control user, I want idle TUI, streaming, effects, and heavy transcript rendering paths profiled so that interactive CPU spikes can be traced to specific files and functions.
+- As a Mission Control user, I want idle TUI, streaming, static rendering, and heavy transcript rendering paths profiled so that interactive CPU spikes can be traced to specific files and functions.
 - As a provider/runtime maintainer, I want SSE parsing and tool-timeout cleanup profiled with local simulations so that CPU cost can be reduced without live network or credential exposure.
 - As a reviewer, I want baseline numbers, artifacts, and a before/after comparison method so that performance fixes can be judged by evidence instead of intuition. Statistically, intuition is where bugs go to breed.
 
@@ -30,7 +30,7 @@ Maintainers need a credential-free profiling workflow that can run on a clean ch
 - Provide local scenarios for these profiling targets:
   - Idle Mission Control TUI.
   - Active assistant streaming simulation with no provider credentials.
-  - TUI effects under activity/assistant event load.
+  - Static Mission Control rendering under activity/assistant event load.
   - Rendering-heavy transcript and markdown/code/diff content.
   - Provider SSE parser with representative Responses and Chat Completions event streams.
   - Bash/tool timeout cleanup and process-tree termination.
@@ -59,7 +59,7 @@ Maintainers need a credential-free profiling workflow that can run on a clean ch
 - [x] The workflow includes at least one startup scan measurement covering local settings/instructions/skills/session/prompt/model-cache discovery behavior.
 - [x] The workflow includes an idle Mission Control TUI profiling scenario and explains any real-terminal/manual constraints needed to collect valid CPU data.
 - [x] The workflow includes an active streaming simulation that exercises assistant delta/event handling without contacting a provider.
-- [x] The workflow includes a TUI effects scenario that exercises configured effects under synthetic activity/assistant load.
+- [x] The workflow originally included a TUI effects scenario; ADR-0040 removed TachyonFX effects, so current profiling scope covers static Mission Control rendering under synthetic activity/assistant load instead.
 - [x] The workflow includes a rendering-heavy transcript scenario with representative markdown, code fence, diff, and long transcript content.
 - [x] The workflow includes a provider SSE parser scenario using local fixture streams for Responses and Chat Completions shapes.
 - [x] The workflow includes a bash/tool timeout cleanup scenario that exercises process cleanup without leaving child processes running.
@@ -75,7 +75,7 @@ Maintainers need a credential-free profiling workflow that can run on a clean ch
 
 - **Profiling documentation (`docs/features/cpu-hotspot-profiling.md`):** Maintainer-facing workflow documentation with macOS/Linux commands, artifact expectations, baseline table, hotspot report format, and before/after comparison method.
 - **Benchmarks/harnesses (`benches/`, `tests/`, or crate-private test helpers if needed):** Provide credential-free repeatable scenarios for parser/rendering/TUI/tool/startup CPU analysis without adding speculative framework layers.
-- **Mission Control TUI (`src/tui/`, especially `src/tui/mod.rs`, `src/tui/effects.rs`, `src/tui/render/`, `src/tui/state/`):** Profile idle redraw behavior, event draining, visual pacing, effects, transcript/activity rendering, and state-cache behavior.
+- **Mission Control TUI (`src/tui/`, especially `src/tui/mod.rs`, `src/tui/render/`, `src/tui/state/`):** Profile idle redraw behavior, event draining, visual pacing, transcript/activity rendering, and state-cache behavior. Historical TachyonFX effect profiling from the original issue #48 workflow was removed by ADR-0040.
 - **Rendering (`src/rendering/`, `src/tui/render/transcript.rs`):** Profile markdown/code/diff rendering, transcript cache reuse, streaming preview truncation, and heavy transcript projection.
 - **Provider stream parser (`src/providers/stream.rs`, `src/providers/openai.rs`):** Profile SSE event boundary scanning, JSON parse paths, tool-call accumulation, response-item deduplication, and semantic-progress handling using local fixture chunks.
 - **Tools/process cleanup (`src/tools/bash.rs`, `src/tools/process.rs`, `src/shell/runtime.rs`):** Profile timeout polling, process-group termination, pipe readers, bounded output handling, and cleanup warning paths.
@@ -108,6 +108,7 @@ Maintainers need a credential-free profiling workflow that can run on a clean ch
 
 ## Revision History
 
+- 2026-06-14: Updated after ADR-0040; active TachyonFX/TUI effects profiling scope removed and replaced with static Mission Control render/event-drain profiling. Historical issue #48 baseline remains recorded in feature docs where labeled as pre-removal history.
 - 2026-05-31: Status moved to Completed after implementation review PASS; delivered crate-private profiling harness, credential-free `scripts/profile_cpu.py`, local SSE/session/rendering fixtures, maintainer workflow docs, macOS `sample` artifacts for synthetic scenarios, non-interactive PTY idle TUI sample artifacts, and verification passes. Physical-terminal idle validation and Linux `perf` execution were not run; PTY/macOS evidence was accepted for issue #48 closure.
 - 2026-05-31: Collected macOS `sample` stack artifacts for synthetic scenarios and a non-interactive PTY idle Mission Control TUI baseline with isolated `MC_HOME`; PRD remains Active pending final closure workflow, not evidence gaps.
 - 2026-05-31: Status moved to Active for issue #48 implementation start after plan review PASS.

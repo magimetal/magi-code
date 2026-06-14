@@ -95,10 +95,10 @@ Maintain in `docs/adr/README.md`:
 | 0026 | Session-Persisted Hook Activity | Accepted | 2026-05-26 |
 | 0027 | Inherited Hooks for Subagent Runs | Accepted | 2026-05-26 |
 | 0028 | Versioned Hook Context Envelope and Payload Capture | Accepted | 2026-05-26 |
-| 0029 | Use TachyonFX for Configurable Mission Control Effects | Accepted | 2026-05-27 |
+| 0029 | Use TachyonFX for Configurable Mission Control Effects | Superseded by ADR-0040 | 2026-05-27 |
 | 0030 | Session Compaction Checkpoints | Accepted | 2026-05-27 |
 | 0031 | Custom Provider Endpoint Selection Config | Accepted | 2026-05-28 |
-| 0032 | Display-Only Derived Transcript Cards | Accepted | 2026-05-31 |
+| 0032 | Display-Only Derived Transcript Cards | Accepted; TachyonFX details removed by ADR-0040 | 2026-05-31 |
 | 0033 | Tokenizer-Backed Live TUI Context Projection | Accepted | 2026-06-01 |
 | 0034 | Accept Deterministic `ffgrep` Contract for FFF Backend | Superseded by ADR-0038 | 2026-06-09 |
 | 0035 | Normalize Settings JSON Schema Keys | Accepted | 2026-06-10 |
@@ -106,3 +106,4 @@ Maintain in `docs/adr/README.md`:
 | 0037 | Non-Authoritative Session Metadata Index Sidecar | Accepted | 2026-06-14 |
 | 0038 | Use `rg`-First `ffgrep` with Rust Fallback | Accepted | 2026-06-14 |
 | 0039 | Defer Cargo-Vet Adoption | Accepted | 2026-06-14 |
+| 0040 | Remove TachyonFX from Mission Control | Accepted | 2026-06-14 |
