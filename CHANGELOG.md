@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed model catalog discovery to query provider catalogs in parallel while preserving stable display order and mixed failure handling.
+
 ## [0.33.1] - 2026-06-13
 
 ### Added
