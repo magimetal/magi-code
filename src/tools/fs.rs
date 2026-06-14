@@ -16,12 +16,47 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ExistingPathPolicy {
+    allow_absolute_paths: bool,
+    setting_name: &'static str,
+}
+
+impl ExistingPathPolicy {
+    pub(super) fn read(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.read.absolute_paths",
+        }
+    }
+
+    pub(super) fn edit(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.edit.absolute_paths",
+        }
+    }
+
+    pub(super) fn ffgrep(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.ffgrep.absolute_paths",
+        }
+    }
+
+    pub(super) fn fffind(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.fffind.absolute_paths",
+        }
+    }
+}
+
 impl ToolRuntime {
-    pub(super) fn resolve_existing_with_policy(
+    pub(super) fn resolve_existing_path(
         &self,
         path: &str,
-        allow_absolute_paths: bool,
-        setting_name: &str,
+        policy: ExistingPathPolicy,
     ) -> anyhow::Result<PathBuf> {
         let user_path = PathBuf::from(path);
         let is_absolute = user_path.is_absolute();
@@ -31,18 +66,14 @@ impl ToolRuntime {
             self.cwd.join(user_path)
         };
         let canonical = candidate.canonicalize()?;
-        if !is_absolute || !allow_absolute_paths {
-            self.ensure_inside_with_setting(&canonical, setting_name)?;
+        if !is_absolute || !policy.allow_absolute_paths {
+            self.ensure_inside_with_setting(&canonical, policy.setting_name)?;
         }
         Ok(canonical)
     }
 
     pub(super) fn resolve_existing_for_read(&self, path: &str) -> anyhow::Result<PathBuf> {
-        self.resolve_existing_with_policy(
-            path,
-            self.read_absolute_paths,
-            "tools.read.absolute_paths",
-        )
+        self.resolve_existing_path(path, ExistingPathPolicy::read(self.read_absolute_paths))
     }
 
     pub(super) fn resolve_for_write(&self, path: &str) -> anyhow::Result<PathBuf> {
@@ -247,15 +278,20 @@ impl ToolRuntime {
         let start = offset.saturating_sub(1);
         let end = start.saturating_add(limit);
         let mut selected = Vec::new();
-        let mut total_lines = 0usize;
+        let mut total_lines = Some(0usize);
+        let mut truncated = false;
         for (index, line) in reader.lines().enumerate() {
             let line = line?;
-            if index >= start && index < end {
+            if index >= end {
+                truncated = true;
+                total_lines = None;
+                break;
+            }
+            if index >= start {
                 selected.push(line);
             }
-            total_lines = index + 1;
+            total_lines = Some(index + 1);
         }
-        let truncated = end < total_lines;
         Ok(ReadFile {
             path,
             content: selected.join("\n"),
@@ -333,10 +369,9 @@ impl ToolRuntime {
                 candidate.display()
             );
         }
-        let path = self.resolve_existing_with_policy(
+        let path = self.resolve_existing_path(
             &args.path,
-            self.edit_absolute_paths,
-            "tools.edit.absolute_paths",
+            ExistingPathPolicy::edit(self.edit_absolute_paths),
         )?;
         let target_bytes = fs::metadata(&path)?.len();
         if target_bytes > FILE_EDIT_TARGET_MAX_BYTES {
@@ -430,7 +465,7 @@ struct ReadFile {
     path: PathBuf,
     content: String,
     byte_len: u64,
-    total_lines: usize,
+    total_lines: Option<usize>,
     truncated: bool,
 }
 
