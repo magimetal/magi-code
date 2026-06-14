@@ -11,6 +11,7 @@ pub(super) struct AgentTurnState {
     current_assistant_replay_pending: String,
     seen_tool_calls: HashSet<ToolCallFingerprint>,
     seen_tool_call_ids: HashMap<String, ToolCallFingerprint>,
+    pending_segment_separator: bool,
     iteration: usize,
 }
 
@@ -21,6 +22,10 @@ impl AgentTurnState {
 
     pub(super) fn iteration(&self) -> usize {
         self.iteration
+    }
+
+    pub(super) fn take_segment_separator(&mut self) -> bool {
+        std::mem::take(&mut self.pending_segment_separator)
     }
 
     pub(super) fn push_assistant_delta(&mut self, delta: &str) {
@@ -79,6 +84,7 @@ impl AgentTurnState {
     pub(super) fn finish_tool_iteration(&mut self) {
         self.current_assistant_segment.clear();
         self.current_assistant_replay_pending.clear();
+        self.pending_segment_separator = true;
         self.iteration += 1;
     }
 

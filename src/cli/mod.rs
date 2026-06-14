@@ -581,7 +581,7 @@ mod tests {
 
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("before\nSTATUS: success"));
-        assert!(text.contains("OUTPUT:\nhello\nafter\n"));
+        assert!(text.contains("OUTPUT:\nhello\n\n\nafter\n"));
         assert_eq!(text.matches("after").count(), 1);
     }
 

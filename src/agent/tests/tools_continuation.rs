@@ -74,7 +74,7 @@ fn mixed_text_tool_turn_defers_assistant_complete_until_tools_finish() {
         )
         .unwrap();
 
-    assert_eq!(output.text, "I will inspect. done");
+    assert_eq!(output.text, "I will inspect.\n\n done");
     let assistant_delta = sink
         .outputs
         .iter()
@@ -860,6 +860,8 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
             ProviderEvent::Done,
         ],
     ]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = CapturingOutputSink::default();
@@ -869,33 +871,36 @@ fn assistant_complete_after_tool_interleave_contains_current_segment_only() {
             &provider,
             "inspect file",
             Some(&tools),
-            None,
+            Some(&session),
             temp.path(),
             Some(&mut sink),
         )
         .unwrap();
 
-    assert_eq!(output.text, "I'll read.Done.");
-    assert_eq!(sink.text, "I'll read.Done.");
-    assert!(matches!(
-        sink.outputs.as_slice(),
-        [
-            OutputEvent::UserPrompt { .. },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::AssistantDelta { text: first },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::ToolStarted { .. },
-            OutputEvent::ToolResult { .. },
-            OutputEvent::AssistantComplete { text: first_complete },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::AssistantDelta { text: second },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::AssistantComplete { text: complete },
-        ] if first == "I'll read."
-            && first_complete == "I'll read."
-            && second == "Done."
-            && complete == "Done."
-    ));
+    assert_eq!(output.text, "I'll read.\n\nDone.");
+    assert_eq!(
+        assistant_chunk_text(&session.read_events().unwrap()),
+        output.text
+    );
+    assert_eq!(sink.text, "I'll read.\n\nDone.");
+    let assistant_deltas = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_deltas, vec!["I'll read.", "\n\n", "Done."]);
+    let assistant_completes = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantComplete { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_completes, vec!["I'll read.", "Done."]);
     assert!(matches!(
         provider.requests()[1].conversation_items()[2],
         ProviderConversationItem::Message(ref message)
@@ -944,26 +949,25 @@ fn assistant_complete_emitted_after_tool_result_for_pre_tool_segment_recovery() 
         )
         .unwrap();
 
-    assert_eq!(output.text, "I'll read.Done.");
-    assert!(matches!(
-        sink.outputs.as_slice(),
-        [
-            OutputEvent::UserPrompt { .. },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::AssistantDelta { text: first_delta },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::ToolStarted { .. },
-            OutputEvent::ToolResult { .. },
-            OutputEvent::AssistantComplete { text: first_complete },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::AssistantDelta { text: second_delta },
-            OutputEvent::ContextUsage { .. },
-            OutputEvent::AssistantComplete { text: second_complete },
-        ] if first_delta == "I'll read."
-            && first_complete == "I'll read."
-            && second_delta == "Done."
-            && second_complete == "Done."
-    ));
+    assert_eq!(output.text, "I'll read.\n\nDone.");
+    let assistant_deltas = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_deltas, vec!["I'll read.", "\n\n", "Done."]);
+    let assistant_completes = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::AssistantComplete { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_completes, vec!["I'll read.", "Done."]);
 }
 
 #[test]

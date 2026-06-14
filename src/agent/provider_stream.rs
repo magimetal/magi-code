@@ -45,37 +45,52 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             }
             match event {
                 ProviderEvent::TextDelta(delta) => {
-                    collector.output.text.push_str(&delta);
-                    collector.turn_state.push_assistant_delta(&delta);
-                    collector.assistant_chunk_batch.push(&delta);
-                    if let Some(sink) = collector.output_sink.as_deref_mut()
-                        && let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
-                            text: delta.clone(),
-                        })
-                    {
-                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+                    let should_emit_separator = collector.turn_state.take_segment_separator()
+                        && !collector.output.text.is_empty();
+                    let mut emit_delta = |text: &str,
+                                          record_turn_state: bool|
+                     -> anyhow::Result<()> {
+                        collector.output.text.push_str(text);
+                        if record_turn_state {
+                            collector.turn_state.push_assistant_delta(text);
+                        }
+                        collector.assistant_chunk_batch.push(text);
+                        if let Some(sink) = collector.output_sink.as_deref_mut()
+                            && let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
+                                text: text.to_string(),
+                            })
+                        {
+                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
+                            {
+                                collector
+                                    .session_persistence
+                                    .warn_once(collector.output_sink, &persistence_error)?;
+                            }
+                            return Err(error);
+                        }
+                        if let Some(event) = projection_tracker.update_after_delta(text)
+                            && let Some(sink) = collector.output_sink.as_deref_mut()
+                            && let Err(error) = sink.output_event(event)
+                        {
+                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
+                            {
+                                collector
+                                    .session_persistence
+                                    .warn_once(collector.output_sink, &persistence_error)?;
+                            }
+                            return Err(error);
+                        }
+                        if let Err(error) = collector.assistant_chunk_batch.flush_if_full() {
                             collector
                                 .session_persistence
-                                .warn_once(collector.output_sink, &persistence_error)?;
+                                .warn_once(collector.output_sink, &error)?;
                         }
-                        return Err(error);
+                        Ok(())
+                    };
+                    if should_emit_separator {
+                        emit_delta("\n\n", false)?;
                     }
-                    if let Some(event) = projection_tracker.update_after_delta(&delta)
-                        && let Some(sink) = collector.output_sink.as_deref_mut()
-                        && let Err(error) = sink.output_event(event)
-                    {
-                        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
-                            collector
-                                .session_persistence
-                                .warn_once(collector.output_sink, &persistence_error)?;
-                        }
-                        return Err(error);
-                    }
-                    if let Err(error) = collector.assistant_chunk_batch.flush_if_full() {
-                        collector
-                            .session_persistence
-                            .warn_once(collector.output_sink, &error)?;
-                    }
+                    emit_delta(&delta, true)?;
                 }
                 ProviderEvent::Usage(usage) => {
                     if let Some(sink) = collector.output_sink.as_deref_mut()

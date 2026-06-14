@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed multi-segment assistant turns (e.g. Z.ai/GLM-5.2 Chat Completions) concatenating response text segments with no separator, producing garbled run-on `assistant_output` session events. A `\n\n` separator is now injected at tool-iteration boundaries across all text surfaces (`output.text`, live `AssistantDelta` events, and persisted `assistant_chunk` events).
+
 ### Added
 
 - Added `extra_models` override field for custom providers, allowing provider-local model ids to be merged into the discovered catalog when the upstream `/models` endpoint omits them (e.g. `zai/glm-5.2`). Override entries are normalized, deduped against live `/models` results, and included in the catalog cache fingerprint so stale caches invalidate when overrides change.
