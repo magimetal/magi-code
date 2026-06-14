@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-06-14
+
 ### Fixed
 
 - Fixed multi-segment assistant turns (e.g. Z.ai/GLM-5.2 Chat Completions) concatenating response text segments with no separator, producing garbled run-on `assistant_output` session events. A `\n\n` separator is now injected at tool-iteration boundaries across all text surfaces (`output.text`, live `AssistantDelta` events, and persisted `assistant_chunk` events).

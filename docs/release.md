@@ -44,6 +44,27 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.35.2`
+
+`v0.35.2` is a patch release because it fixes multi-segment assistant text separation for Chat Completions providers and adds custom-provider catalog override support while preserving CLI, config, and session compatibility.
+
+Before tagging `v0.35.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.35.2"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.35.2] - YYYY-MM-DD` section.
+3. Confirm the `v0.35.2` changelog calls out:
+   - Multi-segment assistant turns now inject `\n\n` separators at tool-iteration boundaries across `output.text`, live `AssistantDelta` events, and persisted `assistant_chunk` events.
+   - Custom providers support `extra_models` override entries for provider-local model ids omitted by upstream `/models` responses.
+   - Override entries are normalized, deduped against live `/models` results, and included in the catalog cache fingerprint.
+   - `extra_models` documentation was added to `README.md`, `docs/features/configuration.md`, and `docs/features/provider-authentication.md`.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.35.2`.
+8. Publish a GitHub Release for `v0.35.2` using the changelog notes.
+
+Do not tag `v0.35.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.35.1`, or from a dirty working tree.
+
 ## Release `v0.35.1`
 
 `v0.35.1` is a patch release because it removes a deferred Mission Control TachyonFX implementation and hardens supply-chain release policy while preserving CLI, config, and session behavior.
