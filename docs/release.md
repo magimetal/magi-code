@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.33.1`
+
+`v0.33.1` is a minor release because it adds a standalone Mission Control TUI design demo and a `cargo-deny` supply-chain gate, plus performance, persistence, provider cleanup, dependency-feature, and Mission Control reliability fixes.
+
+Before tagging `v0.33.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.33.1"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.33.1] - YYYY-MM-DD` section.
+3. Confirm the `v0.33.1` changelog calls out:
+   - Standalone Mission Control TUI design demo HTML artifact.
+   - `cargo-deny` supply-chain policy and CI gate.
+   - Reduced token projection, session listing, tool hot-path, scoped FFF index, and streaming file-read overhead.
+   - Tightened dependency feature posture, direct `thiserror` v2, and trimmed `syntect` loader features removing the `yaml-rust` advisory path.
+   - Hardened `MC_HOME`, OAuth callback decoding, tolerant session reads, auth/settings/session persistence races, provider/subagent/self-update cleanup, Mission Control Git/model-catalog refreshes, browser tool locking, and square transcript borders.
+   - ADR-0036 and completed audit repair documentation updates.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.33.1`.
+8. Publish a GitHub Release for `v0.33.1` using the changelog notes.
+
+Do not tag `v0.33.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.33.0`, or from a dirty working tree.
+
 ## Release `v0.33.0`
 
 `v0.33.0` is a minor release because it adds first-class Anthropic Messages API and Claude Code provider support, plus custom-provider compatibility and reliability fixes.

@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-06-13
+
 ### Added
 
 - Added a standalone Mission Control TUI design demo HTML artifact that maps the Matrix-green palette, layout regions, transcript cards, overlays, and source files for visual review.
