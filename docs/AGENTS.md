@@ -7,12 +7,12 @@ Governance and shipped user documentation. PRDs define product scope, ADRs recor
 ## STRUCTURE
 ```text
 docs/
-├── prd/       # product requirements, lifecycle policy, status index
-├── adr/       # accepted/superseded architecture decisions and index
-├── rfc/       # design narratives
-├── features/  # README-linked user-facing feature docs
-├── plans/     # historical sequencing; verify before trusting
-└── release.md # release checklist and update policy
+├── prd/        # product requirements, lifecycle policy, status index
+├── adr/        # accepted/superseded architecture decisions and index
+├── rfc/        # design narratives
+├── features/   # README-linked user-facing feature docs
+├── plans/      # historical sequencing; verify before trusting
+└── release.md  # release checklist and update policy
 ```
 
 ## WHERE TO LOOK

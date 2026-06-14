@@ -14,6 +14,7 @@ Main assistant turn engine. Builds prompts, replays structured sessions, streams
 | Tools | `tool_lifecycle.rs`, `tool_continuation.rs`, `turn_state.rs` | Duplicate call suppression, display events, continuation payloads. |
 | Persistence | `session_persistence.rs` | JSONL event recording and replay boundaries. |
 | Cancellation | `cancellation.rs` | User cancel signal and active run teardown. |
+| Output compression | `tool_output_compression.rs` | Provider-visible tool summaries and raw-output preservation rules. |
 | Tests | `tests.rs`, inline module tests | Regression coverage for ordering, replay, hooks, subagents, redaction. |
 
 ## CONVENTIONS

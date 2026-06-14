@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Regenerated hierarchical `AGENTS.md` guidance, including root, source, provider, tool, TUI, docs, and prompt knowledge bases.
+
 ## [0.34.0] - 2026-06-14
 
 ### Added

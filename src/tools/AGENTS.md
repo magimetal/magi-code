@@ -2,19 +2,21 @@
 # src/tools KNOWLEDGE BASE
 
 ## OVERVIEW
-Built-in provider tool runtime. Owns dispatch names, JSON args, cwd/root containment, file mutation locks, bounded shell output/timeouts, grep, skill reads, subagent schema exposure, and display metadata.
+Built-in provider tool runtime. Owns dispatch names, JSON args, cwd/root containment, file mutation locks, bounded shell output/timeouts, grep/FFF search, skill reads, subagent schema exposure, and display metadata.
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Dispatch/runtime | `mod.rs` | `ToolRuntime`, aliases, settings, mutation locks, result shape. |
-| Args/schema | `args.rs`, `capability.rs` | Provider tool definitions and validation. |
+| Facade/schema tests | `mod.rs` | Public test surface, aliases, provider schema exposure. |
+| Runtime state | `runtime.rs` | `ToolRuntime`, settings, roots, mutation locks. |
+| Dispatch/results | `dispatch.rs`, `result.rs` | Tool routing and provider-visible result shape. |
+| Args/schema | `args.rs`, `capability.rs`, `contract.rs` | Provider tool definitions and validation. |
 | File safety | `fs.rs` | Path resolution, link/escape rejection, exact read/write/edit semantics. |
 | Shell safety | `bash.rs`, `process.rs` | cwd preflight, timeouts, process-tree termination, bounded pipes. |
-| Search | `grep.rs` | `rg` fast path and Rust fallback with limits. |
+| Search | `grep.rs`, `fff.rs` | `rg`/FFF paths and bounded fallback behavior. |
 | Skill tool | `skill.rs` | UTF-8 skill/reference reads from discovered skill map only. |
-| Display/hooks | `../tool_display.rs`, `../output.rs`, `../hooks/`, `../config/hooks.rs` | Local metadata and local before/after wrappers. |
-| Subagents | `../subagents/mod.rs` | Bounded child dispatch implementation. |
+| Display/hooks | `../tool_display.rs`, `../output.rs`, `../hooks/`, `../config/hooks.rs` | Local metadata and before/after wrappers. |
+| Subagents | `../subagents/` | Bounded child dispatch implementation. |
 
 ## CONVENTIONS
 - Scope every filesystem operation to runtime cwd/root before disk access.

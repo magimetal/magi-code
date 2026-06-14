@@ -2,12 +2,13 @@
 # src/tui KNOWLEDGE BASE
 
 ## OVERVIEW
-Opt-in Mission Control ratatui layer. Displays transcript, activity tree/detail, prompt editor, autocomplete, modals, status, theming, and rendered Markdown/code without owning provider/session semantics.
+Opt-in Mission Control Ratatui layer. Displays transcript, activity tree/detail, prompt editor, autocomplete, modals, status, theming, Git pane, and rendered Markdown/code without owning provider/session semantics.
 
 ## STRUCTURE
 ```text
 src/tui/
 ├── mod.rs terminal.rs worker.rs      # lifecycle, terminal guard, blocking worker
+├── controller/                       # app loop, drain, pacing, git refresh support
 ├── state/                            # display-only reducer state
 ├── input/                            # keybindings, prompt editor, autocomplete, mouse/clipboard
 ├── render/                           # pane rendering and transcript/activity projection
@@ -19,16 +20,17 @@ src/tui/
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| App lifecycle | `mod.rs`, `terminal.rs`, `worker.rs` | `run_tui`, terminal cleanup, runtime bridge. |
+| App lifecycle | `controller/app.rs`, `mod.rs`, `terminal.rs`, `worker.rs` | `run_tui`, terminal cleanup, runtime bridge. |
+| Event drain | `controller/drain.rs`, `events/` | Apply final/critical events before preview reconciliation. |
 | Display state | `state/`, `activity.rs`, `transcript.rs` | Reducers and local UI state only. |
 | Input/keymap | `input/`, `prompt.rs` | Prompt editing, slash/file/skill autocomplete, cancel, selection/copy. |
 | Rendering | `render/`, `layout.rs`, `theme.rs`, `toast.rs` | Pane geometry, cards, status/help text, Matrix styling. |
-| Events | `events/` | Critical delivery vs droppable preview deltas. |
+| Git pane | `git.rs`, `controller/git_refresh.rs` | Bounded subprocesses and stale-result coalescing. |
 | Shared markdown | `../rendering/`, `render/transcript.rs`, `render/activity.rs` | Presentation projection only. |
 
 ## CONVENTIONS
 - `MissionControlState` fields are display-only; never serialize into JSONL or provider messages.
-- Critical events: user prompt, assistant final, tool lifecycle/result, errors, `Done`, model/login/logout/skills/session/system-prompt results, run-finished status.
+- Critical events include user prompt, assistant final, tool lifecycle/result, errors, `Done`, model/login/logout/skills/session/system-prompt results, run-finished status.
 - Preview deltas may drop; final events must reconstruct readable state.
 - Keep provider work on existing blocking worker/thread/channel path.
 - Status text is operational UI contract: terse and truthful.
