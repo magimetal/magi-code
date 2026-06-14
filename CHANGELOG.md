@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-06-14
+
 ### Changed
 
 - Removed the current TachyonFX implementation and usages from Mission Control, including the vendored subtree, runtime effects configuration, TUI effect code paths, and related profiling/demo references for issue #128.

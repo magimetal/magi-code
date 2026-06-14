@@ -44,6 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.35.1`
+
+`v0.35.1` is a patch release because it removes a deferred Mission Control TachyonFX implementation and hardens supply-chain release policy while preserving CLI, config, and session behavior.
+
+Before tagging `v0.35.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.35.1"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.35.1] - YYYY-MM-DD` section.
+3. Confirm the `v0.35.1` changelog calls out:
+   - Removed the current TachyonFX implementation and Mission Control usages for issue #128.
+   - Removed the vendored TachyonFX subtree, runtime effects configuration, effect code paths, and related profiling/demo references.
+   - Pinned `cargo-deny` CI installation to version 0.19.8.
+   - Duplicate dependency policy now denies by default with exact documented exceptions.
+   - ADR-0039 documents deferred `cargo-vet` adoption until real audit metadata can be maintained.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.35.1`.
+8. Publish a GitHub Release for `v0.35.1` using the changelog notes.
+
+Do not tag `v0.35.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.35.0`, or from a dirty working tree.
+
 ## Release `v0.35.0`
 
 `v0.35.0` is a minor release because it ships dependency and search-backend changes that affect install footprint, RustSec posture, and maintained tool internals while preserving user-facing `fffind`/`ffgrep` behavior.
