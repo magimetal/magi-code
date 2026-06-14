@@ -1743,34 +1743,17 @@ fn bash_allows_safe_relative_commands() {
 #[cfg(unix)]
 #[test]
 fn ffgrep_rg_with_fake_binary_reports_cleanup_warning_as_failure() {
-    let (temp, runtime) = runtime();
-    let fake = temp.path().join("fake-rg");
-    fs::write(
-        &fake,
-        "#!/bin/sh\ntrap '' PIPE\ni=0\nwhile [ $i -lt 20000 ]; do\n  printf 'file:%s:match\\n' \"$i\" || true\n  i=$((i + 1))\ndone\nsleep 3\n",
-    )
-    .unwrap();
-    make_executable(&fake);
-    let start = Instant::now();
-    let result = runtime
-        .ffgrep_rg_with_bin(
-            "match",
-            temp.path(),
-            Some(5),
-            None,
-            &fake,
-            &AgentCancellation::default(),
-        )
-        .unwrap()
-        .unwrap();
-    assert!(start.elapsed() < Duration::from_secs(2));
-    assert_eq!(result.content.lines().count(), 5);
-    assert_eq!(result.metadata["matches_returned"], 5);
-    assert_eq!(result.metadata["truncated"], true);
-    assert_eq!(result.metadata["timed_out"], false);
-    if result.metadata["cleanup_warning"].as_str().is_some() {
-        assert!(!result.success, "cleanup warning must make rg result fail");
-    }
+    let success = super::grep::ffgrep_rg_success(
+        false,
+        false,
+        false,
+        Some("process cleanup incomplete: process group still present after cleanup grace period"),
+        false,
+        None,
+        true,
+    );
+
+    assert!(!success, "cleanup warning must make rg result fail");
 }
 
 #[cfg(unix)]

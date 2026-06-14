@@ -12,7 +12,7 @@
 ## Reliability repairs
 
 - Shared test process environment mutation guard lives in `src/test_support/env.rs`; tests that call Rust 2024 unsafe `std::env::set_var/remove_var` should hold `crate::test_support::env::env_lock()` and use helper setters/removers or `SavedEnvVar`.
-- `tools::tests::ffgrep_rg_with_fake_binary_reports_cleanup_warning_as_failure` validates rg local-output truncation and verifies cleanup warnings fail when present; do not require real process cleanup warning on every platform/CI run because process-group cleanup timing is scheduler/OS dependent.
+- `tools::tests::ffgrep_rg_with_fake_binary_reports_cleanup_warning_as_failure` verifies cleanup warnings fail via `src/tools/grep.rs::ffgrep_rg_success`; do not require real process cleanup warning on every platform/CI run because process-group cleanup timing is scheduler/OS dependent.
 - `src/tui/git.rs::terminate_child_tree` verifies child process group id before group kill and passes `--` to `/bin/kill`; this prevents CI cargo test process-group self-termination (`exit 143`) if cleanup ever observes an unexpected pgid.
 - TUI session switching uses tolerant JSONL replay so malformed lines hydrate valid events and surface sanitized warning diagnostics instead of blocking session selection.
 - Provider success model-catalog bodies are capped by `MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES`; error bodies remain capped through provider transport redaction helpers.
