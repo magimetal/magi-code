@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Reduced provider continuation and token projection allocation hot paths by reusing shared base conversations, projecting common response items from borrowed fields, and avoiding full assistant-text retention during streaming context updates.
 ### Fixed
 
 - Unified slash-command parsing between shell and Mission Control so both entry points share command recognition, argument handling, and unknown-command behavior.
