@@ -72,5 +72,6 @@
 ## Harness and integrations
 
 - Herdr hook report ordering is keyed by `params.source`. Herdr ignores reports with `seq <= last_seq`, so magi-code Herdr `seq` values must stay process-monotonic across reporter instances that share `custom:magi-code`.
+- In this harness, full `cargo test --quiet` can consistently fail `subagents::tests::parallel_subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result` at `provider.saw_continuation` while the same test passes in isolation; treat as suite interaction evidence, not proof of session changes.
 - Full-suite browser/runtime tests can expose pipe-reader scheduling lag; subprocess pipe-reader timeout lives in `src/tools/process.rs::PIPE_READER_JOIN_TIMEOUT` and affects browser, bash, and hook cleanup warning tolerance.
 - In this harness, full `cargo test` can hit broken-pipe output capture while listing many tests; `cargo test --quiet` preserves full-suite verification without truncation failure.

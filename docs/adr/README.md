@@ -103,3 +103,4 @@ Maintain in `docs/adr/README.md`:
 | 0034 | Accept Deterministic `ffgrep` Contract for FFF Backend | Accepted | 2026-06-09 |
 | 0035 | Normalize Settings JSON Schema Keys | Accepted | 2026-06-10 |
 | 0036 | Add Cargo-Deny Supply-Chain CI Gate | Accepted | 2026-06-13 |
+| 0037 | Non-Authoritative Session Metadata Index Sidecar | Accepted | 2026-06-14 |
