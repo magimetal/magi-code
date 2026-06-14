@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed read tool line slicing to stop after requested ranges while reporting unknown total line counts honestly, and centralized existing-path policy for read/search tools.
+
 ## [0.33.1] - 2026-06-13
 
 ### Added
