@@ -1,10 +1,6 @@
 use super::{hotkey_line, padded_title_text};
 use crate::tui::{
-    PADDED_INLINE_SEPARATOR,
-    effects::TuiEffectFrame,
-    layout::TuiPane,
-    state::{MissionControlState, transcript_entry_parts},
-    theme::MATRIX_GREEN,
+    PADDED_INLINE_SEPARATOR, layout::TuiPane, state::MissionControlState, theme::MATRIX_GREEN,
 };
 
 use ratatui::{
@@ -14,33 +10,7 @@ use ratatui::{
     widgets::{Block, Paragraph, Wrap},
 };
 
-const MIN_ASSISTANT_REVEAL_WIDTH: u16 = 8;
-const MIN_TRANSCRIPT_CARD_EFFECT_WIDTH: u16 = 16;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct AssistantRevealIdentity {
-    pub(crate) entry_index: usize,
-    pub(crate) content_marker: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AssistantRevealTarget {
-    pub(crate) identity: AssistantRevealIdentity,
-    pub(crate) area: Rect,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TranscriptCardEffectTarget {
-    pub(crate) id: crate::tui::transcript_cards::TranscriptCardId,
-    pub(crate) area: Rect,
-}
-
-pub(super) fn draw_transcript(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &MissionControlState,
-    _effects: TuiEffectFrame,
-) {
+pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     frame.render_widget(Block::default().style(MATRIX_GREEN.pane()), area);
     let text_area = super::transcript_text_area_for_pane(area);
     let visible_rows = text_area.height;
@@ -125,278 +95,6 @@ fn compact_context_limit(tokens: usize) -> String {
         return tokens.to_string();
     }
     format!("{}k", tokens.saturating_add(500) / 1_000)
-}
-
-pub(crate) fn transcript_card_target_area_for_entry(
-    transcript_area: Rect,
-    state: &MissionControlState,
-    entry_index: usize,
-) -> Option<TranscriptCardEffectTarget> {
-    transcript_card_target_area(transcript_area, state, |id| id.entry_index == entry_index)
-}
-
-pub(crate) fn transcript_card_target_area_for_activity(
-    transcript_area: Rect,
-    state: &MissionControlState,
-    activity_id: &crate::output::ActivityId,
-) -> Option<TranscriptCardEffectTarget> {
-    transcript_card_target_area(transcript_area, state, |id| {
-        id.activity_id.as_ref() == Some(activity_id)
-    })
-}
-
-pub(crate) fn transcript_card_target_area_for_id(
-    transcript_area: Rect,
-    state: &MissionControlState,
-    target_id: &crate::tui::transcript_cards::TranscriptCardId,
-) -> Option<TranscriptCardEffectTarget> {
-    transcript_card_target_area(transcript_area, state, |id| id == target_id)
-}
-
-pub(crate) fn running_transcript_card_target_areas(
-    transcript_area: Rect,
-    state: &MissionControlState,
-) -> Vec<TranscriptCardEffectTarget> {
-    if state.selection.is_some() || !crate::tui::effects::transcript_effects_visible(state) {
-        return Vec::new();
-    }
-    let text_area = super::transcript_text_area_for_pane(transcript_area);
-    if text_area.width < crate::tui::transcript_cards::CARD_LAYOUT_MIN_WIDTH
-        || text_area.height == 0
-    {
-        return Vec::new();
-    }
-    let window = visible_transcript_visual_window(state, text_area);
-    let mut visible_ids = Vec::new();
-    for line in &window.lines {
-        if !visible_ids.contains(&line.card_id) {
-            visible_ids.push(line.card_id.clone());
-        }
-    }
-
-    visible_ids
-        .into_iter()
-        .filter(|id| {
-            transcript_card_status(state, id.entry_index)
-                == Some(crate::tui::transcript_cards::TranscriptCardStatus::Running)
-        })
-        .filter_map(|target_id| {
-            let (card_id, start, end) =
-                transcript_card_line_range_by(&window.lines, |id| id == &target_id)?;
-            visible_rect_for_logical_range(
-                &window.lines,
-                (start, end),
-                window.scroll_offset,
-                window
-                    .scroll_offset
-                    .saturating_add(usize::from(text_area.height)),
-                text_area,
-            )
-            .map(|area| TranscriptCardEffectTarget { id: card_id, area })
-        })
-        .collect()
-}
-
-fn transcript_card_target_area(
-    transcript_area: Rect,
-    state: &MissionControlState,
-    matches_id: impl Fn(&crate::tui::transcript_cards::TranscriptCardId) -> bool,
-) -> Option<TranscriptCardEffectTarget> {
-    if state.selection.is_some() || !crate::tui::effects::transcript_effects_visible(state) {
-        return None;
-    }
-    let text_area = super::transcript_text_area_for_pane(transcript_area);
-    if text_area.width < MIN_TRANSCRIPT_CARD_EFFECT_WIDTH || text_area.height == 0 {
-        return None;
-    }
-    let window = visible_transcript_visual_window(state, text_area);
-    let (card_id, start, end) = transcript_card_line_range_by(&window.lines, matches_id)?;
-    visible_rect_for_logical_range(
-        &window.lines,
-        (start, end),
-        window.scroll_offset,
-        window
-            .scroll_offset
-            .saturating_add(usize::from(text_area.height)),
-        text_area,
-    )
-    .map(|area| TranscriptCardEffectTarget { id: card_id, area })
-}
-
-pub(crate) fn assistant_reveal_target_area(
-    transcript_area: Rect,
-    state: &MissionControlState,
-) -> Option<AssistantRevealTarget> {
-    if state.assistant_streaming || state.selection.is_some() {
-        return None;
-    }
-    let text_area = super::transcript_text_area_for_pane(transcript_area);
-    if text_area.width < MIN_ASSISTANT_REVEAL_WIDTH || text_area.height == 0 {
-        return None;
-    }
-    let entry_index = latest_completed_assistant_entry_index(state)?;
-    let entry = state.transcript.get(entry_index)?;
-    let window = visible_transcript_visual_window(state, text_area);
-    let (start, end) = transcript_card_body_line_range(&window.lines, entry_index)
-        .or_else(|| transcript_card_line_range(&window.lines, entry_index))?;
-    if start >= end {
-        return None;
-    }
-
-    let identity = AssistantRevealIdentity {
-        entry_index,
-        content_marker: stable_content_marker(entry),
-    };
-    visible_rect_for_logical_range(
-        &window.lines,
-        (start, end),
-        window.scroll_offset,
-        window
-            .scroll_offset
-            .saturating_add(usize::from(text_area.height)),
-        text_area,
-    )
-    .map(|area| AssistantRevealTarget { identity, area })
-}
-
-fn visible_transcript_visual_window(
-    state: &MissionControlState,
-    text_area: Rect,
-) -> crate::tui::transcript_cards::VisibleTranscriptVisualLines {
-    if state.transcript_scroll == 0 {
-        return crate::tui::transcript_cards::visible_tail_visual_lines(
-            state,
-            text_area.width,
-            text_area.height,
-        );
-    }
-
-    crate::tui::transcript_cards::visible_scrollback_visual_lines(
-        state,
-        text_area.width,
-        text_area.height,
-        state.transcript_scroll,
-    )
-}
-
-fn transcript_card_status(
-    state: &MissionControlState,
-    entry_index: usize,
-) -> Option<crate::tui::transcript_cards::TranscriptCardStatus> {
-    crate::tui::transcript_cards::projected_card_status(state, entry_index)
-}
-
-fn transcript_card_body_line_range(
-    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
-    entry_index: usize,
-) -> Option<(usize, usize)> {
-    let start = lines
-        .iter()
-        .position(|line| line.card_id.entry_index == entry_index && line.is_body)?;
-    let end = lines[start..]
-        .iter()
-        .position(|line| line.card_id.entry_index != entry_index || !line.is_body)
-        .map(|offset| start + offset)
-        .unwrap_or(lines.len());
-    Some((start, end))
-}
-
-fn transcript_card_line_range(
-    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
-    entry_index: usize,
-) -> Option<(usize, usize)> {
-    let start = lines
-        .iter()
-        .position(|line| line.card_id.entry_index == entry_index)?;
-    let end = lines[start..]
-        .iter()
-        .position(|line| line.card_id.entry_index != entry_index)
-        .map(|offset| start + offset)
-        .unwrap_or(lines.len());
-    Some((start, end))
-}
-
-fn transcript_card_line_range_by(
-    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
-    matches_id: impl Fn(&crate::tui::transcript_cards::TranscriptCardId) -> bool,
-) -> Option<(crate::tui::transcript_cards::TranscriptCardId, usize, usize)> {
-    let start = lines.iter().position(|line| matches_id(&line.card_id))?;
-    let card_id = lines[start].card_id.clone();
-    let end = lines[start..]
-        .iter()
-        .position(|line| line.card_id != card_id)
-        .map(|offset| start + offset)
-        .unwrap_or(lines.len());
-    Some((card_id, start, end))
-}
-
-fn latest_completed_assistant_entry_index(state: &MissionControlState) -> Option<usize> {
-    state.transcript.iter().rposition(|entry| {
-        transcript_entry_parts(entry)
-            .is_some_and(|(_, kind, body)| kind == "assistant" && !body.trim().is_empty())
-    })
-}
-
-fn visible_rect_for_logical_range(
-    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
-    logical_range: (usize, usize),
-    visible_start: usize,
-    visible_end: usize,
-    text_area: Rect,
-) -> Option<Rect> {
-    let (target_start, target_end) = visual_row_range_for_logical_lines(
-        lines,
-        logical_range.0,
-        logical_range.1,
-        text_area.width,
-    )?;
-    let start = target_start.max(visible_start);
-    let end = target_end.min(visible_end);
-    if start >= end {
-        return None;
-    }
-    let y_offset = u16::try_from(start.saturating_sub(visible_start)).ok()?;
-    let height = u16::try_from(end.saturating_sub(start)).ok()?;
-    Some(Rect::new(
-        text_area.x,
-        text_area.y.saturating_add(y_offset),
-        text_area.width,
-        height,
-    ))
-}
-
-fn visual_row_range_for_logical_lines(
-    lines: &[crate::tui::transcript_cards::TranscriptVisualLine],
-    logical_start: usize,
-    logical_end: usize,
-    wrap_width: u16,
-) -> Option<(usize, usize)> {
-    if logical_start >= logical_end || logical_start >= lines.len() {
-        return None;
-    }
-    let mut visual_row = 0usize;
-    let mut start = None;
-    let end_line = logical_end.min(lines.len());
-    for (index, line) in lines.iter().enumerate() {
-        if index == logical_start {
-            start = Some(visual_row);
-        }
-        let rows = crate::tui::transcript_cards::visual_line_rows(line, wrap_width);
-        visual_row = visual_row.saturating_add(rows);
-        if index + 1 == end_line {
-            return start.map(|start| (start, visual_row));
-        }
-    }
-    None
-}
-
-fn stable_content_marker(entry: &str) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in entry.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
 }
 
 pub(in crate::tui) fn uncached_transcript_visual_lines(
@@ -555,88 +253,6 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     #[test]
-    fn assistant_reveal_target_maps_bottom_pinned_final_body_rows() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-            text: "inspect".to_string(),
-        });
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "final answer".to_string(),
-        });
-        let area = Rect::new(0, 0, 80, 12);
-
-        let target = assistant_reveal_target_area(area, &state).expect("target");
-
-        assert_eq!(target.identity.entry_index, 1);
-        assert_eq!(target.area, Rect::new(1, 6, 78, 1));
-    }
-
-    #[test]
-    fn assistant_reveal_target_maps_only_visible_body_rows_for_wrapped_markdown() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "alpha beta gamma delta epsilon zeta".to_string(),
-        });
-        let area = Rect::new(0, 0, 18, 6);
-
-        let target = assistant_reveal_target_area(area, &state).expect("target");
-
-        assert_eq!(target.identity.entry_index, 0);
-        assert!(target.area.height >= 2, "{:?}", target.area);
-        assert!(target.area.y > 1, "{:?}", target.area);
-        assert_eq!(target.area.x, 1);
-        assert_eq!(target.area.width, 16);
-    }
-
-    #[test]
-    fn assistant_reveal_target_skips_when_final_answer_scrolled_away() {
-        let mut state = MissionControlState::default();
-        for index in 0..20 {
-            state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
-                text: format!("prompt {index}"),
-            });
-        }
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "final answer".to_string(),
-        });
-        let area = Rect::new(0, 0, 80, 8);
-        let text_area = crate::tui::render::content_text_area_for_pane(TuiPane::Transcript, area);
-        state.transcript_scroll =
-            state.transcript_scroll_overflow(text_area.height, text_area.width);
-
-        assert_eq!(assistant_reveal_target_area(area, &state), None);
-    }
-
-    #[test]
-    fn assistant_reveal_target_skips_streaming_selection_and_tiny_area() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&crate::output::OutputEvent::AssistantComplete {
-            text: "final answer".to_string(),
-        });
-
-        assert_eq!(
-            assistant_reveal_target_area(Rect::new(0, 0, 7, 8), &state),
-            None
-        );
-
-        state.assistant_streaming = true;
-        assert_eq!(
-            assistant_reveal_target_area(Rect::new(0, 0, 80, 8), &state),
-            None
-        );
-        state.assistant_streaming = false;
-
-        state.start_selection(
-            TuiPane::Transcript,
-            crate::tui::input::selection::TextPosition::new(0, 0, 0),
-        );
-        assert_eq!(
-            assistant_reveal_target_area(Rect::new(0, 0, 80, 8), &state),
-            None
-        );
-    }
-
-    #[test]
     fn draw_transcript_renders_tool_activity_button() {
         let mut state = MissionControlState::default();
         let id = crate::output::ActivityId::new("call_read");
@@ -659,14 +275,7 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
         terminal
-            .draw(|frame| {
-                draw_transcript(
-                    frame,
-                    Rect::new(0, 0, 80, 8),
-                    &state,
-                    TuiEffectFrame::default(),
-                )
-            })
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 8), &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();
@@ -725,14 +334,7 @@ mod tests {
         crate::tui::transcript_cards::reset_project_entry_count_for_test();
 
         terminal
-            .draw(|frame| {
-                draw_transcript(
-                    frame,
-                    Rect::new(0, 0, 80, 6),
-                    &state,
-                    TuiEffectFrame::default(),
-                )
-            })
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 6), &state))
             .unwrap();
 
         let projected = crate::tui::transcript_cards::project_entry_count_for_test();
@@ -755,14 +357,7 @@ mod tests {
         crate::tui::transcript_cards::reset_project_entry_count_for_test();
 
         terminal
-            .draw(|frame| {
-                draw_transcript(
-                    frame,
-                    Rect::new(0, 0, 80, 6),
-                    &state,
-                    TuiEffectFrame::default(),
-                )
-            })
+            .draw(|frame| draw_transcript(frame, Rect::new(0, 0, 80, 6), &state))
             .unwrap();
 
         let projected = crate::tui::transcript_cards::project_entry_count_for_test();
@@ -824,7 +419,7 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let context_30 = find_ascii_text(buffer, "Context").expect("30% context label");
@@ -841,7 +436,7 @@ mod tests {
             request_sequence: 2,
         });
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let context_3 = find_ascii_text(buffer, "Context").expect("3% context label");
@@ -879,7 +474,7 @@ mod tests {
         let area = Rect::new(0, 0, 80, 8);
 
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();
@@ -917,7 +512,7 @@ mod tests {
             let backend = TestBackend::new(area.width, area.height);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();
             terminal
-                .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+                .draw(|frame| draw_transcript(frame, area, &state))
                 .unwrap();
 
             assert!(
@@ -947,7 +542,7 @@ mod tests {
         let backend = TestBackend::new(area.width, area.height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();
@@ -995,7 +590,7 @@ mod tests {
         let backend = TestBackend::new(area.width, area.height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();
@@ -1059,7 +654,7 @@ mod tests {
         let backend = TestBackend::new(area.width, area.height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();
@@ -1121,7 +716,7 @@ mod tests {
         let backend = TestBackend::new(area.width, area.height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| draw_transcript(frame, area, &state, TuiEffectFrame::default()))
+            .draw(|frame| draw_transcript(frame, area, &state))
             .unwrap();
 
         let buffer = terminal.backend().buffer();

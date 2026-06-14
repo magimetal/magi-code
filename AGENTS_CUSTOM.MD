@@ -32,6 +32,7 @@
 
 - ADR-0038 supersedes ADR-0034: current `ffgrep` governance is `rg` first with bounded Rust fallback and no `fff-search` dependency or FFF content-search backend; ADR-0034 is historical only.
 
+- Mission Control mouse wheel scroll uses `RedrawIntent::ScrollOnly`; `src/tui/controller/pacing.rs::should_draw_frame` must draw both `Immediate` and `ScrollOnly`, or scroll changes wait for unrelated events.
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes; examples include `docs/plans/fff-ffgrep-backend-prototype-plan.md` and `docs/plans/tachyonfx-mission-control-effects-plan.md`.
 
 ## Runtime invariants

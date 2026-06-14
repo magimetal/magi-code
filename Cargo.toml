@@ -36,7 +36,6 @@ regex = "1.10"
 sha2 = "0.10"
 pulldown-cmark = "0.13"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-tachyonfx = { version = "0.25", default-features = false, features = ["std"] }
 rustyline = { version = "18.0", default-features = false }
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = "2.0"

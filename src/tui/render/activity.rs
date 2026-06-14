@@ -1,6 +1,6 @@
 use super::{bordered_block, hotkey_line, pane_text_area, themed_block};
 use crate::{
-    output::{ActivityId, ActivityKind, redact_sensitive_text},
+    output::{ActivityKind, redact_sensitive_text},
     rendering::DisplayLine,
     tui::{
         PADDED_INLINE_SEPARATOR, normalize_inline_separators,
@@ -15,15 +15,17 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-const ACTIVITY_ROW_EFFECT_MIN_WIDTH: u16 = 8;
+#[cfg(test)]
+const ACTIVITY_ROW_MIN_WIDTH: u16 = 8;
 
+#[cfg(test)]
 pub(crate) fn activity_tree_row_area(
     area: Rect,
     state: &MissionControlState,
-    target_id: &ActivityId,
+    target_id: &crate::output::ActivityId,
 ) -> Option<Rect> {
     let text_area = activity_tree_text_area(area);
-    if text_area.width < ACTIVITY_ROW_EFFECT_MIN_WIDTH || text_area.height == 0 {
+    if text_area.width < ACTIVITY_ROW_MIN_WIDTH || text_area.height == 0 {
         return None;
     }
     let visible = state.cached_visible_nodes();
@@ -207,7 +209,7 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rendering::DisplayRole;
+    use crate::{output::ActivityId, rendering::DisplayRole};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
     fn state_with_activity(count: usize) -> MissionControlState {

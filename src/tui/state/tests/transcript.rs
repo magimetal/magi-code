@@ -181,7 +181,7 @@ fn activity_events_reproject_only_affected_linked_transcript_card() {
 
     assert_eq!(project_entry_count_for_test(), 1);
     assert_eq!(
-        projected_card_status(&state, 2),
+        project_cards(&state).get(2).map(|card| card.status),
         Some(crate::tui::transcript_cards::TranscriptCardStatus::Success)
     );
 

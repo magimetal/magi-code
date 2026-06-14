@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Removed the current TachyonFX implementation and usages from Mission Control, including the vendored subtree, runtime effects configuration, TUI effect code paths, and related profiling/demo references for issue #128.
 - Pinned `cargo-deny` CI installation to version 0.19.8 and changed duplicate dependency policy to deny by default with exact documented exceptions.
 
 ### Documentation

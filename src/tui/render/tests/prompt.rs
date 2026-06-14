@@ -66,28 +66,16 @@ fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
     let backend = TestBackend::new(100, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
-    terminal
-        .draw(|frame| {
-            draw_with_effects(
-                frame,
-                &state,
-                TuiEffectFrame {
-                    running_status: Some("run ◐"),
-                },
-            )
-        })
-        .unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
 
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
-    let run = find_text_in_area(buffer, layout.prompt, "run ◐").expect("running status");
     let status = find_text_in_area(buffer, layout.prompt, "running prompt…").expect("status");
     let cancel = find_text_in_area(buffer, layout.prompt, "[Alt-C]").expect("cancel hint");
 
-    assert_eq!(run.1, layout.prompt.y + layout.prompt.height - 1);
     assert_eq!(status.1, layout.prompt.y + layout.prompt.height - 1);
     assert_eq!(cancel.1, layout.prompt.y + layout.prompt.height - 1);
-    assert!(run.0 < layout.prompt.x + layout.prompt.width / 2);
+    assert!(status.0 < layout.prompt.x + layout.prompt.width / 2);
     let transcript = rendered_text_in_area(buffer, layout.transcript);
     assert!(!transcript.contains("run ◐"), "{transcript}");
     assert!(!transcript.contains("running prompt…"), "{transcript}");

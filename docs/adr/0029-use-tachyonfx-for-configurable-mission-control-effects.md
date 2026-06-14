@@ -1,9 +1,9 @@
 # ADR-0029: Use TachyonFX for Configurable Mission Control Effects
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0040
 - **Date:** 2026-05-27
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0048](../prd/0048-configurable-mission-control-tui-effects.md); [PRD-0049](../prd/0049-mission-control-advanced-tui-effects.md); [ADR-0007](0007-opt-in-ratatui-mission-control-tui.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0010](0010-tui-mouse-selection-clipboard-and-toast-state.md); [`Cargo.toml`](../../Cargo.toml); [`src/tui/`](../../src/tui/); [`src/config/`](../../src/config/); [`config/example.settings.json`](../../config/example.settings.json)
+- **Related:** [PRD-0048](../prd/0048-configurable-mission-control-tui-effects.md); [PRD-0049](../prd/0049-mission-control-advanced-tui-effects.md); [ADR-0007](0007-opt-in-ratatui-mission-control-tui.md); [ADR-0008](0008-settings-json-covers-non-secret-environment-configuration.md); [ADR-0010](0010-tui-mouse-selection-clipboard-and-toast-state.md); [ADR-0040](0040-remove-tachyonfx-from-mission-control.md); [`Cargo.toml`](../../Cargo.toml); [`src/tui/`](../../src/tui/); [`src/config/`](../../src/config/); [`config/example.settings.json`](../../config/example.settings.json)
 - **Supersedes:** None
 
 ## Context
@@ -125,5 +125,6 @@ The practical rule: widgets own truth, TachyonFX owns polish, settings own motio
 
 ## Status History
 
+- 2026-06-14: Superseded by ADR-0040 after issue #128 removed TachyonFX dependency/usages and retired active `tui.effects` behavior.
 - 2026-05-27: Phase A implementation review narrowed activity effects to visible tree-row targets only and kept completion flash semantics to success/failure, leaving canceled activity non-flashing unless product scope changes.
 - 2026-05-27: Accepted

@@ -44,7 +44,6 @@ Memory scenarios reuse CPU harness workloads; only measurement wrapper changes. 
 | provider_sse_parser | `profile_cpu_sse_parser` | Responses and Chat Completions SSE parser fixtures |
 | rendering_heavy_transcript | `profile_cpu_rendering_heavy_transcript` | transcript rendering, markdown, code highlighting, diff/plain projection |
 | tui_streaming_simulation | `profile_cpu_tui_streaming_simulation` | assistant deltas, activity events, transcript/activity caches |
-| tui_effects | `profile_cpu_tui_effects` | TUI effects manager and ratatui test backend draw path |
 | tool_timeout_cleanup | `profile_cpu_tool_timeout_cleanup` | Unix process-group timeout cleanup path |
 
 ## Metrics

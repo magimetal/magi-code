@@ -27,7 +27,7 @@ pub use settings::{
     BashToolSettings, CompactionSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
     HerdrSettings, InstructionsSettings, IntegrationsSettings, ParallelSubagentsToolSettings,
     ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
-    ToolOutputCompressionSettings, ToolSettings, TuiEffectMode, TuiSettings, WriteToolSettings,
+    ToolOutputCompressionSettings, ToolSettings, TuiSettings, WriteToolSettings,
     disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
     set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
@@ -1444,50 +1444,6 @@ mod tests {
         crate::test_support::env::remove_env_var("MC_PROVIDER");
         crate::test_support::env::remove_env_var("MC_MODEL");
         crate::test_support::env::remove_env_var("MC_API_KEY");
-    }
-
-    #[test]
-    fn tui_effect_settings_default_valid_invalid_and_persistence() {
-        let absent: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(absent.tui.effects, TuiEffectMode::Standard);
-
-        for (raw, expected) in [
-            (r#"{"tui":{"effects":"off"}}"#, TuiEffectMode::Off),
-            (r#"{"tui":{"effects":"reduced"}}"#, TuiEffectMode::Reduced),
-            (r#"{"tui":{"effects":"standard"}}"#, TuiEffectMode::Standard),
-            (r#"{"tui":{"effects":"full"}}"#, TuiEffectMode::Full),
-        ] {
-            let settings: Settings = serde_json::from_str(raw).unwrap();
-            assert_eq!(settings.tui.effects, expected);
-        }
-
-        let error = serde_json::from_str::<Settings>(r#"{"tui":{"effects":"fast"}}"#)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("off"), "{error}");
-        assert!(error.contains("reduced"), "{error}");
-        assert!(error.contains("standard"), "{error}");
-        assert!(error.contains("full"), "{error}");
-
-        let temp = TempDir::new().unwrap();
-        let paths = McPaths::from_root(temp.path().join("mc"));
-        fs::create_dir_all(&paths.root).unwrap();
-        fs::write(
-            &paths.settings_file,
-            r#"{"future_setting":true,"tui":{"effects":"full","future_tui_field":{"keep":true}}}"#,
-        )
-        .unwrap();
-
-        set_thinking_level(&paths, ThinkingLevel::Low).unwrap();
-        let value: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(value["future_setting"], true);
-        assert_eq!(value["tui"]["effects"], "full");
-        assert_eq!(value["tui"]["future_tui_field"]["keep"], true);
-        assert_eq!(
-            read_settings(&paths).unwrap().tui.effects,
-            TuiEffectMode::Full
-        );
     }
 
     #[test]

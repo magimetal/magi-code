@@ -37,7 +37,6 @@ pub(crate) use super::input::autocomplete::{
 pub(crate) const MAX_PROMPT_VISIBLE_ROWS: u16 = prompt::MAX_PROMPT_VISIBLE_ROWS;
 pub(crate) const PROMPT_CURSOR_GLYPH: char = prompt::PROMPT_CURSOR_GLYPH;
 
-pub(crate) use activity_state::{ActivityCompletionTrigger, ActivityMovementTrigger};
 mod activity_state;
 mod git_state;
 mod modal;
@@ -137,8 +136,6 @@ pub(crate) struct MissionControlState {
     pub(crate) active_assistant_text: String,
     pub(crate) active_thinking_text: String,
     pub(crate) active_thinking_transcript_index: Option<usize>,
-    pub(crate) assistant_reveal_transcript_baseline: Option<usize>,
-    pub(crate) assistant_reveal_final_answer_seen: bool,
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,
@@ -1209,8 +1206,6 @@ impl MissionControlState {
         self.active_assistant_text.clear();
         self.active_thinking_text.clear();
         self.active_thinking_transcript_index = None;
-        self.assistant_reveal_transcript_baseline = None;
-        self.assistant_reveal_final_answer_seen = false;
         self.context_usage = None;
         self.selected = 0;
         self.transcript_scroll = 0;
@@ -1399,8 +1394,6 @@ impl MissionControlState {
                 self.finish_assistant_live_redaction();
                 self.finish_thinking_live_redaction();
                 self.assistant_streaming = false;
-                self.assistant_reveal_transcript_baseline = Some(self.transcript.len());
-                self.assistant_reveal_final_answer_seen = false;
                 self.context_usage = None;
                 self.push_transcript(format!("you: {text}"));
             }
@@ -1408,8 +1401,6 @@ impl MissionControlState {
                 self.finish_assistant_live_redaction();
                 self.finish_thinking_live_redaction();
                 self.assistant_streaming = false;
-                self.assistant_reveal_transcript_baseline = None;
-                self.assistant_reveal_final_answer_seen = false;
                 self.context_usage = None;
                 self.push_transcript(format!("bash: {command}"));
             }
@@ -1446,9 +1437,6 @@ impl MissionControlState {
             OutputEvent::AssistantComplete { text } => {
                 self.assistant_streaming = false;
                 self.finish_assistant_live_redaction();
-                if !text.trim().is_empty() {
-                    self.assistant_reveal_final_answer_seen = true;
-                }
                 self.reconcile_assistant_text(text);
             }
             OutputEvent::Diagnostic { level, message } => {
@@ -1694,9 +1682,6 @@ impl MissionControlState {
         self.active_thinking_transcript_index = self
             .active_thinking_transcript_index
             .and_then(|index| index.checked_sub(drained));
-        self.assistant_reveal_transcript_baseline = self
-            .assistant_reveal_transcript_baseline
-            .map(|index| index.saturating_sub(drained));
     }
 
     fn finish_assistant_live_redaction(&mut self) {

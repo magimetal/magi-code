@@ -1,6 +1,6 @@
 use magi_code::{
     ChatMessage, MessageRole, ThinkingLevel, Usage,
-    config::{McPaths, Settings, TuiEffectMode, TuiSettings},
+    config::{McPaths, Settings},
     context::{ContextBudget, estimate_messages_tokens, usage_input_tokens},
     sessions::{SessionManager, validate_session_id},
 };
@@ -20,15 +20,11 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
         7
     );
 
-    let mut tui = TuiSettings::default();
-    tui.effects = TuiEffectMode::Reduced;
     let settings = Settings {
         context: Some(ContextBudget::default()),
-        tui,
         ..Settings::default()
     };
     assert!(settings.context.unwrap().enabled);
-    assert_eq!(settings.tui.effects, TuiEffectMode::Reduced);
     assert_eq!(ThinkingLevel::Low.to_string(), "low");
 
     let paths = McPaths::from_root(std::path::PathBuf::from("/tmp/magi-code-foundation"));

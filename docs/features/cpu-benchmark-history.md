@@ -46,9 +46,6 @@ Higher `iterations/sec` means better throughput for same scenario. Compare runs 
 | tui_streaming_simulation | Issue #48 baseline | 3000 | 1059 | 353.0 | state_units | 277458 |
 | tui_streaming_simulation | Pre-optimization regression | 3013 | 153 | 50.8 | state_units | 41616 |
 | tui_streaming_simulation | Current post-optimization | 3001 | 728 | 242.6 | state_units | 198016 |
-| tui_effects | Issue #48 baseline | 3000 | 470 | 156.7 | effect_units | 11750 |
-| tui_effects | Pre-optimization regression | 3038 | 54 | 17.8 | effect_units | 1350 |
-| tui_effects | Current post-optimization | 3005 | 283 | 94.2 | effect_units | 7075 |
 | tool_timeout_cleanup | Issue #48 baseline | 3020 | 127 | 42.1 | cleanup_units | 254 |
 | tool_timeout_cleanup | Pre-optimization regression | 3024 | 90 | 29.8 | cleanup_units | 161 |
 | tool_timeout_cleanup | Current post-optimization | 3011 | 138 | 45.8 | cleanup_units | 276 |
@@ -63,7 +60,6 @@ Deltas use `iterations/sec` because scenario metric units differ.
 | provider_sse_parser | +1549% | -32% |
 | rendering_heavy_transcript | +593% | -41% |
 | tui_streaming_simulation | +378% | -31% |
-| tui_effects | +430% | -40% |
 | tool_timeout_cleanup | +54% | +9% |
 
 ## Update rules

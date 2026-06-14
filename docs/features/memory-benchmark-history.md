@@ -34,7 +34,6 @@ Primary memory metric is peak resident set size. Compare `max RSS MB` from same 
 | provider_sse_parser | Local baseline | unknown | unknown | unknown | unknown | unknown |
 | rendering_heavy_transcript | Local baseline | unknown | unknown | unknown | unknown | unknown |
 | tui_streaming_simulation | Local baseline | unknown | unknown | unknown | unknown | unknown |
-| tui_effects | Local baseline | unknown | unknown | unknown | unknown | unknown |
 | tool_timeout_cleanup | Local baseline | unknown | unknown | unknown | unknown | unknown |
 
 ## Delta rules

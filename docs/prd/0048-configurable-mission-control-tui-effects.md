@@ -3,8 +3,10 @@
 - **Status:** Completed
 - **Date:** 2026-05-27
 - **Author:** Magi Metal
-- **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0009](0009-mission-control-tui-matrix-theme.md), [PRD-0031](0031-alt-c-running-prompt-cancellation.md), [PRD-0046](0046-tui-header-and-focus-hotkey-revamp.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md)
+- **Related:** [PRD-0004](0004-opt-in-mission-control-tui.md), [PRD-0009](0009-mission-control-tui-matrix-theme.md), [PRD-0031](0031-alt-c-running-prompt-cancellation.md), [PRD-0046](0046-tui-header-and-focus-hotkey-revamp.md), [ADR-0007](../adr/0007-opt-in-ratatui-mission-control-tui.md), [ADR-0029](../adr/0029-use-tachyonfx-for-configurable-mission-control-effects.md), [ADR-0040](../adr/0040-remove-tachyonfx-from-mission-control.md)
 - **Supersedes:** N/A
+
+> Historical status: issue #128 / ADR-0040 removed the TachyonFX dependency, active effect manager, and supported `tui.effects` setting. This PRD records completed May 2026 scope only; it is not current user-facing behavior.
 
 ## Problem Statement
 
@@ -106,6 +108,7 @@ Users need a configurable visual-effects layer for Mission Control that makes im
 
 ## Revision History
 
+- 2026-06-14: Marked historical after issue #128 / ADR-0040 removed TachyonFX, active Mission Control effects, and supported `tui.effects` settings. Completed scope remains preserved as prior implementation history.
 - 2026-05-27: Marked Completed after implementation passed final execution review; delivered settings JSON `tui.effects` modes (`off`, `reduced`, `standard`, `full`), TachyonFX dependency/config foundation, display-only EffectManager, transcript bottom-left running prompt indicator, focus border flash, prompt submit pulse, and docs updates. First slice remains bounded: activity/transcript animation and Matrix startup effects stay future phases.
 - 2026-05-27: Documented shipped first-slice behavior while keeping status Active: `off` disables TachyonFX creation/processing/animation, `reduced` keeps a static transcript bottom-left running indicator with finite focus/submit effects, and `standard`/`full` enable the implemented first bundle with `full` equal to `standard` until future flair ships.
 - 2026-05-27: Reconciled first-slice scope with implementation and user intent: running prompt indicator targets the transcript bottom-left status/title area, `reduced` uses static running status, and `full` currently matches `standard` until future effects ship.

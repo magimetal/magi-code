@@ -22,12 +22,6 @@ pub(crate) fn auth_picker_visible_rows(
     picker_visible_rows(render::auth_picker_list_area(terminal_area, has_notice))
 }
 
-pub(crate) fn configured_tui_effect_mode(config: &EffectiveConfig) -> TuiEffectMode {
-    crate::config::read_settings(&config.paths)
-        .map(|settings| settings.tui.effects)
-        .unwrap_or_default()
-}
-
 pub(crate) fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: F) -> JoinHandle<()>
 where
     F: FnOnce() -> UpdateCheckResult + Send + 'static,

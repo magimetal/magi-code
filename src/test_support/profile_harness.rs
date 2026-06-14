@@ -9,9 +9,8 @@ use crate::{
     sessions::SessionManager,
     skills::{SkillRoots, discover_skills},
     tools::{ToolRuntime, process::terminate_child_tree_and_wait},
-    tui::{effects::TuiEffects, render::draw, state::MissionControlState},
+    tui::state::MissionControlState,
 };
-use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -2230,60 +2229,6 @@ fn streaming_simulation_once() -> u64 {
     black_box((transcript + nodes + detail_rows) as u64)
 }
 
-fn tui_effects_once() -> u64 {
-    let mut state = MissionControlState::default();
-    let area = Rect::new(0, 0, 100, 30);
-    for index in 0..24 {
-        let id = ActivityId::new(format!("effect-{index}"));
-        state.apply_activity_event(ActivityEvent::Started {
-            id: id.clone(),
-            parent_id: None,
-            kind: ActivityKind::Tool,
-            status: ActivityStatus::Running,
-            metadata: ActivityMetadata::new(format!("effect activity {index}")),
-        });
-        state.apply_activity_event(ActivityEvent::Finished {
-            id,
-            status: ActivityStatus::Success,
-            metadata: None,
-        });
-    }
-    state.apply_output_event(&OutputEvent::AssistantComplete {
-        text: "effect reveal body".repeat(40),
-    });
-    let mut effects = TuiEffects::new(crate::config::TuiEffectMode::Standard);
-    let backend = TestBackend::new(area.width, area.height);
-    let mut terminal = Terminal::new(backend).expect("test backend");
-    effects.sync_running_prompt(true, area, &state);
-    effects.trigger_focus_border(area, &state);
-    effects.trigger_prompt_submit(area, &state);
-    for index in 0..24 {
-        let id = ActivityId::new(format!("effect-{index}"));
-        effects.trigger_activity_completion(
-            area,
-            &state,
-            &crate::tui::state::ActivityCompletionTrigger {
-                id: id.clone(),
-                status: ActivityStatus::Success,
-            },
-        );
-        effects.trigger_activity_movement(
-            area,
-            &state,
-            &crate::tui::state::ActivityMovementTrigger { id },
-        );
-    }
-    effects.trigger_assistant_reveal(area, &state);
-    let elapsed = effects.begin_frame();
-    terminal
-        .draw(|frame| {
-            draw(frame, &state);
-            effects.process_after_draw(elapsed, frame, &state);
-        })
-        .expect("draw");
-    black_box(state.visible_nodes().len() as u64 + u64::from(effects.needs_redraw()))
-}
-
 #[cfg(unix)]
 fn timeout_cleanup_once() -> anyhow::Result<u64> {
     use std::os::unix::process::CommandExt;
@@ -2527,19 +2472,6 @@ fn profile_cpu_tui_streaming_simulation() {
         "state_units",
         "target/profiling/issue-48/tui-streaming-simulation",
         streaming_simulation_once,
-    );
-    assert!(result.metric_value > 0);
-    result.print();
-}
-
-#[test]
-#[ignore = "CPU profiling harness; run explicitly with --ignored --nocapture"]
-fn profile_cpu_tui_effects() {
-    let result = run_profile(
-        "tui_effects",
-        "effect_units",
-        "target/profiling/issue-48/tui-effects",
-        tui_effects_once,
     );
     assert!(result.metric_value > 0);
     result.print();

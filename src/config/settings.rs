@@ -332,60 +332,16 @@ impl HerdrSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TuiEffectMode {
-    Off,
-    Reduced,
-    #[default]
-    Standard,
-    Full,
-}
-
-impl<'de> Deserialize<'de> for TuiEffectMode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        match value.as_str() {
-            "off" => Ok(Self::Off),
-            "reduced" => Ok(Self::Reduced),
-            "standard" => Ok(Self::Standard),
-            "full" => Ok(Self::Full),
-            _ => Err(de::Error::unknown_variant(
-                &value,
-                &["off", "reduced", "standard", "full"],
-            )),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TuiSettings {
-    #[serde(default, skip_serializing_if = "is_standard_tui_effect_mode")]
-    pub effects: TuiEffectMode,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
-}
-
-impl Default for TuiSettings {
-    fn default() -> Self {
-        Self {
-            effects: TuiEffectMode::Standard,
-            extra: BTreeMap::new(),
-        }
-    }
 }
 
 impl TuiSettings {
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
-}
-
-fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
-    *value == TuiEffectMode::Standard
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -930,7 +886,7 @@ mod tests {
         for original in [
             "not json",
             "[]",
-            r#"{"tui":{"effects":"fast"}}"#,
+            r#"{"selected_model":{"thinking_level":"maximum"}}"#,
             r#"{"custom_providers":{"bad":{"label":"Bad","base_url":"https://provider.test/v1/models"}}}"#,
         ] {
             let temp = tempfile::TempDir::new().unwrap();
@@ -1130,7 +1086,7 @@ mod tests {
                 "instructions":{"additional_markdown_paths":["/opt/team.md"],"future":"keep"},
                 "skills":{"additional_paths":["/opt/skills"],"future":"keep"},
                 "integrations":{"future":"keep","herdr":{"enabled":false,"future":"keep"}},
-                "tui":{"effects":"full","future":"keep"}
+                "tui":{"future":"keep"}
             }"#,
         )
         .unwrap();

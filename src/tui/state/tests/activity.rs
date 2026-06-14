@@ -219,7 +219,7 @@ fn hook_activity_child_rows_attach_without_overriding_successful_tool() {
 }
 
 #[test]
-fn activity_finished_skips_canceled_completion_trigger() {
+fn activity_finished_applies_canceled_status() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");
     state.apply_activity_event(ActivityEvent::Started {
@@ -230,23 +230,25 @@ fn activity_finished_skips_canceled_completion_trigger() {
         metadata: ActivityMetadata::new("read file"),
     });
 
-    let trigger = state.apply_activity_event(ActivityEvent::Finished {
+    state.apply_activity_event(ActivityEvent::Finished {
         id: id.clone(),
         status: ActivityStatus::Canceled,
         metadata: None,
     });
-    let duplicate = state.apply_activity_event(ActivityEvent::Finished {
+    state.apply_activity_event(ActivityEvent::Finished {
         id: id.clone(),
         status: ActivityStatus::Canceled,
         metadata: None,
     });
 
-    assert_eq!(trigger, None);
-    assert_eq!(duplicate, None);
+    assert_eq!(
+        state.nodes.get(&id).unwrap().status,
+        ActivityStatus::Canceled
+    );
 }
 
 #[test]
-fn activity_final_preview_emits_completion_trigger_for_failure_transition() {
+fn activity_final_preview_applies_failure_transition() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");
     state.apply_activity_event(ActivityEvent::Started {
@@ -257,51 +259,46 @@ fn activity_final_preview_emits_completion_trigger_for_failure_transition() {
         metadata: ActivityMetadata::new("write file"),
     });
 
-    let trigger = state.apply_activity_event(ActivityEvent::FinalPreview {
+    state.apply_activity_event(ActivityEvent::FinalPreview {
         id: id.clone(),
         preview: "failed".to_string(),
         metadata: None,
         status: Some(ActivityStatus::Failed),
     });
-    let duplicate = state.apply_activity_event(ActivityEvent::FinalPreview {
+    state.apply_activity_event(ActivityEvent::FinalPreview {
         id: id.clone(),
         preview: "failed again".to_string(),
         metadata: None,
         status: Some(ActivityStatus::Failed),
     });
 
-    assert_eq!(
-        trigger,
-        Some(ActivityCompletionTrigger {
-            id,
-            status: ActivityStatus::Failed,
-        })
-    );
-    assert_eq!(duplicate, None);
+    let node = state.nodes.get(&id).unwrap();
+    assert_eq!(node.status, ActivityStatus::Failed);
+    assert_eq!(node.preview, "failed again");
 }
 
 #[test]
-fn activity_completion_trigger_skips_missing_or_non_terminal_updates() {
+fn activity_events_ignore_missing_finish_and_create_preview_nodes() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");
 
-    assert_eq!(
-        state.apply_activity_event(ActivityEvent::Finished {
-            id: id.clone(),
-            status: ActivityStatus::Success,
-            metadata: None,
-        }),
-        None
-    );
-    assert_eq!(
-        state.apply_activity_event(ActivityEvent::FinalPreview {
-            id,
-            preview: "still running".to_string(),
-            metadata: None,
-            status: Some(ActivityStatus::Running),
-        }),
-        None
-    );
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: id.clone(),
+        status: ActivityStatus::Success,
+        metadata: None,
+    });
+    let node = state.nodes.get(&id).unwrap();
+    assert_eq!(node.status, ActivityStatus::Success);
+
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: id.clone(),
+        preview: "still running".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Running),
+    });
+    let node = state.nodes.get(&id).unwrap();
+    assert_eq!(node.status, ActivityStatus::Running);
+    assert_eq!(node.preview, "still running");
 }
 
 #[test]

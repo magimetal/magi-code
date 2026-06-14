@@ -4,10 +4,6 @@ use super::*;
 pub(crate) struct DrainResult {
     pub(crate) changed: bool,
     pub(crate) run_finished: bool,
-    pub(crate) activity_completions: Vec<state::ActivityCompletionTrigger>,
-    pub(crate) activity_movements: Vec<state::ActivityMovementTrigger>,
-    pub(crate) assistant_reveal: bool,
-    pub(crate) transcript_card_arrival: bool,
     pub(crate) model_catalog_finished: bool,
     pub(crate) git_refresh: Option<git::GitRefreshReason>,
     pub(crate) git_refresh_finished: Vec<u64>,
@@ -125,20 +121,8 @@ fn apply_output_event_to_state(
     event: OutputEvent,
     result: &mut DrainResult,
 ) {
-    let triggers_transcript_card = matches!(
-        event,
-        OutputEvent::UserPrompt { .. }
-            | OutputEvent::BashCommand { .. }
-            | OutputEvent::ThinkingSummaryComplete { .. }
-            | OutputEvent::AssistantComplete { .. }
-            | OutputEvent::ToolStarted { .. }
-            | OutputEvent::ToolResult { .. }
-            | OutputEvent::Diagnostic { .. }
-            | OutputEvent::HookDiagnostic { .. }
-    );
     state.apply_output_event(&event);
     result.changed = true;
-    result.transcript_card_arrival |= triggers_transcript_card;
     result.git_refresh = strongest_git_refresh(
         result.git_refresh,
         git_refresh_for_output_event(state, &event),
@@ -177,13 +161,7 @@ pub(crate) fn apply_activity_event_to_state(
     event: ActivityEvent,
     result: &mut DrainResult,
 ) {
-    let movement_trigger = activity_movement_trigger_for_event(state, &event);
-    if let Some(trigger) = state.apply_activity_event(event) {
-        result.activity_completions.push(trigger);
-    }
-    if let Some(trigger) = movement_trigger {
-        result.activity_movements.push(trigger);
-    }
+    state.apply_activity_event(event);
     result.changed = true;
 }
 
@@ -261,7 +239,6 @@ pub(crate) fn apply_control_event_to_state(
         TuiEvent::Done => {
             state.finish_assistant_streaming();
             state.status = "run complete".to_string();
-            result.assistant_reveal = has_current_run_completed_assistant_entry(state);
         }
         TuiEvent::RunCanceled { prompt } => {
             state.finish_assistant_streaming();
@@ -338,119 +315,6 @@ pub(crate) fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResu
         result.changed = true;
     }
     result
-}
-
-fn activity_movement_trigger_for_event(
-    state: &state::MissionControlState,
-    event: &ActivityEvent,
-) -> Option<state::ActivityMovementTrigger> {
-    match event {
-        ActivityEvent::Started {
-            id,
-            status,
-            metadata,
-            ..
-        } => {
-            let existing = state.nodes.get(id);
-            let newly_inserted = existing.is_none();
-            let non_terminal_transition = existing.is_some_and(|node| {
-                node.status != *status
-                    && is_non_terminal_activity_status(node.status)
-                    && is_non_terminal_activity_status(*status)
-            });
-            let selected_refresh = state.selected_activity_id().as_ref() == Some(id)
-                && existing
-                    .is_some_and(|node| node.status != *status || node.metadata != *metadata)
-                && is_non_terminal_activity_status(*status);
-            (newly_inserted || non_terminal_transition || selected_refresh)
-                .then(|| state::ActivityMovementTrigger::new(id.clone()))
-        }
-        ActivityEvent::FinalPreview {
-            id,
-            metadata,
-            status,
-            ..
-        } => {
-            if metadata.is_none() && status.is_none() {
-                return None;
-            }
-            let existing = state.nodes.get(id)?;
-            let next_status = status.unwrap_or(existing.status);
-            let metadata_changed = metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata != &existing.metadata);
-            let non_terminal_transition = status.is_some_and(|_| {
-                existing.status != next_status
-                    && is_non_terminal_activity_status(existing.status)
-                    && is_non_terminal_activity_status(next_status)
-            });
-            let selected_refresh = state.selected_activity_id().as_ref() == Some(id)
-                && (metadata_changed || existing.status != next_status)
-                && is_non_terminal_activity_status(next_status);
-            (non_terminal_transition || selected_refresh)
-                .then(|| state::ActivityMovementTrigger::new(id.clone()))
-        }
-        ActivityEvent::Finished {
-            id,
-            status,
-            metadata,
-        } => {
-            let existing = state.nodes.get(id)?;
-            let metadata_changed = metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata != &existing.metadata);
-            let non_terminal_transition = existing.status != *status
-                && is_non_terminal_activity_status(existing.status)
-                && is_non_terminal_activity_status(*status);
-            let selected_refresh = state.selected_activity_id().as_ref() == Some(id)
-                && (metadata_changed || existing.status != *status)
-                && is_non_terminal_activity_status(*status);
-            (non_terminal_transition || selected_refresh)
-                .then(|| state::ActivityMovementTrigger::new(id.clone()))
-        }
-        ActivityEvent::Delta { .. } | ActivityEvent::UsageUpdate { .. } => None,
-    }
-}
-
-fn is_non_terminal_activity_status(status: ActivityStatus) -> bool {
-    matches!(
-        status,
-        ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing
-    )
-}
-
-pub(crate) fn has_current_run_completed_assistant_entry(
-    state: &state::MissionControlState,
-) -> bool {
-    if state.assistant_streaming {
-        return false;
-    }
-    let Some(assistant_index) = latest_completed_assistant_entry_index(state) else {
-        return false;
-    };
-    if let Some(run_baseline) = state.assistant_reveal_transcript_baseline {
-        return state.assistant_reveal_final_answer_seen && assistant_index >= run_baseline;
-    }
-    if !state.assistant_reveal_final_answer_seen {
-        return false;
-    }
-    match latest_user_prompt_entry_index(state) {
-        Some(user_index) => assistant_index > user_index,
-        None => true,
-    }
-}
-
-fn latest_completed_assistant_entry_index(state: &state::MissionControlState) -> Option<usize> {
-    state.transcript.iter().rposition(|entry| {
-        state::transcript_entry_parts(entry)
-            .is_some_and(|(_, kind, body)| kind == "assistant" && !body.trim().is_empty())
-    })
-}
-
-fn latest_user_prompt_entry_index(state: &state::MissionControlState) -> Option<usize> {
-    state.transcript.iter().rposition(|entry| {
-        state::transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == "you")
-    })
 }
 
 pub(crate) fn picker_visible_rows(list_area: Option<ratatui::layout::Rect>) -> usize {

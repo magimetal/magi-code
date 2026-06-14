@@ -7,7 +7,6 @@ pub(in crate::tui) mod transcript;
 pub(crate) use super::layout::{TuiPane, layout_for};
 use super::{
     PADDED_INLINE_SEPARATOR,
-    effects::TuiEffectFrame,
     state::{CustomProviderSetupStep, MissionControlState, RightColumnTab},
     theme::MATRIX_GREEN,
 };
@@ -19,20 +18,11 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 
-#[cfg(test)]
 pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
-    draw_with_effects(frame, state, TuiEffectFrame::default());
-}
-
-pub(crate) fn draw_with_effects(
-    frame: &mut Frame<'_>,
-    state: &MissionControlState,
-    effects: TuiEffectFrame,
-) {
     let layout = layout_for(frame.area(), state);
     frame.render_widget(Block::default().style(MATRIX_GREEN.app()), frame.area());
 
-    transcript::draw_transcript(frame, layout.transcript, state, effects);
+    transcript::draw_transcript(frame, layout.transcript, state);
     draw_right_tabs(frame, layout.right_tabs, state);
     match state.right_column_tab() {
         RightColumnTab::Activity => {
@@ -45,7 +35,7 @@ pub(crate) fn draw_with_effects(
         }
     }
 
-    prompt::draw_prompt(frame, layout.prompt, state, effects.running_status);
+    prompt::draw_prompt(frame, layout.prompt, state);
     prompt::draw_autocomplete(frame, frame.area(), layout.prompt, state);
     header::draw_status(frame, layout.status, state);
 
