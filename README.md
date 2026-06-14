@@ -135,7 +135,7 @@ Feature docs index: [docs/features/](docs/features/)
 
 - Runtime state defaults to `~/.mc`.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.mc/settings.json` stores non-secret configuration only, including optional `instructions.additional_markdown_paths` absolute `.md` files appended after `AGENTS.md` and inherited by subagents.
+- `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths` absolute `.md` files appended after `AGENTS.md` and inherited by subagents.
 - `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md).

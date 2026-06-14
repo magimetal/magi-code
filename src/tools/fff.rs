@@ -574,10 +574,9 @@ impl ToolRuntime {
     }
 
     fn fffind_path_filter(&self, path: &str) -> anyhow::Result<PathBuf> {
-        let resolved = self.resolve_existing_with_policy(
+        let resolved = self.resolve_existing_path(
             path,
-            self.fffind_absolute_paths,
-            "tools.fffind.absolute_paths",
+            super::fs::ExistingPathPolicy::fffind(self.fffind_absolute_paths),
         )?;
         if !resolved.is_dir() {
             anyhow::bail!("fffind path must be a directory");

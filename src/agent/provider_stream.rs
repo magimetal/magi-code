@@ -210,16 +210,15 @@ struct ContextProjectionTracker<'a> {
     request_sequence: u64,
     request_input_tokens: usize,
     max_tokens: usize,
-    assistant_text: String,
+    has_output: bool,
     pending_delta_text: String,
-    bytes_since_recount: usize,
     projected_output_tokens: usize,
     projection_source: ContextUsageSource,
     last_emitted_tokens: usize,
 }
 
 impl<'a> ContextProjectionTracker<'a> {
-    const RECOUNT_BYTES: usize = 512;
+    const FLUSH_BYTES: usize = 512;
     const EMIT_TOKEN_DELTA: usize = 16;
 
     fn new(
@@ -235,9 +234,8 @@ impl<'a> ContextProjectionTracker<'a> {
             request_sequence,
             request_input_tokens,
             max_tokens,
-            assistant_text: String::new(),
+            has_output: false,
             pending_delta_text: String::new(),
-            bytes_since_recount: 0,
             projected_output_tokens: 0,
             projection_source: ContextUsageSource::FallbackProjection,
             last_emitted_tokens: request_input_tokens,
@@ -245,19 +243,24 @@ impl<'a> ContextProjectionTracker<'a> {
     }
 
     fn update_after_delta(&mut self, delta: &str) -> Option<OutputEvent> {
-        self.assistant_text.push_str(delta);
+        self.has_output = true;
         self.pending_delta_text.push_str(delta);
-        self.bytes_since_recount = self.bytes_since_recount.saturating_add(delta.len());
-        if self.bytes_since_recount < Self::RECOUNT_BYTES {
+        if self.pending_delta_text.len() < Self::FLUSH_BYTES {
             return None;
         }
-        self.bytes_since_recount = 0;
         let pending_delta = std::mem::take(&mut self.pending_delta_text);
         let projection = project_text_tokens(self.provider_id, self.model, &pending_delta);
         self.projected_output_tokens = self
             .projected_output_tokens
             .saturating_add(projection.tokens);
         self.projection_source = projection.source;
+        if self.projected_output_tokens.abs_diff(
+            self.last_emitted_tokens
+                .saturating_sub(self.request_input_tokens),
+        ) < Self::EMIT_TOKEN_DELTA
+        {
+            return None;
+        }
         let event = self.project_event_from_incremental();
         let current_tokens = event_current_tokens(&event);
         (current_tokens.abs_diff(self.last_emitted_tokens) >= Self::EMIT_TOKEN_DELTA).then(|| {
@@ -267,12 +270,18 @@ impl<'a> ContextProjectionTracker<'a> {
     }
 
     fn force_event_if_changed(&mut self) -> Option<OutputEvent> {
-        if self.assistant_text.is_empty() {
+        if !self.has_output {
             return None;
         }
-        self.bytes_since_recount = 0;
-        self.pending_delta_text.clear();
-        let event = self.project_event_exact();
+        if !self.pending_delta_text.is_empty() {
+            let pending_delta = std::mem::take(&mut self.pending_delta_text);
+            let projection = project_text_tokens(self.provider_id, self.model, &pending_delta);
+            self.projected_output_tokens = self
+                .projected_output_tokens
+                .saturating_add(projection.tokens);
+            self.projection_source = projection.source;
+        }
+        let event = self.project_event_from_incremental();
         let current_tokens = event_current_tokens(&event);
         (current_tokens != self.last_emitted_tokens).then(|| {
             self.last_emitted_tokens = current_tokens;
@@ -288,19 +297,6 @@ impl<'a> ContextProjectionTracker<'a> {
             max_tokens: self.max_tokens,
             reasoning_tokens: None,
             source: self.projection_source,
-            request_sequence: self.request_sequence,
-        }
-    }
-
-    fn project_event_exact(&mut self) -> OutputEvent {
-        let projection = project_text_tokens(self.provider_id, self.model, &self.assistant_text);
-        self.projected_output_tokens = projection.tokens;
-        self.projection_source = projection.source;
-        OutputEvent::ContextUsage {
-            current_tokens: self.request_input_tokens.saturating_add(projection.tokens),
-            max_tokens: self.max_tokens,
-            reasoning_tokens: None,
-            source: projection.source,
             request_sequence: self.request_sequence,
         }
     }

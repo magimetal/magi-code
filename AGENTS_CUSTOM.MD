@@ -1,5 +1,7 @@
 # Agent Custom Notes
 
+- Provider continuation requests can use `ProviderRequest::from_shared_conversation` to reuse base conversation storage; provider body builders must iterate with `conversation_items_iter()` because shared requests do not expose a contiguous `conversation_items()` slice.
+- Streaming context projection in `src/agent/provider_stream.rs` intentionally tracks pending delta text only, not full assistant text; `force_event_if_changed` flushes pending incremental tokens instead of exact recounting full output.
 - Bang-prefixed bash mode lives in `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs` + `src/tui/state/mod.rs` + `src/tui/transcript_cards.rs`.
 - Bash Mode inline response rendering in `src/tui/transcript_cards.rs` identifies the bash tool response by a linked `bash`/`shell` tool card immediately following a `bash:` transcript entry, so normal assistant-initiated bash tool cards keep the compact preview.
 - Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.
@@ -28,6 +30,8 @@
 
 ## Runtime invariants
 
+- `~/.mc/state` is used by generated settings schema support: startup writes `src/config/settings.rs::ensure_settings_schema_files` output to `McPaths.state/settings.schema.json`, and `settings.json` gets relative `$schema: "./state/settings.schema.json"` only when missing or already valid. Malformed/non-object/invalid settings are left untouched so existing config errors surface unchanged.
+
 - Config/session state single-writer guard lives in `src/persistence.rs::CrossProcessFileLock`; auth/settings read-modify-write and session JSONL append hold it after existing process-local mutexes to prevent cross-process lost updates while preserving JSON formats.
 
 - Bang-prefixed bash mode spans `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs`, `src/tui/state/mod.rs`, and `src/tui/transcript_cards.rs`.
@@ -49,7 +53,10 @@
 ## Mission Control TUI
 
 - Mission Control controller boundaries now live under `src/tui/controller/`: `app.rs` owns app loop/actions, `drain.rs` owns TUI event draining/state application, `pacing.rs` owns redraw/input pacing and visual pacer, `git_refresh.rs` owns Git refresh coalescing, and `app_support.rs` owns modal row helpers/startup support.
+- TUI submit tests that call `tui_submit_command` directly should pass `CommandRegistry::mvp()`; `CommandRegistry::default()` has no built-ins and will classify slash commands as unsupported/provider prompts.
 - TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.
+- Mission Control Git refresh drain handling must apply every `DrainResult.git_refresh_finished` request id before handling `DrainResult.git_refresh`; otherwise same-drain completion plus new refresh can be dropped as already covered, then active state clears with no follow-up.
+- When touching Mission Control submit drain path, use `MissionControlApp::handle_git_refresh_drain` so Git completion ids and refresh triggers are processed in the same order as the main TUI loop.
 - When touching detail scrolling, use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)` for keyboard and mouse scrolling; renderer uses same helper before `detail_render_scroll`.
 - When touching activity-tree scrolling, keep keyboard selection visibility through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse wheel uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
 - Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.
@@ -69,5 +76,6 @@
 ## Harness and integrations
 
 - Herdr hook report ordering is keyed by `params.source`. Herdr ignores reports with `seq <= last_seq`, so magi-code Herdr `seq` values must stay process-monotonic across reporter instances that share `custom:magi-code`.
+- In this harness, full `cargo test --quiet` can consistently fail `subagents::tests::parallel_subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result` at `provider.saw_continuation` while the same test passes in isolation; treat as suite interaction evidence, not proof of session changes.
 - Full-suite browser/runtime tests can expose pipe-reader scheduling lag; subprocess pipe-reader timeout lives in `src/tools/process.rs::PIPE_READER_JOIN_TIMEOUT` and affects browser, bash, and hook cleanup warning tolerance.
 - In this harness, full `cargo test` can hit broken-pipe output capture while listing many tests; `cargo test --quiet` preserves full-suite verification without truncation failure.

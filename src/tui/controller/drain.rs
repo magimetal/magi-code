@@ -10,7 +10,7 @@ pub(crate) struct DrainResult {
     pub(crate) transcript_card_arrival: bool,
     pub(crate) model_catalog_finished: bool,
     pub(crate) git_refresh: Option<git::GitRefreshReason>,
-    pub(crate) git_refresh_finished: bool,
+    pub(crate) git_refresh_finished: Vec<u64>,
 }
 
 pub(crate) fn strongest_git_refresh(
@@ -289,7 +289,7 @@ pub(crate) fn apply_control_event_to_state(
             status,
             diff,
         } => {
-            result.git_refresh_finished = true;
+            result.git_refresh_finished.push(request_id);
             if state.pending_git_refresh_request_id != Some(request_id) {
                 return;
             }

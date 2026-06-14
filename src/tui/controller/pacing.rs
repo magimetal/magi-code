@@ -236,5 +236,6 @@ impl DrainResult {
         self.transcript_card_arrival |= other.transcript_card_arrival;
         self.model_catalog_finished |= other.model_catalog_finished;
         self.git_refresh = strongest_git_refresh(self.git_refresh, other.git_refresh);
+        self.git_refresh_finished.extend(other.git_refresh_finished);
     }
 }

@@ -1,9 +1,11 @@
 use crate::{
+    config::custom_provider_config::validate_custom_provider_settings,
     persistence::{CrossProcessFileLock, atomic_write},
     subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
     thinking::ThinkingLevel,
 };
 use anyhow::Context;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -17,7 +19,7 @@ use super::{
     custom_provider_config::validate_custom_provider_id,
 };
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     pub selected_model: SelectedModelSettings,
@@ -79,7 +81,7 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SelectedModelSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -97,13 +99,13 @@ impl SelectedModelSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ToolOutputCompressionSettings {
     #[serde(default)]
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ToolSettings {
     #[serde(default)]
     pub read: ReadToolSettings,
@@ -132,7 +134,7 @@ impl ToolSettings {
 macro_rules! absolute_path_tool_settings {
     ($($name:ident),+ $(,)?) => {
         $(
-            #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+            #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
             pub struct $name {
                 #[serde(default = "default_true")]
                 pub absolute_paths: bool,
@@ -157,7 +159,7 @@ absolute_path_tool_settings!(
     FffindToolSettings,
 );
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ParallelSubagentsToolSettings {
     #[serde(default = "default_true")]
     pub absolute_paths: bool,
@@ -178,7 +180,7 @@ fn default_subagent_max_depth() -> usize {
     DEFAULT_SUBAGENT_MAX_DEPTH
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct BashToolSettings {
     #[serde(default = "default_true")]
     pub absolute_paths: bool,
@@ -203,7 +205,7 @@ pub(crate) fn clamp_parallel_subagent_max_depth(max_depth: usize) -> usize {
     max_depth.clamp(1, MAX_SUBAGENT_MAX_DEPTH)
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct IntegrationsSettings {
     #[serde(default, skip_serializing_if = "HerdrSettings::is_default")]
     pub herdr: HerdrSettings,
@@ -316,7 +318,7 @@ fn has_path(root: Option<&serde_json::Map<String, serde_json::Value>>, path: &[&
     true
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct HerdrSettings {
     #[serde(default)]
     pub enabled: bool,
@@ -330,7 +332,7 @@ impl HerdrSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TuiEffectMode {
     Off,
@@ -359,7 +361,7 @@ impl<'de> Deserialize<'de> for TuiEffectMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TuiSettings {
     #[serde(default, skip_serializing_if = "is_standard_tui_effect_mode")]
     pub effects: TuiEffectMode,
@@ -386,7 +388,7 @@ fn is_standard_tui_effect_mode(value: &TuiEffectMode) -> bool {
     *value == TuiEffectMode::Standard
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct InstructionsSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_markdown_paths: Vec<PathBuf>,
@@ -400,7 +402,7 @@ impl InstructionsSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SkillsSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_paths: Vec<PathBuf>,
@@ -416,7 +418,7 @@ impl SkillsSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct CompactionSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -469,7 +471,7 @@ fn non_blank_active<'a>(value: &'a str, field: &str) -> Result<&'a str, String> 
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SessionTitleSettings {
     #[serde(default)]
     pub enabled: bool,
@@ -531,6 +533,76 @@ pub fn remove_custom_provider(paths: &McPaths, id: &str) -> anyhow::Result<bool>
         removed = settings.custom_providers.remove(&id).is_some();
     })?;
     Ok(removed)
+}
+
+pub(crate) const SETTINGS_SCHEMA_RELATIVE_REF: &str = "./state/settings.schema.json";
+const SETTINGS_SCHEMA_FILE_NAME: &str = "settings.schema.json";
+
+pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()> {
+    let schema_path = paths.state.join(SETTINGS_SCHEMA_FILE_NAME);
+    let schema = schemars::schema_for!(Settings);
+    atomic_write(
+        &schema_path,
+        serde_json::to_string_pretty(&schema)?.as_bytes(),
+    )?;
+
+    let settings_lock = settings_file_lock(&paths.settings_file)?;
+    let _settings_guard = settings_lock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
+    let original = match fs::read_to_string(&paths.settings_file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut raw = serde_json::json!({});
+            insert_default_schema_ref_if_absent(&mut raw);
+            atomic_write(
+                &paths.settings_file,
+                serde_json::to_string_pretty(&raw)?.as_bytes(),
+            )?;
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to read {}", paths.settings_file.display()));
+        }
+    };
+
+    let mut raw: serde_json::Value = match serde_json::from_str(&original) {
+        Ok(value) => value,
+        Err(_) => return Ok(()),
+    };
+    if !raw.is_object() {
+        return Ok(());
+    }
+    let settings: Settings = match serde_json::from_value(raw.clone()) {
+        Ok(settings) => settings,
+        Err(_) => return Ok(()),
+    };
+    if validate_custom_provider_settings(&settings).is_err() {
+        return Ok(());
+    }
+    if insert_default_schema_ref_if_absent(&mut raw) {
+        atomic_write(
+            &paths.settings_file,
+            serde_json::to_string_pretty(&raw)?.as_bytes(),
+        )?;
+    }
+    Ok(())
+}
+
+fn insert_default_schema_ref_if_absent(raw: &mut serde_json::Value) -> bool {
+    let Some(object) = raw.as_object_mut() else {
+        return false;
+    };
+    if object.contains_key("$schema") {
+        return false;
+    }
+    object.insert(
+        "$schema".to_string(),
+        serde_json::Value::String(SETTINGS_SCHEMA_RELATIVE_REF.to_string()),
+    );
+    true
 }
 
 pub(crate) fn disabled_skill_names_from_settings(settings: &Settings) -> BTreeSet<String> {
@@ -699,6 +771,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     if settings.selected_primary_agent.is_some() || object.contains_key("selected_primary_agent") {
         object.insert("selected_primary_agent".to_string(), selected_primary_agent);
     }
+    insert_default_schema_ref_if_absent(&mut raw);
     atomic_write(
         &paths.settings_file,
         serde_json::to_string_pretty(&raw)?.as_bytes(),
@@ -717,9 +790,11 @@ pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()
         .lock()
         .map_err(|_| anyhow::anyhow!("settings lock was poisoned"))?;
     let _file_guard = CrossProcessFileLock::acquire(&paths.settings_file)?;
+    let mut raw = serde_json::to_value(settings)?;
+    insert_default_schema_ref_if_absent(&mut raw);
     atomic_write(
         &paths.settings_file,
-        serde_json::to_string_pretty(settings)?.as_bytes(),
+        serde_json::to_string_pretty(&raw)?.as_bytes(),
     )?;
     Ok(())
 }
@@ -772,7 +847,153 @@ fn normalize_settings_lock_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::path::PathBuf;
+
+    fn read_settings_value(paths: &McPaths) -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn settings_schema_generation_writes_state_schema_with_core_properties() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.state).unwrap();
+
+        ensure_settings_schema_files(&paths).unwrap();
+
+        let schema_text = fs::read_to_string(paths.state.join("settings.schema.json")).unwrap();
+        let schema: serde_json::Value = serde_json::from_str(&schema_text).unwrap();
+        let schema_text = schema.to_string();
+        for key in [
+            "selected_model",
+            "tools",
+            "hooks",
+            "custom_providers",
+            "context",
+            "tui",
+            "skills",
+            "instructions",
+        ] {
+            assert!(schema_text.contains(key), "schema missing {key}");
+        }
+        assert_eq!(
+            read_settings_value(&paths)["$schema"],
+            SETTINGS_SCHEMA_RELATIVE_REF
+        );
+        assert_eq!(read_settings(&paths).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn settings_schema_setup_inserts_schema_for_valid_settings_and_preserves_values() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"selected_model":{"provider":"openai-codex","model":"gpt-5.5"},"future_setting":{"keep":true}}"#,
+        )
+        .unwrap();
+
+        ensure_settings_schema_files(&paths).unwrap();
+
+        let value = read_settings_value(&paths);
+        assert_eq!(value["$schema"], SETTINGS_SCHEMA_RELATIVE_REF);
+        assert_eq!(value["selected_model"]["provider"], "openai-codex");
+        assert_eq!(value["selected_model"]["model"], "gpt-5.5");
+        assert_eq!(value["future_setting"]["keep"], true);
+    }
+
+    #[test]
+    fn settings_schema_setup_preserves_existing_custom_schema() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"$schema":"https://example.test/custom.schema.json","selected_model":{"provider":"openai-codex"}}"#,
+        )
+        .unwrap();
+
+        ensure_settings_schema_files(&paths).unwrap();
+
+        assert_eq!(
+            read_settings_value(&paths)["$schema"],
+            "https://example.test/custom.schema.json"
+        );
+    }
+
+    #[test]
+    fn settings_schema_setup_leaves_invalid_settings_unchanged() {
+        for original in [
+            "not json",
+            "[]",
+            r#"{"tui":{"effects":"fast"}}"#,
+            r#"{"custom_providers":{"bad":{"label":"Bad","base_url":"https://provider.test/v1/models"}}}"#,
+        ] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let paths = McPaths::from_root(temp.path().join("mc"));
+            fs::create_dir_all(&paths.root).unwrap();
+            fs::create_dir_all(&paths.state).unwrap();
+            fs::write(&paths.settings_file, original).unwrap();
+
+            ensure_settings_schema_files(&paths).unwrap();
+
+            assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn settings_write_paths_emit_or_preserve_schema_metadata() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        write_settings(
+            &paths,
+            &Settings {
+                selected_model: SelectedModelSettings {
+                    provider: Some("openai-codex".to_string()),
+                    ..SelectedModelSettings::default()
+                },
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+        let value = read_settings_value(&paths);
+        assert_eq!(value["$schema"], SETTINGS_SCHEMA_RELATIVE_REF);
+        assert_eq!(value["selected_model"]["provider"], "openai-codex");
+
+        fs::write(
+            &paths.settings_file,
+            json!({
+                "$schema": "https://example.test/custom.schema.json",
+                "future_setting": true,
+                "selected_model": {"provider":"old-provider"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        set_selected_model(&paths, "new-provider", "new-model").unwrap();
+        let value = read_settings_value(&paths);
+        assert_eq!(value["$schema"], "https://example.test/custom.schema.json");
+        assert_eq!(value["future_setting"], true);
+        assert_eq!(value["selected_model"]["provider"], "new-provider");
+        assert_eq!(value["selected_model"]["model"], "new-model");
+    }
+
+    #[test]
+    fn settings_deserialize_ignores_schema_metadata() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"$schema":"./state/settings.schema.json","selected_model":{"provider":"openai-codex"}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            settings.selected_model.provider.as_deref(),
+            Some("openai-codex")
+        );
+    }
 
     #[test]
     fn instructions_settings_deserialize_additional_markdown_paths() {

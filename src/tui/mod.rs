@@ -307,16 +307,47 @@ mod tests {
         assert!(matches!(first, GitRefreshRequestAction::Start(_)));
         assert!(matches!(second, GitRefreshRequestAction::Queued(_)));
         assert!(matches!(third, GitRefreshRequestAction::Queued(_)));
-        assert!(coordinator.in_flight);
+        assert!(coordinator.active.is_some());
         let queued = coordinator.queued.as_ref().unwrap();
         assert_eq!(queued.request_id, 3);
         assert_eq!(queued.reason, git::GitRefreshReason::StatusAndSelectedDiff);
-        assert_eq!(queued.selected, None);
+        assert_eq!(queued.selected.as_ref(), Some(&selected));
 
-        let next = coordinator.complete().unwrap();
+        let next = coordinator.complete(1).unwrap();
         assert_eq!(next.request_id, 3);
         assert_eq!(next.reason, git::GitRefreshReason::StatusAndSelectedDiff);
-        assert!(coordinator.in_flight);
+        assert!(coordinator.active.is_some());
+        assert!(coordinator.queued.is_none());
+    }
+
+    #[test]
+    fn git_refresh_active_request_can_cover_duplicate_requests() {
+        let mut coordinator = GitRefreshCoordinator::default();
+        let first = coordinator.request(git::GitRefreshReason::StatusAndSelectedDiff, None);
+        let duplicate = coordinator.request(git::GitRefreshReason::StatusOnly, None);
+
+        assert!(matches!(first, GitRefreshRequestAction::Start(_)));
+        assert_eq!(duplicate, GitRefreshRequestAction::AlreadyCovered);
+        assert!(coordinator.queued.is_none());
+    }
+
+    #[test]
+    fn stale_git_refresh_completion_does_not_start_queued_request() {
+        let mut coordinator = GitRefreshCoordinator::default();
+        let first = coordinator.request(git::GitRefreshReason::StatusOnly, None);
+        let queued = coordinator.request(git::GitRefreshReason::SelectedDiffOnly, None);
+        let first_id = match first {
+            GitRefreshRequestAction::Start(request) => request.request_id,
+            other => panic!("unexpected action: {other:?}"),
+        };
+        assert!(matches!(queued, GitRefreshRequestAction::Queued(_)));
+
+        assert_eq!(coordinator.complete(first_id + 99), None);
+        assert!(coordinator.active.is_some());
+        assert!(coordinator.queued.is_some());
+
+        assert!(coordinator.complete(first_id).is_some());
+        assert!(coordinator.active.is_some());
         assert!(coordinator.queued.is_none());
     }
 
@@ -338,7 +369,7 @@ mod tests {
             &mut result,
         );
 
-        assert!(result.git_refresh_finished);
+        assert_eq!(result.git_refresh_finished, vec![7]);
         assert_eq!(state.pending_git_refresh_request_id, Some(8));
     }
 
@@ -485,6 +516,60 @@ mod tests {
     }
 
     #[test]
+    fn submit_drain_processes_git_refresh_completion_before_new_refresh() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender.clone());
+        let mut ui_state = state::MissionControlState::default();
+        let first_request_id = match app
+            .git_refresh
+            .request(git::GitRefreshReason::StatusOnly, None)
+        {
+            GitRefreshRequestAction::Start(request) => request.request_id,
+            other => panic!("unexpected action: {other:?}"),
+        };
+        ui_state.pending_git_refresh_request_id = Some(first_request_id);
+        sender
+            .send(TuiEvent::GitRefresh {
+                request_id: first_request_id,
+                reason: git::GitRefreshReason::StatusOnly,
+                status: None,
+                diff: None,
+            })
+            .unwrap();
+        send_tool_result(&sender, "write", true);
+        let handle = std::thread::spawn(|| {});
+        while !handle.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.worker = Some(WorkerState {
+            handle,
+            cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+        });
+        let mut pacer = VisualPacer::default();
+
+        app.submit_with_pacer(
+            "/help".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+            &mut pacer,
+        );
+
+        let active = app.git_refresh.active.as_ref().unwrap();
+        assert_ne!(active.request_id, first_request_id);
+        assert_eq!(active.reason, git::GitRefreshReason::StatusOnly);
+        assert_eq!(
+            ui_state.pending_git_refresh_request_id,
+            Some(active.request_id)
+        );
+        assert!(app.git_refresh.queued.is_none());
+    }
+
+    #[test]
     fn git_refresh_signal_is_consumed_by_secondary_submit_drain() {
         let temp = tempfile::TempDir::new().unwrap();
         let init = std::process::Command::new("git")
@@ -530,7 +615,8 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         while ui_state.pending_git_refresh_request_id.is_some() && Instant::now() < deadline {
             let result = drain_tui_events(&receiver, &mut ui_state);
-            if result.changed {
+            app.handle_git_refresh_drain(&mut ui_state, &result);
+            if result.changed && ui_state.pending_git_refresh_request_id.is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -781,7 +867,7 @@ mod tests {
                 instructions: Vec::new(),
                 discovered_skills: SkillDiscovery::default(),
                 skills: SkillDiscovery::default(),
-                commands: CommandRegistry::default(),
+                commands: CommandRegistry::mvp(),
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session,
                 cwd: temp.path().to_path_buf(),
@@ -1600,14 +1686,14 @@ mod tests {
     #[test]
     fn prune_sessions_tui_command_captures_args_and_requires_idle() {
         assert_eq!(
-            tui_submit_command(" /prune-sessions 7 "),
+            tui_submit_command(" /prune-sessions 7 ", &CommandRegistry::mvp()),
             TuiSubmitCommand::PruneSessions(Some("7"))
         );
         assert_eq!(
-            tui_submit_command("/prune-sessions"),
+            tui_submit_command("/prune-sessions", &CommandRegistry::mvp()),
             TuiSubmitCommand::PruneSessions(None)
         );
-        let command = tui_submit_command("/prune-sessions 7");
+        let command = tui_submit_command("/prune-sessions 7", &CommandRegistry::mvp());
         assert!(command.requires_idle());
         assert_eq!(
             command.active_run_error(),
@@ -1622,7 +1708,7 @@ mod tests {
             assert_eq!(unsupported_slash_command(&prompt), None, "{prompt}");
             assert!(
                 !matches!(
-                    tui_submit_command(&prompt),
+                    tui_submit_command(&prompt, &CommandRegistry::mvp()),
                     TuiSubmitCommand::Unsupported(_)
                 ),
                 "{prompt}"
@@ -1742,10 +1828,10 @@ mod tests {
     #[test]
     fn submit_help_opens_help_without_worker_or_provider_run() {
         assert_eq!(
-            tui_submit_command(" /help ignored "),
+            tui_submit_command(" /help ignored ", &CommandRegistry::mvp()),
             TuiSubmitCommand::Help
         );
-        assert!(!tui_submit_command("/help").requires_idle());
+        assert!(!tui_submit_command("/help", &CommandRegistry::mvp()).requires_idle());
 
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -2617,7 +2703,7 @@ mod tests {
                 instructions: Vec::new(),
                 discovered_skills: SkillDiscovery::default(),
                 skills: SkillDiscovery::default(),
-                commands: CommandRegistry::default(),
+                commands: CommandRegistry::mvp(),
                 manager: SessionManager::new(temp.path().join("sessions")),
                 active_session: None,
                 cwd: temp.path().to_path_buf(),

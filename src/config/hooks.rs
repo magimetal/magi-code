@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 const HOOK_DEFAULT_TIMEOUT_SECONDS: u64 = 5;
@@ -6,7 +7,7 @@ const HOOK_MAX_TIMEOUT_SECONDS: u64 = 60;
 const HOOK_DEFAULT_OUTPUT_MAX_BYTES: usize = 8192;
 const HOOK_MAX_OUTPUT_MAX_BYTES: usize = 65536;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct HookSettings {
     #[serde(default)]
     pub enabled: bool,
@@ -68,7 +69,7 @@ impl HookSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HookPayloadMode {
     #[default]
@@ -85,7 +86,7 @@ impl HookPayloadMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HookFailurePolicy {
     Ignore,
@@ -106,7 +107,7 @@ impl HookFailurePolicy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct HookDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

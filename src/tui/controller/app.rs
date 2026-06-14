@@ -102,9 +102,19 @@ impl MissionControlApp {
         state.set_selected_primary_agent_id(persisted_resolution.selected_id.as_deref());
         record_primary_agent_startup_diagnostics(&mut state, &primary_agent_discovery.diagnostics);
         record_primary_agent_startup_diagnostics(&mut state, &persisted_resolution.diagnostics);
+        let active_latest_title = self.state.active_session_id().and_then(|active_id| {
+            self.state
+                .session_manager
+                .list_metadata_summaries()
+                .ok()?
+                .into_iter()
+                .find(|summary| summary.session.id() == active_id)
+                .and_then(|summary| summary.latest_title)
+        });
         apply_footer_context(
             &mut state,
             self.state.current_session.as_ref(),
+            active_latest_title.as_deref(),
             &self.state.cwd,
         );
         self.refresh_git_pane(&mut state, git::GitRefreshReason::StatusOnly);
@@ -122,7 +132,7 @@ impl MissionControlApp {
         let mut pacer = VisualPacer::default();
         loop {
             let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
-            if self.handle_drain_git_refresh(&mut state, &drain_result) {
+            if self.handle_git_refresh_drain(&mut state, &drain_result) {
                 redraw_intent.request_immediate();
             }
             let mut assistant_reveal_from_worker_fallback = false;
@@ -145,10 +155,6 @@ impl MissionControlApp {
                 redraw_intent.request_immediate();
             }
             if drain_result.changed {
-                redraw_intent.request_immediate();
-            }
-            if drain_result.git_refresh_finished {
-                self.handle_git_refresh_completion();
                 redraw_intent.request_immediate();
             }
             if drain_result.model_catalog_finished {
@@ -421,6 +427,19 @@ impl MissionControlApp {
         Ok(())
     }
 
+    pub(crate) fn handle_git_refresh_drain(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        let mut changed = false;
+        for request_id in drain_result.git_refresh_finished.iter().copied() {
+            self.handle_git_refresh_completion(request_id);
+            changed = true;
+        }
+        changed | self.handle_drain_git_refresh(ui_state, drain_result)
+    }
+
     pub(crate) fn handle_drain_git_refresh(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -433,8 +452,8 @@ impl MissionControlApp {
         true
     }
 
-    pub(crate) fn handle_git_refresh_completion(&mut self) {
-        if let Some(request) = self.git_refresh.complete() {
+    pub(crate) fn handle_git_refresh_completion(&mut self, request_id: u64) {
+        if let Some(request) = self.git_refresh.complete(request_id) {
             self.spawn_git_refresh_worker(request);
         }
     }
@@ -451,6 +470,7 @@ impl MissionControlApp {
             GitRefreshRequestAction::Start(request) | GitRefreshRequestAction::Queued(request) => {
                 request
             }
+            GitRefreshRequestAction::AlreadyCovered => return,
         };
         ui_state.pending_git_refresh_request_id = Some(request.request_id);
         match request.reason {
@@ -730,7 +750,7 @@ impl MissionControlApp {
             .is_some_and(|worker| worker.handle.is_finished())
         {
             let drain_result = drain_tui_events_with_pacer(receiver, ui_state, pacer);
-            self.handle_drain_git_refresh(ui_state, &drain_result);
+            self.handle_git_refresh_drain(ui_state, &drain_result);
             if drain_result.run_finished {
                 self.join_completed_worker(ui_state);
             }
@@ -743,7 +763,7 @@ impl MissionControlApp {
             }
         }
 
-        let command = tui_submit_command(&prompt);
+        let command = tui_submit_command(&prompt, &self.commands);
         if command.requires_idle() && (self.active_run || self.worker.is_some()) {
             if let Some(message) = command.active_run_error() {
                 let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));

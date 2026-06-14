@@ -2,7 +2,7 @@ pub(crate) mod titles;
 
 use crate::{
     output::{is_credential_like_key, redact_sensitive_text},
-    persistence::CrossProcessFileLock,
+    persistence::{CrossProcessFileLock, atomic_write},
 };
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -14,7 +14,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
@@ -192,6 +192,73 @@ struct PruneCandidate {
     activity_time: SystemTime,
 }
 
+const SESSION_METADATA_SCHEMA_VERSION: u64 = 1;
+const SESSION_METADATA_EXTENSION: &str = "metadata.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct SessionMetadataRecord {
+    schema_version: u64,
+    session_id: String,
+    latest_activity_timestamp: Option<DateTime<Utc>>,
+    latest_title: Option<String>,
+    user_input_count: usize,
+    jsonl_len: u64,
+    jsonl_modified_ns: Option<u128>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionMetadataSummary {
+    pub(crate) session: Session,
+    pub(crate) latest_activity_time: SystemTime,
+    pub(crate) latest_title: Option<String>,
+}
+
+impl SessionMetadataRecord {
+    fn empty(session: &Session, marker: JsonlMarker) -> Self {
+        Self {
+            schema_version: SESSION_METADATA_SCHEMA_VERSION,
+            session_id: session.id.clone(),
+            latest_activity_timestamp: None,
+            latest_title: None,
+            user_input_count: 0,
+            jsonl_len: marker.len,
+            jsonl_modified_ns: marker.modified_ns,
+        }
+    }
+
+    fn apply_event(&mut self, event: &SessionEvent) {
+        self.latest_activity_timestamp = Some(
+            self.latest_activity_timestamp
+                .map_or(event.timestamp, |current| current.max(event.timestamp)),
+        );
+        match event.kind() {
+            Some(SessionEventKind::SessionTitle) => {
+                if let Some(title) = event.payload.get("title").and_then(Value::as_str)
+                    && let Some(title) = sanitize_session_title(title)
+                {
+                    self.latest_title = Some(title);
+                }
+            }
+            Some(SessionEventKind::UserInput) => {
+                self.user_input_count = self.user_input_count.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+
+    fn activity_time(&self, session: &Session) -> SystemTime {
+        self.latest_activity_timestamp
+            .map(SystemTime::from)
+            .unwrap_or_else(|| jsonl_modified_time(session).unwrap_or(SystemTime::UNIX_EPOCH))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct JsonlMarker {
+    len: u64,
+    modified_ns: Option<u128>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionManager {
     root: PathBuf,
@@ -220,28 +287,14 @@ impl SessionManager {
     }
 
     pub fn list(&self) -> anyhow::Result<Vec<Session>> {
-        if !self.root.exists() {
-            return Ok(Vec::new());
-        }
-        let mut sessions = fs::read_dir(&self.root)?
-            .filter_map(Result::ok)
-            .filter_map(|entry| session_from_entry(entry.path()))
-            .filter_map(|(id, path)| validate_session_id(id).ok().map(|id| Session { id, path }))
-            .map(|session| {
-                // Performance-sensitive: compute activity once before sorting; only replace with a faster equivalent.
-                let activity_time = session_activity_time(&session);
-                (session, activity_time)
-            })
-            .collect::<Vec<_>>();
-        sessions.sort_by(|(left, left_activity), (right, right_activity)| {
-            left_activity
-                .cmp(right_activity)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        Ok(sessions.into_iter().map(|(session, _)| session).collect())
+        Ok(self
+            .list_metadata_summaries()?
+            .into_iter()
+            .map(|summary| summary.session)
+            .collect())
     }
 
-    pub(crate) fn list_metadata_activity(&self) -> anyhow::Result<Vec<Session>> {
+    pub(crate) fn list_metadata_summaries(&self) -> anyhow::Result<Vec<SessionMetadataSummary>> {
         if !self.root.exists() {
             return Ok(Vec::new());
         }
@@ -249,25 +302,22 @@ impl SessionManager {
             .filter_map(Result::ok)
             .filter_map(|entry| session_from_entry(entry.path()))
             .filter_map(|(id, path)| validate_session_id(id).ok().map(|id| Session { id, path }))
-            .map(|session| {
-                let activity_time = session
-                    .path
-                    .metadata()
-                    .and_then(|metadata| metadata.modified())
-                    .unwrap_or(SystemTime::UNIX_EPOCH);
-                (session, activity_time)
-            })
+            .filter_map(|session| session_metadata_summary(session).ok())
             .collect::<Vec<_>>();
-        sessions.sort_by(|(left, left_activity), (right, right_activity)| {
-            left_activity
-                .cmp(right_activity)
-                .then_with(|| left.id.cmp(&right.id))
+        sessions.sort_by(|left, right| {
+            left.latest_activity_time
+                .cmp(&right.latest_activity_time)
+                .then_with(|| left.session.id.cmp(&right.session.id))
         });
-        Ok(sessions.into_iter().map(|(session, _)| session).collect())
+        Ok(sessions)
     }
 
     pub fn most_recent(&self) -> anyhow::Result<Option<Session>> {
-        Ok(self.list()?.into_iter().last())
+        Ok(self
+            .list_metadata_summaries()?
+            .into_iter()
+            .last()
+            .map(|summary| summary.session))
     }
 
     pub(crate) fn prune_sessions(
@@ -311,7 +361,10 @@ impl SessionManager {
                 continue;
             }
             match remove_file(candidate.session.path()) {
-                Ok(()) => report.deleted_ids.push(candidate.session.id().to_string()),
+                Ok(()) => {
+                    let _ = fs::remove_file(metadata_path_for_session(&candidate.session));
+                    report.deleted_ids.push(candidate.session.id().to_string());
+                }
                 Err(_) => report.failed_ids.push(candidate.session.id().to_string()),
             }
         }
@@ -345,10 +398,10 @@ impl SessionManager {
                 continue;
             }
             let session = Session { id, path };
-            let activity_time = session_activity_time(&session);
+            let metadata = session_metadata_for_listing(&session)?;
             candidates.push(PruneCandidate {
+                activity_time: metadata.activity_time(&session),
                 session,
-                activity_time,
             });
         }
         Ok(candidates)
@@ -382,6 +435,107 @@ fn session_from_entry(path: PathBuf) -> Option<(String, PathBuf)> {
     Some((id, path))
 }
 
+fn metadata_path_for_session(session: &Session) -> PathBuf {
+    session.path.with_extension(SESSION_METADATA_EXTENSION)
+}
+
+fn jsonl_marker(session: &Session) -> anyhow::Result<JsonlMarker> {
+    let metadata = fs::metadata(&session.path)?;
+    Ok(JsonlMarker {
+        len: metadata.len(),
+        modified_ns: metadata.modified().ok().map(system_time_ns),
+    })
+}
+
+fn jsonl_modified_time(session: &Session) -> Option<SystemTime> {
+    session
+        .path
+        .metadata()
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+fn system_time_ns(time: SystemTime) -> u128 {
+    time.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+fn read_session_metadata(session: &Session) -> anyhow::Result<Option<SessionMetadataRecord>> {
+    let path = metadata_path_for_session(session);
+    if !path.exists() || !session.path.exists() {
+        return Ok(None);
+    }
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(None);
+    };
+    let Ok(record) = serde_json::from_slice::<SessionMetadataRecord>(&bytes) else {
+        return Ok(None);
+    };
+    if record.schema_version != SESSION_METADATA_SCHEMA_VERSION || record.session_id != session.id {
+        return Ok(None);
+    }
+    let marker = jsonl_marker(session)?;
+    if record.jsonl_len != marker.len || record.jsonl_modified_ns != marker.modified_ns {
+        return Ok(None);
+    }
+    Ok(Some(record))
+}
+
+fn write_session_metadata(session: &Session, record: &SessionMetadataRecord) -> anyhow::Result<()> {
+    let bytes = serde_json::to_vec_pretty(record)?;
+    atomic_write(&metadata_path_for_session(session), &bytes)
+}
+
+fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<SessionMetadataRecord> {
+    validate_session_id(session.id.clone())?;
+    let marker = jsonl_marker(session)?;
+    let mut record = SessionMetadataRecord::empty(session, marker);
+    session.visit_events_tolerant_bounded(usize::MAX, usize::MAX, |event| {
+        if event.session_id == session.id {
+            record.apply_event(&event);
+        }
+    })?;
+    let marker = jsonl_marker(session)?;
+    record.jsonl_len = marker.len;
+    record.jsonl_modified_ns = marker.modified_ns;
+    let _ = write_session_metadata(session, &record);
+    Ok(record)
+}
+
+fn session_metadata_for_listing(session: &Session) -> anyhow::Result<SessionMetadataRecord> {
+    if let Some(record) = read_session_metadata(session)? {
+        return Ok(record);
+    }
+    rebuild_session_metadata_from_jsonl(session)
+}
+
+fn update_session_metadata_after_append(
+    session: &Session,
+    previous: Option<SessionMetadataRecord>,
+    event: &SessionEvent,
+) -> anyhow::Result<()> {
+    if let Some(mut record) = previous {
+        record.apply_event(event);
+        let marker = jsonl_marker(session)?;
+        record.jsonl_len = marker.len;
+        record.jsonl_modified_ns = marker.modified_ns;
+        write_session_metadata(session, &record)
+    } else {
+        rebuild_session_metadata_from_jsonl(session).map(|_| ())
+    }
+}
+
+fn session_metadata_summary(session: Session) -> anyhow::Result<SessionMetadataSummary> {
+    let record = session_metadata_for_listing(&session)?;
+    let latest_activity_time = record.activity_time(&session);
+    Ok(SessionMetadataSummary {
+        session,
+        latest_activity_time,
+        latest_title: record.latest_title,
+    })
+}
+
 pub const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
 
 /// Append a session event for paths where persistence is part of user-visible behavior.
@@ -395,7 +549,7 @@ pub fn record_session_event(
     payload: Value,
 ) -> anyhow::Result<()> {
     if let Some(session) = session {
-        session.append(&SessionEvent::new(
+        session.append_owned(SessionEvent::new(
             event_type.as_ref(),
             session.id().to_string(),
             cwd.to_path_buf(),
@@ -699,16 +853,7 @@ fn redact_json_value(value: Value) -> Value {
     }
 }
 
-fn session_activity_time(session: &Session) -> SystemTime {
-    latest_valid_event_timestamp_streaming(session).unwrap_or_else(|| {
-        session
-            .path
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH)
-    })
-}
-
+#[cfg(test)]
 fn latest_valid_event_timestamp_streaming(session: &Session) -> Option<SystemTime> {
     let file = fs::File::open(&session.path).ok()?;
     let mut latest = None;
@@ -861,6 +1006,10 @@ impl Session {
     }
 
     pub fn append(&self, event: &SessionEvent) -> anyhow::Result<()> {
+        self.append_owned(event.clone())
+    }
+
+    fn append_owned(&self, mut event: SessionEvent) -> anyhow::Result<()> {
         validate_session_id(self.id.clone())?;
         validate_session_id(event.session_id.clone())?;
         if event.session_id != self.id {
@@ -878,16 +1027,17 @@ impl Session {
             .lock()
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
         let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
+        let previous_metadata = read_session_metadata(self).ok().flatten();
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)
             .with_context(|| format!("failed to open session JSONL at {}", self.path.display()))?;
-        let mut event = event.clone();
         event.payload = redact_json_value(event.payload);
         append_event_line_durably(&mut file, &event).with_context(|| {
             format!("failed to append session JSONL at {}", self.path.display())
         })?;
+        let _ = update_session_metadata_after_append(self, previous_metadata, &event);
         Ok(())
     }
 
@@ -1156,7 +1306,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Timelike};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -1758,6 +1908,142 @@ mod tests {
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].payload["index"], 2);
+    }
+
+    #[test]
+    fn session_metadata_sidecar_excludes_raw_transcript_and_secrets() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"raw prompt secret sk-testSecret123456", "api_key":"abc123"}),
+            ))
+            .unwrap();
+        session
+            .append(&SessionEvent::new(
+                "tool_result",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"result":{"content":"tool output bearer secret-token"}}),
+            ))
+            .unwrap();
+        record_session_title(
+            &session,
+            temp.path(),
+            "Safe Indexed Title",
+            "provider-a",
+            "model-a",
+        )
+        .unwrap();
+
+        let sidecar = fs::read_to_string(metadata_path_for_session(&session)).unwrap();
+
+        assert!(sidecar.contains("Safe Indexed Title"));
+        for forbidden in [
+            "raw prompt secret",
+            "sk-testSecret123456",
+            "api_key",
+            "abc123",
+            "tool output",
+            "bearer secret-token",
+            "provider-a",
+            "model-a",
+            "access_token",
+            "account_id",
+        ] {
+            assert!(!sidecar.contains(forbidden), "sidecar leaked {forbidden}");
+        }
+    }
+
+    #[test]
+    fn most_recent_uses_valid_sidecar_without_parsing_jsonl() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("indexed-session").unwrap();
+        let event = event_at(&session, temp.path(), 2024, 1, 5);
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!("{}\n", serde_json::to_string(&event).unwrap()),
+        )
+        .unwrap();
+        let mut record = rebuild_session_metadata_from_jsonl(&session).unwrap();
+        fs::write(
+            session.path(),
+            "not valid jsonl but marker matches sidecar\n",
+        )
+        .unwrap();
+        let marker = jsonl_marker(&session).unwrap();
+        record.jsonl_len = marker.len;
+        record.jsonl_modified_ns = marker.modified_ns;
+        write_session_metadata(&session, &record).unwrap();
+
+        let latest = manager.most_recent().unwrap().unwrap();
+
+        assert_eq!(latest.id(), session.id());
+    }
+
+    #[test]
+    fn corrupt_sidecar_falls_back_to_jsonl_and_rebuilds() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("fallback-session").unwrap();
+        let event = event_at(&session, temp.path(), 2024, 2, 1);
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!("{}\n", serde_json::to_string(&event).unwrap()),
+        )
+        .unwrap();
+        fs::write(metadata_path_for_session(&session), "{not json").unwrap();
+
+        let sessions = manager.list().unwrap();
+        let rebuilt: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(metadata_path_for_session(&session)).unwrap())
+                .unwrap();
+
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id(), session.id());
+        assert_eq!(rebuilt.session_id, session.id());
+        assert_eq!(rebuilt.latest_activity_timestamp, Some(event.timestamp));
+    }
+
+    #[test]
+    fn concurrent_session_appends_update_metadata_without_losing_latest() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        let mut handles = Vec::new();
+        for index in 0..16 {
+            let session = session.clone();
+            let cwd = temp.path().to_path_buf();
+            handles.push(std::thread::spawn(move || {
+                let mut event = SessionEvent::new(
+                    "diagnostic",
+                    session.id().to_string(),
+                    cwd,
+                    json!({"index": index}),
+                );
+                event.timestamp = Utc.with_ymd_and_hms(2024, 3, 1, 0, 0, index).unwrap();
+                session.append(&event).unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let record: SessionMetadataRecord =
+            serde_json::from_slice(&fs::read(metadata_path_for_session(&session)).unwrap())
+                .unwrap();
+        let tolerant = session.read_events_tolerant().unwrap();
+
+        assert!(tolerant.diagnostics.is_empty());
+        assert_eq!(tolerant.events.len(), 16);
+        assert_eq!(record.latest_activity_timestamp.unwrap().second(), 15);
     }
 
     #[test]
