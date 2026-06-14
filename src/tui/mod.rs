@@ -923,6 +923,7 @@ mod tests {
                         api_key_env_var: None,
                         models_dev_provider: None,
                         use_responses_endpoint: false,
+                        extra_models: Vec::new(),
                     },
                 )]),
                 ..Default::default()
@@ -2338,6 +2339,7 @@ mod tests {
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
+                extra_models: Vec::new(),
             },
         );
         crate::config::write_settings(

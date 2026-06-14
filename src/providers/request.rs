@@ -591,6 +591,7 @@ mod tests {
                 api_key_env_var: None,
                 models_dev_provider: None,
                 use_responses_endpoint: false,
+                extra_models: Vec::new(),
             },
         );
         let config = EffectiveConfig {

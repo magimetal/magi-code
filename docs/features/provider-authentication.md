@@ -53,13 +53,30 @@ Static model aliases are available through `/model`: `claude-code/sonnet`, `clau
 
 ### Custom OpenAI-compatible providers
 
-Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, and optional provider-local `use_responses_endpoint` endpoint mode.
+Use `/login custom-provider` to add a provider. Setup stores only non-secret metadata in `~/.mc/settings.json`: provider id, display label, normalized API-root base URL, optional API-key environment variable name, optional `models_dev_provider` namespace for catalog metadata enrichment, optional provider-local `use_responses_endpoint` endpoint mode, and optional `extra_models` catalog override ids.
 
 Base URLs must be API roots, for example `https://provider.example/v1`, `https://provider.example/v4`, `https://provider.example/api`, a bare HTTPS host such as `https://provider.example`, or loopback development URLs such as `http://localhost:11434/v1`. Endpoint URLs such as `/responses`, `/models`, `/completions`, and `/chat/completions` are rejected. Non-loopback `http://` URLs are rejected.
 
 Custom providers use `{base_url}/chat/completions` by default. Set non-secret `custom_providers.<id>.use_responses_endpoint` to `true` in `settings.json` to use `{base_url}/responses` instead; model discovery still uses `{base_url}/models`. `/login custom-provider` does not prompt for this in v1, and there is no automatic endpoint detection. `openai-codex` remains separate and unaffected.
 
 Provider ids use lowercase slug syntax such as `local-provider`; `openai-codex` is reserved. You may use a custom provider id such as `openai` if you want to configure OpenAI through the custom-provider workflow. If an API-key env var is configured, only that named variable is read at runtime and it must be non-empty for the provider to be ready.
+
+If provider `/models` omits a working model, add provider-local non-secret `extra_models`. Example for Z.ai Coding Plan:
+
+```json
+{
+  "custom_providers": {
+    "zai": {
+      "label": "Z.ai",
+      "base_url": "https://api.z.ai/api/coding/paas/v4",
+      "api_key_env_var": "ZAI_API_KEY",
+      "extra_models": ["glm-5.2"]
+    }
+  }
+}
+```
+
+`extra_models` augments discovered `/models` results and dedupes if upstream later lists same model. It does not store API keys, does not accept `zai/glm-5.2` qualified ids, and does not change chat-completions vs responses endpoint behavior.
 
 `models_dev_provider` is not auth. It is optional non-secret exact `models.dev` provider namespace metadata, for example `openrouter`, used only to enrich matching custom model ids with context/reasoning/output-token metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires exact namespace and model id matches, with no label, host, model-prefix, or base-URL inference. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata.
 

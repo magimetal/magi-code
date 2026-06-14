@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `extra_models` override field for custom providers, allowing provider-local model ids to be merged into the discovered catalog when the upstream `/models` endpoint omits them (e.g. `zai/glm-5.2`). Override entries are normalized, deduped against live `/models` results, and included in the catalog cache fingerprint so stale caches invalidate when overrides change.
+
+### Documentation
+
+- Documented `extra_models` custom-provider override in `README.md`, `docs/features/configuration.md`, and `docs/features/provider-authentication.md`.
+
 ## [0.35.1] - 2026-06-14
 
 ### Changed

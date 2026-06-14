@@ -18,9 +18,9 @@ use std::{
 
 const MODEL_CATALOG_CONNECT_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
-// Version 4 adds the custom-provider effective models.dev mapping fingerprint so fresh
-// custom caches cannot outlive models_dev_provider changes or provider-id namespace fallback.
-const CACHE_SCHEMA_VERSION: u32 = 4;
+// Version 5 adds custom-provider extra_models to cache fingerprints so provider-scoped
+// catalog overrides cannot be hidden by stale discovered-only caches.
+const CACHE_SCHEMA_VERSION: u32 = 5;
 const CATALOG_TTL_HOURS: i64 = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +137,8 @@ pub struct CatalogForUi {
 struct CatalogCacheFingerprint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     models_dev_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extra_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -424,6 +426,10 @@ fn load_custom_provider_catalog_with_models_dev(
 ) -> Result<CatalogLoadResult, String> {
     crate::config::normalize_custom_provider_base_url(&custom.base_url)
         .map_err(|error| format!("custom provider '{provider}' has invalid base_url: {error}"))?;
+    let extra_models =
+        crate::config::normalized_extra_models(&custom.extra_models).map_err(|error| {
+            format!("custom provider '{provider}' has invalid extra_models: {error}")
+        })?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
     if let Some(cached) = read_custom_provider_catalog_cache(paths, provider, custom)
         && cached.expires_at > Utc::now()
@@ -450,6 +456,10 @@ fn load_custom_provider_catalog_with_models_dev(
             None => items,
         },
         None => enrich_custom_provider_catalog(items, provider, custom),
+    })
+    .and_then(|items| {
+        merge_custom_provider_extra_models(items, provider, &extra_models)
+            .map_err(anyhow::Error::msg)
     })
     .and_then(|items| {
         write_custom_provider_catalog_cache(paths, provider, custom, &items)?;
@@ -715,6 +725,22 @@ fn effective_custom_provider_models_dev_namespace<'a>(
     custom.models_dev_provider.as_deref().unwrap_or(provider)
 }
 
+fn merge_custom_provider_extra_models(
+    mut entries: Vec<ModelCatalogEntry>,
+    provider: &str,
+    extra_models: &[String],
+) -> Result<Vec<ModelCatalogEntry>, String> {
+    for model in extra_models {
+        if !entries
+            .iter()
+            .any(|entry| entry.provider == provider && entry.model == *model)
+        {
+            entries.push(ModelCatalogEntry::new(provider, model));
+        }
+    }
+    Ok(entries)
+}
+
 fn enrich_with_models_dev_namespace(
     mut entries: Vec<ModelCatalogEntry>,
     value: &serde_json::Value,
@@ -928,7 +954,7 @@ fn read_custom_provider_catalog_cache(
     provider: &str,
     custom: &CustomProviderConfig,
 ) -> Option<CachedCatalog> {
-    let fingerprint = custom_provider_catalog_cache_fingerprint(provider, custom);
+    let fingerprint = custom_provider_catalog_cache_fingerprint(provider, custom).ok()?;
     read_catalog_cache_with_fingerprint(paths, provider, &fingerprint)
 }
 
@@ -973,12 +999,13 @@ fn read_catalog_cache_with_fingerprint(
 fn custom_provider_catalog_cache_fingerprint(
     provider: &str,
     custom: &CustomProviderConfig,
-) -> CatalogCacheFingerprint {
-    CatalogCacheFingerprint {
+) -> anyhow::Result<CatalogCacheFingerprint> {
+    Ok(CatalogCacheFingerprint {
         models_dev_provider: Some(
             effective_custom_provider_models_dev_namespace(provider, custom).to_string(),
         ),
-    }
+        extra_models: crate::config::normalized_extra_models(&custom.extra_models)?,
+    })
 }
 
 pub fn write_catalog_cache(
@@ -1016,7 +1043,7 @@ fn write_custom_provider_catalog_cache(
     custom: &CustomProviderConfig,
     entries: &[ModelCatalogEntry],
 ) -> anyhow::Result<()> {
-    let fingerprint = custom_provider_catalog_cache_fingerprint(provider, custom);
+    let fingerprint = custom_provider_catalog_cache_fingerprint(provider, custom)?;
     write_catalog_cache_with_fingerprint(paths, provider, &fingerprint, entries)
 }
 
@@ -1146,6 +1173,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: Some("provider-a-meta".to_string()),
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                     (
@@ -1156,6 +1184,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: Some("provider-b-meta".to_string()),
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                 ]),
@@ -1246,6 +1275,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: Some("provider-a-meta".to_string()),
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                     (
@@ -1256,6 +1286,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: Some("provider-b-meta".to_string()),
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                 ]),
@@ -1326,6 +1357,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: None,
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                     (
@@ -1336,6 +1368,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: None,
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                 ]),
@@ -1594,6 +1627,7 @@ mod tests {
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: Some("openai".to_string()),
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
@@ -1639,6 +1673,7 @@ mod tests {
             api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
 
@@ -1677,6 +1712,7 @@ mod tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("invalid-provider", "gpt-5.5");
 
@@ -1720,6 +1756,7 @@ mod tests {
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("custom-openai", "gpt-5.5");
 
@@ -1761,6 +1798,7 @@ mod tests {
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("openai", "gpt-5.5");
 
@@ -1810,6 +1848,7 @@ mod tests {
             api_key_env_var: Some("HOSTED_PROVIDER_API_KEY".to_string()),
             models_dev_provider: Some("openrouter".to_string()),
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("hosted-provider", "gpt-5.5");
 
@@ -1839,6 +1878,7 @@ mod tests {
             api_key_env_var: None,
             models_dev_provider: models_dev_provider.map(str::to_string),
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         }
     }
 
@@ -1857,6 +1897,7 @@ mod tests {
 
         let responses_mode = CustomProviderConfig {
             use_responses_endpoint: true,
+            extra_models: Vec::new(),
             ..chat_mode
         };
         let cached = read_custom_provider_catalog_cache(&paths, "local-ai", &responses_mode)
@@ -1906,9 +1947,11 @@ mod tests {
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let legacy_fingerprint = CatalogCacheFingerprint {
             models_dev_provider: None,
+            extra_models: Vec::new(),
         };
         write_catalog_cache_with_fingerprint(
             &paths,
@@ -1932,9 +1975,11 @@ mod tests {
             api_key_env_var: Some("OPENAI_COMPATIBLE_API_KEY".to_string()),
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let old_fingerprint = CatalogCacheFingerprint {
             models_dev_provider: Some("openai".to_string()),
+            extra_models: Vec::new(),
         };
         write_catalog_cache_with_fingerprint(
             &paths,
@@ -1989,6 +2034,202 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_cache_invalidates_when_extra_models_change() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let without_extra = custom_provider_config_with_models_dev_provider(None);
+        write_custom_provider_catalog_cache(
+            &paths,
+            "local-ai",
+            &without_extra,
+            &[ModelCatalogEntry::new("local-ai", "cached-model")],
+        )
+        .unwrap();
+
+        let with_extra = CustomProviderConfig {
+            extra_models: vec!["glm-5.2".to_string()],
+            ..without_extra.clone()
+        };
+        let result = load_custom_provider_catalog(
+            &paths,
+            "local-ai",
+            &with_extra,
+            Some(&crate::config::ProviderCredential::NoAuth),
+            CachePreference::AllowStale,
+        );
+        assert!(
+            result.is_err(),
+            "fresh cache without extra_models was reused after override was added: {result:?}"
+        );
+
+        write_custom_provider_catalog_cache(
+            &paths,
+            "local-ai",
+            &with_extra,
+            &[ModelCatalogEntry::new("local-ai", "glm-5.2")],
+        )
+        .unwrap();
+        let result = load_custom_provider_catalog(
+            &paths,
+            "local-ai",
+            &without_extra,
+            Some(&crate::config::ProviderCredential::NoAuth),
+            CachePreference::AllowStale,
+        );
+        assert!(
+            result.is_err(),
+            "fresh cache with extra_models was reused after override was removed: {result:?}"
+        );
+    }
+
+    #[test]
+    fn custom_provider_invalid_extra_models_do_not_reach_catalog_cache() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let invalid = CustomProviderConfig {
+            extra_models: vec!["sk-secret-looking".to_string()],
+            ..custom_provider_config_with_models_dev_provider(None)
+        };
+
+        let error = load_custom_provider_catalog(
+            &paths,
+            "local-ai",
+            &invalid,
+            Some(&crate::config::ProviderCredential::NoAuth),
+            CachePreference::AllowStale,
+        )
+        .unwrap_err();
+
+        assert!(error.contains("custom provider 'local-ai'"), "{error}");
+        assert!(error.contains("extra_models"), "{error}");
+        assert!(!error.contains("sk-secret-looking"), "{error}");
+        assert!(catalog_cache_path(&paths, "local-ai").is_some_and(|path| !path.exists()));
+    }
+
+    #[test]
+    fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let (base_url, handle) = spawn_model_catalog_server("glm-5.1");
+        let custom = CustomProviderConfig {
+            label: "Z.ai".to_string(),
+            base_url,
+            api_key_env_var: None,
+            models_dev_provider: None,
+            use_responses_endpoint: false,
+            extra_models: vec!["glm-5.2".to_string(), "glm-5.1".to_string()],
+        };
+        let models_dev = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
+            attempted: true,
+            value: Some(serde_json::json!({})),
+        });
+
+        let result = load_custom_provider_catalog_with_models_dev(
+            &paths,
+            "zai",
+            &custom,
+            Some(&crate::config::ProviderCredential::NoAuth),
+            CachePreference::AllowStale,
+            Some(&models_dev),
+        )
+        .unwrap();
+        handle.join().unwrap();
+
+        let ids = result
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["zai/glm-5.1", "zai/glm-5.2"]);
+        assert_eq!(
+            result
+                .entries
+                .iter()
+                .filter(|entry| entry.model == "glm-5.1")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn switch_model_accepts_custom_provider_extra_model_from_fresh_cache() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let custom = CustomProviderConfig {
+            extra_models: vec!["glm-5.2".to_string()],
+            ..custom_provider_config_with_models_dev_provider(None)
+        };
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([(
+                    "zai".to_string(),
+                    custom.clone(),
+                )]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        write_custom_provider_catalog_cache(
+            &paths,
+            "zai",
+            &custom,
+            &[
+                ModelCatalogEntry::new("zai", "glm-5.1"),
+                ModelCatalogEntry::new("zai", "glm-5.2"),
+            ],
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: "zai".to_string(),
+        };
+
+        let (model, notice) = switch_model(&paths, &auth, "zai/glm-5.2").unwrap();
+
+        assert_eq!(model, "glm-5.2");
+        assert!(notice.is_none());
+        let saved = crate::config::read_settings(&paths).unwrap();
+        assert_eq!(saved.selected_model.provider.as_deref(), Some("zai"));
+        assert_eq!(saved.selected_model.model.as_deref(), Some("glm-5.2"));
+    }
+
+    #[test]
+    fn switch_model_rejects_missing_custom_provider_extra_model() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: std::collections::BTreeMap::from([(
+                    "zai".to_string(),
+                    custom_provider_config_with_models_dev_provider(None),
+                )]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let settings = crate::config::read_settings(&paths).unwrap();
+        let custom = settings.custom_providers.get("zai").unwrap();
+        write_custom_provider_catalog_cache(
+            &paths,
+            "zai",
+            custom,
+            &[ModelCatalogEntry::new("zai", "glm-5.1")],
+        )
+        .unwrap();
+        let auth = AuthState::Missing {
+            provider: "zai".to_string(),
+        };
+
+        let error = switch_model(&paths, &auth, "zai/glm-5.2").unwrap_err();
+
+        assert!(
+            error.contains("model 'zai/glm-5.2' is not available"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn custom_provider_catalog_skips_unknown_models_dev_namespace() {
         let fixture = serde_json::json!({
             "openrouter": {"models": {"gpt-test": {"limit": {"context": 128000_u64}}}}
@@ -1999,6 +2240,7 @@ mod tests {
             api_key_env_var: None,
             models_dev_provider: None,
             use_responses_endpoint: false,
+            extra_models: Vec::new(),
         };
         let entry = ModelCatalogEntry::new("missing-provider", "gpt-test");
 
@@ -2300,6 +2542,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: None,
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                     (
@@ -2310,6 +2553,7 @@ mod tests {
                             api_key_env_var: None,
                             models_dev_provider: None,
                             use_responses_endpoint: false,
+                            extra_models: Vec::new(),
                         },
                     ),
                 ]),
@@ -2368,6 +2612,7 @@ mod tests {
                         api_key_env_var: Some(env_var.to_string()),
                         models_dev_provider: None,
                         use_responses_endpoint: false,
+                        extra_models: Vec::new(),
                     },
                 )]),
                 ..Default::default()

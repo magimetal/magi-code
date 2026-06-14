@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::Settings;
 
@@ -21,6 +22,12 @@ pub struct CustomProviderConfig {
     pub models_dev_provider: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub use_responses_endpoint: bool,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_extra_models",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub extra_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +57,9 @@ pub(super) fn validate_custom_provider_settings(settings: &Settings) -> anyhow::
                 anyhow::anyhow!("custom provider '{id}' has invalid models_dev_provider: {error}")
             })?;
         }
+        normalized_extra_models(&custom.extra_models).map_err(|error| {
+            anyhow::anyhow!("custom provider '{id}' has invalid extra_models: {error}")
+        })?;
     }
     Ok(())
 }
@@ -119,6 +129,38 @@ pub fn validate_optional_env_var_name(name: &str) -> anyhow::Result<Option<Strin
         return Ok(None);
     }
     validate_env_var_name(name).map(Some)
+}
+
+pub(crate) fn normalized_extra_models(extra_models: &[String]) -> anyhow::Result<Vec<String>> {
+    if extra_models.len() > 64 {
+        anyhow::bail!("extra_models must contain at most 64 model ids");
+    }
+    let mut seen = BTreeSet::new();
+    let mut normalized = Vec::new();
+    for model in extra_models {
+        let model = model.trim();
+        if model.is_empty() {
+            anyhow::bail!("extra_models entries must be non-empty");
+        }
+        if model.len() > 200 {
+            anyhow::bail!("extra_models entries must be at most 200 bytes");
+        }
+        if model
+            .chars()
+            .any(|ch| ch.is_ascii_control() || ch.is_ascii_whitespace())
+        {
+            anyhow::bail!(
+                "extra_models entries must not contain ASCII control characters or whitespace"
+            );
+        }
+        if looks_like_secret_value(model) {
+            anyhow::bail!("extra_models entries must not look like secret values");
+        }
+        if seen.insert(model.to_string()) {
+            normalized.push(model.to_string());
+        }
+    }
+    Ok(normalized)
 }
 
 pub fn validate_models_dev_provider_namespace(namespace: &str) -> anyhow::Result<String> {
@@ -211,6 +253,7 @@ pub fn make_custom_provider_config(
         api_key_env_var: validate_optional_env_var_name(api_key_env_var)?,
         models_dev_provider: None,
         use_responses_endpoint: false,
+        extra_models: Vec::new(),
     })
 }
 
@@ -248,4 +291,15 @@ where
             Some(trimmed.to_string())
         }
     }))
+}
+
+fn deserialize_extra_models<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let values = Vec::<String>::deserialize(deserializer)?;
+    Ok(values
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .collect())
 }

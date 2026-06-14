@@ -15,6 +15,7 @@ pub use auth::{
 pub(crate) use auth::{
     extract_chatgpt_account_id_from_jwt, extract_oauth_account_id_from_jwt, update_auth,
 };
+pub(crate) use custom_provider_config::normalized_extra_models;
 pub use custom_provider_config::{
     CustomProviderConfig, CustomProviderRegistration, derive_custom_provider_id,
     looks_like_secret_value, make_custom_provider_config, normalize_custom_provider_base_url,
@@ -982,7 +983,7 @@ mod tests {
             Some("LOCAL_API_KEY")
         );
         let no_auth: Settings = serde_json::from_str(
-            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","models_dev_provider":" openrouter "}}}"#,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1","models_dev_provider":" openrouter ","extra_models":[" glm-5.2 ","glm-5.2"]}}}"#,
         )
         .unwrap();
         assert_eq!(no_auth.custom_providers["local"].api_key_env_var, None);
@@ -991,6 +992,14 @@ mod tests {
                 .models_dev_provider
                 .as_deref(),
             Some("openrouter")
+        );
+        assert_eq!(
+            no_auth.custom_providers["local"].extra_models,
+            vec!["glm-5.2".to_string(), "glm-5.2".to_string()]
+        );
+        assert_eq!(
+            normalized_extra_models(&no_auth.custom_providers["local"].extra_models).unwrap(),
+            vec!["glm-5.2".to_string()]
         );
         assert!(!no_auth.custom_providers["local"].use_responses_endpoint);
         let explicit_false: Settings = serde_json::from_str(
@@ -1026,7 +1035,49 @@ mod tests {
         let serialized = serde_json::to_string(&no_auth).unwrap();
         assert!(!serialized.contains("api_key_env_var"));
         assert!(serialized.contains("models_dev_provider"));
+        assert!(serialized.contains("extra_models"));
         assert!(!serialized.contains("use_responses_endpoint"));
+    }
+
+    #[test]
+    fn custom_provider_settings_reject_secret_like_extra_models() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["sk-secret-looking"]}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("extra_models"), "{error}");
+        assert!(!error.contains("sk-secret-looking"), "{error}");
+    }
+
+    #[test]
+    fn custom_provider_settings_reject_invalid_extra_models() {
+        for raw in [
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":[" "]}}}"#,
+            r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["bad model"]}}}"#,
+        ] {
+            let temp = TempDir::new().unwrap();
+            let settings: Settings = serde_json::from_str(raw).unwrap();
+            let error = EffectiveConfig::from_loaded_settings(
+                McPaths::from_root(temp.path().join("mc")),
+                CliConfigOverrides::default(),
+                settings,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("extra_models"), "{error}");
+            assert!(!error.contains("bad model"), "{error}");
+        }
     }
 
     #[test]
@@ -1936,6 +1987,7 @@ mod tests {
                     api_key_env_var: Some("LOCAL_AI_REQUIRED_KEY".to_string()),
                     models_dev_provider: None,
                     use_responses_endpoint: false,
+                    extra_models: Vec::new(),
                 },
             )]),
             thinking_level: ThinkingLevel::Default,

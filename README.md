@@ -135,10 +135,27 @@ Feature docs index: [docs/features/](docs/features/)
 
 - Runtime state defaults to `~/.mc`.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths` absolute `.md` files appended after `AGENTS.md` and inherited by subagents.
+- `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths` plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
 - `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md).
+
+Example custom provider catalog override:
+
+```json
+{
+  "custom_providers": {
+    "zai": {
+      "label": "Z.ai",
+      "base_url": "https://api.z.ai/api/coding/paas/v4",
+      "api_key_env_var": "ZAI_API_KEY",
+      "extra_models": ["glm-5.2"]
+    }
+  }
+}
+```
+
+`extra_models` augments provider `/models` discovery for validation; it does not replace live catalog parsing.
 
 Example isolated run:
 
