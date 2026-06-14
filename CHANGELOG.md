@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Pinned `cargo-deny` CI installation to version 0.19.8 and changed duplicate dependency policy to deny by default with exact documented exceptions.
+
+### Documentation
+
+- Added ADR-0039 documenting the explicit decision to defer `cargo-vet` adoption until real audit metadata can be maintained.
+
 ## [0.35.0] - 2026-06-14
 
 ### Changed

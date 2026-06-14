@@ -15,10 +15,8 @@ version = 2
 # Current graph intentionally avoids the removed fff-search native/search-index subtree.
 allow = [
   "Apache-2.0",
-  "BSD-2-Clause",
   "BSD-3-Clause",
   "BSL-1.0",
-  "CC0-1.0",
   "CDLA-Permissive-2.0",
   "ISC",
   "MIT",
@@ -41,10 +39,37 @@ registries = []
 # pre-release-version lint. Keep those risks visible in the audit plan instead
 # of hiding them behind broad dependency churn. Source/advisory/license checks
 # still fail on untrusted registries, yanked crates, advisories, and license drift.
-multiple-versions = "warn"
+multiple-versions = "deny"
 wildcards = "deny"
 highlight = "all"
-skip = []
+# Duplicate-version exceptions are exact and tied to current transitive owners from
+# `cargo tree -d --target all --locked`. Keep each entry narrow so new duplicates
+# fail CI until reviewed.
+skip = [
+  { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails tiktoken-rs 0.11.0's fancy-regex 0.17 line.
+  { name = "getrandom", version = "=0.2.17" }, # ring/rustls and redox_users still require getrandom 0.2 while uuid/tempfile use 0.4.
+  { name = "thiserror", version = "=1.0.69" }, # redox_users 0.4.6 trails repo and TUI stack thiserror 2.
+  { name = "thiserror-impl", version = "=1.0.69" }, # proc-macro companion for the allowed thiserror 1 line.
+  { name = "windows-sys", version = "=0.48.0" }, # dirs-sys 0.4.1 Windows-only transitive line.
+  { name = "windows-sys", version = "=0.52.0" }, # ring 0.17.14 Windows-only transitive line.
+  { name = "windows-targets", version = "=0.48.5" }, # target crates follow the allowed windows-sys 0.48 line.
+  { name = "windows-targets", version = "=0.52.6" }, # target crates follow the allowed windows-sys 0.52 line.
+  { name = "windows_aarch64_gnullvm", version = "=0.48.5" },
+  { name = "windows_aarch64_gnullvm", version = "=0.52.6" },
+  { name = "windows_aarch64_msvc", version = "=0.48.5" },
+  { name = "windows_aarch64_msvc", version = "=0.52.6" },
+  { name = "windows_i686_gnu", version = "=0.48.5" },
+  { name = "windows_i686_gnu", version = "=0.52.6" },
+  { name = "windows_i686_msvc", version = "=0.48.5" },
+  { name = "windows_i686_msvc", version = "=0.52.6" },
+  { name = "windows_x86_64_gnu", version = "=0.48.5" },
+  { name = "windows_x86_64_gnu", version = "=0.52.6" },
+  { name = "windows_x86_64_gnullvm", version = "=0.48.5" },
+  { name = "windows_x86_64_gnullvm", version = "=0.52.6" },
+  { name = "windows_x86_64_msvc", version = "=0.48.5" },
+  { name = "windows_x86_64_msvc", version = "=0.52.6" },
+  { name = "wit-bindgen", version = "=0.51.0" }, # getrandom 0.4's WASI support carries both wasip2 and wasip3 lines.
+]
 skip-tree = []
 
 [sources]

@@ -79,6 +79,8 @@
 - CPU benchmark history for issue #48 follow-up lives in `docs/features/cpu-benchmark-history.md`; default profiling artifacts stay under `target/profiling/issue-48/`.
 - Memory profiling uses `scripts/profile_memory.py`; canonical docs live in `docs/features/memory-usage-profiling.md` and `docs/features/memory-benchmark-history.md`; default artifacts stay under `target/profiling/memory/`.
 - Current dependency graph removed the old content-search adapter subtree, so direct dependency duplicate checks should not assume that subtree still exists.
+- cargo-deny duplicate hardening uses `multiple-versions = "deny"` plus exact `skip = [{ name = "crate", version = "=x.y.z" }]` entries; cargo-deny 0.19.8 accepts inline TOML comments on skip rows and `cargo deny check --hide-inclusion-graph` stays quiet when stale license allowances are removed.
+
 - Syntect highlighting in `src/rendering/highlight.rs` uses embedded default syntax/theme packdumps only; `Cargo.toml` keeps `syntect` on `default-features = false` with `default-syntaxes`, `default-themes`, and `regex-fancy` to preserve `SyntaxSet::load_defaults_newlines()` / `ThemeSet::load_defaults()` while avoiding `yaml-rust`, plist loaders, and native Oniguruma.
 - CI pins Rust toolchain at 1.88.0; `cargo-semver-checks` 0.44.0 has `rust-version: 1.88`, while latest 0.48.0 requires newer rustc, so Public API SemVer install should stay version-pinned unless toolchain policy changes.
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes.

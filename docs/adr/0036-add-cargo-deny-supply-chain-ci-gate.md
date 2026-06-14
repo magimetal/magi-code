@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-06-13
 - **Decision Maker:** Magi Metal
-- **Related:** [src audit recommended-order repair plan](../plans/src-audit-recommended-order-repairs.md); [CI workflow](../../.github/workflows/ci.yml)
+- **Related:** [src audit recommended-order repair plan](../plans/src-audit-recommended-order-repairs.md); [CI workflow](../../.github/workflows/ci.yml); [ADR-0039: Defer Cargo-Vet Adoption](0039-defer-cargo-vet-adoption.md)
 - **Supersedes:** None
 
 ## Context
@@ -88,7 +88,7 @@ Expected source and documentation impact:
 
 ## Notes
 
-This ADR records the policy and CI gate only. The implementation task must keep release build behavior unchanged and must not perform speculative dependency replacement. If `cargo-deny` reports a concrete issue, repair should be narrow and evidence-backed.
+This ADR records the policy and CI gate only. The implementation task must keep release build behavior unchanged and must not perform speculative dependency replacement. If `cargo-deny` reports a concrete issue, repair should be narrow and evidence-backed. ADR-0039 records the separate decision to defer `cargo-vet` adoption rather than adding empty provenance metadata.
 
 Native/build-script/proc-macro and pre-release dependency review remains documented policy, not an automated `cargo-deny` lint: observed `cargo-deny 0.19.8` config supports advisories, licenses, bans, and sources but has no dedicated lint for build-script/native-link/proc-macro crates or SemVer pre-release versions. `deny.toml` therefore documents accepted current surfaces and relies on deny-level source/advisory/yanked/license checks plus wildcard denial to catch concrete supply-chain drift.
 
