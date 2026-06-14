@@ -1,0 +1,432 @@
+use super::{
+    activity::{SubagentActivitySink, emit_activity, subagent_task_activity_metadata},
+    config::SubagentRunConfig,
+    dispatch_parallel_subagents,
+    dto::{ParallelSubagentsOutput, SubagentStatus, SubagentTask, SubagentTaskResult},
+    profiles,
+    scheduler::{SchedulerTaskReporter, TaskActivityFinisher},
+};
+use crate::{
+    agent::cancellation::AgentCancellation,
+    agent::{AgentRunRequest, AgentSession},
+    hooks::HookPolicyError,
+    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
+    providers::{Provider, ProviderSelection},
+    sessions::SessionManager,
+    tools::ToolResult,
+};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+#[cfg(not(test))]
+const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+pub(super) const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration =
+    Duration::from_millis(40);
+
+pub(super) const SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
+pub(super) const SUBAGENT_RESULT_ERROR_CHAR_LIMIT: usize = 8_000;
+pub(super) const SUBAGENT_TRUNCATION_MARKER: &str = "\n[subagent result truncated: original_chars=";
+
+pub(super) struct SubagentRunInput<'a> {
+    pub(super) id: String,
+    pub(super) task: SubagentTask,
+    pub(super) cwd: PathBuf,
+    pub(super) config: &'a SubagentRunConfig,
+    pub(super) cancellation: AgentCancellation,
+    pub(super) batch_id: &'a ActivityId,
+    pub(super) reporter: Option<SchedulerTaskReporter>,
+    pub(super) finisher: TaskActivityFinisher,
+}
+
+pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResult {
+    let SubagentRunInput {
+        id,
+        task,
+        cwd,
+        config,
+        cancellation,
+        batch_id,
+        reporter,
+        finisher,
+    } = input;
+    let task_activity_id = ActivityId::new(format!("{}/{}", batch_id.as_str(), id));
+    emit_activity(
+        config,
+        ActivityEvent::Started {
+            id: task_activity_id.clone(),
+            parent_id: Some(batch_id.clone()),
+            kind: ActivityKind::SubagentTask,
+            status: ActivityStatus::Running,
+            metadata: subagent_task_activity_metadata(&id, &task, config.depth + 1),
+        },
+    );
+    let child_run = match child_agent_for_task(&task, &cwd, config) {
+        Ok(run) => run,
+        Err(error) => {
+            return finish_failed_subagent(FailedSubagentInput {
+                config,
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error: error.to_string(),
+                finisher: &finisher,
+                session: None,
+            });
+        }
+    };
+    let session = match config.sessions_root.as_ref() {
+        Some(root) => match SessionManager::new(root.join("subagents")).create() {
+            Ok(session) => Some(session),
+            Err(error) => {
+                return finish_failed_subagent(FailedSubagentInput {
+                    config,
+                    task_activity_id,
+                    id,
+                    task,
+                    cwd,
+                    error: format!("subagent session creation failed: {error}"),
+                    finisher: &finisher,
+                    session: None,
+                });
+            }
+        },
+        None => None,
+    };
+    if let (Some(reporter), Some(session)) = (&reporter, &session) {
+        reporter.session(session.id().to_string(), session.path().to_path_buf());
+        reporter.progress();
+    }
+    let prompt = subagent_prompt(&id, &task);
+    let mut tools = match config
+        .parent_tools
+        .clone_for_cwd_with_subagent_depth(&cwd, config.depth + 1)
+    {
+        Ok(tools) => tools,
+        Err(error) => {
+            return finish_failed_subagent(FailedSubagentInput {
+                config,
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error: error.to_string(),
+                finisher: &finisher,
+                session: session.as_ref(),
+            });
+        }
+    };
+    let request_agent = if tools.parallel_subagents_schema_enabled()
+        && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
+    {
+        child_run
+            .agent
+            .with_appended_system_prompt(subagent_profiles_prompt)
+    } else {
+        child_run.agent.clone()
+    };
+    let child_config = SubagentRunConfig {
+        parent_agent: child_run.agent.clone(),
+        provider: Arc::clone(&child_run.provider),
+        provider_override: config.provider_override.clone(),
+        parent_tools: tools.clone(),
+        parent_cwd: cwd.clone(),
+        cancellation: cancellation.clone(),
+        profiles: config.profiles.clone(),
+        subagent_profiles_prompt: if tools.parallel_subagents_schema_enabled() {
+            config.subagent_profiles_prompt.clone()
+        } else {
+            None
+        },
+        sessions_root: config.sessions_root.clone(),
+        depth: config.depth + 1,
+        parent_activity_id: Some(task_activity_id.clone()),
+        activity_sender: config.activity_sender.clone(),
+        inherited_hooks: config.inherited_hooks.clone(),
+    };
+    tools = tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = child_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        dispatch_parallel_subagents(arguments, config)
+    });
+    let child_hooks = match config.inherited_hooks.as_ref() {
+        Some(hooks) => match hooks.clone_for_cwd(&cwd) {
+            Ok(hooks) => Some(hooks),
+            Err(error) => {
+                return finish_failed_subagent(FailedSubagentInput {
+                    config,
+                    task_activity_id,
+                    id,
+                    task,
+                    cwd,
+                    error: format!("subagent inherited hook setup failed: {error}"),
+                    finisher: &finisher,
+                    session: session.as_ref(),
+                });
+            }
+        },
+        None => None,
+    };
+    let mut child_sink = SubagentActivitySink {
+        parent_id: task_activity_id.clone(),
+        activity_sender: config.activity_sender.clone(),
+        assistant_id: ActivityId::new(format!("{}/assistant", task_activity_id.as_str())),
+        assistant_started: false,
+        reasoning_summary_group_count: 0,
+        reasoning_summary_group_lines: Vec::new(),
+        progress_reporter: reporter
+            .map(|reporter| Arc::new(move || reporter.progress()) as Arc<dyn Fn() + Send + Sync>),
+        cancellation: cancellation.clone(),
+    };
+    let run_result = request_agent.run_print_with_tools_streaming_output_cancellable(
+        child_run.provider.as_ref(),
+        AgentRunRequest {
+            prompt: &prompt,
+            tools: Some(&tools),
+            hooks: child_hooks.as_ref(),
+            session: session.as_ref(),
+            cwd: &cwd,
+            output_sink: Some(&mut child_sink),
+            cancellation,
+            session_title_job: None,
+            semantic_progress_timeout: Some(SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT),
+            invocation_mode: crate::output::InvocationMode::Subagent,
+            agent_id: task.identity.clone().or_else(|| task.agent.clone()),
+            herdr_reporter: None,
+        },
+    );
+    match run_result {
+        Ok(output) => {
+            child_sink.finish_assistant(ActivityStatus::Success);
+            finisher.finish(config, task_activity_id, ActivityStatus::Success);
+            let mut output_text = output.text;
+            let output_truncated =
+                truncate_string_field(&mut output_text, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+            SubagentTaskResult {
+                id,
+                status: SubagentStatus::Completed,
+                intent: task.intent,
+                agent: task.agent,
+                identity: task.identity,
+                cwd,
+                session_id: session.as_ref().map(|session| session.id().to_string()),
+                session_path: session.as_ref().map(|session| session.path().to_path_buf()),
+                total_tokens: output.total_tokens,
+                changed_files: changed_files_from_tool_results(&output.tool_results),
+                output: output_text,
+                output_truncated,
+                error: None,
+            }
+        }
+        Err(error) => {
+            child_sink.finish_assistant(ActivityStatus::Failed);
+            let error = error.downcast_ref::<HookPolicyError>().map_or_else(
+                || error.to_string(),
+                |hook_error| hook_error.parent_safe_summary().to_string(),
+            );
+            finish_failed_subagent(FailedSubagentInput {
+                config,
+                task_activity_id,
+                id,
+                task,
+                cwd,
+                error: error.to_string(),
+                finisher: &finisher,
+                session: session.as_ref(),
+            })
+        }
+    }
+}
+
+pub(super) struct ChildAgentRun {
+    pub(super) agent: AgentSession,
+    pub(super) provider: Arc<dyn Provider>,
+}
+
+pub(super) fn child_agent_for_task(
+    task: &SubagentTask,
+    cwd: &Path,
+    config: &SubagentRunConfig,
+) -> anyhow::Result<ChildAgentRun> {
+    let Some(identity) = task.identity.as_deref() else {
+        return Ok(ChildAgentRun {
+            agent: config.parent_agent.clone(),
+            provider: Arc::clone(&config.provider),
+        });
+    };
+    let identity = profiles::validate_subagent_identity_id(identity)?;
+    let profile = config.profiles.get(&identity).ok_or_else(|| {
+        anyhow::anyhow!(
+            "subagent identity '{identity}' is unavailable: no matching profile found under $MC_HOME/subagents"
+        )
+    })?;
+    let agent = config
+        .parent_agent
+        .with_appended_system_prompt(&profile.prompt);
+    child_agent_with_profile_overrides(agent, profile, cwd, config)
+}
+
+pub(super) fn child_agent_with_profile_overrides(
+    mut agent: AgentSession,
+    profile: &profiles::SubagentProfile,
+    cwd: &Path,
+    config: &SubagentRunConfig,
+) -> anyhow::Result<ChildAgentRun> {
+    let mut provider = Arc::clone(&config.provider);
+    if let Some(model) = &profile.model {
+        let override_context = config.provider_override.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "subagent provider/model overrides are unavailable in this execution context"
+            )
+        })?;
+        let selection = ProviderSelection {
+            provider: model.provider.clone(),
+            model: model.model.clone(),
+        };
+        provider = (override_context.resolve_provider)(&selection, cwd)?;
+        let reasoning_supported = subagent_model_supports_reasoning(
+            &override_context.paths,
+            &selection.provider,
+            &selection.model,
+        );
+        agent = agent.with_provider_model_reasoning(
+            selection.provider,
+            selection.model,
+            reasoning_supported,
+            profile.reasoning,
+        );
+    } else if let Some(reasoning) = profile.reasoning {
+        agent = agent.with_reasoning_override(reasoning);
+    }
+    Ok(ChildAgentRun { agent, provider })
+}
+
+pub(super) fn subagent_model_supports_reasoning(
+    paths: &crate::config::McPaths,
+    provider: &str,
+    model: &str,
+) -> bool {
+    crate::model_catalog::cached_model_supports_reasoning_effort(paths, provider, model)
+        .unwrap_or_else(|| crate::thinking::supports_explicit_reasoning(provider, model))
+}
+
+pub(super) fn subagent_prompt(id: &str, task: &SubagentTask) -> String {
+    let mut prompt = format!("Subagent {id} task intent:\n{}\n", task.intent);
+    if let Some(agent) = &task.agent {
+        prompt.push_str(&format!("\nAgent label/persona: {agent}\n"));
+    }
+    if let Some(context) = &task.context {
+        prompt.push_str("\nTask context:\n");
+        prompt.push_str(context);
+        prompt.push('\n');
+    }
+    prompt
+}
+
+pub(super) struct FailedSubagentInput<'a> {
+    config: &'a SubagentRunConfig,
+    task_activity_id: ActivityId,
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    error: String,
+    finisher: &'a TaskActivityFinisher,
+    session: Option<&'a crate::sessions::Session>,
+}
+
+pub(super) fn finish_failed_subagent(input: FailedSubagentInput<'_>) -> SubagentTaskResult {
+    let result = failed_result_with_session(
+        input.id,
+        input.task,
+        input.cwd,
+        input.session.map(|session| session.id().to_string()),
+        input.session.map(|session| session.path().to_path_buf()),
+        input.error,
+    );
+    input
+        .finisher
+        .finish(input.config, input.task_activity_id, ActivityStatus::Failed);
+    result
+}
+
+#[cfg(test)]
+pub(super) fn failed_result(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    error: String,
+) -> SubagentTaskResult {
+    failed_result_with_session(id, task, cwd, None, None, error)
+}
+
+pub(super) fn failed_result_with_session(
+    id: String,
+    task: SubagentTask,
+    cwd: PathBuf,
+    session_id: Option<String>,
+    session_path: Option<PathBuf>,
+    error: String,
+) -> SubagentTaskResult {
+    SubagentTaskResult {
+        id,
+        status: SubagentStatus::Failed,
+        intent: task.intent,
+        agent: task.agent,
+        identity: task.identity,
+        cwd,
+        session_id,
+        session_path,
+        total_tokens: None,
+        changed_files: Vec::new(),
+        output: String::new(),
+        output_truncated: false,
+        error: Some(error),
+    }
+}
+
+pub(super) fn format_duration(duration: Duration) -> String {
+    format!("{:.3}s", duration.as_secs_f64())
+}
+
+pub(super) fn changed_files_from_tool_results(tool_results: &[ToolResult]) -> Vec<PathBuf> {
+    tool_results
+        .iter()
+        .filter(|result| result.success && matches!(result.tool_name.as_str(), "write" | "edit"))
+        .filter_map(|result| result.metadata.get("path").and_then(Value::as_str))
+        .map(PathBuf::from)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+pub(super) fn truncate_parallel_subagents_output(output: &mut ParallelSubagentsOutput) {
+    for result in &mut output.results {
+        let output_was_truncated =
+            truncate_string_field(&mut result.output, SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT);
+        let error_was_truncated = result
+            .error
+            .as_mut()
+            .is_some_and(|error| truncate_string_field(error, SUBAGENT_RESULT_ERROR_CHAR_LIMIT));
+        result.output_truncated |= output_was_truncated || error_was_truncated;
+    }
+}
+
+pub(super) fn truncate_string_field(value: &mut String, char_limit: usize) -> bool {
+    let char_count = value.chars().count();
+    if char_count <= char_limit {
+        return false;
+    }
+    let marker = format!("{SUBAGENT_TRUNCATION_MARKER}{char_count} limit={char_limit}]");
+    let keep = char_limit.saturating_sub(marker.chars().count());
+    let mut truncated = value.chars().take(keep).collect::<String>();
+    truncated.push_str(&marker);
+    *value = truncated;
+    true
+}

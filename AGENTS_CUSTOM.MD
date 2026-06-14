@@ -20,7 +20,7 @@
 ## Prompt instruction settings
 
 - `settings.json` field `instructions.additional_markdown_paths` flows through `src/cli/mod.rs::run` and `src/test_support/profile_harness.rs::startup_discovery_once` into `instructions::discover_agents_with_additional_markdown`; configured files must be absolute readable UTF-8 `.md` files and are appended after user/repo `AGENTS.md` as `InstructionSourceKind::Configured`.
-- Primary and subagent prompt inheritance for startup instructions flows through `src/cli/mod.rs::run` loading `instructions`, then `src/agent/runner.rs::run_provider_once_streaming` building both the primary provider agent and subagent `parent_agent` from that same instruction slice; `src/subagents/mod.rs::child_agent_for_task` clones/appends identity prompts later.
+- Primary and subagent prompt inheritance for startup instructions flows through `src/cli/mod.rs::run` loading `instructions`, then `src/agent/runner.rs::run_provider_once_streaming` building both the primary provider agent and subagent `parent_agent` from that same instruction slice; `src/subagents/worker.rs::child_agent_for_task` clones/appends identity prompts later.
 
 ## Context workspace organization
 
@@ -32,6 +32,8 @@
 
 ## Runtime invariants
 
+- Subagent runtime split: `src/subagents/mod.rs` is facade/orchestration, DTO/schema contracts live in `dto.rs`, cwd containment in `cwd.rs`, scheduling/thread lifecycle in `scheduler.rs`, child execution/provider/session/hook behavior in `worker.rs`, and parent-visible activity forwarding in `activity.rs`.
+
 - `~/.mc/state` is used by generated settings schema support: startup writes `src/config/settings.rs::ensure_settings_schema_files` output to `McPaths.state/settings.schema.json`, and `settings.json` gets relative `$schema: "./state/settings.schema.json"` only when missing or already valid. Malformed/non-object/invalid settings are left untouched so existing config errors surface unchanged.
 
 - Config/session state single-writer guard lives in `src/persistence.rs::CrossProcessFileLock`; auth/settings read-modify-write and session JSONL append hold it after existing process-local mutexes to prevent cross-process lost updates while preserving JSON formats.
@@ -39,7 +41,7 @@
 - Bang-prefixed bash mode spans `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs`, `src/tui/state/mod.rs`, and `src/tui/transcript_cards.rs`.
 - Bang-mode is intentionally transient: `run_bash_mode_once` emits `OutputEvent::BashCommand` plus normal bash tool display events, but uses `SessionPersistence::new(None, cwd)` so command, tool calls/results, hook lifecycle, and hook diagnostics are not written to JSONL sessions. CLI/TUI outer error branches must also skip diagnostic persistence for bash-mode errors.
 - Bash Mode inline response rendering in `src/tui/transcript_cards.rs` depends on a linked `bash`/`shell` tool card immediately following a `bash:` transcript entry; normal assistant-initiated bash tool cards keep compact preview.
-- Child agent usage flows from `OutputEvent::ContextUsage` through `src/subagents/mod.rs::SubagentActivitySink`, `src/tui/state/transcript_state.rs::merge_context_usage`, `src/agent/provider_stream.rs`, and `SubagentTaskResult.total_tokens`. Final display must use summary metadata only, not raw child output.
+- Child agent usage flows from `OutputEvent::ContextUsage` through `src/subagents/activity.rs::SubagentActivitySink`, `src/tui/state/transcript_state.rs::merge_context_usage`, `src/agent/provider_stream.rs`, and `SubagentTaskResult.total_tokens`. Final display must use summary metadata only, not raw child output.
 - Completed child task results can enlarge `WorkerEvent::TaskFinished`; keep it boxed if clippy reports `large_enum_variant`.
 
 ## Provider and tool boundaries
@@ -62,7 +64,7 @@
 - When touching Mission Control submit drain path, use `MissionControlApp::handle_git_refresh_drain` so Git completion ids and refresh triggers are processed in the same order as the main TUI loop.
 - When touching detail scrolling, use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)` for keyboard and mouse scrolling; renderer uses same helper before `detail_render_scroll`.
 - When touching activity-tree scrolling, keep keyboard selection visibility through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse wheel uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.
-- Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/mod.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.
+- Primary Mission Control reasoning summaries reach TUI as `OutputEvent::ThinkingSummaryComplete` through `src/tui/events/mod.rs::TuiOutputSink`; subagent reasoning Activity nodes are emitted separately in `src/subagents/activity.rs::SubagentActivitySink::emit_reasoning_summary_lines` as `ActivityKind::Assistant` success nodes labeled `reasoning: ...`.
 - Primary-agent prompt title render tests live in `src/tui/render/primary_agent_render_tests.rs`; run bare test names such as `cargo test render_prompt_shows_agent_none_by_default` and `cargo test render_prompt_shows_selected_primary_agent_name`.
 
 ## Workspace maintenance
