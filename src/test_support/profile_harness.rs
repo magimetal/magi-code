@@ -11,11 +11,6 @@ use crate::{
     tools::{ToolRuntime, process::terminate_child_tree_and_wait},
     tui::{effects::TuiEffects, render::draw, state::MissionControlState},
 };
-use fff_search::grep::parse_grep_query;
-use fff_search::{
-    FFFMode, FilePicker, FilePickerOptions, GrepMode, GrepSearchOptions, SharedFilePicker,
-    SharedFrecency,
-};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -755,7 +750,7 @@ fn content_search_summary_value(
     }
 
     let mut ffgrep_by_key: HashMap<ContentSearchPairKey, ContentSearchP95> = HashMap::new();
-    let mut fff_by_key: HashMap<ContentSearchPairKey, ContentSearchP95> = HashMap::new();
+    let mut candidate_by_key: HashMap<ContentSearchPairKey, ContentSearchP95> = HashMap::new();
     for value in observed_values {
         if !content_search_warm_success_value(value, value["mode"].as_str().unwrap_or_default()) {
             continue;
@@ -779,8 +774,8 @@ fn content_search_summary_value(
                     }
                 })
                 .or_insert(p95);
-        } else if engine.starts_with("fff_") {
-            fff_by_key
+        } else if engine.starts_with("candidate_") {
+            candidate_by_key
                 .entry(key)
                 .and_modify(|existing| {
                     if p95.p95 < existing.p95 {
@@ -793,14 +788,14 @@ fn content_search_summary_value(
 
     let mut plain_ratios = Vec::new();
     let mut regex_ratios = Vec::new();
-    for (key, fff) in &fff_by_key {
+    for (key, candidate) in &candidate_by_key {
         let Some(ffgrep) = ffgrep_by_key.get(key) else {
             continue;
         };
-        if fff.p95 <= 0.0 {
+        if candidate.p95 <= 0.0 {
             continue;
         }
-        let ratio = ffgrep.p95 / fff.p95;
+        let ratio = ffgrep.p95 / candidate.p95;
         match key.mode.as_str() {
             "plain" => plain_ratios.push(ratio),
             "regex" => regex_ratios.push(ratio),
@@ -844,11 +839,12 @@ fn content_search_summary_value(
             .as_bool()
             .unwrap_or(false)
     });
-    let zero_match_compatibility_risk = observed_values.iter().any(|fff| {
-        let Some(engine) = fff["engine"].as_str() else {
+    let zero_match_compatibility_risk = observed_values.iter().any(|candidate| {
+        let Some(engine) = candidate["engine"].as_str() else {
             return false;
         };
-        if !engine.starts_with("fff_") || fff["matches_returned"].as_u64().unwrap_or_default() != 0
+        if !engine.starts_with("candidate_")
+            || candidate["matches_returned"].as_u64().unwrap_or_default() != 0
         {
             return false;
         }
@@ -856,12 +852,12 @@ fn content_search_summary_value(
             ffgrep["engine"]
                 .as_str()
                 .is_some_and(|engine| engine.starts_with("ffgrep_"))
-                && ffgrep["scenario"] == fff["scenario"]
-                && ffgrep["path_label"] == fff["path_label"]
-                && ffgrep["pattern_hash"] == fff["pattern_hash"]
-                && ffgrep["mode"] == fff["mode"]
-                && ffgrep["limit"] == fff["limit"]
-                && ffgrep["context"] == fff["context"]
+                && ffgrep["scenario"] == candidate["scenario"]
+                && ffgrep["path_label"] == candidate["path_label"]
+                && ffgrep["pattern_hash"] == candidate["pattern_hash"]
+                && ffgrep["mode"] == candidate["mode"]
+                && ffgrep["limit"] == candidate["limit"]
+                && ffgrep["context"] == candidate["context"]
                 && ffgrep["matches_returned"].as_u64().unwrap_or_default() > 0
         })
     });
@@ -894,8 +890,8 @@ fn content_search_summary_value(
         "scenario_lines": scenario_count,
         "fastest_warm_p50_engine_by_mode": fastest_p50_by_mode,
         "fastest_warm_p95_engine_by_mode": fastest_p95_by_mode,
-        "fff_plain_speedup_vs_ffgrep_rg_p95": plain_speedup,
-        "fff_regex_speedup_vs_ffgrep_rg_p95": regex_speedup,
+        "candidate_plain_speedup_vs_ffgrep_rg_p95": plain_speedup,
+        "candidate_regex_speedup_vs_ffgrep_rg_p95": regex_speedup,
         "paired_p95_speedup_vs_ffgrep_by_mode": {
             "plain": plain_paired,
             "regex": regex_paired,
@@ -917,7 +913,7 @@ fn content_search_summary_value(
         "step4_exploration": {
             "recommended": recommended,
             "regex_equivalent_speedup_required": true,
-            "caveat": "benchmark approves only separate FFF-backed ffgrep prototype exploration, not production replacement"
+            "caveat": "benchmark approves only separate content-search candidate exploration, not production replacement"
         }
     })
 }
@@ -1009,7 +1005,7 @@ const CONTENT_SEARCH_BENCH_DEFAULT_REPETITIONS: usize = 25;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContentSearchBaseline {
     Ffgrep,
-    Fff,
+    Candidate,
     Both,
 }
 
@@ -1020,7 +1016,7 @@ impl ContentSearchBaseline {
             .trim()
         {
             "ffgrep" => Self::Ffgrep,
-            "fff" => Self::Fff,
+            "candidate" => Self::Candidate,
             "both" | "" => Self::Both,
             value => {
                 eprintln!(
@@ -1035,14 +1031,14 @@ impl ContentSearchBaseline {
         matches!(self, Self::Ffgrep | Self::Both)
     }
 
-    fn includes_fff(self) -> bool {
-        matches!(self, Self::Fff | Self::Both)
+    fn includes_candidate(self) -> bool {
+        matches!(self, Self::Candidate | Self::Both)
     }
 
     fn as_str(self) -> &'static str {
         match self {
             Self::Ffgrep => "ffgrep",
-            Self::Fff => "fff",
+            Self::Candidate => "candidate",
             Self::Both => "both",
         }
     }
@@ -1062,17 +1058,10 @@ impl ContentSearchMode {
         }
     }
 
-    fn fff_mode(self) -> GrepMode {
+    fn candidate_engine(self) -> &'static str {
         match self {
-            Self::Plain => GrepMode::PlainText,
-            Self::Regex => GrepMode::Regex,
-        }
-    }
-
-    fn fff_engine(self) -> &'static str {
-        match self {
-            Self::Plain => "fff_plain",
-            Self::Regex => "fff_regex",
+            Self::Plain => "candidate_plain",
+            Self::Regex => "candidate_regex",
         }
     }
 }
@@ -1290,43 +1279,19 @@ fn hash_content_search_pattern(pattern: &str) -> String {
 }
 
 #[derive(Debug)]
-struct ContentFffPicker {
-    shared_picker: SharedFilePicker,
-    _shared_frecency: SharedFrecency,
+struct ContentCandidatePicker {
+    runtime: ToolRuntime,
     index_ready: bool,
     cold_index_wait_ms: f64,
     content_indexing: bool,
 }
 
-impl ContentFffPicker {
+impl ContentCandidatePicker {
     fn new(scope: &Path, content_indexing: bool) -> anyhow::Result<Self> {
-        let shared_picker = SharedFilePicker::default();
-        let shared_frecency = SharedFrecency::noop();
-        FilePicker::new_with_shared_state(
-            shared_picker.clone(),
-            shared_frecency.clone(),
-            FilePickerOptions {
-                base_path: scope.to_string_lossy().to_string(),
-                mode: FFFMode::Ai,
-                enable_content_indexing: content_indexing,
-                enable_mmap_cache: false,
-                watch: false,
-                ..Default::default()
-            },
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("failed to initialize content benchmark picker: {error}")
-        })?;
         let started = Instant::now();
-        let index_ready = if content_indexing {
-            shared_picker.wait_for_indexing_complete(Duration::from_secs(5))
-        } else {
-            shared_picker.wait_for_scan(Duration::from_secs(5))
-        };
         Ok(Self {
-            shared_picker,
-            _shared_frecency: shared_frecency,
-            index_ready,
+            runtime: ToolRuntime::new(scope)?,
+            index_ready: true,
             cold_index_wait_ms: round_millis(started.elapsed().as_secs_f64() * 1000.0),
             content_indexing,
         })
@@ -1507,96 +1472,39 @@ fn ffgrep_pipe_output_truncation_observed(metadata: &Value, success: bool) -> bo
             && !metadata_bool(metadata, "timed_out"))
 }
 
-fn run_fff_content_observation(
-    picker: &ContentFffPicker,
+fn run_candidate_content_observation(
+    picker: &ContentCandidatePicker,
     pattern: &str,
     mode: ContentSearchMode,
     limit: usize,
     context: usize,
     iterations: usize,
 ) -> anyhow::Result<ContentSearchObservation> {
-    let mut elapsed = Vec::with_capacity(iterations);
-    let mut successes = 0;
-    let failures = 0;
-    let mut matches_returned = 0;
-    let mut raw_matches_returned = 0;
-    let mut files_searched = None;
-    let mut total_files = None;
-    let mut filtered_file_count = None;
-    let mut files_with_matches = None;
-    let mut regex_fallback_error_present = false;
-    let mut next_file_offset_nonzero = false;
-    let mut limit_truncation_observed = false;
-    let mut adapter_limit_mismatch_observed = false;
-    let mut raw_limit_overrun_observed = false;
-
-    for _ in 0..iterations {
-        let parsed = parse_grep_query(pattern);
-        let options = GrepSearchOptions {
-            max_matches_per_file: limit,
-            page_limit: limit,
-            before_context: context,
-            after_context: context,
-            mode: mode.fff_mode(),
-            time_budget_ms: 5000,
-            smart_case: false,
-            trim_whitespace: false,
-            classify_definitions: false,
-            ..Default::default()
-        };
-        let started = Instant::now();
-        let guard = picker
-            .shared_picker
-            .read()
-            .map_err(|error| anyhow::anyhow!("failed to read content benchmark picker: {error}"))?;
-        let picker_ref = guard
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("content benchmark picker unavailable"))?;
-        let result = picker_ref.grep(&parsed, &options);
-        elapsed.push(started.elapsed());
-        successes += 1;
-        let raw_matches = result.matches.len() as u64;
-        let capped_matches = raw_matches.min(limit as u64);
-        matches_returned = capped_matches;
-        raw_matches_returned = raw_matches;
-        raw_limit_overrun_observed |= raw_matches > limit as u64;
-        adapter_limit_mismatch_observed |= capped_matches > limit as u64;
-        limit_truncation_observed |= raw_matches > capped_matches || result.next_file_offset != 0;
-        files_searched = Some(result.total_files_searched as u64);
-        total_files = Some(result.total_files as u64);
-        filtered_file_count = Some(result.filtered_file_count as u64);
-        files_with_matches = Some(result.files_with_matches as u64);
-        regex_fallback_error_present |= result.regex_fallback_error.is_some();
-        next_file_offset_nonzero |= result.next_file_offset != 0;
-    }
-
-    Ok(ContentSearchObservation {
-        engine: mode.fff_engine().to_string(),
-        elapsed,
-        successes,
-        failures,
-        matches_returned,
-        raw_matches_returned: Some(raw_matches_returned),
-        output_bytes: 0,
-        truncated: next_file_offset_nonzero || limit_truncation_observed,
-        timed_out: false,
-        exit_code: None,
-        index_ready: Some(picker.index_ready),
-        cold_index_wait_ms: Some(picker.cold_index_wait_ms),
-        enable_content_indexing: Some(picker.content_indexing),
-        files_searched,
-        total_files,
-        filtered_file_count,
-        files_with_matches,
-        regex_fallback_error_present: Some(regex_fallback_error_present),
-        next_file_offset_nonzero: Some(next_file_offset_nonzero),
-        limit_truncation_observed,
-        pipe_output_truncation_observed: false,
-        adapter_limit_mismatch_observed,
-        raw_limit_overrun_observed,
-        failure_kind_counts: BTreeMap::new(),
-        diagnostic_kind_counts: BTreeMap::new(),
-    })
+    let search_pattern = match mode {
+        ContentSearchMode::Plain => regex::escape(pattern),
+        ContentSearchMode::Regex => pattern.to_string(),
+    };
+    let mut observation = run_ffgrep_content_observation(
+        &picker.runtime,
+        &search_pattern,
+        None,
+        limit,
+        context,
+        iterations,
+    );
+    observation.engine = mode.candidate_engine().to_string();
+    observation.index_ready = Some(picker.index_ready);
+    observation.cold_index_wait_ms = Some(picker.cold_index_wait_ms);
+    observation.enable_content_indexing = Some(picker.content_indexing);
+    observation.raw_matches_returned = Some(observation.matches_returned);
+    observation.files_searched = None;
+    observation.total_files = None;
+    observation.filtered_file_count = None;
+    observation.files_with_matches = None;
+    observation.regex_fallback_error_present = Some(false);
+    observation.next_file_offset_nonzero = Some(false);
+    observation.raw_limit_overrun_observed = false;
+    Ok(observation)
 }
 
 fn metadata_bool(metadata: &Value, key: &str) -> bool {
@@ -1776,19 +1684,25 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
         "CASE_NEEDLE should not match lower-case benchmark query\n",
     )?;
     let runtime = ToolRuntime::new(temp.path())?;
-    let picker = ContentFffPicker::new(temp.path(), true)?;
+    let picker = ContentCandidatePicker::new(temp.path(), true)?;
 
     let ffgrep_plain =
         run_ffgrep_content_observation(&runtime, "needle_plain", Some("src"), 10, 0, 1);
     assert_content_sentinel_observation("ffgrep_plain", &ffgrep_plain, 2);
-    let fff_plain =
-        run_fff_content_observation(&picker, "needle_plain", ContentSearchMode::Plain, 10, 0, 1)?;
-    assert_content_sentinel_observation("fff_plain", &fff_plain, 2);
+    let candidate_plain = run_candidate_content_observation(
+        &picker,
+        "needle_plain",
+        ContentSearchMode::Plain,
+        10,
+        0,
+        1,
+    )?;
+    assert_content_sentinel_observation("candidate_plain", &candidate_plain, 2);
 
     let ffgrep_regex =
         run_ffgrep_content_observation(&runtime, "fn sentinel_func", Some("src"), 10, 0, 1);
     assert_content_sentinel_observation("ffgrep_regex", &ffgrep_regex, 1);
-    let fff_regex = run_fff_content_observation(
+    let candidate_regex = run_candidate_content_observation(
         &picker,
         "fn sentinel_func",
         ContentSearchMode::Regex,
@@ -1796,7 +1710,7 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
         0,
         1,
     )?;
-    assert_content_sentinel_observation("fff_regex", &fff_regex, 1);
+    assert_content_sentinel_observation("candidate_regex", &candidate_regex, 1);
 
     let ffgrep_limit =
         run_ffgrep_content_observation(&runtime, "limit_token", Some("src"), 1, 0, 1);
@@ -1808,33 +1722,45 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
         ffgrep_limit.limit_truncation_observed,
         "content benchmark sentinel ffgrep limit truncation flag failed: {ffgrep_limit:?}"
     );
-    let fff_limit =
-        run_fff_content_observation(&picker, "limit_token", ContentSearchMode::Plain, 1, 0, 1)?;
+    let candidate_limit = run_candidate_content_observation(
+        &picker,
+        "limit_token",
+        ContentSearchMode::Plain,
+        1,
+        0,
+        1,
+    )?;
     assert_eq!(
-        fff_limit.matches_returned, 1,
-        "content benchmark sentinel fff limit cap failed: {fff_limit:?}"
+        candidate_limit.matches_returned, 1,
+        "content benchmark sentinel candidate limit cap failed: {candidate_limit:?}"
     );
     assert!(
-        fff_limit
+        candidate_limit
             .raw_matches_returned
-            .is_some_and(|raw| raw >= fff_limit.matches_returned),
-        "content benchmark sentinel fff raw limit count failed: {fff_limit:?}"
+            .is_some_and(|raw| raw >= candidate_limit.matches_returned),
+        "content benchmark sentinel candidate raw limit count failed: {candidate_limit:?}"
     );
     assert!(
-        fff_limit.limit_truncation_observed,
-        "content benchmark sentinel fff limit truncation flag failed: {fff_limit:?}"
+        candidate_limit.limit_truncation_observed,
+        "content benchmark sentinel candidate limit truncation flag failed: {candidate_limit:?}"
     );
     assert!(
-        !fff_limit.adapter_limit_mismatch_observed,
-        "content benchmark sentinel fff adapter-visible limit mismatch failed: {fff_limit:?}"
+        !candidate_limit.adapter_limit_mismatch_observed,
+        "content benchmark sentinel candidate adapter-visible limit mismatch failed: {candidate_limit:?}"
     );
 
     let ffgrep_context =
         run_ffgrep_content_observation(&runtime, "needle_plain", Some("src"), 10, 1, 1);
     assert_content_sentinel_observation("ffgrep_context", &ffgrep_context, 2);
-    let fff_context =
-        run_fff_content_observation(&picker, "needle_plain", ContentSearchMode::Plain, 10, 1, 1)?;
-    assert_content_sentinel_observation("fff_context", &fff_context, 2);
+    let candidate_context = run_candidate_content_observation(
+        &picker,
+        "needle_plain",
+        ContentSearchMode::Plain,
+        10,
+        1,
+        1,
+    )?;
+    assert_content_sentinel_observation("candidate_context", &candidate_context, 2);
 
     let ffgrep_case_sensitive =
         run_ffgrep_content_observation(&runtime, "case_needle", Some("src"), 10, 0, 1);
@@ -1842,11 +1768,17 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
         ffgrep_case_sensitive.matches_returned, 0,
         "content benchmark sentinel ffgrep case parity failed: {ffgrep_case_sensitive:?}"
     );
-    let fff_case_sensitive =
-        run_fff_content_observation(&picker, "case_needle", ContentSearchMode::Plain, 10, 0, 1)?;
+    let candidate_case_sensitive = run_candidate_content_observation(
+        &picker,
+        "case_needle",
+        ContentSearchMode::Plain,
+        10,
+        0,
+        1,
+    )?;
     assert_eq!(
-        fff_case_sensitive.matches_returned, 0,
-        "content benchmark sentinel fff case parity failed: {fff_case_sensitive:?}"
+        candidate_case_sensitive.matches_returned, 0,
+        "content benchmark sentinel candidate case parity failed: {candidate_case_sensitive:?}"
     );
 
     Ok(())
@@ -1865,7 +1797,7 @@ fn run_content_search_engine_pair(
     path_label: Option<&str>,
     ffgrep_path: Option<&str>,
     ffgrep_runtime: &ToolRuntime,
-    fff_picker: Option<&ContentFffPicker>,
+    candidate_picker: Option<&ContentCandidatePicker>,
     limit: usize,
     context: usize,
     iterations: usize,
@@ -1895,12 +1827,12 @@ fn run_content_search_engine_pair(
             resources,
         );
     }
-    if cfg.baseline.includes_fff()
-        && let Some(fff_picker) = fff_picker
+    if cfg.baseline.includes_candidate()
+        && let Some(candidate_picker) = candidate_picker
     {
         let before = ResourceSnapshot::capture();
-        let observation = run_fff_content_observation(
-            fff_picker,
+        let observation = run_candidate_content_observation(
+            candidate_picker,
             &pattern.text,
             pattern.mode,
             limit,
@@ -1926,15 +1858,15 @@ fn run_content_search_engine_pair(
 
 #[test]
 #[ignore = "diagnostic-only content-search benchmark; run explicitly with --ignored --nocapture"]
-fn content_search_benchmark_compares_ffgrep_rg_and_fff_grep() {
+fn content_search_benchmark_compares_ffgrep_rg_and_candidate_engine() {
     run_content_search_benchmark_sentinel().expect("content search benchmark sentinel");
 
     let cfg = ContentSearchBenchConfig::from_env().expect("content search benchmark config");
     let runtime = ToolRuntime::new(&cfg.root).expect("content search benchmark runtime");
     let root_picker = cfg
         .baseline
-        .includes_fff()
-        .then(|| ContentFffPicker::new(&cfg.root, cfg.content_indexing))
+        .includes_candidate()
+        .then(|| ContentCandidatePicker::new(&cfg.root, cfg.content_indexing))
         .transpose()
         .expect("content search benchmark root picker");
     let existing_paths = cfg.existing_paths();
@@ -1971,12 +1903,12 @@ fn content_search_benchmark_compares_ffgrep_rg_and_fff_grep() {
                         resources,
                     );
                 }
-                if cfg.baseline.includes_fff() {
+                if cfg.baseline.includes_candidate() {
                     let before = ResourceSnapshot::capture();
                     let started = Instant::now();
-                    let cold_picker = ContentFffPicker::new(&cfg.root, cfg.content_indexing)
-                        .expect("cold fff content picker");
-                    let mut observation = run_fff_content_observation(
+                    let cold_picker = ContentCandidatePicker::new(&cfg.root, cfg.content_indexing)
+                        .expect("cold candidate content picker");
+                    let mut observation = run_candidate_content_observation(
                         &cold_picker,
                         &cold_pattern.text,
                         ContentSearchMode::Plain,
@@ -1984,7 +1916,7 @@ fn content_search_benchmark_compares_ffgrep_rg_and_fff_grep() {
                         *context,
                         1,
                     )
-                    .expect("cold fff content observation");
+                    .expect("cold candidate content observation");
                     observation.elapsed = vec![started.elapsed()];
                     let resources = before.delta(ResourceSnapshot::capture());
                     record_content_search_observation(
@@ -2031,8 +1963,8 @@ fn content_search_benchmark_compares_ffgrep_rg_and_fff_grep() {
     for path in &existing_paths {
         let scoped_picker = cfg
             .baseline
-            .includes_fff()
-            .then(|| ContentFffPicker::new(&cfg.root.join(path), cfg.content_indexing))
+            .includes_candidate()
+            .then(|| ContentCandidatePicker::new(&cfg.root.join(path), cfg.content_indexing))
             .transpose()
             .expect("scoped content benchmark picker");
         for pattern in cfg.plain_patterns.iter().chain(cfg.regex_patterns.iter()) {
@@ -2080,8 +2012,8 @@ fn content_search_benchmark_compares_ffgrep_rg_and_fff_grep() {
                 .expect("cwd churn runtime");
             let churn_picker = cfg
                 .baseline
-                .includes_fff()
-                .then(|| ContentFffPicker::new(&dir, cfg.content_indexing))
+                .includes_candidate()
+                .then(|| ContentCandidatePicker::new(&dir, cfg.content_indexing))
                 .transpose()
                 .expect("cwd churn picker");
             run_content_search_engine_pair(

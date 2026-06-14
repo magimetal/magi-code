@@ -1,5 +1,7 @@
 # Agent Custom Notes
 
+- ffgrep crash prevention: production `src/tools/grep.rs` must stay `rg`-first with bounded Rust fallback only; do not reintroduce an in-process content-search adapter. `fffind` remains local bounded Rust path search via `src/tools/fff.rs`.
+
 - Provider continuation requests can use `ProviderRequest::from_shared_conversation` to reuse base conversation storage; provider body builders must iterate with `conversation_items_iter()` because shared requests do not expose a contiguous `conversation_items()` slice.
 - Streaming context projection in `src/agent/provider_stream.rs` intentionally tracks pending delta text only, not full assistant text; `force_event_if_changed` flushes pending incremental tokens instead of exact recounting full output.
 - Bang-prefixed bash mode lives in `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs` + `src/tui/state/mod.rs` + `src/tui/transcript_cards.rs`.
@@ -27,6 +29,8 @@
 - Context budget/token estimation now lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.
 
 ## Documentation lifecycle
+
+- ADR-0038 supersedes ADR-0034: current `ffgrep` governance is `rg` first with bounded Rust fallback and no `fff-search` dependency or FFF content-search backend; ADR-0034 is historical only.
 
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes; examples include `docs/plans/fff-ffgrep-backend-prototype-plan.md` and `docs/plans/tachyonfx-mission-control-effects-plan.md`.
 
@@ -74,8 +78,8 @@
 - Context budget/token estimation lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.
 - CPU benchmark history for issue #48 follow-up lives in `docs/features/cpu-benchmark-history.md`; default profiling artifacts stay under `target/profiling/issue-48/`.
 - Memory profiling uses `scripts/profile_memory.py`; canonical docs live in `docs/features/memory-usage-profiling.md` and `docs/features/memory-benchmark-history.md`; default artifacts stay under `target/profiling/memory/`.
-- `thiserror` direct dependency is on v2, but `cargo deny check --hide-inclusion-graph` still reports `thiserror` v1/v2 duplicates because `fff-search -> dirs v5 -> dirs-sys v0.4 -> redox_users v0.4` keeps `thiserror v1` on `--target all`; bumping direct `dirs` to v6 adds duplicate `dirs` because `fff-search 0.9.3` still pins/resolves `dirs v5`.
-- Syntect highlighting in `src/rendering/highlight.rs` uses embedded default syntax/theme packdumps only; `Cargo.toml` can keep `syntect` on `default-features = false` with `default-syntaxes`, `default-themes`, and `regex-onig` to preserve `SyntaxSet::load_defaults_newlines()` / `ThemeSet::load_defaults()` while avoiding `yaml-rust` and plist loaders.
+- Current dependency graph removed the old content-search adapter subtree, so direct dependency duplicate checks should not assume that subtree still exists.
+- Syntect highlighting in `src/rendering/highlight.rs` uses embedded default syntax/theme packdumps only; `Cargo.toml` keeps `syntect` on `default-features = false` with `default-syntaxes`, `default-themes`, and `regex-fancy` to preserve `SyntaxSet::load_defaults_newlines()` / `ThemeSet::load_defaults()` while avoiding `yaml-rust`, plist loaders, and native Oniguruma.
 - CI pins Rust toolchain at 1.88.0; `cargo-semver-checks` 0.44.0 has `rust-version: 1.88`, while latest 0.48.0 requires newer rustc, so Public API SemVer install should stay version-pinned unless toolchain policy changes.
 - Historical implementation plans may record closure with a near-top `## Status update — YYYY-MM-DD` section when implementation completes.
 

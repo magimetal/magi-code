@@ -54,7 +54,7 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
 }
 
 #[test]
-fn cloned_runtimes_share_fff_index_service() {
+fn cloned_runtimes_share_path_search_service() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("lib.rs"), "").unwrap();
     let cloned = runtime
@@ -66,5 +66,5 @@ fn cloned_runtimes_share_fff_index_service() {
 
     assert!(first.success, "{}", first.content);
     assert!(second.success, "{}", second.content);
-    assert!(Arc::ptr_eq(&runtime.fff_search, &cloned.fff_search));
+    assert!(Arc::ptr_eq(&runtime.path_search, &cloned.path_search));
 }

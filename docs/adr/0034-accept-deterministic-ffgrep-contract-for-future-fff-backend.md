@@ -1,14 +1,17 @@
 # ADR-0034: Accept Deterministic `ffgrep` Contract for FFF Backend
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0038
 - **Date:** 2026-06-09
 - **Decision Maker:** Magi Metal
 - **Related:** [FFF benchmarks](../features/fff-benchmarks.md); [FFF-backed ffgrep backend prototype plan](../plans/fff-ffgrep-backend-prototype-plan.md); [FFF integration plan](../plans/fff-integration-plan.md); [`src/tools/grep.rs`](../../src/tools/grep.rs); [`src/tools/fff.rs`](../../src/tools/fff.rs)
 - **Supersedes:** None
+- **Superseded by:** ADR-0038
+
+> Superseded historical record: ADR-0038 defines current shipped `ffgrep` behavior as `rg` first with bounded Rust fallback and no `fff-search` dependency or FFF content-search backend.
 
 ## Context
 
-`ffgrep` now uses FFF first, then falls back to the previous `rg` behavior, then to the Rust regex walker when `rg` cannot spawn. The FFF-backed content-search adapter remains crate-private and keeps `fffind` path discovery separate.
+At the time ADR-0034 was accepted, `ffgrep` used FFF first, then fell back to the previous `rg` behavior, then to the Rust regex walker when `rg` could not spawn. The FFF-backed content-search adapter remained crate-private and kept `fffind` path discovery separate.
 
 Prototype evidence found two accepted contract divergences from exact `rg` output identity:
 
@@ -59,7 +62,7 @@ Accepted contract:
 - FFF initialization/search failure must not remove current `rg`/Rust fallback safety path.
 - `fffind` remains a separate path-discovery tool and does not become `ffgrep` content search.
 
-This ADR documents the accepted and shipped FFF-first contract.
+This ADR documented the then-accepted and then-shipped FFF-first contract. It is superseded by ADR-0038 and no longer describes current production `ffgrep` behavior.
 
 ## Consequences
 
@@ -68,14 +71,14 @@ This ADR documents the accepted and shipped FFF-first contract.
 - **Positive:** Tests can target deterministic contract invariants instead of exact `rg` line identity in cases where backend order/context differs.
 - **Negative:** Agents/users may see different first results for broad queries or context-heavy small-limit calls after the backend switch.
 - **Negative:** Release documentation must call out ordering/context-window differences.
-- **Follow-on constraints:** Keep prototype tests, fallback tests, benchmark evidence, and README/user docs aligned with shipped behavior.
+- **Follow-on constraints (historical):** Prototype tests, fallback tests, benchmark evidence, and README/user docs were expected to align with that now-superseded behavior.
 
 ## Implementation Impact
 
 - **Tools:** Keep `ffgrep` schema stable. FFF backend work must emit cwd-relative `path:line:content`, apply hard visible limit after context flattening, preserve safe metadata/truncation, and keep `rg`/Rust fallback behavior available.
 - **FFF service:** Content search may use backend-native ordering/ranking if deterministic. Do not force `rg` traversal emulation unless tests show nondeterminism or unsafe output.
 - **Tests:** Replacement gates should assert accepted contract invariants, determinism, cwd scoping, hard limit, context inclusion bounds, metadata, and fallback behavior. Exact `rg` ordering/context-line identity is diagnostic evidence, not a blocker by itself.
-- **Documentation:** Keep feature/plan docs clear that production `ffgrep` is FFF-first with `rg`/Rust fallback. README and shipped tool docs must describe ordering/context differences for the shipped behavior.
+- **Documentation (historical):** Feature/plan docs for that superseded implementation described production `ffgrep` as FFF-first with `rg`/Rust fallback. Current shipped docs follow ADR-0038 instead.
 - **Migration/ops:** No config format, persistence model, or release behavior changes from this ADR alone.
 
 ## Verification
@@ -91,3 +94,4 @@ This decision accepts contract drift from current `rg` implementation details, n
 
 - 2026-06-09: Accepted.
 - 2026-06-09: Implemented FFF-first production default with `rg`/Rust fallback after contract, fallback, documentation, and benchmark gates passed.
+- 2026-06-14: Superseded by ADR-0038 after production `ffgrep` moved to `rg` first with bounded Rust fallback and no `fff-search` dependency or FFF content-search backend.

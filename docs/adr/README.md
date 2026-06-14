@@ -100,7 +100,8 @@ Maintain in `docs/adr/README.md`:
 | 0031 | Custom Provider Endpoint Selection Config | Accepted | 2026-05-28 |
 | 0032 | Display-Only Derived Transcript Cards | Accepted | 2026-05-31 |
 | 0033 | Tokenizer-Backed Live TUI Context Projection | Accepted | 2026-06-01 |
-| 0034 | Accept Deterministic `ffgrep` Contract for FFF Backend | Accepted | 2026-06-09 |
+| 0034 | Accept Deterministic `ffgrep` Contract for FFF Backend | Superseded by ADR-0038 | 2026-06-09 |
 | 0035 | Normalize Settings JSON Schema Keys | Accepted | 2026-06-10 |
 | 0036 | Add Cargo-Deny Supply-Chain CI Gate | Accepted | 2026-06-13 |
 | 0037 | Non-Authoritative Session Metadata Index Sidecar | Accepted | 2026-06-14 |
+| 0038 | Use `rg`-First `ffgrep` with Rust Fallback | Accepted | 2026-06-14 |
