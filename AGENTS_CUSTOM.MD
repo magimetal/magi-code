@@ -52,6 +52,8 @@
 
 ## Mission Control TUI
 
+- Mission Control controller boundaries now live under `src/tui/controller/`: `app.rs` owns app loop/actions, `drain.rs` owns TUI event draining/state application, `pacing.rs` owns redraw/input pacing and visual pacer, `git_refresh.rs` owns Git refresh coalescing, and `app_support.rs` owns modal row helpers/startup support.
+- TUI submit tests that call `tui_submit_command` directly should pass `CommandRegistry::mvp()`; `CommandRegistry::default()` has no built-ins and will classify slash commands as unsupported/provider prompts.
 - TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.
 - Mission Control Git refresh drain handling must apply every `DrainResult.git_refresh_finished` request id before handling `DrainResult.git_refresh`; otherwise same-drain completion plus new refresh can be dropped as already covered, then active state clears with no follow-up.
 - When touching Mission Control submit drain path, use `MissionControlApp::handle_git_refresh_drain` so Git completion ids and refresh triggers are processed in the same order as the main TUI loop.

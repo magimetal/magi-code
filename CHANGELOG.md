@@ -10,11 +10,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added generated `settings.json` JSON Schema support at startup, including safe `$schema` metadata insertion for valid settings files.
 
-### Documentation
-
-- Documented the generated settings schema location and non-secret runtime-file behavior.
 ### Changed
 
+- Decomposed Mission Control TUI controller responsibilities into focused controller modules while preserving display behavior.
 - Added a rebuildable non-authoritative session metadata sidecar (ADR-0037) so session listing, `--continue`, picker labels, and pruning use indexed activity/title data while JSONL remains authoritative.
 - Reduced provider continuation and token projection allocation hot paths by reusing shared base conversations, projecting common response items from borrowed fields, and avoiding full assistant-text retention during streaming context updates.
 
@@ -24,6 +22,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Unified slash-command parsing between shell and Mission Control so both entry points share command recognition, argument handling, and unknown-command behavior.
 - Fixed read tool line slicing to stop after requested ranges while reporting unknown total line counts honestly, and centralized existing-path policy for read/search tools.
 - Fixed model catalog discovery to query provider catalogs in parallel while preserving stable display order and mixed failure handling.
+
+### Documentation
+
+- Documented the generated settings schema location and non-secret runtime-file behavior.
 
 ## [0.33.1] - 2026-06-13
 
