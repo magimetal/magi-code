@@ -18,7 +18,8 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. |
+| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete/effects, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.mc/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
 | `~/.mc/prompts/*.md` | Optional user overrides for bundled prompt fragments, including `compact.md` for `/compact` summaries. |
@@ -28,7 +29,7 @@ Important paths:
 | `~/.mc/primary-agents/<agent-id>.md` | Optional discoverable primary-agent profiles for Mission Control main-assistant selection. |
 | `~/.mc/cache` | Local context/cache data, including sanitized model catalogs. |
 | `~/.mc/sessions` | JSONL session artifacts. |
-| `~/.mc/state` | Runtime state. |
+| `~/.mc/state` | Runtime state, including generated `settings.schema.json`. |
 
 Configuration precedence:
 
@@ -41,6 +42,7 @@ Configuration precedence:
 
 ```json
 {
+  "$schema": "./state/settings.schema.json",
   "selected_model": {
     "provider": "openai-codex",
     "model": "gpt-5.5",
@@ -132,6 +134,8 @@ Configuration precedence:
 
 Notes:
 
+- Startup generates `~/.mc/state/settings.schema.json` from Rust settings structs and adds `$schema: "./state/settings.schema.json"` to `settings.json` when the file is missing or already valid. Existing custom `$schema` values and unknown top-level fields are preserved. Malformed JSON, non-object JSON, serde-invalid settings, or custom-provider-invalid settings are not rewritten; runtime validation remains authoritative.
+- `$schema` is editor metadata ignored by the settings parser. It does not validate `auth.json`, replace runtime validation, or allow credential fields in settings.
 - Legacy flat settings keys `provider`, `model`, `thinking_level`, `herdr`, and `disabled_skills` are still read for existing files. Canonical writes use `selected_model`, `integrations.herdr`, and `skills.disabled` and do not re-emit those legacy flat keys.
 - `instructions.additional_markdown_paths` is optional and non-secret. Each entry must be an absolute path to a readable UTF-8 `.md` file. Files append after `~/.mc/AGENTS.md` and active-working-directory `AGENTS.md` in configured order, and inherited subagents receive the same content. Invalid relative, non-markdown, missing, directory, unreadable, or non-UTF-8 entries fail locally before any provider request. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
 - `skills.additional_paths` is optional and non-secret. Each entry must be an absolute directory path containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. Relative entries are skipped and reported as skill-discovery diagnostics. Configured roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured roots override earlier configured roots for same-name skills. Skill discovery does not recurse beyond one grouping folder.

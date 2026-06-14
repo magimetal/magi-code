@@ -34,6 +34,7 @@ pub use settings::{
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
+    ensure_settings_schema_files,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 

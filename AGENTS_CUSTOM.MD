@@ -28,6 +28,8 @@
 
 ## Runtime invariants
 
+- `~/.mc/state` is used by generated settings schema support: startup writes `src/config/settings.rs::ensure_settings_schema_files` output to `McPaths.state/settings.schema.json`, and `settings.json` gets relative `$schema: "./state/settings.schema.json"` only when missing or already valid. Malformed/non-object/invalid settings are left untouched so existing config errors surface unchanged.
+
 - Config/session state single-writer guard lives in `src/persistence.rs::CrossProcessFileLock`; auth/settings read-modify-write and session JSONL append hold it after existing process-local mutexes to prevent cross-process lost updates while preserving JSON formats.
 
 - Bang-prefixed bash mode spans `src/bash_mode.rs`, `src/agent/runner.rs`, classic shell routing in `src/cli/interactive.rs`, and Mission Control submit/render paths in `src/tui/mod.rs`, `src/tui/state/mod.rs`, and `src/tui/transcript_cards.rs`.
