@@ -48,6 +48,7 @@
 
 ## Mission Control TUI
 
+- Mission Control controller boundaries now live under `src/tui/controller/`: `app.rs` owns app loop/actions, `drain.rs` owns TUI event draining/state application, `pacing.rs` owns redraw/input pacing and visual pacer, `git_refresh.rs` owns Git refresh coalescing, and `app_support.rs` owns modal row helpers/startup support.
 - TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.
 - When touching detail scrolling, use `MissionControlState::detail_body_viewport_rows(total_detail_rows, wrap_width)` for keyboard and mouse scrolling; renderer uses same helper before `detail_render_scroll`.
 - When touching activity-tree scrolling, keep keyboard selection visibility through `src/tui/input/mod.rs::KeyViewports.activity_tree.visible_rows`; mouse wheel uses `src/tui/state/mod.rs::scroll_activity_tree_*_by` as viewport-only scroll and must not reset selected activity detail.

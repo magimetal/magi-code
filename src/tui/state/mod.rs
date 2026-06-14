@@ -118,6 +118,7 @@ impl ActivityRenderCache {
 
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
+    // layout/activity tree
     pub(crate) layout_mode: TuiLayoutMode,
     pub(crate) nodes: HashMap<ActivityId, ActivityNode>,
     pub(crate) roots: Vec<ActivityId>,
@@ -127,6 +128,8 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript_activity_links: HashMap<usize, TranscriptActivityLink>,
     pub(super) transcript_cache: RefCell<TranscriptRenderCache>,
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
+
+    // right-column Git pane
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) git_pane: GitPaneState,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
@@ -139,6 +142,8 @@ pub(crate) struct MissionControlState {
     pub(crate) context_usage: Option<ContextUsageState>,
     pub(crate) selected: usize,
     pub(crate) input: String,
+
+    // focus, cursor, and viewport state
     pub(crate) focus_pane: TuiFocusPane,
     pub(crate) last_standalone_ctrl: Option<Instant>,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
@@ -151,6 +156,8 @@ pub(crate) struct MissionControlState {
     pub(crate) activity_follow_tail: bool,
     pub(crate) detail_scroll: usize,
     pub(crate) help_scroll: usize,
+
+    // footer/status and provider display state
     pub(crate) status: String,
     pub(crate) update_notice: Option<String>,
     pub(crate) footer_session: String,
@@ -165,6 +172,8 @@ pub(crate) struct MissionControlState {
     pub(crate) supports_reasoning_effort: bool,
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) running_prompt: Option<RunningPromptState>,
+
+    // prompt affordances and transient UI overlays
     pub(crate) show_help: bool,
     pub(crate) autocomplete: Option<AutocompleteState>,
     pub(crate) autocomplete_dismissed_token: Option<String>,
@@ -172,6 +181,8 @@ pub(crate) struct MissionControlState {
     pub(crate) toast: Option<ToastState>,
     pub(crate) pending_model_catalog_request_id: Option<u64>,
     pub(crate) pending_git_refresh_request_id: Option<u64>,
+
+    // modal and primary-agent display state
     pub(crate) modals: ModalState,
     pub(crate) primary_agents: Vec<PrimaryAgentEntry>,
     pub(crate) selected_primary_agent: Option<usize>,

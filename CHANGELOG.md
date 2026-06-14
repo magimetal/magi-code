@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Decomposed Mission Control TUI controller responsibilities into focused controller modules while preserving display behavior.
+
 ## [0.33.1] - 2026-06-13
 
 ### Added
