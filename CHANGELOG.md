@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed Codex Responses replay of chat-completions assistant tool-call messages after model switches by sanitizing `content: null` assistant items to a blank text value before sending replay input.
 - Recovered interrupted provider turns after stream idle timeouts as failed-turn summaries during session replay, preventing incomplete historical tool state from blocking later continuation requests.
 - Added a bounded provider response-header wait so stuck provider requests fail with a timeout instead of hanging indefinitely.
 
