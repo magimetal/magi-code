@@ -865,6 +865,70 @@ fn conversation_replay_recovers_semantic_progress_timeout_turn_as_summary() {
 }
 
 #[test]
+fn conversation_replay_recovers_stream_idle_timeout_turn_as_summary() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"original objective: recover stream idle timeout turn"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "tool_call",
+        json!({"id":"idle_timeout_call","name":"parallel_subagents","arguments":{"tasks":[{"intent":"IMPLEMENT"}]}}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "tool_result",
+        json!({"call_id":"idle_timeout_call","result":{"tool_name":"parallel_subagents","success":true,"content":"subagent completed before idle timeout\nverification pending"}}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "diagnostic",
+        json!({"level":"error","message":"provider stream idle timeout after 60s without bytes"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"continue"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+    let summary = match &replay.items[0] {
+        ProviderConversationItem::Message(message) => &message.content,
+        other => panic!("expected recovery summary message, got {other:?}"),
+    };
+
+    assert_eq!(replay.items.len(), 2);
+    assert!(summary.contains("Session recovery summary for failed historical turn"));
+    assert!(summary.contains("original objective: recover stream idle timeout turn"));
+    assert!(summary.contains("tool=parallel_subagents success=true"));
+    assert!(summary.contains("subagent completed before idle timeout"));
+    assert!(summary.contains("Last diagnostic/error category: provider_stream_timeout"));
+    assert!(summary.contains("Diagnostic categories: provider_stream_timeout"));
+    assert!(matches!(
+        &replay.items[1],
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::User && message.content == "continue"
+    ));
+    assert!(!replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::ResponseItem(_) | ProviderConversationItem::ToolResult(_)
+    )));
+    assert!(
+        material.find("Session recovery summary").unwrap() < material.find("continue").unwrap()
+    );
+}
+
+#[test]
 fn conversation_replay_recovery_summary_redacts_secrets() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

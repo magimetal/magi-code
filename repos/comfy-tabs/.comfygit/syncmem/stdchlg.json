@@ -1,0 +1,52 @@
+{
+  "entries": [
+    {
+      "tag_from": "v0.5.9",
+      "tag_origin": "main",
+      "tag_to": "v0.5.9",
+      "generated": "true",
+      "generated_error": null,
+      "ts": "20260607-203454-328"
+    },
+    {
+      "tag_from": "v0.4.4",
+      "tag_origin": "main",
+      "tag_to": "v0.4.4",
+      "generated": "true",
+      "generated_error": null,
+      "ts": "20260602-174209-386"
+    },
+    {
+      "tag_from": "v0.3.4",
+      "tag_origin": "main",
+      "tag_to": "v0.3.4",
+      "generated": "true",
+      "generated_error": null,
+      "ts": "20260601-085857-741"
+    },
+    {
+      "tag_from": "v0.3.3",
+      "tag_origin": "main",
+      "tag_to": "v0.3.3",
+      "generated": "true",
+      "generated_error": null,
+      "ts": "20260531-215735-576"
+    },
+    {
+      "tag_from": "v0.2.3",
+      "tag_origin": "main",
+      "tag_to": "v0.2.3",
+      "generated": "true",
+      "generated_error": null,
+      "ts": "20260531-154004-047"
+    },
+    {
+      "tag_from": "v0.0.1",
+      "tag_origin": "main",
+      "tag_to": null,
+      "generated": "false",
+      "generated_error": null,
+      "ts": "20260530-230045-030"
+    }
+  ]
+}

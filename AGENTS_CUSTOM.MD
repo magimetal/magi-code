@@ -27,6 +27,7 @@
 
 ## Context workspace organization
 
+- Context replay tests included from `src/context/tests/replay.rs` should be run by bare test names (for example `cargo test conversation_replay_recovers_stream_idle_timeout_turn_as_summary`); `cargo test context::tests::...` can filter zero tests because nested file modules appear under different compiled paths.
 - Context budget/token estimation now lives in `src/context/tokens.rs`; context cache key/fingerprint/material logic lives in `src/context/cache.rs`; `src/context/mod.rs` remains facade plus replay/session reconstruction tests.
 
 ## Documentation lifecycle

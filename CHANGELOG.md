@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Recovered interrupted provider turns after stream idle timeouts as failed-turn summaries during session replay, preventing incomplete historical tool state from blocking later continuation requests.
+- Added a bounded provider response-header wait so stuck provider requests fail with a timeout instead of hanging indefinitely.
+
 ## [0.35.2] - 2026-06-14
 
 ### Fixed
