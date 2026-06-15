@@ -523,7 +523,9 @@ fn diagnostic_provider_failure_category(event: &SessionEvent) -> Option<&'static
     if text.contains("response.incomplete") || text.contains("incomplete response") {
         return Some("provider_response_incomplete");
     }
-    if text.contains("provider stream no semantic progress before timeout") {
+    if text.contains("provider stream no semantic progress before timeout")
+        || text.contains("provider stream idle timeout")
+    {
         return Some("provider_stream_timeout");
     }
     if text.contains("provider stream ended") {

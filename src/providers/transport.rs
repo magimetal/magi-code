@@ -13,7 +13,7 @@ use std::{
 };
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -449,10 +449,10 @@ pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        provider_client, provider_client_builder, provider_client_is_cached,
-        read_bounded_redacted_response_body_with_limit, redact_response_body,
-        run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
-        stream_reader_with_idle_timeout,
+        PROVIDER_READ_IDLE_TIMEOUT, provider_client, provider_client_builder,
+        provider_client_is_cached, read_bounded_redacted_response_body_with_limit,
+        redact_response_body, run_provider_header_wait_with_idle_timeout,
+        sanitize_provider_error_url, stream_reader_with_idle_timeout,
     };
     use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
     use std::{
@@ -475,6 +475,7 @@ mod tests {
     #[test]
     fn provider_client_uses_connect_and_read_idle_timeouts() {
         provider_client_builder().build().unwrap();
+        assert_eq!(PROVIDER_READ_IDLE_TIMEOUT, Duration::from_secs(90));
     }
 
     struct StalledReader;
