@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added experimental TUI v2 redesign (`--tui-experimental` flag) with a parallel `src/tui2/` module alongside the existing Mission Control TUI. Includes vertical tab navigation (Workspaces, Nexus) via ratatui-comfy-tabs, a workspace management system with folder/git-repo selection via ratatui-cheese widgets, persisted workspace lists in `workspaces.json`, and git worktree detection with a collapsible sidebar. The existing `--tui` remains unchanged and default.
+
 ### Fixed
 
 - Recovered interrupted provider turns after stream idle timeouts as failed-turn summaries during session replay, preventing incomplete historical tool state from blocking later continuation requests.
