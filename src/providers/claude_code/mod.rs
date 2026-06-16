@@ -1,0 +1,100 @@
+pub(crate) mod auth;
+mod body;
+mod headers;
+
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    agent::cancellation::AgentCancellation,
+    providers::{
+        HttpRequest, HttpTransport, Provider, ProviderEvent, ProviderRequest,
+        anthropic::AnthropicStreamParser,
+        openai_stream::{
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
+        },
+    },
+};
+use auth::ClaudeCodeAuth;
+use std::{fmt, sync::Mutex};
+
+pub struct ClaudeCodeProvider<T> {
+    model: String,
+    auth: Mutex<ClaudeCodeAuth>,
+    transport: T,
+}
+
+impl<T: fmt::Debug> fmt::Debug for ClaudeCodeProvider<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClaudeCodeProvider")
+            .field("model", &self.model)
+            .field("auth", &"<redacted>")
+            .field("transport", &self.transport)
+            .finish()
+    }
+}
+
+impl<T> ClaudeCodeProvider<T> {
+    pub(crate) fn new(model: impl Into<String>, auth: ClaudeCodeAuth, transport: T) -> Self {
+        Self {
+            model: model.into(),
+            auth: Mutex::new(auth),
+            transport,
+        }
+    }
+
+    pub(crate) fn build_http_request(
+        &self,
+        request: &ProviderRequest,
+    ) -> anyhow::Result<HttpRequest> {
+        let auth = self
+            .auth
+            .lock()
+            .map_err(|_| anyhow::anyhow!("claude-code auth lock was poisoned"))?;
+        Ok(HttpRequest {
+            method: "POST".to_string(),
+            url: body::messages_url(),
+            headers: headers::claude_code_headers(auth.access_mode()),
+            body: body::claude_code_messages_body(&self.model, request),
+        })
+    }
+}
+
+impl<T: HttpTransport + Send + Sync> Provider for ClaudeCodeProvider<T> {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        cancellation.check()?;
+        {
+            let mut auth = self
+                .auth
+                .lock()
+                .map_err(|_| anyhow::anyhow!("claude-code auth lock was poisoned"))?;
+            auth.refresh_if_needed(cancellation)?;
+        }
+        cancellation.check()?;
+        let semantic_progress_timeout = request
+            .semantic_progress_timeout()
+            .unwrap_or(PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT);
+        stream_with_transport_parser(
+            &self.transport,
+            self.build_http_request(&request)?,
+            cancellation,
+            semantic_progress_timeout,
+            AnthropicStreamParser::default(),
+            on_event,
+        )
+    }
+}

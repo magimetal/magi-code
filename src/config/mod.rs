@@ -219,7 +219,7 @@ fn missing_auth_error(provider: &str, custom: Option<&CustomProviderConfig>) -> 
     } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
         "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in ~/.mc/auth.json".to_string()
     } else if provider == crate::providers::CLAUDE_CODE_PROVIDER {
-        "missing auth: provider 'claude-code' uses user-managed Claude Code CLI auth; install Claude Code and run 'claude auth login' or set CLAUDE_CODE_OAUTH_TOKEN externally; ANTHROPIC_API_KEY, OPENAI_API_KEY, MC_API_KEY, and --api-key are ignored for claude-code".to_string()
+        "missing auth: provider 'claude-code' requires Claude Code OAuth credentials from macOS Keychain service 'Claude Code-credentials' or ~/.claude/.credentials.json, or explicit provider-keyed API-key auth in ~/.mc/auth.json; --api-key, MC_API_KEY, OPENAI_API_KEY, and ambient ANTHROPIC_API_KEY are ignored for claude-code; API-key fallback bills Anthropic API credits".to_string()
     } else if provider == crate::providers::ANTHROPIC_PROVIDER {
         "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in ~/.mc/auth.json; OPENAI_API_KEY, MC_API_KEY, --api-key, and Claude Code subscription OAuth are not used for Anthropic".to_string()
     } else {
@@ -310,6 +310,7 @@ mod tests {
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
             "CLAUDE_CODE_OAUTH_TOKEN",
+            "MC_CLAUDE_CODE_CREDENTIALS_PATH",
             "CUSTOM_PROVIDER_API_KEY",
             "OTHER_PROVIDER_API_KEY",
         ];
@@ -1081,16 +1082,32 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_auth_uses_no_auth_and_ignores_api_keys() {
+    fn claude_code_auth_uses_provider_keyed_api_key_and_ignores_global_api_keys() {
         let _lock = crate::test_support::env::env_lock();
         let _env = isolate_env();
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
+        write_auth(
+            &paths,
+            &Auth {
+                providers: BTreeMap::from([(
+                    crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "provider-key".to_string(),
+                    },
+                )]),
+                ..Auth::default()
+            },
+        )
+        .unwrap();
         crate::test_support::env::set_env_var("ANTHROPIC_API_KEY", "ignored-anthropic");
         crate::test_support::env::set_env_var("ANTHROPIC_AUTH_TOKEN", "ignored-token");
         crate::test_support::env::set_env_var("OPENAI_API_KEY", "ignored-openai");
         crate::test_support::env::set_env_var("MC_API_KEY", "ignored-mc");
-        crate::test_support::env::set_env_var("CLAUDE_CODE_OAUTH_TOKEN", "kept-external");
+        crate::test_support::env::set_env_var(
+            "MC_CLAUDE_CODE_CREDENTIALS_PATH",
+            temp.path().join("missing-claude-credentials.json"),
+        );
 
         let config = EffectiveConfig::load(
             paths,
@@ -1102,9 +1119,14 @@ mod tests {
         )
         .unwrap();
 
-        assert!(matches!(config.auth, Some(ProviderCredential::NoAuth)));
+        assert_eq!(
+            config.auth,
+            Some(ProviderCredential::ApiKey {
+                key: "provider-key".to_string()
+            })
+        );
         assert!(config.auth_state().is_ready());
-        assert_eq!(config.api_key, None);
+        assert_eq!(config.api_key.as_deref(), Some("provider-key"));
     }
 
     #[test]

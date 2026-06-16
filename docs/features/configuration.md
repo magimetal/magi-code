@@ -38,6 +38,8 @@ Configuration precedence:
 3. `~/.mc/settings.json` for non-secret settings and provider-keyed `~/.mc/auth.json` for credentials.
 4. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, `no_color: false`, and `file_autocomplete_respects_gitignore: true`.
 
+Provider-specific auth exceptions: `openai-codex` ignores API keys and requires provider-keyed OAuth; `anthropic` uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth; `claude-code` reads Claude Code OAuth from Keychain/`~/.claude/.credentials.json` first and uses only explicit provider-keyed `claude-code` API-key fallback, not `--api-key`, `MC_API_KEY`, or ambient `ANTHROPIC_API_KEY`.
+
 ### Example `~/.mc/settings.json`
 
 ```json

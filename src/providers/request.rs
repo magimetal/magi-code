@@ -652,7 +652,9 @@ mod tests {
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
             api_key: None,
-            auth: Some(ProviderCredential::NoAuth),
+            auth: Some(ProviderCredential::ApiKey {
+                key: "sk-ant-api-test".to_string(),
+            }),
             paths: McPaths::from_root(temp.path().join("mc")),
         };
 
