@@ -6,7 +6,9 @@ use crate::{
 };
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    self, Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Style},
@@ -40,13 +42,9 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
             continue;
         }
         match event::read()? {
-            Event::Key(key)
-                if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
-            {
+            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                 // Workspace tab handles its own keys first
-                if app.tab_state.selected == 0
-                    && app.workspace.handle_key(key.code)
-                {
+                if app.tab_state.selected == 0 && app.workspace.handle_key(key.code) {
                     continue;
                 }
                 match key.code {
@@ -78,7 +76,16 @@ impl Tui2App {
     fn new(config: TuiSessionConfig, events: Receiver<TuiEvent>) -> Self {
         let paths = config.config.paths.clone();
         // ShellState/provider/model/session wiring reserved for workspace content phase.
-        let _ = (config.config, config.manager, config.active_session, config.cwd, config.instructions, config.discovered_skills, config.skills, config.commands);
+        let _ = (
+            config.config,
+            config.manager,
+            config.active_session,
+            config.cwd,
+            config.instructions,
+            config.discovered_skills,
+            config.skills,
+            config.commands,
+        );
         Self {
             events,
             tab_state: TabNavState::default(),
@@ -91,11 +98,18 @@ impl Tui2App {
     fn drain_events(&mut self) {
         for event in self.events.try_iter() {
             match event {
-                TuiEvent::Output(_) | TuiEvent::Activity(_) | TuiEvent::Error(_)
-                | TuiEvent::Done | TuiEvent::RunCanceled { .. } | TuiEvent::RunFinished
-                | TuiEvent::SessionTitleUpdated { .. } | TuiEvent::ModelCatalog { .. }
-                | TuiEvent::LoginInstructions(_) | TuiEvent::CompactionFinished { .. }
-                | TuiEvent::LoginFinished { .. } | TuiEvent::UpdateCheck(_)
+                TuiEvent::Output(_)
+                | TuiEvent::Activity(_)
+                | TuiEvent::Error(_)
+                | TuiEvent::Done
+                | TuiEvent::RunCanceled { .. }
+                | TuiEvent::RunFinished
+                | TuiEvent::SessionTitleUpdated { .. }
+                | TuiEvent::ModelCatalog { .. }
+                | TuiEvent::LoginInstructions(_)
+                | TuiEvent::CompactionFinished { .. }
+                | TuiEvent::LoginFinished { .. }
+                | TuiEvent::UpdateCheck(_)
                 | TuiEvent::GitRefresh { .. } => { /* drained; workspace content not built yet */ }
             }
         }
@@ -143,11 +157,8 @@ impl Tui2App {
 
         frame.render_widget(Paragraph::new("").style(Style::default().bg(app_bg)), area);
 
-        let [body_area, footer_area] = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(1),
-        ])
-        .areas(area);
+        let [body_area, footer_area] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
 
         let tab_refs: Vec<&str> = self.tab_labels.iter().map(String::as_str).collect();
         let nav = TabNav::new(&tab_refs, self.tab_state.selected)

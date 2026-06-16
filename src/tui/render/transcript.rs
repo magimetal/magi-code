@@ -9,6 +9,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Paragraph, Wrap},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     frame.render_widget(Block::default().style(MATRIX_GREEN.pane()), area);
@@ -176,16 +177,7 @@ fn visual_line_with_selection(
 }
 
 fn display_width_for_prefix(text: &str, byte_end: usize) -> usize {
-    let byte_end = byte_end.min(text.len());
-    let safe_end = if text.is_char_boundary(byte_end) {
-        byte_end
-    } else {
-        text.char_indices()
-            .map(|(index, _)| index)
-            .take_while(|index| *index < byte_end)
-            .last()
-            .unwrap_or(0)
-    };
+    let safe_end = grapheme_boundary_at_or_before(text, byte_end.min(text.len()));
     unicode_width::UnicodeWidthStr::width(&text[..safe_end])
 }
 
@@ -203,25 +195,30 @@ fn line_with_rendered_selection(
     for span in &line.spans {
         let text = span.content.as_ref();
         let span_end = span_start.saturating_add(text.len());
-        let start = selection_start.max(span_start).min(span_end);
-        let end = selection_end.max(span_start).min(span_end);
-        if span_start < start {
-            spans.push(Span::styled(
-                text[..start - span_start].to_string(),
-                span.style,
-            ));
+        if selection_end <= span_start || selection_start >= span_end {
+            spans.push(span.clone());
+            span_start = span_end;
+            continue;
+        }
+        let start = grapheme_boundary_at_or_before(
+            text,
+            selection_start.saturating_sub(span_start).min(text.len()),
+        );
+        let end = grapheme_boundary_at_or_before(
+            text,
+            selection_end.saturating_sub(span_start).min(text.len()),
+        );
+        if start > 0 {
+            spans.push(Span::styled(text[..start].to_string(), span.style));
         }
         if start < end {
             spans.push(Span::styled(
-                text[start - span_start..end - span_start].to_string(),
+                text[start..end].to_string(),
                 MATRIX_GREEN.selection(),
             ));
         }
-        if end < span_end {
-            spans.push(Span::styled(
-                text[end - span_start..].to_string(),
-                span.style,
-            ));
+        if end < text.len() {
+            spans.push(Span::styled(text[end..].to_string(), span.style));
         }
         span_start = span_end;
     }
@@ -233,18 +230,32 @@ fn byte_index_for_display_column(text: &str, column: usize) -> usize {
         return 0;
     }
     let mut width = 0usize;
-    for (offset, ch) in text.char_indices() {
-        let next_width =
-            width.saturating_add(unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0));
+    for (offset, grapheme) in text.grapheme_indices(true) {
+        if grapheme.chars().any(char::is_control) {
+            continue;
+        }
+        let next_width = width.saturating_add(unicode_width::UnicodeWidthStr::width(grapheme));
         if next_width > column {
             return offset;
         }
         width = next_width;
         if width == column {
-            return offset + ch.len_utf8();
+            return offset + grapheme.len();
         }
     }
     text.len()
+}
+
+fn grapheme_boundary_at_or_before(text: &str, byte_index: usize) -> usize {
+    let byte_index = byte_index.min(text.len());
+    if byte_index == text.len() {
+        return text.len();
+    }
+    text.grapheme_indices(true)
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= byte_index)
+        .last()
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -731,6 +742,47 @@ mod tests {
             assert_eq!(
                 buffer[(row_start.0 + offset, row_start.1)].bg,
                 MATRIX_GREEN.selection
+            );
+        }
+    }
+
+    #[test]
+    fn rendered_selection_slices_zwj_vs16_and_combining_mark_at_grapheme_boundaries() {
+        let copy_text = "x👨‍👩‍👧‍👦⌨️e\u{0301}z";
+        let visual_line = crate::tui::transcript_cards::TranscriptVisualLine {
+            line: Line::from(vec![Span::styled(
+                copy_text.to_string(),
+                MATRIX_GREEN.pane(),
+            )]),
+            copy_text: copy_text.to_string(),
+            copyable: true,
+            copy_continuation: false,
+            visual_copy_column_offset: 0,
+            activity_button: None,
+        };
+        let start = "x".len();
+        let end = copy_text.len() - "z".len();
+
+        let selected = visual_line_with_selection(&visual_line, start, end);
+        let selected_spans = selected
+            .spans
+            .iter()
+            .filter(|span| span.style == MATRIX_GREEN.selection())
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>();
+
+        assert_eq!(selected_spans, vec!["👨‍👩‍👧‍👦⌨️e\u{0301}"]);
+        for span in &selected.spans {
+            let content = span.content.as_ref();
+            assert!(
+                copy_text.contains(content),
+                "span {content:?} must come from copy text"
+            );
+            assert!(
+                content.is_empty()
+                    || content.graphemes(true).all(|grapheme| {
+                        ["x", "👨‍👩‍👧‍👦", "⌨️", "e\u{0301}", "z"].contains(&grapheme)
+                    })
             );
         }
     }

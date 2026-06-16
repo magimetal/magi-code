@@ -35,7 +35,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 regex = "1.10"
 sha2 = "0.10"
 pulldown-cmark = "0.13"
-ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
 ratatui-comfy-tabs = "0.5.9"
 ratatui-cheese = "0.7.0"
 ratatui-core = "0.1.0"
@@ -43,6 +43,7 @@ rustyline = { version = "18.0", default-features = false }
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = "2.0"
 unicode-width = "0.2"
+unicode-segmentation = "1.12"
 uuid = { version = "1.8", features = ["v4", "serde"] }
 ignore = "0.4"
 walkdir = "2.5"

@@ -63,7 +63,7 @@ impl ParallelSubagentsArgs {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct SubagentTaskResult {
     pub id: String,
     pub status: SubagentStatus,
@@ -81,14 +81,14 @@ pub struct SubagentTaskResult {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SubagentStatus {
     Completed,
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ParallelSubagentsSummary {
     pub total: usize,
     pub completed: usize,
@@ -97,7 +97,7 @@ pub struct ParallelSubagentsSummary {
     pub total_tokens: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ParallelSubagentsOutput {
     pub summary: ParallelSubagentsSummary,
     pub results: Vec<SubagentTaskResult>,

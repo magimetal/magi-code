@@ -15,7 +15,8 @@ use ratatui::{
 #[cfg(test)]
 use std::cell::Cell;
 use std::cell::Ref;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub(crate) const CARD_LAYOUT_MIN_WIDTH: u16 = 48;
 const TOOL_PREVIEW_LINES: usize = 4;
@@ -25,6 +26,7 @@ const ACTIVITY_BUTTON_LABEL: &str = "[view-activity]";
 const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_BYTES: usize = 24 * 1024;
 const STREAMING_ASSISTANT_MARKDOWN_PREVIEW_LINES: usize = 240;
 const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: usize = 2;
+const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
 pub(crate) const STREAMING_ASSISTANT_PREVIEW_MARKER: &str =
     "[… streaming preview truncated; final message will render fully …]";
 
@@ -593,7 +595,7 @@ pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
 }
 
 pub(crate) fn visual_line_rows(line: &TranscriptVisualLine, width: u16) -> usize {
-    transcript::ratatui_wrapped_visual_rows(&rendered_line_text(&line.line), width)
+    transcript::ratatui_wrapped_line_rows(vec![line.line.clone()], width)
 }
 
 fn copy_position_for_visual_cell(
@@ -1482,16 +1484,10 @@ struct DisplayWidthUnit<'a> {
 }
 
 fn next_display_width_unit(text: &str, start: usize) -> Option<DisplayWidthUnit<'_>> {
-    let mut chars = text[start..].char_indices();
-    let (_, first) = chars.next()?;
-    let mut end = start + first.len_utf8();
-    for (offset, ch) in chars {
-        if UnicodeWidthChar::width(ch).unwrap_or(0) > 0 {
-            break;
-        }
-        end = start + offset + ch.len_utf8();
-    }
-    let unit = &text[start..end];
+    let (offset, unit) = text[start..]
+        .grapheme_indices(true)
+        .find(|(_, grapheme)| !grapheme.chars().any(char::is_control))?;
+    let end = start + offset + unit.len();
     Some(DisplayWidthUnit {
         text: unit,
         end,
@@ -1721,7 +1717,32 @@ fn bounded_lines(text: &str, max_lines: usize) -> String {
     if text.is_empty() {
         return String::new();
     }
-    text.lines().take(max_lines).collect::<Vec<_>>().join("\n")
+    text.lines()
+        .take(max_lines)
+        .map(|line| truncate_preview_line(line, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn truncate_preview_line(line: &str, max_width: usize) -> String {
+    const MARKER: &str = "… [truncated]";
+    if UnicodeWidthStr::width(line) <= max_width {
+        return line.to_string();
+    }
+    let marker_width = UnicodeWidthStr::width(MARKER);
+    let content_width = max_width.saturating_sub(marker_width);
+    let mut out = String::new();
+    let mut width = 0usize;
+    for grapheme in line.graphemes(true) {
+        let next_width = width.saturating_add(UnicodeWidthStr::width(grapheme));
+        if next_width > content_width {
+            break;
+        }
+        out.push_str(grapheme);
+        width = next_width;
+    }
+    out.push_str(MARKER);
+    out
 }
 
 fn streaming_assistant_render_body(body: &str, streaming: bool) -> std::borrow::Cow<'_, str> {
@@ -2526,6 +2547,42 @@ mod tests {
             rows.iter().all(|row| spans_display_width(row) <= max_width),
             "rows exceeded {max_width}: {rows:?}"
         );
+    }
+
+    #[test]
+    fn wide_card_borders_hold_with_grapheme_clusters() {
+        let state = linked_tool_state(
+            "call_read",
+            "read",
+            "read emoji",
+            ActivityStatus::Success,
+            Vec::new(),
+            "👨‍👩‍👧‍👦 ⌨️ e\u{0301}".repeat(8).as_str(),
+        );
+
+        for line in visual_lines(&state, CARD_LAYOUT_MIN_WIDTH) {
+            let text = line_text(&line.line);
+            assert_eq!(
+                UnicodeWidthStr::width(text.as_str()),
+                usize::from(CARD_LAYOUT_MIN_WIDTH),
+                "{text}"
+            );
+            if text.starts_with('│') {
+                assert!(text.ends_with('│'), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_lines_truncates_long_display_width_without_breaking_graphemes() {
+        let input = format!("{}\nkept", "👨‍👩‍👧‍👦".repeat(140));
+        let bounded = bounded_lines(&input, 2);
+        let first = bounded.lines().next().unwrap();
+
+        assert!(first.ends_with("… [truncated]"), "{first}");
+        assert!(UnicodeWidthStr::width(first) <= PREVIEW_LINE_MAX_DISPLAY_WIDTH);
+        assert!(first.is_char_boundary(first.trim_end_matches("… [truncated]").len()));
+        assert!(bounded.contains("\nkept"), "{bounded}");
     }
 
     #[test]
