@@ -85,7 +85,9 @@ fn detect_worktrees(path: &Path) -> Vec<WorktreeEntry> {
         .arg(path)
         .args(["rev-parse", "--is-inside-work-tree"])
         .output();
-    let Ok(output) = inside else { return Vec::new() };
+    let Ok(output) = inside else {
+        return Vec::new();
+    };
     if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "true" {
         return Vec::new();
     }
@@ -110,10 +112,7 @@ fn detect_worktrees(path: &Path) -> Vec<WorktreeEntry> {
             if let Some(p) = line.strip_prefix("worktree ") {
                 wt_path = Some(PathBuf::from(p));
             } else if let Some(b) = line.strip_prefix("branch ") {
-                branch = Some(
-                    b.trim_start_matches("refs/heads/")
-                        .to_string(),
-                );
+                branch = Some(b.trim_start_matches("refs/heads/").to_string());
             }
         }
         if let Some(path) = wt_path {
@@ -338,9 +337,7 @@ impl WorkspaceState {
                     true
                 }
                 // Sidebar collapse/expand toggle (only if it can expand = is a repo)
-                KeyCode::Char('c')
-                    if self.sidebar_can_expand =>
-                {
+                KeyCode::Char('c') if self.sidebar_can_expand => {
                     self.sidebar_collapsed = !self.sidebar_collapsed;
                     true
                 }
@@ -430,11 +427,7 @@ impl WorkspaceState {
         self.sidebar_can_expand = is_repo;
         // Collapse sidebar if not a repo; otherwise start expanded
         self.sidebar_collapsed = !is_repo;
-        self.worktree_list_state = ListState::new(if is_repo {
-            self.worktrees.len()
-        } else {
-            0
-        });
+        self.worktree_list_state = ListState::new(if is_repo { self.worktrees.len() } else { 0 });
 
         self.loaded_index = Some(idx);
         self.view = WorkspaceView::Loaded;
@@ -524,7 +517,9 @@ impl WorkspaceState {
                 .border_style(Style::default().fg(Color::Rgb(50, 50, 80)))
                 .title(Line::styled(
                     " Worktrees ",
-                    Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::LightBlue)
+                        .add_modifier(Modifier::BOLD),
                 ));
             let inner = block.inner(sidebar_area);
             Widget::render(&block, sidebar_area, buf);
@@ -564,12 +559,7 @@ impl WorkspaceState {
         };
         let hint_y = area.bottom().saturating_sub(1);
         if hint_y > area.y {
-            buf.set_string(
-                area.x,
-                hint_y,
-                hint,
-                Style::default().fg(Color::DarkGray),
-            );
+            buf.set_string(area.x, hint_y, hint, Style::default().fg(Color::DarkGray));
         }
     }
 

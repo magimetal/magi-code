@@ -1,6 +1,7 @@
 use crate::{
     output::{ToolStatus, is_credential_like_key, redact_sensitive_text},
     providers::ToolCall,
+    subagents::ParallelSubagentsOutput,
     tools::{
         ToolCapability, ToolResult,
         contract::{
@@ -154,6 +155,39 @@ fn append_write_activity_detail_lines(lines: &mut Vec<String>, args: &Value) {
 }
 
 fn parallel_subagents_safe_output(result: &ToolResult) -> String {
+    if let Ok(output) = serde_json::from_str::<ParallelSubagentsOutput>(&result.content) {
+        let mut lines = vec![parallel_subagents_summary_line(
+            output.summary.total as u64,
+            output.summary.completed as u64,
+            output.summary.failed as u64,
+            output.summary.total_tokens,
+        )];
+        for task in output.results.iter().take(10) {
+            let status = match task.status {
+                crate::subagents::SubagentStatus::Completed => "completed",
+                crate::subagents::SubagentStatus::Failed => "failed",
+            };
+            let mut parts = vec![format!("{}={status}", task.id)];
+            if let Some(identity) = task.identity.as_deref().filter(|value| !value.is_empty()) {
+                parts.push(format!("identity={}", redact_sensitive_text(identity)));
+            }
+            if let Some(session_path) = task.session_path.as_ref() {
+                parts.push(format!(
+                    "session_path={}",
+                    redact_sensitive_text(&session_path.display().to_string())
+                ));
+            }
+            if task.output_truncated {
+                parts.push("output_truncated=true".to_string());
+            }
+            if let Some(tokens) = task.total_tokens {
+                parts.push(format!("total_tokens={tokens}"));
+            }
+            lines.push(parts.join(" "));
+        }
+        return lines.join("\n");
+    }
+
     let Some(summary) = result.metadata.get(meta::SUMMARY) else {
         return "summary unavailable".to_string();
     };
@@ -169,12 +203,22 @@ fn parallel_subagents_safe_output(result: &ToolResult) -> String {
         .get(meta::FAILED)
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    let total_tokens = summary.get(meta::TOTAL_TOKENS).and_then(Value::as_u64);
+    parallel_subagents_summary_line(total, completed, failed, total_tokens)
+}
+
+fn parallel_subagents_summary_line(
+    total: u64,
+    completed: u64,
+    failed: u64,
+    total_tokens: Option<u64>,
+) -> String {
     let mut parts = vec![
         format!("total={total}"),
         format!("completed={completed}"),
         format!("failed={failed}"),
     ];
-    if let Some(total_tokens) = summary.get(meta::TOTAL_TOKENS).and_then(Value::as_u64) {
+    if let Some(total_tokens) = total_tokens {
         parts.push(format!("total_tokens={total_tokens}"));
     }
     format!("summary: {}", parts.join(" "))
@@ -1089,6 +1133,45 @@ mod tests {
         assert!(!block.contains("TOTAL_TOKENS:"), "{block}");
         assert!(!block.contains("total_tokens="), "{block}");
         assert!(!block.contains("child output"), "{block}");
+    }
+
+    #[test]
+    fn parallel_subagents_safe_output_parses_json_without_raw_child_newlines() {
+        let content = json!({
+            "summary": {"total": 1, "completed": 1, "failed": 0, "total_tokens": 42},
+            "results": [{
+                "id": "g1",
+                "status": "completed",
+                "intent": "inspect",
+                "agent": "researcher",
+                "identity": "tars-research-investigation",
+                "cwd": "/tmp/work",
+                "session_id": "session-1",
+                "session_path": "/tmp/work/session.jsonl",
+                "total_tokens": 42,
+                "changed_files": [],
+                "output": "line 1\nline 2",
+                "output_truncated": true,
+                "error": null
+            }]
+        })
+        .to_string();
+        let block = format_tool_activity_detail_block(
+            &call(
+                "parallel_subagents",
+                json!({"tasks":[{"intent":"inspect"}],"concurrency":1}),
+            ),
+            &result("parallel_subagents", true, &content, json!({})),
+        );
+
+        assert!(
+            block.contains("summary: total=1 completed=1 failed=0 total_tokens=42"),
+            "{block}"
+        );
+        assert!(block.contains("g1=completed"), "{block}");
+        assert!(block.contains("output_truncated=true"), "{block}");
+        assert!(!block.contains("line 1"), "{block}");
+        assert!(!block.contains("\\n"), "{block}");
     }
 
     #[test]

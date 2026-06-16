@@ -2,8 +2,13 @@ use crate::{
     output::redact_sensitive_text,
     tui::{PADDED_INLINE_SEPARATOR, split_once_inline_separator},
 };
+use ratatui::{
+    text::{Line, Span},
+    widgets::{Paragraph, Wrap},
+};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 const MAX_TRANSCRIPT_LINES: usize = 500;
 
@@ -200,10 +205,17 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
 }
 
 pub(crate) fn ratatui_wrapped_visual_rows(text: &str, wrap_width: u16) -> usize {
-    let wrap_width = usize::from(wrap_width.max(1));
-    text.split('\n')
-        .map(|line| ratatui_word_wrapped_line_rows(line, wrap_width))
-        .sum()
+    let lines = text
+        .split('\n')
+        .map(|line| Line::from(Span::raw(line.to_string())))
+        .collect::<Vec<_>>();
+    ratatui_wrapped_line_rows(lines, wrap_width)
+}
+
+pub(crate) fn ratatui_wrapped_line_rows(lines: Vec<Line<'static>>, wrap_width: u16) -> usize {
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .line_count(wrap_width.max(1))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,18 +306,21 @@ fn push_visual_line_rows(
     let mut pending_whitespace: VecDeque<VisualUnit> = VecDeque::new();
     let mut non_whitespace_previous = false;
 
-    for (offset, ch) in text[line_start..line_end].char_indices() {
+    for (offset, grapheme) in text[line_start..line_end].grapheme_indices(true) {
+        if grapheme.chars().any(char::is_control) {
+            continue;
+        }
         let start = line_start + offset;
         let unit = VisualUnit {
             start,
-            end: start + ch.len_utf8(),
-            columns: char_display_width(ch),
+            end: start + grapheme.len(),
+            columns: UnicodeWidthStr::width(grapheme),
         };
         if unit.columns > wrap_width {
             continue;
         }
 
-        let is_whitespace = ch.is_whitespace();
+        let is_whitespace = grapheme.chars().all(char::is_whitespace);
         let word_found = non_whitespace_previous && is_whitespace;
         let untrimmed_overflow = pending_line.is_empty()
             && word_width
@@ -389,107 +404,117 @@ fn byte_index_for_row_column(text: &str, row: VisualRow, column: usize) -> usize
         return row.start;
     }
     let mut width = 0usize;
-    for (offset, ch) in text[row.start..row.end].char_indices() {
-        let next_width = width.saturating_add(char_display_width(ch));
+    for (offset, grapheme) in text[row.start..row.end].grapheme_indices(true) {
+        if grapheme.chars().any(char::is_control) {
+            continue;
+        }
+        let next_width = width.saturating_add(UnicodeWidthStr::width(grapheme));
         if next_width > target {
             return row.start + offset;
         }
         width = next_width;
         if width == target {
-            return row.start + offset + ch.len_utf8();
+            return row.start + offset + grapheme.len();
         }
     }
     row.end
 }
 
-fn ratatui_word_wrapped_line_rows(line: &str, wrap_width: usize) -> usize {
-    let mut rows = 0usize;
-    let mut line_width = 0usize;
-    let mut word_width = 0usize;
-    let mut whitespace_width = 0usize;
-    let mut pending_line_has_content = false;
-    let mut pending_word_has_content = false;
-    let mut pending_whitespace = VecDeque::new();
-    let mut non_whitespace_previous = false;
-
-    for ch in line.chars() {
-        let is_whitespace = ch.is_whitespace();
-        let symbol_width = char_display_width(ch);
-        if symbol_width > wrap_width {
-            continue;
-        }
-
-        let word_found = non_whitespace_previous && is_whitespace;
-        let untrimmed_overflow = !pending_line_has_content
-            && word_width
-                .saturating_add(whitespace_width)
-                .saturating_add(symbol_width)
-                > wrap_width;
-
-        if word_found || untrimmed_overflow {
-            line_width = line_width.saturating_add(whitespace_width);
-            pending_line_has_content |= whitespace_width > 0;
-            line_width = line_width.saturating_add(word_width);
-            pending_line_has_content |= pending_word_has_content;
-            pending_whitespace.clear();
-            whitespace_width = 0;
-            word_width = 0;
-            pending_word_has_content = false;
-        }
-
-        let line_full = line_width >= wrap_width;
-        let pending_word_overflow = symbol_width > 0
-            && line_width
-                .saturating_add(whitespace_width)
-                .saturating_add(word_width)
-                >= wrap_width;
-
-        if line_full || pending_word_overflow {
-            rows = rows.saturating_add(1);
-            let mut remaining_width = wrap_width.saturating_sub(line_width);
-            line_width = 0;
-            pending_line_has_content = false;
-
-            while let Some(width) = pending_whitespace.front().copied() {
-                if width > remaining_width {
-                    break;
-                }
-                whitespace_width = whitespace_width.saturating_sub(width);
-                remaining_width = remaining_width.saturating_sub(width);
-                pending_whitespace.pop_front();
-            }
-
-            if is_whitespace && pending_whitespace.is_empty() {
-                non_whitespace_previous = false;
-                continue;
-            }
-        }
-
-        if is_whitespace {
-            whitespace_width = whitespace_width.saturating_add(symbol_width);
-            pending_whitespace.push_back(symbol_width);
-        } else {
-            word_width = word_width.saturating_add(symbol_width);
-            pending_word_has_content = true;
-        }
-
-        non_whitespace_previous = !is_whitespace;
-    }
-
-    let has_remaining =
-        pending_line_has_content || pending_word_has_content || whitespace_width > 0;
-    if has_remaining {
-        rows = rows.saturating_add(1);
-    }
-    rows.max(1)
-}
-
-fn char_display_width(ch: char) -> usize {
-    UnicodeWidthChar::width(ch).unwrap_or(0)
-}
-
 pub(crate) fn usize_to_u16_saturating(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+#[cfg(test)]
+mod visual_row_tests {
+    use super::*;
+
+    #[test]
+    fn ratatui_wrapped_visual_rows_matches_paragraph_for_grapheme_fixtures() {
+        for text in [
+            "a👨‍👩‍👧‍👦b",
+            "⌨️ input",
+            "e\u{0301}cho",
+            "a\tb",
+            "",
+            "a\n",
+            "a\u{0007}b",
+        ] {
+            for width in 1..=6 {
+                let expected = Paragraph::new(
+                    text.split('\n')
+                        .map(|line| Line::from(Span::raw(line.to_string())))
+                        .collect::<Vec<_>>(),
+                )
+                .wrap(Wrap { trim: false })
+                .line_count(width);
+                assert_eq!(
+                    ratatui_wrapped_visual_rows(text, width),
+                    expected,
+                    "text={text:?} width={width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn visual_row_ranges_filters_tabs_like_ratatui() {
+        for text in ["a\tb", "\tab", "a\t b", "a\tb\tc", "a\u{0007}\tb"] {
+            for width in 1..=6 {
+                assert_eq!(
+                    visual_row_ranges(text, width).len(),
+                    ratatui_wrapped_visual_rows(text, width),
+                    "text={text:?} width={width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn text_position_for_visual_cell_filters_tabs_like_ratatui() {
+        let text = "a\tb";
+        assert_eq!(
+            visual_row_ranges(text, 2).len(),
+            ratatui_wrapped_visual_rows(text, 2)
+        );
+        assert_eq!(
+            text_position_for_visual_cell(text, 0, 0, 2).unwrap().byte,
+            0
+        );
+        assert_eq!(
+            text_position_for_visual_cell(text, 0, 1, 2).unwrap().byte,
+            1
+        );
+        assert_eq!(
+            text_position_for_visual_cell(text, 0, 2, 2).unwrap().byte,
+            text.len()
+        );
+    }
+
+    #[test]
+    fn text_position_for_visual_cell_keeps_grapheme_boundaries() {
+        let text = "a👨‍👩‍👧‍👦⌨️e\u{0301}z";
+        for column in 0..=10 {
+            let position = text_position_for_visual_cell(text, 0, column, 40).unwrap();
+            assert!(
+                text.is_char_boundary(position.byte),
+                "byte {} must be utf8 boundary",
+                position.byte
+            );
+            assert!(
+                position.byte == 0
+                    || text.grapheme_indices(true).any(|(index, grapheme)| {
+                        index == position.byte || index + grapheme.len() == position.byte
+                    })
+                    || position.byte == text.len(),
+                "byte {} must be grapheme boundary in {text:?}",
+                position.byte
+            );
+        }
+        assert_eq!(
+            visual_row_ranges(text, 4).len(),
+            ratatui_wrapped_visual_rows(text, 4)
+        );
+    }
 }
 
 #[cfg(test)]

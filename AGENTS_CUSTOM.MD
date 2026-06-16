@@ -1,5 +1,6 @@
 # Agent Custom Notes
 
+- Ratatui `Paragraph::line_count` in 0.30 requires Cargo feature `unstable-rendered-line-info`; Mission Control transcript row parity depends on this feature plus direct `unicode-segmentation` for byte-offset-preserving grapheme boundaries.
 - ffgrep crash prevention: production `src/tools/grep.rs` must stay `rg`-first with bounded Rust fallback only; do not reintroduce an in-process content-search adapter. `fffind` remains local bounded Rust path search via `src/tools/fff.rs`.
 
 - Provider continuation requests can use `ProviderRequest::from_shared_conversation` to reuse base conversation storage; provider body builders must iterate with `conversation_items_iter()` because shared requests do not expose a contiguous `conversation_items()` slice.

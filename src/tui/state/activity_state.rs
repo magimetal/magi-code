@@ -4,6 +4,8 @@ use crate::output::{
 };
 use crate::tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators, transcript};
 use std::collections::VecDeque;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActiveToolTranscript {
@@ -216,15 +218,25 @@ fn task_label(task_key: &str, task: &serde_json::Value) -> String {
     bounded_transcript_label(&parts.join(PADDED_INLINE_SEPARATOR), 80)
 }
 
-pub(super) fn bounded_transcript_label(value: &str, max_chars: usize) -> String {
+pub(super) fn bounded_transcript_label(value: &str, max_width: usize) -> String {
     let sanitized = normalize_inline_separators(&transcript::sanitize_preview(value));
-    let mut chars = sanitized.chars();
-    let truncated: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{truncated}…")
-    } else {
-        truncated
+    if UnicodeWidthStr::width(sanitized.as_str()) <= max_width {
+        return sanitized;
     }
+    let ellipsis_width = UnicodeWidthStr::width("…");
+    let content_width = max_width.saturating_sub(ellipsis_width);
+    let mut truncated = String::new();
+    let mut width = 0usize;
+    for grapheme in sanitized.graphemes(true) {
+        let next_width = width.saturating_add(UnicodeWidthStr::width(grapheme));
+        if next_width > content_width {
+            break;
+        }
+        truncated.push_str(grapheme);
+        width = next_width;
+    }
+    truncated.push('…');
+    truncated
 }
 
 pub(super) fn activity_kind_text(kind: &ActivityKind) -> &'static str {
@@ -769,5 +781,25 @@ impl MissionControlState {
             }
             None => format!("{completed}/{total} complete"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_transcript_label_truncates_by_display_width() {
+        let label = bounded_transcript_label("👨‍👩‍👧‍👦⌨️e\u{0301}abcdef", 10);
+
+        assert!(UnicodeWidthStr::width(label.as_str()) <= 10, "{label}");
+        assert!(label.ends_with('…'), "{label}");
+        assert!(!label.contains('\u{fffd}'), "{label}");
+    }
+
+    #[test]
+    fn bounded_transcript_label_keeps_ascii_truncation_shape() {
+        assert_eq!(bounded_transcript_label("abcdef", 3), "ab…");
+        assert_eq!(bounded_transcript_label("abc", 3), "abc");
     }
 }
