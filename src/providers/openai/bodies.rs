@@ -320,7 +320,7 @@ fn append_conversation_item_as_response_input(
                     return;
                 }
             }
-            input.push(item.clone());
+            input.push(sanitize_codex_replayed_response_item(item));
         }
         ProviderConversationItem::ToolResult(result) => {
             if !has_function_call_output(input, &result.call_id) {
@@ -374,6 +374,17 @@ fn append_conversation_item_as_custom_response_input(
             }));
         }
     }
+}
+
+fn sanitize_codex_replayed_response_item(item: &Value) -> Value {
+    let mut item = item.clone();
+    if item.get("role").is_some()
+        && item.get("content") == Some(&Value::Null)
+        && let Value::Object(fields) = &mut item
+    {
+        fields.insert("content".to_string(), json!(" "));
+    }
+    item
 }
 
 fn sanitize_custom_stateless_response_item(item: &Value) -> Value {

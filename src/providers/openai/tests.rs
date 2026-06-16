@@ -538,6 +538,57 @@ fn codex_responses_body_keeps_replayed_response_item_metadata() {
 }
 
 #[test]
+fn codex_responses_body_replaces_null_content_on_replayed_chat_tool_call_items() {
+    let request = ProviderRequest::from_conversation(
+        "gpt-5",
+        vec![
+            ProviderConversationItem::Message(ChatMessage::user("inspect")),
+            ProviderConversationItem::ResponseItem(json!({
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_chat_prior",
+                    "type": "function",
+                    "function": {
+                        "name": "read",
+                        "arguments": "{\"path\":\"src/lib.rs\"}"
+                    }
+                }]
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call",
+                "call_id": "call_codex",
+                "name": "read",
+                "arguments": "{\"path\":\"a.txt\"}",
+                "status": "completed"
+            })),
+            ProviderConversationItem::ResponseItem(json!({
+                "type": "function_call_output",
+                "call_id": "call_codex",
+                "output": "file contents"
+            })),
+        ],
+    );
+
+    let body = codex_responses_body("gpt-5", &request);
+    let input = body["input"].as_array().unwrap();
+
+    assert_eq!(input[1]["role"], "assistant");
+    assert_eq!(input[1]["content"], " ");
+    assert_eq!(input[1]["tool_calls"][0]["id"], "call_chat_prior");
+    assert_eq!(input[2]["type"], "function_call");
+    assert_eq!(input[2]["call_id"], "call_codex");
+    assert_eq!(input[2]["arguments"], "{\"path\":\"a.txt\"}");
+    assert_eq!(input[3]["type"], "function_call_output");
+    assert_eq!(input[3]["call_id"], "call_codex");
+    assert!(
+        input
+            .iter()
+            .all(|item| item.get("content") != Some(&Value::Null))
+    );
+}
+
+#[test]
 fn custom_responses_failure_diagnostic_redacts_secrets() {
     let api_key = "runtime-header-secret";
     let body_secret = ["sk", "fakeKeyOnlyForRedactionCoverage123"].join("-");

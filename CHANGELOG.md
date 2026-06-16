@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Mission Control TUI scrollview desync and transcript-card border corruption caused by char-based width/height calculations diverging from Ratatui's grapheme-cluster renderer. Transcript row counts now use `Paragraph::line_count(width)`, selection math advances by grapheme boundaries, and fake card borders segment by graphemes before padding. Tab and all control characters are now filtered to match Ratatui's `Span::styled_graphemes`. Activity labels truncate by display width instead of char count, and `parallel_subagents` previews parse JSON to render summary metadata instead of raw escaped newline strings.
+- Fixed Codex Responses replay of chat-completions assistant tool-call messages after model switches by sanitizing `content: null` assistant items to a blank text value before sending replay input.
 - Recovered interrupted provider turns after stream idle timeouts as failed-turn summaries during session replay, preventing incomplete historical tool state from blocking later continuation requests.
 - Added a bounded provider response-header wait so stuck provider requests fail with a timeout instead of hanging indefinitely.
 
