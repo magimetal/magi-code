@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added experimental TUI v2 redesign (`--tui-experimental` flag) with a parallel `src/tui2/` module alongside the existing Mission Control TUI. Includes vertical tab navigation (Workspaces, Nexus) via ratatui-comfy-tabs, a workspace management system with folder/git-repo selection via ratatui-cheese widgets, persisted workspace lists in `workspaces.json`, and git worktree detection with a collapsible sidebar. The existing `--tui` remains unchanged and default.
 
+### Changed
+
+- Migrated the `claude-code` provider from the `claude -p` subprocess bridge to direct Anthropic Messages API HTTP calls using Claude subscription OAuth credentials, adding OAuth credential discovery/refresh, structured `tool_use`/`tool_result` round-trips, real Anthropic model aliases, and redacted auth debug output.
+
 ### Fixed
 
 - Fixed Mission Control TUI scrollview desync and transcript-card border corruption caused by char-based width/height calculations diverging from Ratatui's grapheme-cluster renderer. Transcript row counts now use `Paragraph::line_count(width)`, selection math advances by grapheme boundaries, and fake card borders segment by graphemes before padding. Tab and all control characters are now filtered to match Ratatui's `Span::styled_graphemes`. Activity labels truncate by display width instead of char count, and `parallel_subagents` previews parse JSON to render summary metadata instead of raw escaped newline strings.

@@ -8,7 +8,7 @@ use crate::{
     providers::{
         AnthropicProvider, CLAUDE_CODE_PROVIDER, ClaudeCodeProvider, CodexRefreshedAuth,
         OPENAI_CODEX_PROVIDER, OpenAiCodexProvider, OpenAiCompatibleProvider, Provider,
-        ProviderSelection, ReqwestHttpTransport, ToolCall,
+        ProviderSelection, ReqwestHttpTransport, ToolCall, claude_code::auth::ClaudeCodeAuth,
     },
     sessions::Session,
 };
@@ -137,7 +137,7 @@ fn custom_provider_from_config<T>(
 pub(crate) fn provider_from_selection(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
-    cwd: &Path,
+    _cwd: &Path,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
     let auth = config.require_auth()?;
@@ -179,14 +179,22 @@ pub(crate) fn provider_from_selection(
         (crate::providers::ANTHROPIC_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
             "provider 'anthropic' requires Anthropic API-key auth; refusing no-auth configuration"
         ),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::NoAuth) => Ok(Arc::new(
-            ClaudeCodeProvider::new(selection.model.clone(), cwd.to_path_buf()),
-        )),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { .. }) => anyhow::bail!(
-            "provider 'claude-code' uses Claude Code CLI subscription auth; refusing API-key auth to avoid accidental API billing"
-        ),
-        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => anyhow::bail!(
-            "provider 'claude-code' uses user-managed Claude Code CLI auth; magi-code does not store or forward OAuth credentials"
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::OAuth { .. }) => {
+            Ok(Arc::new(ClaudeCodeProvider::new(
+                selection.model.clone(),
+                ClaudeCodeAuth::resolve_oauth()?,
+                ReqwestHttpTransport,
+            )))
+        }
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::ApiKey { key }) => {
+            Ok(Arc::new(ClaudeCodeProvider::new(
+                selection.model.clone(),
+                ClaudeCodeAuth::ApiKey { key },
+                ReqwestHttpTransport,
+            )))
+        }
+        (CLAUDE_CODE_PROVIDER, ProviderCredential::NoAuth) => anyhow::bail!(
+            "provider 'claude-code' requires Claude Code OAuth credentials from Keychain/~/.claude or explicit provider-keyed API-key auth; API-key fallback bills Anthropic API credits"
         ),
         (provider_id, ProviderCredential::ApiKey { key }) => {
             let Some(custom) = selected_custom_provider else {
@@ -714,7 +722,28 @@ mod primary_agent_tests {
     }
 
     #[test]
-    fn provider_from_selection_constructs_claude_code_provider() {
+    fn provider_from_selection_constructs_claude_code_provider_with_api_key() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = EffectiveConfig {
+            provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
+            model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
+            no_color: false,
+            file_autocomplete_respects_gitignore: true,
+            custom_providers: BTreeMap::new(),
+            thinking_level: crate::thinking::ThinkingLevel::Default,
+            api_key: None,
+            auth: Some(ProviderCredential::ApiKey {
+                key: "api-key".to_string(),
+            }),
+            paths: McPaths::from_root(temp.path().join("mc")),
+        };
+        let selection = ProviderSelection::from_config(&config).unwrap();
+
+        let _provider = provider_from_selection(&config, &selection, temp.path()).unwrap();
+    }
+
+    #[test]
+    fn claude_code_rejects_no_auth_credential() {
         let temp = tempfile::TempDir::new().unwrap();
         let config = EffectiveConfig {
             provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
@@ -727,46 +756,20 @@ mod primary_agent_tests {
             auth: Some(ProviderCredential::NoAuth),
             paths: McPaths::from_root(temp.path().join("mc")),
         };
-        let selection = ProviderSelection::from_config(&config).unwrap();
+        let selection = ProviderSelection {
+            provider: crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
+            model: crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string(),
+        };
 
-        let _provider = provider_from_selection(&config, &selection, temp.path()).unwrap();
-    }
+        let error = match provider_from_selection(&config, &selection, temp.path()) {
+            Ok(_) => panic!("claude-code accepted no-auth credential"),
+            Err(error) => error.to_string(),
+        };
 
-    #[test]
-    fn claude_code_rejects_api_key_and_oauth_credentials() {
-        let temp = tempfile::TempDir::new().unwrap();
-        for auth in [
-            ProviderCredential::ApiKey {
-                key: "api-key".to_string(),
-            },
-            ProviderCredential::OAuth {
-                access: "oauth".to_string(),
-                account_id: None,
-            },
-        ] {
-            let config = EffectiveConfig {
-                provider: Some(crate::providers::CLAUDE_CODE_PROVIDER.to_string()),
-                model: Some(crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string()),
-                no_color: false,
-                file_autocomplete_respects_gitignore: true,
-                custom_providers: BTreeMap::new(),
-                thinking_level: crate::thinking::ThinkingLevel::Default,
-                api_key: None,
-                auth: Some(auth),
-                paths: McPaths::from_root(temp.path().join("mc")),
-            };
-            let selection = ProviderSelection {
-                provider: crate::providers::CLAUDE_CODE_PROVIDER.to_string(),
-                model: crate::providers::DEFAULT_CLAUDE_CODE_MODEL.to_string(),
-            };
-
-            let error = match provider_from_selection(&config, &selection, temp.path()) {
-                Ok(_) => panic!("claude-code accepted unsupported credential"),
-                Err(error) => error.to_string(),
-            };
-
-            assert!(error.contains("claude-code"), "{error}");
-        }
+        assert!(
+            error.contains("requires Claude Code OAuth credentials"),
+            "{error}"
+        );
     }
 
     #[test]

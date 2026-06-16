@@ -19,8 +19,8 @@ use std::{collections::BTreeMap, collections::HashSet, fmt};
 
 pub(crate) const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 pub(crate) const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
-const DEFAULT_MAX_TOKENS: u64 = 4096;
+pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub(crate) const DEFAULT_MAX_TOKENS: u64 = 4096;
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 
@@ -129,6 +129,14 @@ fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
 }
 
 pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) -> Value {
+    anthropic_messages_body_with_system_prefix(model, request, None)
+}
+
+pub(crate) fn anthropic_messages_body_with_system_prefix(
+    model: &str,
+    request: &ProviderRequest,
+    system_prefix: Option<&str>,
+) -> Value {
     let mut state = AnthropicBodyBuildState::default();
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
@@ -139,7 +147,7 @@ pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) ->
         "stream": request.stream,
         "messages": state.messages,
     });
-    let system = response_instructions(request);
+    let system = response_instructions_with_prefix(request, system_prefix);
     if !system.is_empty() {
         body["system"] = json!(system);
     }
@@ -147,6 +155,18 @@ pub(crate) fn anthropic_messages_body(model: &str, request: &ProviderRequest) ->
         body["tools"] = anthropic_tools_json(request.parallel_subagents_tool_enabled());
     }
     body
+}
+
+fn response_instructions_with_prefix(
+    request: &ProviderRequest,
+    system_prefix: Option<&str>,
+) -> String {
+    let base = response_instructions(request);
+    match (system_prefix, base.is_empty()) {
+        (Some(prefix), false) => format!("{prefix}\n\n{base}"),
+        (Some(prefix), true) => prefix.to_string(),
+        (None, _) => base,
+    }
 }
 
 #[derive(Default)]

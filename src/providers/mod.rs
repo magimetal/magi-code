@@ -1,5 +1,5 @@
 mod anthropic;
-mod claude_code;
+pub(crate) mod claude_code;
 mod error;
 mod openai;
 mod openai_stream;

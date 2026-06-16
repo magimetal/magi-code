@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | Repository-aware assistant | Runs from active working directory, discovers user/repo `AGENTS.md`, assembles prompt context, and streams provider responses. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
-| Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, local `claude-code` Claude Code CLI subscription bridge, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
+| Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, direct `claude-code` Anthropic Messages integration using Claude Code OAuth with API-key fallback, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.mc`; supports `MC_HOME` for isolated profiles/tests and non-secret settings in `settings.json`. | [Configuration](docs/features/configuration.md) |
 | Bounded tools | File read/write/edit/search, guarded shell execution, browser control, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
@@ -73,7 +73,7 @@ Connect provider from interactive shell or environment:
 ```sh
 ANTHROPIC_API_KEY="<ANTHROPIC_API_KEY>" magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --print "Reply with only: ok"
 
-# Claude Code subscription-backed local CLI path; auth stays in Claude Code.
+# Claude Code direct HTTP path; reads Claude Code OAuth from Keychain or ~/.claude.
 claude auth login
 magi-code --provider claude-code --model sonnet --print "Reply with only: ok"
 ```

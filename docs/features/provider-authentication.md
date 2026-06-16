@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Authenticate `openai-codex` with provider-keyed OAuth, use first-class Anthropic Messages API-key auth, use local Claude Code CLI subscription auth through `claude-code`, or configure OpenAI-compatible custom providers without mixing credential types.
+Authenticate `openai-codex` with provider-keyed OAuth, use first-class Anthropic Messages API-key auth, use direct Claude Code OAuth/API-key auth through `claude-code`, or configure OpenAI-compatible custom providers without mixing credential types.
 
 ## Details
 
@@ -34,22 +34,32 @@ Non-secret selected model example:
 
 Use `/model anthropic/<model-name>` after model catalog discovery. Missing Anthropic auth does not block Codex or custom provider catalogs.
 
-### Claude Code CLI subscription provider: `claude-code`
+### Claude Code direct provider: `claude-code`
 
-`claude-code` is a separate, experimental local subprocess provider for users who already have Claude Code installed and authenticated. It runs the official Claude Code CLI in headless stream-json print mode:
+`claude-code` is a direct blocking Anthropic Messages API provider that uses Claude Code OAuth credentials first. It does not spawn `claude -p` for provider execution.
 
 ```sh
 claude auth login
 magi-code --provider claude-code --model sonnet --print "Reply with only: ok"
 ```
 
-Auth is user-managed by Claude Code. magi-code does not read Claude credential files, browser cookies, keychains, npm internals, or OAuth token stores. If `CLAUDE_CODE_OAUTH_TOKEN` is present in the process environment, it is inherited by the child `claude` process but never stored or logged by magi-code.
+Credential priority:
 
-`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `MC_API_KEY`, and `--api-key` are ignored for `claude-code`; API-key env vars are removed from the child process environment to avoid accidental API-credit billing. Use `anthropic` when you want Anthropic API-key/API-credit billing.
+1. macOS Keychain service `Claude Code-credentials`.
+2. `~/.claude/.credentials.json` with Claude Code `claudeAiOauth` access/refresh tokens.
+3. Explicit provider-keyed API-key fallback in `~/.mc/auth.json` or `$MC_HOME/auth.json`:
 
-First implementation is text-only. It does not advertise magi-code tools to Claude Code, does not let nested Claude Code execute tools, and fails closed on Claude Code tool/permission events. Public third-party subscription-backed automation may require Anthropic approval; this provider is local opt-in and does not claim Anthropic approval.
+```json
+{
+  "claude-code": { "type": "api_key", "key": "<ANTHROPIC_API_KEY>" }
+}
+```
 
-Static model aliases are available through `/model`: `claude-code/sonnet`, `claude-code/opus`, and `claude-code/haiku`. Actual availability is controlled by your installed Claude Code CLI.
+OAuth refresh is transparent before requests. File-source refresh writes back to `~/.claude/.credentials.json` with owner-only permissions; Keychain-source refresh is read-only for this version. If Keychain refresh-token rotation breaks later runs, run `claude auth login` again.
+
+API-key fallback bills Anthropic API credits. It is not Claude Code subscription access. `--api-key`, `MC_API_KEY`, `OPENAI_API_KEY`, and ambient `ANTHROPIC_API_KEY` do not satisfy `claude-code`; only the explicit provider-keyed `claude-code` auth record is used for API-key fallback.
+
+Static model aliases are available through `/model`: `claude-code/sonnet`, `claude-code/opus`, and `claude-code/haiku`. Direct requests map them to Anthropic model ids `claude-sonnet-4-5-20250929`, `claude-opus-4-8`, and `claude-haiku-4-5-20251001`.
 
 ### Custom OpenAI-compatible providers
 

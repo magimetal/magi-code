@@ -237,16 +237,26 @@ pub fn load_aggregated_catalog(
     load_aggregated_catalog_with_models_dev(paths, preference, &mut models_dev)
 }
 
+pub(crate) fn resolve_claude_code_model_alias(model: &str) -> String {
+    match model.strip_prefix("claude-code/").unwrap_or(model) {
+        // Anthropic docs search verified these direct Messages model ids on 2026-06-16.
+        "sonnet" => "claude-sonnet-4-5-20250929".to_string(),
+        "opus" => "claude-opus-4-8".to_string(),
+        "haiku" => "claude-haiku-4-5-20251001".to_string(),
+        other => other.to_string(),
+    }
+}
+
 pub(crate) fn claude_code_static_catalog() -> Vec<ModelCatalogEntry> {
     ["sonnet", "opus", "haiku"]
         .into_iter()
         .map(|model| {
             let mut entry = ModelCatalogEntry::new(providers::CLAUDE_CODE_PROVIDER, model);
             entry.display_name = Some(format!("Claude Code {model}"));
-            entry.description = Some(
-                "Claude Code CLI local model alias; auth and model availability are managed by Claude Code"
-                    .to_string(),
-            );
+            let resolved = resolve_claude_code_model_alias(model);
+            entry.description = Some(format!(
+                "Claude Code direct Anthropic Messages alias; sends model id {resolved}. OAuth uses Claude Code subscription credentials; API-key fallback bills Anthropic API credits"
+            ));
             entry
         })
         .collect()
@@ -1108,6 +1118,27 @@ mod tests {
             Some(providers::CLAUDE_CODE_PROVIDER)
         );
         assert_eq!(saved.selected_model.model.as_deref(), Some("sonnet"));
+    }
+
+    #[test]
+    fn claude_code_model_aliases_resolve_to_real_anthropic_model_ids() {
+        assert_eq!(
+            resolve_claude_code_model_alias("sonnet"),
+            "claude-sonnet-4-5-20250929"
+        );
+        assert_eq!(resolve_claude_code_model_alias("opus"), "claude-opus-4-8");
+        assert_eq!(
+            resolve_claude_code_model_alias("haiku"),
+            "claude-haiku-4-5-20251001"
+        );
+        assert_eq!(
+            resolve_claude_code_model_alias("claude-code/sonnet"),
+            "claude-sonnet-4-5-20250929"
+        );
+        assert_eq!(
+            resolve_claude_code_model_alias("custom-model"),
+            "custom-model"
+        );
     }
 
     #[test]
