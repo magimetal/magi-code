@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.36.0`
+
+`v0.36.0` is a minor release because it adds the experimental TUI v2 workspace redesign and ships notable Claude Code provider, Mission Control rendering, replay, and provider timeout fixes while preserving existing stable CLI behavior.
+
+Before tagging `v0.36.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.36.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.36.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.36.0` changelog calls out:
+   - Experimental TUI v2 (`--tui-experimental`) with Workspaces/Nexus tabs, workspace persistence, folder/git-repo selection, and git worktree detection.
+   - `claude-code` provider migration from `claude -p` subprocess bridging to direct Anthropic Messages API HTTP using Claude subscription OAuth credentials.
+   - Anthropic failed-tool continuation fallback content and surfaced `ffgrep` diagnostics for empty raw tool output.
+   - Mission Control transcript row, selection, border, control-character, activity-label, and `parallel_subagents` preview rendering fixes aligned with Ratatui grapheme behavior.
+   - Codex Responses replay sanitization for `content: null` assistant tool-call messages after model switches.
+   - Interrupted provider turn recovery after stream idle timeouts and bounded provider response-header waits.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.36.0`.
+8. Publish a GitHub Release for `v0.36.0` using the changelog notes.
+
+Do not tag `v0.36.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.35.2`, or from a dirty working tree.
+
 ## Release `v0.35.2`
 
 `v0.35.2` is a patch release because it fixes multi-segment assistant text separation for Chat Completions providers and adds custom-provider catalog override support while preserving CLI, config, and session compatibility.
