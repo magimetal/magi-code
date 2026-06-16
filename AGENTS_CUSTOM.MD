@@ -68,6 +68,11 @@
 
 ## Mission Control TUI
 
+- Experimental TUI scaffold lives in `src/tui2/mod.rs` behind `--tui-experimental`; it intentionally reuses `crate::tui::{TuiSessionConfig, TuiEvent}` and `crate::tui::terminal::TerminalGuard` in place instead of extracting neutral contracts during Phase 1.
+- `src/tui2/mod.rs` vertical comfy-tabs rendering imports `ratatui_core::widgets::StatefulWidget`, so `Cargo.toml` needs direct `ratatui-core = "0.1.0"` alongside `ratatui-comfy-tabs`; transitive presence through `ratatui` is not enough for source imports.
+- `--tui-experimental` validation unit tests in `src/cli/mod.rs` use `tui_experimental` in test names so `cargo test -- --nocapture tui_experimental` and `rg 'fn.*tui_experimental' src/cli/mod.rs` find them.
+- `OutputEvent` status matching uses current variants: `UserPrompt { text }`, `AssistantComplete { text }`, `ToolStarted { label, .. }`, and `ToolResult { summary, .. }`; there is no `AssistantFinal` or `ToolStarted.summary` variant.
+
 - Mission Control controller boundaries now live under `src/tui/controller/`: `app.rs` owns app loop/actions, `drain.rs` owns TUI event draining/state application, `pacing.rs` owns redraw/input pacing and visual pacer, `git_refresh.rs` owns Git refresh coalescing, and `app_support.rs` owns modal row helpers/startup support.
 - TUI submit tests that call `tui_submit_command` directly should pass `CommandRegistry::mvp()`; `CommandRegistry::default()` has no built-ins and will classify slash commands as unsupported/provider prompts.
 - TUI Git refresh in `src/tui/mod.rs::refresh_git_pane` already runs on spawned worker threads and ignores stale `TuiEvent::GitRefresh` results by `pending_git_refresh_request_id`; timeout robustness for git subprocesses lives in `src/tui/git.rs::run_bounded_command`.

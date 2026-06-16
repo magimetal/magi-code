@@ -26,6 +26,7 @@ mod thinking;
 mod tool_display;
 mod tools;
 mod tui;
+mod tui2;
 mod update_check;
 
 // Intentional public API surface for the CLI crate:

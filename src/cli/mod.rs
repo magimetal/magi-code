@@ -88,6 +88,12 @@ pub struct CliArgs {
     )]
     pub tui: bool,
 
+    #[arg(
+        long = "tui-experimental",
+        help = "Launch experimental Mission Control TUI (redesign in progress)"
+    )]
+    pub tui_experimental: bool,
+
     #[arg(long, help = "Override model name")]
     pub model: Option<String>,
 
@@ -181,8 +187,8 @@ pub fn run(args: CliArgs) -> Result<()> {
         return Ok(());
     }
 
-    if args.tui {
-        return crate::tui::run_tui(TuiSessionConfig {
+    if args.tui || args.tui_experimental {
+        let tui_config = TuiSessionConfig {
             config,
             instructions,
             discovered_skills,
@@ -191,7 +197,12 @@ pub fn run(args: CliArgs) -> Result<()> {
             manager,
             active_session,
             cwd,
-        });
+        };
+        return if args.tui_experimental {
+            crate::tui2::run_tui(tui_config)
+        } else {
+            crate::tui::run_tui(tui_config)
+        };
     }
 
     print_summary(
@@ -221,8 +232,10 @@ fn validate_update_launch(args: &CliArgs) -> Result<()> {
     if args.print {
         anyhow::bail!("--update cannot be combined with --print; use one mode per invocation");
     }
-    if args.tui {
-        anyhow::bail!("--update cannot be combined with --tui; use one mode per invocation");
+    if args.tui || args.tui_experimental {
+        anyhow::bail!(
+            "--update cannot be combined with --tui or --tui-experimental; use one mode per invocation"
+        );
     }
     if args.continue_session {
         anyhow::bail!(
@@ -263,22 +276,35 @@ fn validate_update_launch(args: &CliArgs) -> Result<()> {
 }
 
 fn validate_tui_launch(args: &CliArgs) -> Result<()> {
-    if !args.tui {
+    if !args.tui && !args.tui_experimental {
         return Ok(());
     }
+    if args.tui && args.tui_experimental {
+        anyhow::bail!(
+            "--tui and --tui-experimental cannot be combined; use one TUI mode per invocation"
+        );
+    }
+    let mode = if args.tui_experimental {
+        "--tui-experimental"
+    } else {
+        "--tui"
+    };
     if args.print {
-        anyhow::bail!("--tui cannot be combined with --print; use one mode per invocation");
+        anyhow::bail!("{mode} cannot be combined with --print; use one mode per invocation");
+    }
+    if args.update {
+        anyhow::bail!("{mode} cannot be combined with --update; use one mode per invocation");
     }
     if !args.prompt.is_empty() {
         anyhow::bail!(
-            "--tui does not support trailing PROMPT arguments in the Phase 4 MVP; launch --tui and type the prompt in Mission Control"
+            "{mode} does not support trailing PROMPT arguments in the Phase 4 MVP; launch {mode} and type the prompt in Mission Control"
         );
     }
     let stdin_is_tty = io::stdin().is_terminal();
     let stdout_is_tty = io::stdout().is_terminal();
     if !stdin_is_tty || !stdout_is_tty {
         anyhow::bail!(
-            "--tui requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use"
+            "{mode} requires both stdin and stdout to be TTYs; use classic mode or --print for pipes/non-interactive use"
         );
     }
     Ok(())
@@ -384,6 +410,10 @@ mod tests {
         for (argv, expected) in [
             (vec!["magi-code", "--update", "--print"], "--print"),
             (vec!["magi-code", "--update", "--tui"], "--tui"),
+            (
+                vec!["magi-code", "--update", "--tui-experimental"],
+                "--tui-experimental",
+            ),
             (vec!["magi-code", "--update", "--continue"], "--continue"),
             (vec!["magi-code", "--update", "--resume", "abc"], "--resume"),
             (
@@ -415,14 +445,43 @@ mod tests {
     }
 
     #[test]
-    fn tui_launch_rejects_print_and_trailing_prompt_before_tty_gate() {
+    fn tui_launch_rejects_print_update_and_trailing_prompt_before_tty_gate() {
         let args = CliArgs::parse_from(["magi-code", "--tui", "--print"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
         assert!(err.contains("--tui cannot be combined with --print"));
 
+        let args = CliArgs::parse_from(["magi-code", "--tui", "--update"]);
+        let err = validate_tui_launch(&args).unwrap_err().to_string();
+        assert!(err.contains("--tui cannot be combined with --update"));
+
         let args = CliArgs::parse_from(["magi-code", "--tui", "hello"]);
         let err = validate_tui_launch(&args).unwrap_err().to_string();
         assert!(err.contains("does not support trailing PROMPT"));
+    }
+
+    #[test]
+    fn tui_experimental_launch_rejects_print_and_trailing_prompt_before_tty_gate() {
+        let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "--print"]);
+        let err = validate_tui_launch(&args).unwrap_err().to_string();
+        assert!(err.contains("--tui-experimental cannot be combined with --print"));
+
+        let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "hello"]);
+        let err = validate_tui_launch(&args).unwrap_err().to_string();
+        assert!(err.contains("--tui-experimental does not support trailing PROMPT"));
+    }
+
+    #[test]
+    fn tui_experimental_launch_rejects_tui_conflict_before_tty_gate() {
+        let args = CliArgs::parse_from(["magi-code", "--tui", "--tui-experimental"]);
+        let err = validate_tui_launch(&args).unwrap_err().to_string();
+        assert!(err.contains("--tui and --tui-experimental cannot be combined"));
+    }
+
+    #[test]
+    fn tui_experimental_launch_rejects_update_before_tty_gate() {
+        let args = CliArgs::parse_from(["magi-code", "--tui-experimental", "--update"]);
+        let err = validate_tui_launch(&args).unwrap_err().to_string();
+        assert!(err.contains("--tui-experimental cannot be combined with --update"));
     }
 
     #[test]

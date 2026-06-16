@@ -8,7 +8,7 @@ pub(crate) mod render;
 mod screens;
 mod sessions;
 pub(crate) mod state;
-mod terminal;
+pub(crate) mod terminal;
 mod theme;
 mod toast;
 mod transcript;
