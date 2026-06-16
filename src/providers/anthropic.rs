@@ -266,7 +266,7 @@ impl AnthropicBodyBuildState {
             vec![json!({
                 "type":"tool_result",
                 "tool_use_id": result.call_id,
-                "content": result.output,
+                "content": anthropic_tool_result_content(result),
                 "is_error": !result.success,
             })],
         );
@@ -286,6 +286,13 @@ impl AnthropicBodyBuildState {
         self.messages
             .push(json!({"role": role, "content": content}));
     }
+}
+
+fn anthropic_tool_result_content(result: &ProviderToolResult) -> String {
+    if !result.success && result.output.trim().is_empty() {
+        return "Tool failed with no output.".to_string();
+    }
+    result.output.clone()
 }
 
 fn anthropic_tool_input(arguments: &Value) -> Value {
@@ -773,7 +780,49 @@ mod tests {
             json!({"path":"a.txt"})
         );
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+        assert_eq!(body["messages"][2]["content"][0]["content"], "boom");
         assert_eq!(body["messages"][2]["content"][0]["is_error"], true);
+    }
+
+    #[test]
+    fn anthropic_request_failed_tool_result_empty_output_uses_fallback() {
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_response_items(vec![
+                json!({"type":"function_call","call_id":"call_1","name":"ffgrep","arguments":"{}"}),
+            ])
+            .with_tool_results(vec![ProviderToolResult {
+                call_id: "call_1".into(),
+                tool_name: "ffgrep".into(),
+                success: false,
+                output: "".into(),
+            }]);
+        let body = anthropic_messages_body("claude-test", &request);
+
+        assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+        assert_eq!(
+            body["messages"][2]["content"][0]["content"],
+            "Tool failed with no output."
+        );
+        assert_eq!(body["messages"][2]["content"][0]["is_error"], true);
+    }
+
+    #[test]
+    fn anthropic_request_successful_tool_result_empty_output_stays_empty() {
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_response_items(vec![
+                json!({"type":"function_call","call_id":"call_1","name":"ffgrep","arguments":"{}"}),
+            ])
+            .with_tool_results(vec![ProviderToolResult {
+                call_id: "call_1".into(),
+                tool_name: "ffgrep".into(),
+                success: true,
+                output: "".into(),
+            }]);
+        let body = anthropic_messages_body("claude-test", &request);
+
+        assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+        assert_eq!(body["messages"][2]["content"][0]["content"], "");
+        assert_eq!(body["messages"][2]["content"][0]["is_error"], false);
     }
 
     #[test]

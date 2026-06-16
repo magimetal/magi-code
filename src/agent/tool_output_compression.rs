@@ -14,6 +14,9 @@ pub(crate) fn provider_visible_tool_output(
     result: &ToolResult,
     settings: &ToolOutputCompressionSettings,
 ) -> String {
+    if let Some(output) = failed_tool_diagnostic_output(call, result) {
+        return output;
+    }
     if !settings.enabled || call.name != "bash" {
         return result.content.clone();
     }
@@ -280,6 +283,19 @@ fn first_interesting_lines(lines: &[&str], cap: usize) -> Vec<String> {
         .collect()
 }
 
+fn failed_tool_diagnostic_output(call: &ToolCall, result: &ToolResult) -> Option<String> {
+    if result.success || !result.content.trim().is_empty() || call.name != "ffgrep" {
+        return None;
+    }
+    metadata_string(&result.metadata, meta::STDERR)
+        .filter(|stderr| !stderr.trim().is_empty())
+        .or_else(|| {
+            metadata_string(&result.metadata, meta::STDOUT)
+                .filter(|stdout| !stdout.trim().is_empty())
+        })
+        .map(str::to_string)
+}
+
 fn metadata_string<'a>(metadata: &'a Value, key: &str) -> Option<&'a str> {
     metadata.get(key).and_then(Value::as_str)
 }
@@ -323,6 +339,14 @@ mod tests {
         }
     }
 
+    fn ffgrep_call(pattern: &str) -> ToolCall {
+        ToolCall {
+            id: "call_1".to_string(),
+            name: "ffgrep".to_string(),
+            arguments: json!({"pattern": pattern, "path": "."}),
+        }
+    }
+
     fn bash_result(
         stdout: &str,
         stderr: &str,
@@ -357,6 +381,25 @@ mod tests {
             &ToolSettings::default().output_compression,
         );
         assert_eq!(output, result.content);
+    }
+
+    #[test]
+    fn invalid_ffgrep_regex_provider_output_includes_diagnostic() {
+        let result = ToolResult {
+            tool_name: "ffgrep".to_string(),
+            success: false,
+            content: String::new(),
+            metadata: json!({
+                "stdout": "",
+                "stderr": "regex parse error:\n    [unterminated character class\n",
+            }),
+            display: ToolResultDisplay::default(),
+        };
+
+        let output = provider_visible_tool_output(&ffgrep_call("["), &result, &enabled());
+
+        assert!(output.contains("regex parse error"));
+        assert_eq!(result.content, "");
     }
 
     #[test]
