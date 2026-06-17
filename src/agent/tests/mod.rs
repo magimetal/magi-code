@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     context::project_provider_request_input_tokens,
     output::{ActivityKind, ActivityStatus},
-    providers::{ProviderEvent, ProviderToolResult},
+    providers::{ProviderConversationItem, ProviderEvent, ProviderToolResult},
     sessions::SessionEvent,
 };
 use serde_json::json;
@@ -345,6 +345,12 @@ impl Provider for ParentSubagentProvider {
 
 struct ParentSubagentMixedToolProvider {
     requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl ParentSubagentMixedToolProvider {
+    fn requests(&self) -> Vec<ProviderRequest> {
+        self.requests.lock().unwrap().clone()
+    }
 }
 
 impl Provider for ParentSubagentMixedToolProvider {

@@ -216,6 +216,10 @@ impl ConversationReplayBuilder {
                 self.flush_assistant_chunks();
                 self.push_tool_result(event);
             }
+            Some(SessionEventKind::ProviderContextItem) => {
+                self.flush_assistant_chunks();
+                self.push_provider_context_item(event);
+            }
             Some(SessionEventKind::Compaction | SessionEventKind::ReasoningSummary) => {}
             Some(SessionEventKind::TurnStatus) => {
                 if let Some(turn) = self.active_turn.as_mut()
@@ -440,6 +444,18 @@ impl ConversationReplayBuilder {
             },
             original_chars,
         );
+    }
+
+    fn push_provider_context_item(&mut self, event: &SessionEvent) {
+        let role = event.payload.get("role").and_then(Value::as_str);
+        let Some(content) = event.payload.get("content").and_then(Value::as_str) else {
+            self.push_legacy_note(event);
+            return;
+        };
+        match role {
+            Some("user") => self.push_message(ChatMessage::user(content)),
+            _ => self.push_legacy_note(event),
+        }
     }
 
     fn push_tool_result_item(&mut self, result: ProviderToolResult, original_chars: usize) {

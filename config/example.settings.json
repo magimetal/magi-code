@@ -73,6 +73,8 @@
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,
     "stderr_max_bytes": 8192,
+    "provider_context_injection": false,
+    "provider_context_max_bytes": 4096,
     "failure_policy": "warn",
     "before_tool": [
       {
@@ -85,7 +87,8 @@
       {
         "label": "audit-after",
         "command": "./scripts/magi-hook-after.sh",
-        "failure_policy": "ignore"
+        "failure_policy": "ignore",
+        "provider_context_injection": false
       }
     ]
   }

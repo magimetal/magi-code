@@ -81,6 +81,13 @@ impl AgentTurnState {
             .push(ProviderConversationItem::ToolResult(provider_result));
     }
 
+    pub(super) fn append_provider_context_items(
+        &mut self,
+        items: impl IntoIterator<Item = ProviderConversationItem>,
+    ) {
+        self.current_turn_items.extend(items);
+    }
+
     pub(super) fn finish_tool_iteration(&mut self) {
         self.current_assistant_segment.clear();
         self.current_assistant_replay_pending.clear();
@@ -153,6 +160,33 @@ mod tests {
 
         assert_eq!(error, "duplicate tool call suppressed");
         assert!(state.current_turn_items.is_empty());
+    }
+
+    #[test]
+    fn provider_context_items_append_after_tool_result() {
+        let mut state = AgentTurnState::default();
+        let call = read_call("call_1");
+        state.append_function_call_if_missing(&call);
+        state.append_tool_result(ProviderToolResult {
+            call_id: "call_1".to_string(),
+            tool_name: "read".to_string(),
+            success: true,
+            output: "file text".to_string(),
+        });
+        state.append_provider_context_items(vec![ProviderConversationItem::Message(
+            ChatMessage::user("injected"),
+        )]);
+
+        assert!(matches!(
+            &state.current_turn_items[1],
+            ProviderConversationItem::ToolResult(result) if result.output == "file text"
+        ));
+        assert!(matches!(
+            &state.current_turn_items[2],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "injected"
+        ));
     }
 
     #[test]

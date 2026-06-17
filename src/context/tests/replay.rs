@@ -233,6 +233,7 @@ fn full_conversation_replay_excludes_local_only_session_events() {
     for event_type in [
         "hook_diagnostic",
         "hook_lifecycle",
+        "hook_context_injection",
         "context_cache",
         "session_title",
         "diagnostic",
@@ -259,6 +260,52 @@ fn full_conversation_replay_excludes_local_only_session_events() {
     let material = conversation_cache_material("p", "m", "sys", &replay.items);
     assert!(material.contains("visible"));
     assert!(!material.contains("LOCAL_ONLY_MARKER"));
+}
+
+#[test]
+fn hook_context_injection_audit_is_local_only_but_provider_context_replays() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"start"})),
+        (
+            "tool_call",
+            json!({"id":"call_1","name":"read","arguments":{"path":"a.txt"}}),
+        ),
+        (
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file text"}}),
+        ),
+        (
+            "hook_context_injection",
+            json!({"status":"success","label":"audit","item_count":1,"byte_count":21}),
+        ),
+        (
+            "provider_context_item",
+            json!({"role":"user","content":"injected memory note"}),
+        ),
+        ("assistant_output", json!({"text":"done"})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+    let recent =
+        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
+
+    assert!(replay.items.windows(2).any(|pair| matches!(
+        (&pair[0], &pair[1]),
+        (
+            ProviderConversationItem::ToolResult(result),
+            ProviderConversationItem::Message(message),
+        ) if result.output == "file text" && message.content == "injected memory note"
+    )));
+    assert!(material.contains("injected memory note"));
+    assert!(recent.contains("injected memory note"));
+    assert!(!material.contains("hook_context_injection"));
+    assert!(!recent.contains("hook_context_injection"));
 }
 
 #[test]

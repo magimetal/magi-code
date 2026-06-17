@@ -252,6 +252,94 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
 }
 
 #[test]
+fn after_hook_provider_context_reaches_next_request_and_session_replay() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "hello").unwrap();
+    std::fs::write(
+        temp.path().join("hook.out"),
+        r#"{"context_items":[{"role":"user","content":"hook memory note"}]}"#,
+    )
+    .unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_1"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            provider_context_injection: true,
+            after_tool: vec![crate::config::HookDefinition {
+                label: Some("memory".into()),
+                command: "cat hook.out".into(),
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_inner(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: Some(&hooks),
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: crate::output::InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let continuation = requests[1].conversation_items();
+    assert!(continuation.windows(2).any(|pair| matches!(
+        (&pair[0], &pair[1]),
+        (
+            ProviderConversationItem::ToolResult(result),
+            ProviderConversationItem::Message(message),
+        ) if result.call_id == "call_1" && message.content == "hook memory note"
+    )));
+    let events = session.read_events().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event.event_type == "hook_context_injection")
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event.event_type == "provider_context_item"
+                && event.payload["content"] == "hook memory note")
+    );
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(replay.items.windows(2).any(|pair| matches!(
+        (&pair[0], &pair[1]),
+        (
+            ProviderConversationItem::ToolResult(result),
+            ProviderConversationItem::Message(message),
+        ) if result.call_id == "call_1" && message.content == "hook memory note"
+    )));
+}
+
+#[test]
 fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
     let temp = tempfile::TempDir::new().unwrap();
     let target = temp.path().join("blocked.txt");

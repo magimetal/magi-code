@@ -4,7 +4,7 @@ use crate::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         ToolDispatchContext, is_credential_like_key, redact_sensitive_text,
     },
-    providers::ToolCall,
+    providers::{ChatMessage, ProviderConversationItem, ToolCall},
     shell::runtime::{self, ShellStdin},
     tools::{
         ToolResult, ToolSettings,
@@ -38,6 +38,7 @@ const HOOK_SCHEMA_VERSION: u8 = 1;
 const HOOK_PAYLOAD_REF_HARD_MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_AFFECTED_PATHS: usize = 16;
 const MAX_AFFECTED_PATH_CHARS: usize = 1024;
+const HOOK_PROVIDER_CONTEXT_SCHEMA_VERSION: u8 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HookPhase {
@@ -175,6 +176,83 @@ impl HookLifecycleRecord {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookContextInjectionStatus {
+    Success,
+    InvalidJson,
+    InvalidShape,
+    UnsupportedRole,
+    EmptyContent,
+    OverLimit,
+    HookFailed,
+}
+
+impl HookContextInjectionStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::InvalidJson => "invalid_json",
+            Self::InvalidShape => "invalid_shape",
+            Self::UnsupportedRole => "unsupported_role",
+            Self::EmptyContent => "empty_content",
+            Self::OverLimit => "over_limit",
+            Self::HookFailed => "hook_failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HookContextInjectionRecord {
+    pub(crate) phase: HookPhase,
+    pub(crate) label: String,
+    pub(crate) target_tool: String,
+    pub(crate) status: HookContextInjectionStatus,
+    pub(crate) item_count: usize,
+    pub(crate) byte_count: usize,
+    pub(crate) max_bytes: usize,
+    pub(crate) hook_index: usize,
+}
+
+struct HookContextInjectionRecordInput<'a> {
+    phase: HookPhase,
+    call: &'a ToolCall,
+    hook: &'a HookDefinition,
+    hook_index: usize,
+    status: HookContextInjectionStatus,
+    item_count: usize,
+    byte_count: usize,
+    max_bytes: usize,
+}
+
+impl HookContextInjectionRecord {
+    fn new(input: HookContextInjectionRecordInput<'_>) -> Self {
+        Self {
+            phase: input.phase,
+            label: redact_sensitive_text(&input.hook.effective_label()),
+            target_tool: redact_sensitive_text(&input.call.name),
+            status: input.status,
+            item_count: input.item_count,
+            byte_count: input.byte_count,
+            max_bytes: input.max_bytes,
+            hook_index: input.hook_index,
+        }
+    }
+
+    pub(crate) fn to_session_payload(&self) -> Value {
+        json!({
+            "schema_version": HOOK_PROVIDER_CONTEXT_SCHEMA_VERSION,
+            "phase": self.phase.as_str(),
+            "label": self.label,
+            "target_tool": self.target_tool,
+            "status": self.status.as_str(),
+            "item_count": self.item_count,
+            "byte_count": self.byte_count,
+            "max_bytes": self.max_bytes,
+            "hook_index": self.hook_index,
+        })
+    }
+}
+
 fn bounded_lifecycle_message(message: &str) -> String {
     let redacted = redact_sensitive_text(message);
     let mut chars = redacted.chars();
@@ -240,6 +318,8 @@ pub(crate) struct HookOutcome {
     pub(crate) action: HookAction,
     pub(crate) diagnostics: Vec<HookDiagnostic>,
     pub(crate) lifecycle_records: Vec<HookLifecycleRecord>,
+    pub(crate) context_items: Vec<ProviderConversationItem>,
+    pub(crate) context_injection_records: Vec<HookContextInjectionRecord>,
 }
 
 impl HookOutcome {
@@ -251,6 +331,8 @@ impl HookOutcome {
             action: HookAction::Continue,
             diagnostics,
             lifecycle_records,
+            context_items: Vec::new(),
+            context_injection_records: Vec::new(),
         }
     }
 }
@@ -517,6 +599,8 @@ impl HookRuntime {
         };
         let mut diagnostics = Vec::new();
         let mut lifecycle_records = Vec::new();
+        let mut context_items = Vec::new();
+        let mut context_injection_records = Vec::new();
         for (index, hook) in hooks
             .iter()
             .enumerate()
@@ -533,7 +617,23 @@ impl HookRuntime {
                     result.is_some(),
                     "prompt canceled".to_string(),
                 );
-                return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+                if phase == HookPhase::After
+                    && hook.effective_provider_context_injection(&self.settings)
+                {
+                    context_injection_records.push(hook_failed_context_injection_record(
+                        phase,
+                        call,
+                        hook,
+                        index,
+                        hook.effective_provider_context_max_bytes(&self.settings),
+                    ));
+                }
+                return self.apply_policy(
+                    diagnostic,
+                    diagnostics,
+                    lifecycle_records,
+                    context_injection_records,
+                );
             }
             let activity = self.hook_activity(context, phase, call, hook, index);
             let started_record = HookLifecycleRecord::started(
@@ -561,7 +661,23 @@ impl HookRuntime {
                         );
                         lifecycle_records.push(started_record.failed(&diagnostic, None));
                         emit_hook_activity_failed(&activity, phase, call, &diagnostic);
-                        return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+                        if phase == HookPhase::After
+                            && hook.effective_provider_context_injection(&self.settings)
+                        {
+                            context_injection_records.push(hook_failed_context_injection_record(
+                                phase,
+                                call,
+                                hook,
+                                index,
+                                hook.effective_provider_context_max_bytes(&self.settings),
+                            ));
+                        }
+                        return self.apply_policy(
+                            diagnostic,
+                            diagnostics,
+                            lifecycle_records,
+                            context_injection_records,
+                        );
                     }
                 };
             let payload_text = payload_artifacts.stdin_json.clone();
@@ -580,12 +696,28 @@ impl HookRuntime {
                 );
                 lifecycle_records.push(started_record.failed(&diagnostic, None));
                 emit_hook_activity_failed(&activity, phase, call, &diagnostic);
+                if phase == HookPhase::After
+                    && hook.effective_provider_context_injection(&self.settings)
+                {
+                    context_injection_records.push(hook_failed_context_injection_record(
+                        phase,
+                        call,
+                        hook,
+                        index,
+                        hook.effective_provider_context_max_bytes(&self.settings),
+                    ));
+                }
                 let policy = hook.failure_policy.unwrap_or(self.settings.failure_policy);
                 match policy {
                     HookFailurePolicy::Ignore => {}
                     HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                     HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                        return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+                        return self.apply_policy(
+                            diagnostic,
+                            diagnostics,
+                            lifecycle_records,
+                            context_injection_records,
+                        );
                     }
                 }
                 continue;
@@ -598,11 +730,47 @@ impl HookRuntime {
                 context.map(|context| &context.cancellation),
             ) {
                 Ok(run) if run.success() => {
+                    if phase == HookPhase::After
+                        && hook.effective_provider_context_injection(&self.settings)
+                    {
+                        let max_bytes = hook.effective_provider_context_max_bytes(&self.settings);
+                        let parsed = parse_provider_context_stdout(&run.stdout, max_bytes);
+                        context_injection_records.push(HookContextInjectionRecord::new(
+                            HookContextInjectionRecordInput {
+                                phase,
+                                call,
+                                hook,
+                                hook_index: index,
+                                status: parsed.status,
+                                item_count: parsed.items.len(),
+                                byte_count: parsed.byte_count,
+                                max_bytes,
+                            },
+                        ));
+                        context_items.extend(parsed.items);
+                    }
                     lifecycle_records
                         .push(started_record.success(Some(run_started.elapsed().as_millis())));
                     emit_hook_activity_success(&activity, phase, call);
                 }
                 Ok(run) => {
+                    if phase == HookPhase::After
+                        && hook.effective_provider_context_injection(&self.settings)
+                    {
+                        let max_bytes = hook.effective_provider_context_max_bytes(&self.settings);
+                        context_injection_records.push(HookContextInjectionRecord::new(
+                            HookContextInjectionRecordInput {
+                                phase,
+                                call,
+                                hook,
+                                hook_index: index,
+                                status: HookContextInjectionStatus::HookFailed,
+                                item_count: 0,
+                                byte_count: 0,
+                                max_bytes,
+                            },
+                        ));
+                    }
                     let diagnostic = self.diagnostic(
                         phase,
                         call,
@@ -620,11 +788,33 @@ impl HookRuntime {
                         HookFailurePolicy::Ignore => {}
                         HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                         HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                            return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+                            return self.apply_policy(
+                                diagnostic,
+                                diagnostics,
+                                lifecycle_records,
+                                context_injection_records,
+                            );
                         }
                     }
                 }
                 Err(error) => {
+                    if phase == HookPhase::After
+                        && hook.effective_provider_context_injection(&self.settings)
+                    {
+                        let max_bytes = hook.effective_provider_context_max_bytes(&self.settings);
+                        context_injection_records.push(HookContextInjectionRecord::new(
+                            HookContextInjectionRecordInput {
+                                phase,
+                                call,
+                                hook,
+                                hook_index: index,
+                                status: HookContextInjectionStatus::HookFailed,
+                                item_count: 0,
+                                byte_count: 0,
+                                max_bytes,
+                            },
+                        ));
+                    }
                     let diagnostic = self.diagnostic(
                         phase,
                         call,
@@ -642,13 +832,24 @@ impl HookRuntime {
                         HookFailurePolicy::Ignore => {}
                         HookFailurePolicy::Warn => diagnostics.push(diagnostic),
                         HookFailurePolicy::Block | HookFailurePolicy::Fail => {
-                            return self.apply_policy(diagnostic, diagnostics, lifecycle_records);
+                            return self.apply_policy(
+                                diagnostic,
+                                diagnostics,
+                                lifecycle_records,
+                                context_injection_records,
+                            );
                         }
                     }
                 }
             }
         }
-        HookOutcome::continue_with(diagnostics, lifecycle_records)
+        HookOutcome {
+            action: HookAction::Continue,
+            diagnostics,
+            lifecycle_records,
+            context_items,
+            context_injection_records,
+        }
     }
 
     fn hook_activity(
@@ -679,22 +880,39 @@ impl HookRuntime {
         diagnostic: HookDiagnostic,
         mut diagnostics: Vec<HookDiagnostic>,
         lifecycle_records: Vec<HookLifecycleRecord>,
+        context_injection_records: Vec<HookContextInjectionRecord>,
     ) -> HookOutcome {
         match diagnostic.policy {
-            HookFailurePolicy::Ignore => HookOutcome::continue_with(diagnostics, lifecycle_records),
+            HookFailurePolicy::Ignore => HookOutcome {
+                action: HookAction::Continue,
+                diagnostics,
+                lifecycle_records,
+                context_items: Vec::new(),
+                context_injection_records,
+            },
             HookFailurePolicy::Warn => {
                 diagnostics.push(diagnostic);
-                HookOutcome::continue_with(diagnostics, lifecycle_records)
+                HookOutcome {
+                    action: HookAction::Continue,
+                    diagnostics,
+                    lifecycle_records,
+                    context_items: Vec::new(),
+                    context_injection_records,
+                }
             }
             HookFailurePolicy::Block => HookOutcome {
                 action: HookAction::Block(diagnostic),
                 diagnostics,
                 lifecycle_records,
+                context_items: Vec::new(),
+                context_injection_records,
             },
             HookFailurePolicy::Fail => HookOutcome {
                 action: HookAction::Fail(diagnostic),
                 diagnostics,
                 lifecycle_records,
+                context_items: Vec::new(),
+                context_injection_records,
             },
         }
     }
@@ -851,7 +1069,7 @@ impl HookRuntime {
                 Ok(Err(error)) => stdin_error = Some(error),
             }
         }
-        let (_stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
+        let (stdout, stdout_reader_timed_out) = recv_pipe_reader_with_timeout(&stdout_receiver);
         let (_stderr, stderr_reader_timed_out) = recv_pipe_reader_with_timeout(&stderr_receiver);
         let mut reader_warnings = Vec::new();
         if stdout_reader_timed_out {
@@ -874,6 +1092,7 @@ impl HookRuntime {
                 .is_some_and(|status| status.success())
                 && !timed_out,
             timed_out,
+            stdout,
             stdout_truncated: stdout_truncated.load(Ordering::Relaxed),
             stderr_truncated: stderr_truncated.load(Ordering::Relaxed),
             cleanup_warning,
@@ -886,6 +1105,7 @@ impl HookRuntime {
 struct HookRun {
     exit_code: Option<i32>,
     exited_successfully: bool,
+    stdout: String,
     timed_out: bool,
     stdout_truncated: bool,
     stderr_truncated: bool,
@@ -898,6 +1118,7 @@ impl HookRun {
         Self {
             exit_code: None,
             exited_successfully: false,
+            stdout: String::new(),
             timed_out: false,
             stdout_truncated: false,
             stderr_truncated: false,
@@ -950,6 +1171,115 @@ impl HookRun {
             "hook exited with status {:?}; stdout/stderr suppressed",
             self.exit_code
         )
+    }
+}
+
+fn hook_failed_context_injection_record(
+    phase: HookPhase,
+    call: &ToolCall,
+    hook: &HookDefinition,
+    hook_index: usize,
+    max_bytes: usize,
+) -> HookContextInjectionRecord {
+    HookContextInjectionRecord::new(HookContextInjectionRecordInput {
+        phase,
+        call,
+        hook,
+        hook_index,
+        status: HookContextInjectionStatus::HookFailed,
+        item_count: 0,
+        byte_count: 0,
+        max_bytes,
+    })
+}
+
+struct ProviderContextParseResult {
+    status: HookContextInjectionStatus,
+    items: Vec<ProviderConversationItem>,
+    byte_count: usize,
+}
+
+fn parse_provider_context_stdout(stdout: &str, max_bytes: usize) -> ProviderContextParseResult {
+    let parsed = match serde_json::from_str::<Value>(stdout) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::InvalidJson,
+                items: Vec::new(),
+                byte_count: 0,
+            };
+        }
+    };
+    let Some(context_items) = parsed.get("context_items").and_then(Value::as_array) else {
+        return ProviderContextParseResult {
+            status: HookContextInjectionStatus::InvalidShape,
+            items: Vec::new(),
+            byte_count: 0,
+        };
+    };
+    if context_items.is_empty() {
+        return ProviderContextParseResult {
+            status: HookContextInjectionStatus::InvalidShape,
+            items: Vec::new(),
+            byte_count: 0,
+        };
+    }
+
+    let mut byte_count = 0usize;
+    let mut items = Vec::with_capacity(context_items.len());
+    for item in context_items {
+        let Some(object) = item.as_object() else {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::InvalidShape,
+                items: Vec::new(),
+                byte_count: 0,
+            };
+        };
+        let Some(role) = object.get("role").and_then(Value::as_str) else {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::InvalidShape,
+                items: Vec::new(),
+                byte_count: 0,
+            };
+        };
+        if role != "user" {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::UnsupportedRole,
+                items: Vec::new(),
+                byte_count: 0,
+            };
+        }
+        let Some(content) = object.get("content").and_then(Value::as_str) else {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::InvalidShape,
+                items: Vec::new(),
+                byte_count: 0,
+            };
+        };
+        if content.trim().is_empty() {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::EmptyContent,
+                items: Vec::new(),
+                byte_count: 0,
+            };
+        }
+        byte_count = byte_count.saturating_add(content.len());
+        if byte_count > max_bytes {
+            return ProviderContextParseResult {
+                status: HookContextInjectionStatus::OverLimit,
+                items: Vec::new(),
+                byte_count,
+            };
+        }
+        items.push(ProviderConversationItem::Message(ChatMessage::user(
+            content,
+        )));
+    }
+
+    ProviderContextParseResult {
+        status: HookContextInjectionStatus::Success,
+        items,
+        byte_count,
     }
 }
 
@@ -1542,7 +1872,7 @@ mod tests {
     use super::*;
     use crate::{
         config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
-        tools::ToolSettings,
+        tools::{ToolResultDisplay, ToolSettings},
     };
     use std::fs;
 
@@ -1585,6 +1915,311 @@ mod tests {
 
     fn hook_event_count(events: &Arc<std::sync::Mutex<Vec<ActivityEvent>>>) -> usize {
         events.lock().unwrap().len()
+    }
+
+    fn result() -> ToolResult {
+        ToolResult {
+            tool_name: "read".to_string(),
+            success: true,
+            content: "tool output".to_string(),
+            metadata: json!({}),
+            display: ToolResultDisplay::default(),
+        }
+    }
+
+    fn write_stdout_hook(temp: &tempfile::TempDir, stdout: &str) {
+        fs::write(temp.path().join("hook.out"), stdout).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provider_context_injection_parses_enabled_after_hook_stdout() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"memory note"},{"role":"user","content":"second"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("memory".into()),
+                    command: "cat hook.out".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("call_1")), None);
+
+        let outcome =
+            runtime.run_after_with_activity(&call("read", json!({})), &result(), &context);
+
+        assert_eq!(outcome.context_items.len(), 2);
+        assert_eq!(
+            outcome.context_injection_records[0].status.as_str(),
+            "success"
+        );
+        assert!(matches!(
+            &outcome.context_items[0],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "memory note"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provider_context_injection_after_hook_fail_policy_records_hook_failed_without_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"must not inject"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("strict-memory".into()),
+                    command: "cat hook.out; exit 9".into(),
+                    failure_policy: Some(HookFailurePolicy::Fail),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("call_1")), None);
+
+        let outcome =
+            runtime.run_after_with_activity(&call("read", json!({})), &result(), &context);
+
+        assert!(matches!(outcome.action, HookAction::Fail(_)));
+        assert!(outcome.context_items.is_empty());
+        assert_eq!(outcome.context_injection_records.len(), 1);
+        assert_eq!(
+            outcome.context_injection_records[0].status.as_str(),
+            "hook_failed"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provider_context_injection_after_hook_preflight_records_hook_failed_without_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("escape".into()),
+                    command: "printf '{\"context_items\":[{\"role\":\"user\",\"content\":\"must not inject\"}]}' > ../outside".into(),
+                    failure_policy: Some(HookFailurePolicy::Fail),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("call_1")), None);
+
+        let outcome =
+            runtime.run_after_with_activity(&call("read", json!({})), &result(), &context);
+
+        assert!(matches!(outcome.action, HookAction::Fail(_)));
+        assert!(outcome.context_items.is_empty());
+        assert_eq!(outcome.context_injection_records.len(), 1);
+        assert_eq!(
+            outcome.context_injection_records[0].status.as_str(),
+            "hook_failed"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provider_context_injection_respects_default_and_configured_byte_limits() {
+        let exact_default = "x".repeat(4096);
+        let default_json =
+            serde_json::json!({"context_items":[{"role":"user","content":exact_default}]})
+                .to_string();
+        let parsed_default = parse_provider_context_stdout(&default_json, 4096);
+        assert_eq!(parsed_default.status.as_str(), "success");
+        assert_eq!(parsed_default.byte_count, 4096);
+
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(&temp, &default_json);
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                stdout_max_bytes: 8192,
+                after_tool: vec![HookDefinition {
+                    command: "cat hook.out".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("call_1")), None);
+        let outcome =
+            runtime.run_after_with_activity(&call("read", json!({})), &result(), &context);
+        assert_eq!(outcome.context_items.len(), 1);
+        assert_eq!(outcome.context_injection_records[0].byte_count, 4096);
+
+        let exact_configured = "y".repeat(16384);
+        let configured_json =
+            serde_json::json!({"context_items":[{"role":"user","content":exact_configured}]})
+                .to_string();
+        let parsed_configured = parse_provider_context_stdout(&configured_json, 16384);
+        assert_eq!(parsed_configured.status.as_str(), "success");
+        assert_eq!(parsed_configured.byte_count, 16384);
+
+        write_stdout_hook(&temp, &configured_json);
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                provider_context_max_bytes: 16384,
+                stdout_max_bytes: 32768,
+                after_tool: vec![HookDefinition {
+                    command: "cat hook.out".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let outcome =
+            runtime.run_after_with_activity(&call("read", json!({})), &result(), &context);
+        assert_eq!(outcome.context_items.len(), 1);
+        assert_eq!(outcome.context_injection_records[0].byte_count, 16384);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn provider_context_injection_ignores_disabled_and_before_hooks() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"hidden"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: false,
+                before_tool: vec![HookDefinition {
+                    command: "cat hook.out".into(),
+                    provider_context_injection: Some(true),
+                    ..HookDefinition::default()
+                }],
+                after_tool: vec![HookDefinition {
+                    command: "cat hook.out".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("call_1")), None);
+
+        let before = runtime.run_before(&call("read", json!({})));
+        let after = runtime.run_after_with_activity(&call("read", json!({})), &result(), &context);
+
+        assert!(before.context_items.is_empty());
+        assert!(before.context_injection_records.is_empty());
+        assert!(after.context_items.is_empty());
+        assert!(after.context_injection_records.is_empty());
+    }
+
+    #[test]
+    fn provider_context_parser_rejects_invalid_shapes_all_or_nothing() {
+        for (stdout, status) in [
+            ("not json", "invalid_json"),
+            (r#"{"context_items":{}}"#, "invalid_shape"),
+            (
+                r#"{"context_items":[{"role":"assistant","content":"x"}]}"#,
+                "unsupported_role",
+            ),
+            (
+                r#"{"context_items":[{"role":"user","content":""}]}"#,
+                "empty_content",
+            ),
+            (
+                r#"{"context_items":[{"role":"user","content":"ok"},{"role":"user","content":7}]}"#,
+                "invalid_shape",
+            ),
+        ] {
+            let parsed = parse_provider_context_stdout(stdout, 100);
+            assert_eq!(parsed.status.as_str(), status);
+            assert!(parsed.items.is_empty());
+        }
+
+        let over = parse_provider_context_stdout(
+            r#"{"context_items":[{"role":"user","content":"éé"}]}"#,
+            3,
+        );
+        assert_eq!(over.status.as_str(), "over_limit");
+        assert_eq!(over.byte_count, 4);
+    }
+
+    #[test]
+    fn context_injection_audit_payload_uses_allowlisted_keys_only() {
+        let call = call("bash", json!({"command":"echo sk-secret123456789"}));
+        let hook = HookDefinition {
+            label: Some("secret sk-secret123456789".into()),
+            command: "cat hook.out".into(),
+            ..HookDefinition::default()
+        };
+        let record = HookContextInjectionRecord::new(HookContextInjectionRecordInput {
+            phase: HookPhase::After,
+            call: &call,
+            hook: &hook,
+            hook_index: 0,
+            status: HookContextInjectionStatus::Success,
+            item_count: 1,
+            byte_count: 4,
+            max_bytes: 4096,
+        });
+        let payload = record.to_session_payload();
+        let mut keys = payload
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort();
+
+        assert_eq!(
+            keys,
+            vec![
+                "byte_count",
+                "hook_index",
+                "item_count",
+                "label",
+                "max_bytes",
+                "phase",
+                "schema_version",
+                "status",
+                "target_tool",
+            ]
+        );
+        assert!(!payload.to_string().contains("sk-secret"));
     }
 
     #[test]

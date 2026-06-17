@@ -16,7 +16,8 @@ Hook facts:
 - Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
 - Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
-- Hook stdout/stderr is local diagnostic material only. It is not sent to providers and cannot rewrite tool arguments or results.
+- Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
+- `before_tool` hooks never inject provider-visible context, even if injection fields are present for config symmetry.
 - Hook execution is separate from the provider-callable `bash` tool, so hooks do not recurse through tool calls.
 - Hook diagnostics and hook lifecycle records are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
 - Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
@@ -87,6 +88,8 @@ Global settings under `hooks`:
 | `timeout_seconds` | integer | `5` | `1` to `60` | Per-hook process timeout. Timeout is hook failure. |
 | `stdout_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stdout bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
 | `stderr_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stderr bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
+| `provider_context_injection` | boolean | `false` | `true` or `false` | Default opt-in for successful `after_tool` hooks to parse stdout `context_items` as provider-visible user messages. |
+| `provider_context_max_bytes` | integer | `4096` | `1` to `16384` | Max total UTF-8 bytes of injected context content per hook. |
 | `failure_policy` | string | `"warn"` | `"ignore"`, `"warn"`, `"block"`, `"fail"` | Default handling for hook failures. `block` is valid only for `before_tool`. |
 | `before_tool` | array | `[]` | hook definitions | Hooks run before matching tool dispatch. |
 | `after_tool` | array | `[]` | hook definitions | Hooks run after matching tool dispatch. `failure_policy: "block"` is rejected here. |
@@ -102,6 +105,8 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `timeout_seconds` | integer | global `hooks.timeout_seconds` | Override timeout, `1` to `60`. |
 | `stdout_max_bytes` | integer | global `hooks.stdout_max_bytes` | Override stdout cap, `1` to `65536`. |
 | `stderr_max_bytes` | integer | global `hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
+| `provider_context_injection` | boolean | global `hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
+| `provider_context_max_bytes` | integer | global `hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
 | `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. |
 
@@ -153,13 +158,15 @@ For each provider-requested built-in tool call:
 2. Matching `before_tool` hooks run in array order. Each matching hook writes sanitized local-only `hook_lifecycle` `started` and terminal (`success` or `failed`) records when sessions are enabled.
 3. If all before hooks continue, target tool runs.
 4. magi-code records the tool result in the session.
-5. Matching `after_tool` hooks run in array order with both request and result payload fields. Each matching hook writes sanitized `hook_lifecycle` records after the tool result.
+5. Matching `after_tool` hooks run in array order with both request and result payload fields. Each matching hook writes sanitized `hook_lifecycle` records after the tool result. If provider context injection is enabled for a successful after hook, magi-code parses stdout JSON and appends validated user-role context items after the tool result for the next provider request.
 6. Hook warnings are displayed locally and recorded as local-only `hook_diagnostic` session events.
 7. Provider continuation receives the normal tool result, or a sanitized blocked-tool result if a before hook blocked the tool.
 
-Session JSONL success order is `tool_call` → before-hook `hook_lifecycle` started/terminal → `tool_result` → after-hook `hook_lifecycle` started/terminal. Lifecycle persistence is best-effort local telemetry and never becomes provider-visible output. Inherited subagent hook records are written to the child session JSONL, not the parent session JSONL.
+Session JSONL success order is `tool_call` → before-hook `hook_lifecycle` started/terminal → `tool_result` → after-hook `hook_lifecycle` started/terminal → optional local-only `hook_context_injection` audit → optional provider-visible `provider_context_item`. Lifecycle and audit persistence are best-effort local telemetry and never become provider-visible output. Inherited subagent hook records are written to the child session JSONL, not the parent session JSONL.
 
 `hook_lifecycle` payloads use an allowlist: `phase`, `label`, `target_tool`, `status`, `policy`, `category`, `target_ran`, `tool_call_id`, `activity_id`, `hook_index`, `elapsed_ms`, and `message`. They never store hook command text, hook stdin JSON, stdout, stderr, tool arguments, tool results, environment values, credentials, auth codes, bearer headers, or account ids.
+
+`hook_context_injection` audit payloads are also local-only and allowlisted: `schema_version`, `phase`, `label`, `target_tool`, `status`, `item_count`, `byte_count`, `max_bytes`, and `hook_index`. They never store raw stdout/stderr, hook stdin, tool args/results, or injected content text.
 
 Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-limit`.
 
@@ -365,6 +372,49 @@ Payload-ref stdin example:
 }
 ```
 
+### Provider context injection
+
+Provider context injection is disabled by default. Enable it globally or per `after_tool` hook when a trusted local script should add bounded context to the next provider request:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "provider_context_injection": false,
+    "provider_context_max_bytes": 4096,
+    "after_tool": [
+      {
+        "label": "memory-after",
+        "command": "./scripts/magi-hooks/memory-after.sh",
+        "provider_context_injection": true,
+        "provider_context_max_bytes": 4096
+      }
+    ]
+  }
+}
+```
+
+Successful enabled `after_tool` hooks may print exactly this JSON shape on stdout:
+
+```json
+{
+  "context_items": [
+    { "role": "user", "content": "Relevant bounded memory for next provider call." }
+  ]
+}
+```
+
+Rules:
+
+- Only `after_tool` can inject. `before_tool` stdout never injects.
+- Hook process must succeed. Non-zero exit, timeout, runner error, stdin error, or output-limit failure injects nothing.
+- Only `role: "user"` is supported in v1. Injected items become normal provider-visible user messages, ordered after the tool result.
+- Multiple matching after hooks append in config order; multiple `context_items` append in JSON order.
+- `provider_context_max_bytes` counts total UTF-8 content bytes per hook. Default `4096`, max `16384`. Set `stdout_max_bytes` at least as high as expected JSON stdout too; default stdout cap is `8192`, so 16KiB context needs a larger stdout cap or it fails as `hook_failed`/output-limit.
+- Validation is all-or-nothing per hook. Invalid JSON, missing/wrong `context_items`, unsupported role, empty/non-string content, or over-limit content injects nothing.
+- `hook_context_injection` records sanitized local audit status such as `success`, `invalid_json`, `invalid_shape`, `unsupported_role`, `empty_content`, `over_limit`, or `hook_failed`.
+- Child subagent injections stay in child conversation/session. Parent provider requests and parent `parallel_subagents` results do not receive child injected context unless child final answer intentionally includes it.
+
 ### Failure policies
 
 | Policy | Before hook failure | After hook failure |
@@ -525,7 +575,8 @@ Include/exclude tools example:
 - Full mode is local only, but local scripts can write, print, forward, or leak what they receive. Use full mode only with scripts you control.
 - Hook diagnostics are sanitized before terminal display and before session persistence.
 - Hook stdout/stderr contents are not shown in diagnostics; failures report status/category with stdout/stderr suppressed.
-- Session JSONL may include local-only `hook_diagnostic` events for warnings/failures and `hook_lifecycle` events for sanitized start/success/failure history. They are not replayed to providers during session continuation and are excluded from context/cache material.
+- Session JSONL may include local-only `hook_diagnostic`, `hook_lifecycle`, and `hook_context_injection` audit events. They are not replayed to providers during session continuation and are excluded from context/cache material.
+- Opt-in injected context is persisted separately as provider-visible `provider_context_item` session events so resumed sessions replay what the provider saw.
 - Replayed Mission Control history reads persisted hook lifecycle rows from JSONL and does not rerun hook commands.
 - A `before_tool` block creates a provider-visible tool result saying the tool was blocked by local hook policy. Hook label and detailed script output are redacted from that result.
 - Inherited subagent hook internals stay in child session JSONL. Parent `parallel_subagents` output and parent provider continuation receive only child task summaries and sanitized hook-policy failure text.
