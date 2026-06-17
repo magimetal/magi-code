@@ -508,6 +508,8 @@ mod tests {
         assert!(!settings.hooks.show_in_tui);
         assert_eq!(settings.hooks.payload, HookPayloadMode::Redacted);
         assert_eq!(settings.hooks.failure_policy, HookFailurePolicy::Warn);
+        assert!(!settings.hooks.provider_context_injection);
+        assert_eq!(settings.hooks.provider_context_max_bytes, 4096);
         assert!(settings.hooks.before_tool.is_empty());
         assert!(settings.hooks.after_tool.is_empty());
     }
@@ -524,11 +526,13 @@ mod tests {
                     "stdout_max_bytes": 1024,
                     "stderr_max_bytes": 2048,
                     "failure_policy": "ignore",
+                    "provider_context_injection": true,
+                    "provider_context_max_bytes": 8192,
                     "before_tool": [
-                        {"label":"gate","command":"printf ok","failure_policy":"block","include_tools":["write"],"exclude_tools":["read"]}
+                        {"label":"gate","command":"printf ok","failure_policy":"block","include_tools":["write"],"exclude_tools":["read"],"provider_context_injection":true}
                     ],
                     "after_tool": [
-                        {"label":"audit","command":"printf ok","payload":"redacted","failure_policy":"fail"}
+                        {"label":"audit","command":"printf ok","payload":"redacted","failure_policy":"fail","provider_context_injection":false,"provider_context_max_bytes":16384}
                     ]
                 }
             }"#,
@@ -538,6 +542,12 @@ mod tests {
         assert!(settings.hooks.show_in_tui);
         assert_eq!(settings.hooks.payload, HookPayloadMode::Full);
         assert_eq!(settings.hooks.failure_policy, HookFailurePolicy::Ignore);
+        assert!(settings.hooks.provider_context_injection);
+        assert_eq!(settings.hooks.provider_context_max_bytes, 8192);
+        assert_eq!(
+            settings.hooks.before_tool[0].provider_context_injection,
+            Some(true)
+        );
         assert_eq!(
             settings.hooks.before_tool[0].failure_policy,
             Some(HookFailurePolicy::Block)
@@ -551,6 +561,14 @@ mod tests {
         assert_eq!(
             settings.hooks.after_tool[0].failure_policy,
             Some(HookFailurePolicy::Fail)
+        );
+        assert_eq!(
+            settings.hooks.after_tool[0].provider_context_injection,
+            Some(false)
+        );
+        assert_eq!(
+            settings.hooks.after_tool[0].provider_context_max_bytes,
+            Some(16384)
         );
     }
 
@@ -587,6 +605,15 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(limit.contains("stdout_max_bytes"), "{limit}");
+
+        let provider_limit =
+            serde_json::from_str::<Settings>(r#"{"hooks":{"provider_context_max_bytes":16385}}"#)
+                .unwrap_err()
+                .to_string();
+        assert!(
+            provider_limit.contains("provider_context_max_bytes"),
+            "{provider_limit}"
+        );
     }
 
     #[test]

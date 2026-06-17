@@ -6,6 +6,8 @@ const HOOK_DEFAULT_TIMEOUT_SECONDS: u64 = 5;
 const HOOK_MAX_TIMEOUT_SECONDS: u64 = 60;
 const HOOK_DEFAULT_OUTPUT_MAX_BYTES: usize = 8192;
 const HOOK_MAX_OUTPUT_MAX_BYTES: usize = 65536;
+pub(crate) const HOOK_DEFAULT_PROVIDER_CONTEXT_MAX_BYTES: usize = 4096;
+pub(crate) const HOOK_MAX_PROVIDER_CONTEXT_MAX_BYTES: usize = 16384;
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 pub struct HookSettings {
@@ -23,6 +25,10 @@ pub struct HookSettings {
     pub stderr_max_bytes: usize,
     #[serde(default)]
     pub failure_policy: HookFailurePolicy,
+    #[serde(default)]
+    pub provider_context_injection: bool,
+    #[serde(default = "default_hook_provider_context_max_bytes")]
+    pub provider_context_max_bytes: usize,
     #[serde(default, deserialize_with = "deserialize_hook_definitions")]
     pub before_tool: Vec<HookDefinition>,
     #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
@@ -39,6 +45,8 @@ impl Default for HookSettings {
             stdout_max_bytes: HOOK_DEFAULT_OUTPUT_MAX_BYTES,
             stderr_max_bytes: HOOK_DEFAULT_OUTPUT_MAX_BYTES,
             failure_policy: HookFailurePolicy::Warn,
+            provider_context_injection: false,
+            provider_context_max_bytes: HOOK_DEFAULT_PROVIDER_CONTEXT_MAX_BYTES,
             before_tool: Vec::new(),
             after_tool: Vec::new(),
         }
@@ -54,6 +62,10 @@ impl HookSettings {
         validate_hook_timeout(self.timeout_seconds)?;
         validate_hook_output_limit(self.stdout_max_bytes, "stdout_max_bytes")?;
         validate_hook_output_limit(self.stderr_max_bytes, "stderr_max_bytes")?;
+        validate_hook_provider_context_limit(
+            self.provider_context_max_bytes,
+            "provider_context_max_bytes",
+        )?;
         for hook in &self.before_tool {
             hook.validate(false)?;
         }
@@ -122,6 +134,10 @@ pub struct HookDefinition {
     pub stdout_max_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_max_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_context_injection: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_context_max_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub include_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -143,6 +159,16 @@ impl HookDefinition {
             && !self.exclude_tools.iter().any(|tool| tool == tool_name)
     }
 
+    pub(crate) fn effective_provider_context_injection(&self, settings: &HookSettings) -> bool {
+        self.provider_context_injection
+            .unwrap_or(settings.provider_context_injection)
+    }
+
+    pub(crate) fn effective_provider_context_max_bytes(&self, settings: &HookSettings) -> usize {
+        self.provider_context_max_bytes
+            .unwrap_or(settings.provider_context_max_bytes)
+    }
+
     fn validate(&self, after: bool) -> Result<(), String> {
         if self.command.trim().is_empty() {
             return Err("hook command must be non-empty".to_string());
@@ -161,6 +187,9 @@ impl HookDefinition {
         if let Some(limit) = self.stderr_max_bytes {
             validate_hook_output_limit(limit, "stderr_max_bytes")?;
         }
+        if let Some(limit) = self.provider_context_max_bytes {
+            validate_hook_provider_context_limit(limit, "provider_context_max_bytes")?;
+        }
         Ok(())
     }
 }
@@ -171,6 +200,10 @@ fn default_hook_timeout_seconds() -> u64 {
 
 fn default_hook_output_max_bytes() -> usize {
     HOOK_DEFAULT_OUTPUT_MAX_BYTES
+}
+
+fn default_hook_provider_context_max_bytes() -> usize {
+    HOOK_DEFAULT_PROVIDER_CONTEXT_MAX_BYTES
 }
 
 fn validate_hook_timeout(value: u64) -> Result<(), String> {
@@ -189,6 +222,16 @@ fn validate_hook_output_limit(value: usize, field: &str) -> Result<(), String> {
     } else {
         Err(format!(
             "hooks {field} must be between 1 and {HOOK_MAX_OUTPUT_MAX_BYTES}"
+        ))
+    }
+}
+
+fn validate_hook_provider_context_limit(value: usize, field: &str) -> Result<(), String> {
+    if (1..=HOOK_MAX_PROVIDER_CONTEXT_MAX_BYTES).contains(&value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "hooks {field} must be between 1 and {HOOK_MAX_PROVIDER_CONTEXT_MAX_BYTES}"
         ))
     }
 }
@@ -238,6 +281,10 @@ impl<'de> Deserialize<'de> for HookSettings {
             stderr_max_bytes: usize,
             #[serde(default)]
             failure_policy: HookFailurePolicy,
+            #[serde(default)]
+            provider_context_injection: bool,
+            #[serde(default = "default_hook_provider_context_max_bytes")]
+            provider_context_max_bytes: usize,
             #[serde(default, deserialize_with = "deserialize_hook_definitions")]
             before_tool: Vec<HookDefinition>,
             #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
@@ -252,6 +299,8 @@ impl<'de> Deserialize<'de> for HookSettings {
             stdout_max_bytes: raw.stdout_max_bytes,
             stderr_max_bytes: raw.stderr_max_bytes,
             failure_policy: raw.failure_policy,
+            provider_context_injection: raw.provider_context_injection,
+            provider_context_max_bytes: raw.provider_context_max_bytes,
             before_tool: raw.before_tool,
             after_tool: raw.after_tool,
         };

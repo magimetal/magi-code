@@ -8,13 +8,16 @@ use super::{
 use crate::{
     agent::cancellation::AgentCancellation,
     herdr::HerdrReporter,
-    hooks::{HookAction, HookDiagnostic, HookLifecycleRecord, HookPolicyError, HookRuntime},
+    hooks::{
+        HookAction, HookContextInjectionRecord, HookDiagnostic, HookLifecycleRecord,
+        HookPolicyError, HookRuntime,
+    },
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
         HookContextMetadata, OutputEvent, ToolDispatchContext, pending_activity_status,
         tool_display_summary,
     },
-    providers::{ProviderToolResult, ToolCall},
+    providers::{ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
     tools::{ToolResult, ToolResultDisplay, ToolRuntime},
 };
@@ -87,8 +90,9 @@ pub(crate) fn emit_tool_finished(
 pub(crate) enum ToolExecutionOutcome {
     Dispatched {
         provider_result: ProviderToolResult,
-        tool_result: ToolResult,
+        tool_result: Box<ToolResult>,
         after_hook_failure: Option<HookDiagnostic>,
+        after_hook_context_items: Vec<ProviderConversationItem>,
     },
     BeforeHookFailed {
         diagnostic: HookDiagnostic,
@@ -155,8 +159,9 @@ pub(crate) fn execute_tool_call(
                 };
                 return Ok(ToolExecutionOutcome::Dispatched {
                     provider_result,
-                    tool_result: result,
+                    tool_result: Box::new(result),
                     after_hook_failure: None,
+                    after_hook_context_items: Vec::new(),
                 });
             }
             HookAction::Fail(diagnostic) => {
@@ -195,10 +200,17 @@ pub(crate) fn execute_tool_call(
     };
 
     let mut after_hook_failure = None;
+    let mut after_hook_context_items = Vec::new();
     if let Some(hooks) = hooks {
         let outcome = hooks.run_after_with_activity(&call, &result, &context);
         emit_hook_lifecycle_records(session_persistence, output_sink, &outcome.lifecycle_records)?;
+        emit_hook_context_injection_records(
+            session_persistence,
+            output_sink,
+            &outcome.context_injection_records,
+        )?;
         let mut phase_diagnostics = outcome.diagnostics;
+        after_hook_context_items = outcome.context_items;
         match outcome.action {
             HookAction::Continue => {}
             HookAction::Block(diagnostic) | HookAction::Fail(diagnostic) => {
@@ -211,8 +223,9 @@ pub(crate) fn execute_tool_call(
 
     Ok(ToolExecutionOutcome::Dispatched {
         provider_result,
-        tool_result: result,
+        tool_result: Box::new(result),
         after_hook_failure,
+        after_hook_context_items,
     })
 }
 
@@ -224,6 +237,21 @@ pub(super) fn emit_hook_lifecycle_records(
     for record in records {
         session_persistence.try_record(
             SessionEventKind::HookLifecycle,
+            record.to_session_payload(),
+            output_sink,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn emit_hook_context_injection_records(
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    records: &[HookContextInjectionRecord],
+) -> anyhow::Result<()> {
+    for record in records {
+        session_persistence.try_record(
+            SessionEventKind::HookContextInjection,
             record.to_session_payload(),
             output_sink,
         )?;
@@ -257,6 +285,21 @@ pub(super) fn emit_hook_diagnostics(
         }
     }
     Ok(())
+}
+
+fn record_provider_context_item(
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    item: &ProviderConversationItem,
+) -> anyhow::Result<()> {
+    let ProviderConversationItem::Message(message) = item else {
+        return Ok(());
+    };
+    session_persistence.try_record(
+        SessionEventKind::ProviderContextItem,
+        json!({"role": message.role.as_api_str(), "content": message.content}),
+        output_sink,
+    )
 }
 
 pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
@@ -312,16 +355,22 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
                 provider_result,
                 tool_result,
                 after_hook_failure,
+                after_hook_context_items,
             } => {
                 let summary = tool_display_summary(&call, &tool_result);
                 emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
                 run.turn_state.append_tool_result(provider_result);
-                run.output.tool_results.push(tool_result.clone());
+                for item in &after_hook_context_items {
+                    record_provider_context_item(run.session_persistence, run.output_sink, item)?;
+                }
+                run.turn_state
+                    .append_provider_context_items(after_hook_context_items);
+                run.output.tool_results.push((*tool_result).clone());
                 if let Some(sink) = run.output_sink.as_deref_mut() {
                     sink.output_event(OutputEvent::ToolResult {
                         summary: Box::new(summary),
                         call: Box::new(activity.display_call),
-                        result: Box::new(tool_result),
+                        result: tool_result,
                     })?;
                 }
 
@@ -348,6 +397,7 @@ mod tests {
         sessions::SessionManager,
     };
     use serde_json::Value;
+    use std::fs;
 
     fn call(name: &str) -> ToolCall {
         ToolCall {
@@ -437,6 +487,141 @@ mod tests {
             !events
                 .iter()
                 .any(|event| event.event_type == "hook_diagnostic")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_hook_provider_context_records_audit_and_context_events() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(
+            temp.path().join("hook.out"),
+            r#"{"context_items":[{"role":"user","content":"session memory"}]}"#,
+        )
+        .unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("after-context".into()),
+                    command: "cat hook.out".into(),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = call("read");
+        session_persistence
+            .try_record(
+                SessionEventKind::ToolCall,
+                json!({"id": call.id.clone(), "name": call.name.clone(), "arguments": call.arguments.clone()}),
+                &mut output_sink,
+            )
+            .unwrap();
+
+        let outcome = execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        let ToolExecutionOutcome::Dispatched {
+            after_hook_context_items,
+            ..
+        } = outcome
+        else {
+            panic!("expected dispatched outcome");
+        };
+        assert_eq!(after_hook_context_items.len(), 1);
+        assert_eq!(
+            event_types(&session),
+            vec![
+                "tool_call",
+                "tool_result",
+                "hook_lifecycle",
+                "hook_lifecycle",
+                "hook_context_injection",
+            ]
+        );
+        let events = session.read_events().unwrap();
+        assert_eq!(events[4].payload["status"], "success");
+        assert_eq!(events[4].payload["item_count"], 1);
+        assert!(!events[4].payload.to_string().contains("session memory"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_hook_fail_policy_records_hook_failed_audit_without_provider_context_event() {
+        let temp = tempfile::TempDir::new().unwrap();
+        fs::write(
+            temp.path().join("hook.out"),
+            r#"{"context_items":[{"role":"user","content":"do not persist as context"}]}"#,
+        )
+        .unwrap();
+        let session = SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let hooks = HookRuntime::new(
+            temp.path(),
+            HookSettings {
+                enabled: true,
+                provider_context_injection: true,
+                after_tool: vec![HookDefinition {
+                    label: Some("after-context".into()),
+                    command: "cat hook.out; exit 9".into(),
+                    failure_policy: Some(HookFailurePolicy::Fail),
+                    ..HookDefinition::default()
+                }],
+                ..HookSettings::default()
+            },
+            true,
+        )
+        .unwrap();
+        let mut session_persistence = SessionPersistence::new(Some(&session), temp.path());
+        let mut output_sink = None;
+        let call = call("read");
+
+        let outcome = execute_tool_call(
+            None,
+            Some(&hooks),
+            &mut session_persistence,
+            &mut output_sink,
+            call,
+            ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
+        )
+        .unwrap();
+
+        let ToolExecutionOutcome::Dispatched {
+            after_hook_context_items,
+            after_hook_failure,
+            ..
+        } = outcome
+        else {
+            panic!("expected dispatched outcome");
+        };
+        assert!(after_hook_context_items.is_empty());
+        assert!(after_hook_failure.is_some());
+        let events = session.read_events().unwrap();
+        assert!(events.iter().any(|event| {
+            event.event_type == "hook_context_injection" && event.payload["status"] == "hook_failed"
+        }));
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.event_type == "provider_context_item")
         );
     }
 

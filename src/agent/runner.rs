@@ -317,12 +317,12 @@ pub(crate) fn run_bash_mode_once(
                 &call,
                 &tool_result,
             )?;
-            output.tool_results.push(tool_result.clone());
+            output.tool_results.push((*tool_result).clone());
             if let Some(sink) = options.output_sink.as_deref_mut() {
                 sink.output_event(OutputEvent::ToolResult {
                     summary: Box::new(summary),
                     call: Box::new(activity.display_call),
-                    result: Box::new(tool_result),
+                    result: tool_result,
                 })?;
             }
             if let Some(diagnostic) = after_hook_failure {

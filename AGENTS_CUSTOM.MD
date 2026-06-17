@@ -18,6 +18,7 @@
 - Block mechanism proves provider-visible injection path exists (returns message to assistant).
 - Best injection point: `src/agent/tool_lifecycle.rs` after `turn_state.append_tool_result(provider_result)`, before next provider request in `src/agent/mod.rs` loop.
 - We control this codebase — extending hooks for context injection is a codebase change, not a fundamental redesign.
+- Issue #141 governance: provider-visible hook context injection is tracked by PRD-0061 and ADR-0041. Only opt-in successful `after_tool` hooks may inject parsed stdout JSON `context_items`; prior local-only hook stdout rule remains default.
 
 ## glyph HDC Machinery (reusable)
 - Dimension: 8192 (proven practical).

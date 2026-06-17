@@ -107,3 +107,4 @@ Maintain in `docs/adr/README.md`:
 | 0038 | Use `rg`-First `ffgrep` with Rust Fallback | Accepted | 2026-06-14 |
 | 0039 | Defer Cargo-Vet Adoption | Accepted | 2026-06-14 |
 | 0040 | Remove TachyonFX from Mission Control | Accepted | 2026-06-14 |
+| 0041 | Opt-in Hook Provider Context Injection | Accepted | 2026-06-17 |

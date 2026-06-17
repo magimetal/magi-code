@@ -27,8 +27,10 @@ pub(crate) enum SessionEventKind {
     ReasoningSummary,
     ToolCall,
     ToolResult,
+    ProviderContextItem,
     HookDiagnostic,
     HookLifecycle,
+    HookContextInjection,
     TurnStatus,
     ContextCache,
     SessionTitle,
@@ -46,8 +48,10 @@ impl SessionEventKind {
             Self::ReasoningSummary => "reasoning_summary",
             Self::ToolCall => "tool_call",
             Self::ToolResult => "tool_result",
+            Self::ProviderContextItem => "provider_context_item",
             Self::HookDiagnostic => "hook_diagnostic",
             Self::HookLifecycle => "hook_lifecycle",
+            Self::HookContextInjection => "hook_context_injection",
             Self::TurnStatus => "turn_status",
             Self::ContextCache => "context_cache",
             Self::SessionTitle => "session_title",
@@ -65,8 +69,10 @@ impl SessionEventKind {
             "reasoning_summary" => Some(Self::ReasoningSummary),
             "tool_call" => Some(Self::ToolCall),
             "tool_result" => Some(Self::ToolResult),
+            "provider_context_item" => Some(Self::ProviderContextItem),
             "hook_diagnostic" => Some(Self::HookDiagnostic),
             "hook_lifecycle" => Some(Self::HookLifecycle),
+            "hook_context_injection" => Some(Self::HookContextInjection),
             "turn_status" => Some(Self::TurnStatus),
             "context_cache" => Some(Self::ContextCache),
             "session_title" => Some(Self::SessionTitle),
@@ -81,6 +87,7 @@ impl SessionEventKind {
             self,
             Self::HookDiagnostic
                 | Self::HookLifecycle
+                | Self::HookContextInjection
                 | Self::TurnStatus
                 | Self::ContextCache
                 | Self::SessionTitle
@@ -1677,6 +1684,20 @@ mod tests {
             Some(SessionEventKind::HookLifecycle)
         );
         assert!(SessionEventKind::HookLifecycle.is_local_only());
+        assert_eq!(
+            SessionEventKind::HookContextInjection.as_str(),
+            "hook_context_injection"
+        );
+        assert_eq!(
+            SessionEventKind::parse("hook_context_injection"),
+            Some(SessionEventKind::HookContextInjection)
+        );
+        assert!(SessionEventKind::HookContextInjection.is_local_only());
+        assert_eq!(
+            SessionEventKind::ProviderContextItem.as_str(),
+            "provider_context_item"
+        );
+        assert!(!SessionEventKind::ProviderContextItem.is_local_only());
         assert!(!SessionEventKind::ReasoningSummary.is_local_only());
         assert!(!SessionEventKind::ToolResult.is_local_only());
         assert_eq!(

@@ -292,6 +292,135 @@ fn subagent_activity_finishes_tools_before_assistant_finished() {
 }
 
 #[test]
+fn inherited_child_hook_context_stays_child_local() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "child file text").unwrap();
+    std::fs::write(
+        temp.path().join("hook.out"),
+        r#"{"context_items":[{"role":"user","content":"CHILD_HOOK_CONTEXT_SENTINEL"}]}"#,
+    )
+    .unwrap();
+    let provider = Arc::new(ParentSubagentMixedToolProvider {
+        requests: Mutex::new(Vec::new()),
+    });
+    let parent_agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let session_root = temp.path().join("sessions");
+    let parent_session = crate::sessions::SessionManager::new(session_root.clone())
+        .create()
+        .unwrap();
+    let base_tools = ToolRuntime::new(temp.path()).unwrap();
+    let hooks = HookRuntime::new(
+        temp.path(),
+        crate::config::HookSettings {
+            enabled: true,
+            provider_context_injection: true,
+            after_tool: vec![crate::config::HookDefinition {
+                label: Some("child-memory".into()),
+                command: "cat hook.out".into(),
+                include_tools: vec!["read".into()],
+                ..crate::config::HookDefinition::default()
+            }],
+            ..crate::config::HookSettings::default()
+        },
+        true,
+    )
+    .unwrap();
+    let subagent_config = crate::subagents::SubagentRunConfig {
+        parent_agent: parent_agent.clone(),
+        provider: provider.clone(),
+        provider_override: None,
+        parent_tools: base_tools.clone(),
+        parent_cwd: temp.path().to_path_buf(),
+        cancellation: AgentCancellation::default(),
+        profiles: Default::default(),
+        subagent_profiles_prompt: None,
+        sessions_root: Some(session_root.clone()),
+        depth: 0,
+        parent_activity_id: None,
+        activity_sender: None,
+        inherited_hooks: Some(hooks),
+    };
+    let tools = base_tools.with_parallel_subagents(move |arguments, context| {
+        let mut config = subagent_config.clone();
+        config.parent_activity_id = context.parent_activity_id;
+        config.activity_sender = context.activity_sender;
+        crate::subagents::dispatch_parallel_subagents(arguments, config)
+    });
+
+    parent_agent
+        .run_print_with_tools_streaming_output(
+            provider.as_ref(),
+            "run subagent",
+            Some(&tools),
+            Some(&parent_session),
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    let child_continuation = requests
+        .iter()
+        .find(|request| {
+            request
+                .tool_results()
+                .iter()
+                .any(|result| result.call_id == "child_read")
+        })
+        .expect("child continuation with read result");
+    assert!(child_continuation.conversation_items().windows(2).any(|pair| matches!(
+        (&pair[0], &pair[1]),
+        (
+            ProviderConversationItem::ToolResult(result),
+            ProviderConversationItem::Message(message),
+        ) if result.call_id == "child_read" && message.content == "CHILD_HOOK_CONTEXT_SENTINEL"
+    )));
+
+    let parent_continuation = requests
+        .iter()
+        .find(|request| {
+            request
+                .tool_results()
+                .iter()
+                .any(|result| result.call_id == "parent_subagents")
+        })
+        .expect("parent continuation with parallel_subagents result");
+    assert!(!format!("{parent_continuation:?}").contains("CHILD_HOOK_CONTEXT_SENTINEL"));
+    let parent_result = parent_continuation
+        .tool_results()
+        .into_iter()
+        .find(|result| result.call_id == "parent_subagents")
+        .unwrap();
+    assert!(!parent_result.output.contains("CHILD_HOOK_CONTEXT_SENTINEL"));
+
+    let parent_session_text = std::fs::read_to_string(parent_session.path()).unwrap();
+    assert!(!parent_session_text.contains("CHILD_HOOK_CONTEXT_SENTINEL"));
+    assert!(!parent_session_text.contains("hook_context_injection"));
+
+    let mut session_files = Vec::new();
+    let mut pending = vec![session_root.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path != parent_session.path() {
+                session_files.push(path);
+            }
+        }
+    }
+    let child_session_texts = session_files
+        .into_iter()
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect::<Vec<_>>();
+    assert!(child_session_texts.iter().any(|text| {
+        text.contains("CHILD_HOOK_CONTEXT_SENTINEL")
+            && text.contains("hook_context_injection")
+            && text.contains("provider_context_item")
+    }));
+}
+
+#[test]
 fn inherited_child_hook_failure_is_sanitized_in_parent_provider_continuation() {
     let temp = tempfile::TempDir::new().unwrap();
     let provider = Arc::new(ParentSubagentHookFailureProvider {
