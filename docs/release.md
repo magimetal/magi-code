@@ -44,6 +44,25 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.36.2`
+
+`v0.36.2` is a patch release because it adds a bounded opt-in hook context injection path without changing default hook stdout behavior or existing CLI/config/session contracts.
+
+Before tagging `v0.36.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.36.2"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.36.2] - YYYY-MM-DD` section.
+3. Confirm the `v0.36.2` changelog calls out:
+   - Successful `after_tool` hooks can opt in to provider-visible follow-up context by returning bounded `context_items` JSON.
+   - Hook stdout remains local-only by default unless the explicit injection path is used.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.36.2`.
+8. Publish a GitHub Release for `v0.36.2` using the changelog notes.
+
+Do not tag `v0.36.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.36.1`, or from a dirty working tree.
+
 ## Release `v0.36.1`
 
 `v0.36.1` is a patch release because it fixes Mission Control reasoning summary grouping and tool transcript activity ordering while preserving existing CLI/config/session behavior.

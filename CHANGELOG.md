@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-06-17
+
 ### Added
 
 - Added opt-in `after_tool` hook context injection so successful hooks can return bounded `context_items` JSON for provider-visible follow-up context while preserving local-only stdout defaults.
