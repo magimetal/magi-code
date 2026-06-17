@@ -1,6 +1,6 @@
 # PRD-0061: Opt-in Hook Provider Context Injection
 
-- **Status:** Active
+- **Status:** Completed
 - **Date:** 2026-06-17
 - **Author:** Magi Metal
 - **Related:** [Issue #141](https://github.com/magimetal/magi-code/issues/141); [ADR-0041](../adr/0041-opt-in-hook-provider-context-injection.md); [PRD-0032](0032-configurable-tool-call-bash-hooks.md); [ADR-0021](../adr/0021-configurable-tool-call-bash-hooks.md); [ADR-0026](../adr/0026-session-persisted-hook-activity.md); [ADR-0027](../adr/0027-inherited-hooks-for-subagent-runs.md); [ADR-0028](../adr/0028-versioned-hook-context-envelope-and-payload-capture.md)
@@ -47,17 +47,42 @@ Issue #141 needs an explicit, opt-in extension: an `after_tool` hook may return 
 
 ## Acceptance Criteria
 
-- [ ] With no new provider-context injection configuration, existing hook behavior is unchanged: stdout/stderr remain local-only and provider requests do not gain hook content.
-- [ ] Global and per-hook settings can opt an `after_tool` hook into provider-visible context injection.
-- [ ] An enabled `after_tool` hook whose stdout is valid JSON with `context_items` appends those items as `ProviderConversationItem` values after the tool result.
-- [ ] Injected context appears in the next provider request and in the agent conversation/session replay as provider-visible conversation content.
-- [ ] A sanitized local-only audit session event records that context injection occurred without adding a provider-visible marker or raw hook stdout.
-- [ ] A disabled hook that prints the same JSON behaves identically to current behavior and does not inject context.
-- [ ] Invalid JSON, wrong shape, unsupported roles, empty content, and over-limit content do not inject provider-visible context and produce only sanitized local diagnostics/audit records.
-- [ ] `before_tool` hooks cannot inject context even if configured and even if stdout contains valid `context_items` JSON.
-- [ ] Default context-injection limit is `4096` bytes; configured values above `16384` are rejected or clamped according to settings policy with tests.
-- [ ] Subagent child hook injection stays inside child provider conversation and child session JSONL; parent provider requests, parent session replay, and parent `parallel_subagents` output remain free of child hook context/audit internals.
-- [ ] Existing tests prove backward compatibility for hook stdout/stderr local-only behavior when injection is not enabled.
+- [x] With no new provider-context injection configuration, existing hook behavior is unchanged: stdout/stderr remain local-only and provider requests do not gain hook content.
+- [x] Global and per-hook settings can opt an `after_tool` hook into provider-visible context injection.
+- [x] An enabled `after_tool` hook whose stdout is valid JSON with `context_items` appends those items as `ProviderConversationItem` values after the tool result.
+- [x] Injected context appears in the next provider request and in the agent conversation/session replay as provider-visible conversation content.
+- [x] A sanitized local-only audit session event records that context injection occurred without adding a provider-visible marker or raw hook stdout.
+- [x] A disabled hook that prints the same JSON behaves identically to current behavior and does not inject context.
+- [x] Invalid JSON, wrong shape, unsupported roles, empty content, and over-limit content do not inject provider-visible context and produce only sanitized local diagnostics/audit records.
+- [x] `before_tool` hooks cannot inject context even if configured and even if stdout contains valid `context_items` JSON.
+- [x] Default context-injection limit is `4096` bytes; configured values above `16384` are rejected or clamped according to settings policy with tests.
+- [x] Subagent child hook injection stays inside child provider conversation and child session JSONL; parent provider requests, parent session replay, and parent `parallel_subagents` output remain free of child hook context/audit internals.
+- [x] Existing tests prove backward compatibility for hook stdout/stderr local-only behavior when injection is not enabled.
+
+## Completion Evidence
+
+Completed on 2026-06-17 after implementation and execution review PASS.
+
+Implementation evidence:
+
+- Contract A implemented: successful enabled `after_tool` hook stdout shaped as `{"context_items":[{"role":"user","content":"..."}]}` injects provider-visible context.
+- Global and per-hook opt-in settings implemented; defaults keep injection disabled.
+- Context size limit implemented with default `4096` UTF-8 bytes and maximum `16384` UTF-8 bytes.
+- Validation is all-or-nothing and accepts only `role: "user"` items.
+- Injected content is represented as `ProviderConversationItem::Message(ChatMessage::user(...))` and is provider-visible.
+- Local-only `hook_context_injection` audit event records injection behavior and is excluded from provider replay/cache material.
+- Subagent isolation preserved: child hook injection stays child-local and does not leak through parent provider requests or `parallel_subagents` output.
+- `before_tool` hooks never inject provider-visible context.
+- Existing hook behavior remains backward compatible when provider-context injection is not enabled.
+
+Verification evidence:
+
+- `cargo fmt --check`: pass.
+- `cargo check`: pass.
+- `cargo test`: 1642 passed, 0 failed, 10 ignored.
+- `cargo clippy -- -D warnings`: pass.
+- `cargo run --bin magi-code -- --help`: pass.
+- Execution review verdict: PASS after two cycles; fix loop resolved audit path and test coverage gaps.
 
 ## Technical Surface
 
@@ -86,3 +111,4 @@ Issue #141 needs an explicit, opt-in extension: an `after_tool` hook may return 
 
 - 2026-06-17: Draft created for Issue #141 before implementation planning.
 - 2026-06-17: Moved to Active after implementation plan review passed and work was ready to begin.
+- 2026-06-17: Completed after implementation and execution review PASS; acceptance criteria met and verification evidence recorded.
