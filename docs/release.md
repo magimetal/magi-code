@@ -44,6 +44,25 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.36.1`
+
+`v0.36.1` is a patch release because it fixes Mission Control reasoning summary grouping and tool transcript activity ordering while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.36.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.36.1"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.36.1] - YYYY-MM-DD` section.
+3. Confirm the `v0.36.1` changelog calls out:
+   - Mission Control reasoning summaries no longer fragment into multiple activity roots during reasoning-capable Chat Completions multi-step turns; primary reasoning groups into one turn-scoped activity with an accumulated `reasoning summaries ×N` label and detail, matching the existing subagent reasoning grouping pattern, and session replay groups reasoning per user turn using history-scoped IDs without changing the JSONL schema.
+   - Mission Control tool transcript rows no longer appear before their matching activity tree node; `ActivityEvent::Started` is emitted before `OutputEvent::ToolStarted`, reducing lazy-fallback pop and visual ordering churn.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.36.1`.
+8. Publish a GitHub Release for `v0.36.1` using the changelog notes.
+
+Do not tag `v0.36.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.36.0`, or from a dirty working tree.
+
 ## Release `v0.36.0`
 
 `v0.36.0` is a minor release because it adds the experimental TUI v2 workspace redesign and ships notable Claude Code provider, Mission Control rendering, replay, and provider timeout fixes while preserving existing stable CLI behavior.
