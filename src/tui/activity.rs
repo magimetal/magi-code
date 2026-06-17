@@ -1,8 +1,8 @@
 use super::transcript::sanitize_preview;
 use crate::{
     output::{
-        ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, is_credential_like_key,
-        redact_sensitive_text,
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus,
+        is_credential_like_key, redact_sensitive_text,
     },
     rendering::{DisplayLine, DisplayRole, DisplaySpan, render},
     tui::{PADDED_INLINE_SEPARATOR, normalize_inline_separators},
@@ -10,6 +10,58 @@ use crate::{
 
 pub(crate) const MAX_ACTIVITY_PREVIEW_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_ACTIVITY_PREVIEW_LINES: usize = 200;
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ReasoningSummaryGroup {
+    id: Option<ActivityId>,
+    lines: Vec<String>,
+}
+
+impl ReasoningSummaryGroup {
+    pub(crate) fn reset(&mut self) {
+        self.id = None;
+        self.lines.clear();
+    }
+
+    pub(crate) fn append_event(
+        &mut self,
+        id: impl FnOnce() -> ActivityId,
+        parent_id: Option<ActivityId>,
+        text: &str,
+    ) -> Option<ActivityEvent> {
+        let lines = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if lines.is_empty() {
+            return None;
+        }
+
+        let id = self.id.get_or_insert_with(id).clone();
+        self.lines.extend(lines);
+        let line_count = self.lines.len();
+        let mut metadata = ActivityMetadata::new(format!("reasoning summaries ×{line_count}"));
+        metadata.detail = Some(numbered_reasoning_lines(&self.lines));
+        Some(ActivityEvent::Started {
+            id,
+            parent_id,
+            kind: ActivityKind::Assistant,
+            status: ActivityStatus::Success,
+            metadata,
+        })
+    }
+}
+
+pub(crate) fn numbered_reasoning_lines(lines: &[String]) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| format!("{}. {line}", index + 1))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ActivityNode {

@@ -45,16 +45,16 @@ pub(crate) fn emit_tool_started(
         .and_then(AgentOutputSink::activity_sender);
     let metadata = tool_activity_metadata(call, None);
     if let Some(sink) = output_sink.as_deref_mut() {
-        sink.output_event(OutputEvent::ToolStarted {
-            call: Box::new(display_call.clone()),
-            label: crate::output::tool_display_label(call),
-        })?;
         sink.activity_event(ActivityEvent::Started {
             id: activity_id.clone(),
             parent_id: parent_activity_id,
             kind: ActivityKind::Tool,
             status: pending_activity_status(call),
             metadata,
+        })?;
+        sink.output_event(OutputEvent::ToolStarted {
+            call: Box::new(display_call.clone()),
+            label: crate::output::tool_display_label(call),
         })?;
     }
     Ok(StartedToolActivity {
