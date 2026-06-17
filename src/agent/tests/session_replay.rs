@@ -633,10 +633,14 @@ fn streaming_tool_turn_preserves_session_event_order() {
 
 #[test]
 fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchanged() {
+    enum CapturedEvent {
+        Output(OutputEvent),
+        Activity(ActivityEvent),
+    }
+
     struct FileAbsentOnStartSink {
         target: std::path::PathBuf,
-        outputs: Vec<OutputEvent>,
-        activities: Vec<ActivityEvent>,
+        events: Vec<CapturedEvent>,
     }
 
     impl AgentOutputSink for FileAbsentOnStartSink {
@@ -645,7 +649,7 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
         }
 
         fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
-            self.outputs.push(event);
+            self.events.push(CapturedEvent::Output(event));
             Ok(())
         }
 
@@ -656,7 +660,7 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
                     "write executed before started activity event"
                 );
             }
-            self.activities.push(event);
+            self.events.push(CapturedEvent::Activity(event));
             Ok(())
         }
 
@@ -680,8 +684,7 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
     let mut sink = FileAbsentOnStartSink {
         target,
-        outputs: Vec::new(),
-        activities: Vec::new(),
+        events: Vec::new(),
     };
 
     agent
@@ -695,13 +698,51 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
         )
         .unwrap();
 
-    assert!(matches!(
-        sink.activities.as_slice(),
-        [
-            ActivityEvent::Started { .. },
-            ActivityEvent::Finished { .. }
+    let tool_event_positions = sink
+        .events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            CapturedEvent::Activity(ActivityEvent::Started { id, .. })
+                if id.as_str() == "call_write" =>
+            {
+                Some(("activity_started", index))
+            }
+            CapturedEvent::Output(OutputEvent::ToolStarted { call, .. })
+                if call.id == "call_write" =>
+            {
+                Some(("tool_started", index))
+            }
+            CapturedEvent::Output(OutputEvent::ToolResult { call, .. })
+                if call.id == "call_write" =>
+            {
+                Some(("tool_result", index))
+            }
+            CapturedEvent::Activity(ActivityEvent::Finished { id, .. })
+                if id.as_str() == "call_write" =>
+            {
+                Some(("activity_finished", index))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tool_event_positions
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>(),
+        vec![
+            "activity_started",
+            "tool_started",
+            "activity_finished",
+            "tool_result"
         ]
-    ));
+    );
+    assert!(tool_event_positions[0].1 < tool_event_positions[1].1);
+    assert!(sink.events.iter().any(|event| matches!(
+        event,
+        CapturedEvent::Output(OutputEvent::ToolStarted { call, .. }) if call.id == "call_write"
+    )));
     let event_types = session
         .read_events()
         .unwrap()

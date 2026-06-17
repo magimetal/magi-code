@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control reasoning summaries fragmenting into multiple activity roots during GLM-5.2 (and other reasoning-capable Chat Completions) multi-step turns. Primary reasoning now groups into one turn-scoped activity that updates in place with an accumulated `reasoning summaries ×N` label and detail, matching the existing subagent reasoning grouping pattern. Session replay groups reasoning per user turn using history-scoped IDs without changing the JSONL schema.
+- Fixed Mission Control tool transcript rows appearing before their matching activity tree node by emitting `ActivityEvent::Started` before `OutputEvent::ToolStarted`, reducing lazy-fallback pop and visual ordering churn.
+
 ## [0.36.0] - 2026-06-16
 
 ### Added

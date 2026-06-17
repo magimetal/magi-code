@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn repeated_primary_reasoning_started_keeps_one_root_and_stable_order() {
+    let mut state = MissionControlState::default();
+    let reasoning = ActivityId::new("run-1/reasoning/1");
+    let tool = ActivityId::new("call_read");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: reasoning.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata {
+            label: "reasoning summaries ×1".to_string(),
+            detail: Some("1. checked inputs".to_string()),
+            fields: Vec::new(),
+        },
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: tool.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("read src/lib.rs"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: reasoning.clone(),
+        parent_id: None,
+        kind: ActivityKind::Assistant,
+        status: ActivityStatus::Success,
+        metadata: ActivityMetadata {
+            label: "reasoning summaries ×3".to_string(),
+            detail: Some("1. checked inputs\n2. planned fix\n3. verified output".to_string()),
+            fields: Vec::new(),
+        },
+    });
+
+    assert_eq!(state.roots, vec![reasoning.clone(), tool]);
+    let visible = state.visible_nodes();
+    assert_eq!(visible.len(), 2);
+    assert_eq!(visible[0], (0, reasoning.clone()));
+    let node = state.nodes.get(&reasoning).unwrap();
+    assert_eq!(node.metadata.label, "reasoning summaries ×3");
+    assert_eq!(
+        node.metadata.detail.as_deref(),
+        Some("1. checked inputs\n2. planned fix\n3. verified output")
+    );
+}
+
+#[test]
 fn activity_preview_delta_is_bounded() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-large");

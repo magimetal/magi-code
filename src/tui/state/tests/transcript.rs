@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn tool_activity_started_before_tool_started_links_row_to_existing_node() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_read",
+        "read",
+        serde_json::json!({"path":"src/lib.rs"}),
+    );
+    let id = ActivityId::new("call_read");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("read src/lib.rs"),
+    });
+    apply_tool_started(&mut state, call.clone(), "read src/lib.rs");
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "read",
+            true,
+            "file contents",
+            serde_json::json!({"bytes":13}),
+        ),
+    );
+
+    assert_eq!(state.roots, vec![id.clone()]);
+    assert_eq!(state.transcript.len(), 1);
+    assert_eq!(
+        state
+            .transcript_activity_links
+            .get(&0)
+            .map(|link| &link.activity_id),
+        Some(&id)
+    );
+    assert_eq!(state.nodes[&id].status, ActivityStatus::Success);
+    assert!(state.transcript[0].contains("tool: ✓ read"));
+}
+
+#[test]
+fn tool_result_upserts_final_preview_without_duplicate_activity_root() {
+    let mut state = MissionControlState::default();
+    let call = test_tool_call(
+        "call_read",
+        "read",
+        serde_json::json!({"path":"src/lib.rs"}),
+    );
+    let id = ActivityId::new("call_read");
+
+    apply_tool_started(&mut state, call.clone(), "read src/lib.rs");
+    apply_tool_result(
+        &mut state,
+        call,
+        test_tool_result(
+            "read",
+            true,
+            "file contents",
+            serde_json::json!({"bytes":13}),
+        ),
+    );
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: id.clone(),
+        preview: "final preview".to_string(),
+        metadata: Some(ActivityMetadata::new("read src/lib.rs")),
+        status: Some(ActivityStatus::Success),
+    });
+
+    assert_eq!(state.roots, vec![id.clone()]);
+    assert_eq!(state.visible_nodes(), vec![(0, id.clone())]);
+    assert_eq!(state.nodes[&id].preview, "final preview");
+    assert_eq!(state.nodes[&id].status, ActivityStatus::Success);
+}
+
+#[test]
 fn transcript_skips_whitespace_only_assistant_output() {
     let mut state = MissionControlState::default();
 

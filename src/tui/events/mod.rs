@@ -4,10 +4,8 @@ use self::delivery::send_tui_event;
 use super::TuiEvent;
 use crate::{
     agent::AgentOutputSink,
-    output::{
-        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
-        OutputEvent,
-    },
+    output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},
+    tui::activity::ReasoningSummaryGroup,
 };
 use crossbeam_channel::Sender;
 
@@ -15,7 +13,7 @@ pub(crate) struct TuiOutputSink {
     sender: Sender<TuiEvent>,
     activity_sender: ActivitySender,
     activity_namespace: String,
-    reasoning_summary_count: usize,
+    reasoning_summary_group: ReasoningSummaryGroup,
 }
 
 impl TuiOutputSink {
@@ -28,21 +26,15 @@ impl TuiOutputSink {
             sender,
             activity_sender,
             activity_namespace,
-            reasoning_summary_count: 0,
+            reasoning_summary_group: ReasoningSummaryGroup::default(),
         }
     }
     fn emit_primary_reasoning_summary_lines(&mut self, text: &str) -> anyhow::Result<()> {
-        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            self.reasoning_summary_count += 1;
-            let mut metadata = ActivityMetadata::new(format!("reasoning: {line}"));
-            metadata.detail = Some(line.to_string());
-            self.activity_event(ActivityEvent::Started {
-                id: ActivityId::new(format!("reasoning/{}", self.reasoning_summary_count)),
-                parent_id: None,
-                kind: ActivityKind::Assistant,
-                status: ActivityStatus::Success,
-                metadata,
-            })?;
+        if let Some(event) =
+            self.reasoning_summary_group
+                .append_event(|| ActivityId::new("reasoning/1"), None, text)
+        {
+            self.activity_event(event)?;
         }
         Ok(())
     }
@@ -320,7 +312,7 @@ mod tests {
 
     #[test]
     fn thinking_summary_complete_emits_primary_reasoning_activity_lines() {
-        let (sender, receiver) = crossbeam_channel::bounded(3);
+        let (sender, receiver) = crossbeam_channel::bounded(2);
         let activity_sender: ActivitySender = std::sync::Arc::new(|_| {});
         let mut sink = TuiOutputSink::new(sender, activity_sender, "run-1/".to_string());
 
@@ -330,7 +322,7 @@ mod tests {
         .unwrap();
 
         let events = receiver.try_iter().collect::<Vec<_>>();
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 2);
         assert!(matches!(
             events[0],
             TuiEvent::Activity(ActivityEvent::Started {
@@ -340,28 +332,59 @@ mod tests {
                 status: ActivityStatus::Success,
                 ref metadata,
             }) if id.as_str() == "run-1/reasoning/1"
-                && metadata.label == "reasoning: checked inputs"
-                && metadata.detail.as_deref() == Some("checked inputs")
+                && metadata.label == "reasoning summaries ×2"
+                && metadata.detail.as_deref() == Some("1. checked inputs\n2. planned fix")
                 && metadata.fields.is_empty()
         ));
         assert!(matches!(
             events[1],
-            TuiEvent::Activity(ActivityEvent::Started {
-                ref id,
-                parent_id: None,
-                kind: ActivityKind::Assistant,
-                status: ActivityStatus::Success,
-                ref metadata,
-            }) if id.as_str() == "run-1/reasoning/2"
-                && metadata.label == "reasoning: planned fix"
-                && metadata.detail.as_deref() == Some("planned fix")
-                && metadata.fields.is_empty()
-        ));
-        assert!(matches!(
-            events[2],
             TuiEvent::Output(OutputEvent::ThinkingSummaryComplete { ref text })
                 if text == " checked inputs\n\nplanned fix "
         ));
+    }
+
+    #[test]
+    fn repeated_thinking_summary_complete_updates_same_primary_reasoning_activity() {
+        let (sender, receiver) = crossbeam_channel::bounded(4);
+        let activity_sender: ActivitySender = std::sync::Arc::new(|_| {});
+        let mut sink = TuiOutputSink::new(sender, activity_sender, "run-1/".to_string());
+
+        sink.output_event(OutputEvent::ThinkingSummaryComplete {
+            text: "checked inputs".to_string(),
+        })
+        .unwrap();
+        sink.output_event(OutputEvent::ThinkingSummaryComplete {
+            text: "planned fix\nverified output".to_string(),
+        })
+        .unwrap();
+
+        let events = receiver.try_iter().collect::<Vec<_>>();
+        let activity_events = events
+            .iter()
+            .filter_map(|event| match event {
+                TuiEvent::Activity(ActivityEvent::Started { id, metadata, .. }) => Some((
+                    id.as_str(),
+                    metadata.label.as_str(),
+                    metadata.detail.as_deref(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            activity_events,
+            vec![
+                (
+                    "run-1/reasoning/1",
+                    "reasoning summaries ×1",
+                    Some("1. checked inputs")
+                ),
+                (
+                    "run-1/reasoning/1",
+                    "reasoning summaries ×3",
+                    Some("1. checked inputs\n2. planned fix\n3. verified output")
+                ),
+            ]
+        );
     }
 
     #[test]

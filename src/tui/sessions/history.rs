@@ -6,7 +6,7 @@ use crate::{
     providers::ToolCall,
     sessions::{SessionEvent, SessionEventKind},
     tools::ToolResult,
-    tui::state,
+    tui::{activity::ReasoningSummaryGroup, state},
 };
 
 pub(crate) fn hydrate_session_history(
@@ -19,6 +19,8 @@ pub(crate) fn hydrate_session_history(
     let mut started_hooks = std::collections::HashSet::<ActivityId>::new();
     let mut pending_assistant_text = String::new();
     let mut flushed_assistant_text = String::new();
+    let mut reasoning_group = ReasoningSummaryGroup::default();
+    let mut reasoning_group_sequence = 0usize;
 
     for event in events {
         match event.kind() {
@@ -29,6 +31,7 @@ pub(crate) fn hydrate_session_history(
                     &mut flushed_assistant_text,
                 );
                 flushed_assistant_text.clear();
+                reasoning_group.reset();
                 if let Some(text) = event
                     .payload
                     .get("text")
@@ -77,6 +80,16 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
+                    if let Some(activity_event) = reasoning_group.append_event(
+                        || {
+                            reasoning_group_sequence = reasoning_group_sequence.saturating_add(1);
+                            ActivityId::new(format!("history/reasoning/{reasoning_group_sequence}"))
+                        },
+                        None,
+                        text,
+                    ) {
+                        ui_state.apply_activity_event(activity_event);
+                    }
                     ui_state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
                         text: text.to_string(),
                     });
@@ -377,6 +390,12 @@ mod tests {
                 serde_json::json!({"text":"provider summary"}),
             ),
             crate::sessions::SessionEvent::new(
+                "reasoning_summary",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"planned tool"}),
+            ),
+            crate::sessions::SessionEvent::new(
                 "assistant_output",
                 session_id.to_string(),
                 temp.path().to_path_buf(),
@@ -392,8 +411,76 @@ mod tests {
             vec![
                 "you: first prompt".to_string(),
                 "thinking: provider summary".to_string(),
+                "thinking: planned tool".to_string(),
                 "assistant: answer".to_string(),
             ]
+        );
+        assert_eq!(ui_state.roots, vec![ActivityId::new("history/reasoning/1")]);
+        let reasoning = ui_state
+            .nodes
+            .get(&ActivityId::new("history/reasoning/1"))
+            .unwrap();
+        assert_eq!(reasoning.metadata.label, "reasoning summaries ×2");
+        assert_eq!(
+            reasoning.metadata.detail.as_deref(),
+            Some("1. provider summary\n2. planned tool")
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_resets_reasoning_group_per_user_turn() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "reasoning-session";
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "user_input",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"first prompt"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "reasoning_summary",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"first summary"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "user_input",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"second prompt"}),
+            ),
+            crate::sessions::SessionEvent::new(
+                "reasoning_summary",
+                session_id.to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"text":"second summary"}),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events);
+
+        assert_eq!(
+            ui_state.roots,
+            vec![
+                ActivityId::new("history/reasoning/1"),
+                ActivityId::new("history/reasoning/2")
+            ]
+        );
+        assert_eq!(
+            ui_state.nodes[&ActivityId::new("history/reasoning/1")]
+                .metadata
+                .detail
+                .as_deref(),
+            Some("1. first summary")
+        );
+        assert_eq!(
+            ui_state.nodes[&ActivityId::new("history/reasoning/2")]
+                .metadata
+                .detail
+                .as_deref(),
+            Some("1. second summary")
         );
     }
 
