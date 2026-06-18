@@ -16,8 +16,9 @@ Hook facts:
 - Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
 - Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
-- Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
+- Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool`, `after_assistant`, and `after_reasoning` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
 - `before_tool` hooks never inject provider-visible context, even if injection fields are present for config symmetry.
+- `after_assistant` hooks fire after the assistant produces a complete message; `after_reasoning` hooks fire after a complete reasoning summary. These message-phase hooks do not wrap a tool call, so `include_tools`/`exclude_tools` do not apply.
 - Hook execution is separate from the provider-callable `bash` tool, so hooks do not recurse through tool calls.
 - Hook diagnostics and hook lifecycle records are recorded as local-only session events. They are excluded from provider replay. A blocked tool result is still returned to the assistant, but with a sanitized message only.
 - Successful hook lifecycle records persist to active session JSONL as `hook_lifecycle` events even when `hooks.show_in_tui` is `false`; that setting controls live TUI rows only.
@@ -93,6 +94,8 @@ Global settings under `hooks`:
 | `failure_policy` | string | `"warn"` | `"ignore"`, `"warn"`, `"block"`, `"fail"` | Default handling for hook failures. `block` is valid only for `before_tool`. |
 | `before_tool` | array | `[]` | hook definitions | Hooks run before matching tool dispatch. |
 | `after_tool` | array | `[]` | hook definitions | Hooks run after matching tool dispatch. `failure_policy: "block"` is rejected here. |
+| `after_assistant` | array | `[]` | hook definitions | Hooks run after the assistant produces a complete message. `failure_policy: "block"` is rejected. `include_tools`/`exclude_tools` do not apply. |
+| `after_reasoning` | array | `[]` | hook definitions | Hooks run after a complete reasoning summary. `failure_policy: "block"` is rejected. `include_tools`/`exclude_tools` do not apply. |
 
 Hook definition fields inside `before_tool` or `after_tool`:
 
@@ -107,8 +110,8 @@ Hook definition fields inside `before_tool` or `after_tool`:
 | `stderr_max_bytes` | integer | global `hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
 | `provider_context_injection` | boolean | global `hooks.provider_context_injection` | Per-hook override for `after_tool` provider context injection. Has no runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. |
-| `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical tool names: `read`, `bash`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, `code_search`. Has no effect for `after_assistant` / `after_reasoning`. |
+| `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
 Hard runtime limit: hook stdin JSON stays capped at 1 MiB. Redacted payloads are summarized before spawn. Trusted `payload: "full"` bodies that would exceed the cap are moved to an ephemeral local `payload_ref` file when possible; otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded legacy summaries.
 
@@ -163,6 +166,12 @@ For each provider-requested built-in tool call:
 7. Provider continuation receives the normal tool result, or a sanitized blocked-tool result if a before hook blocked the tool.
 
 Session JSONL success order is `tool_call` → before-hook `hook_lifecycle` started/terminal → `tool_result` → after-hook `hook_lifecycle` started/terminal → optional local-only `hook_context_injection` audit → optional provider-visible `provider_context_item`. Lifecycle and audit persistence are best-effort local telemetry and never become provider-visible output. Inherited subagent hook records are written to the child session JSONL, not the parent session JSONL.
+
+For message-phase hooks:
+
+- `after_assistant` hooks fire after `SessionEventKind::AssistantOutput` is recorded. Payload `tool.name` is `"assistant"` and `request.text` holds the full assistant message text.
+- `after_reasoning` hooks fire after `SessionEventKind::ReasoningSummary` is recorded. Payload `tool.name` is `"reasoning"` and `request.text` holds the full reasoning summary text.
+- Both phases record `hook_lifecycle` and `hook_context_injection` audit events the same way as `after_tool`.
 
 `hook_lifecycle` payloads use an allowlist: `phase`, `label`, `target_tool`, `status`, `policy`, `category`, `target_ran`, `tool_call_id`, `activity_id`, `hook_index`, `elapsed_ms`, and `message`. They never store hook command text, hook stdin JSON, stdout, stderr, tool arguments, tool results, environment values, credentials, auth codes, bearer headers, or account ids.
 
@@ -374,7 +383,7 @@ Payload-ref stdin example:
 
 ### Provider context injection
 
-Provider context injection is disabled by default. Enable it globally or per `after_tool` hook when a trusted local script should add bounded context to the next provider request:
+Provider context injection is disabled by default. Enable it globally or per `after_tool` / `after_assistant` / `after_reasoning` hook when a trusted local script should add bounded context to the next provider request:
 
 ```json
 {
@@ -406,23 +415,91 @@ Successful enabled `after_tool` hooks may print exactly this JSON shape on stdou
 
 Rules:
 
-- Only `after_tool` can inject. `before_tool` stdout never injects.
+- Only `after_tool`, `after_assistant`, and `after_reasoning` can inject. `before_tool` stdout never injects.
 - Hook process must succeed. Non-zero exit, timeout, runner error, stdin error, or output-limit failure injects nothing.
-- Only `role: "user"` is supported in v1. Injected items become normal provider-visible user messages, ordered after the tool result.
+- Only `role: "user"` is supported in v1. Injected items become normal provider-visible user messages, ordered after the tool result (for `after_tool`) or after the assistant/reasoning message (for `after_assistant` / `after_reasoning`).
 - Multiple matching after hooks append in config order; multiple `context_items` append in JSON order.
 - `provider_context_max_bytes` counts total UTF-8 content bytes per hook. Default `4096`, max `16384`. Set `stdout_max_bytes` at least as high as expected JSON stdout too; default stdout cap is `8192`, so 16KiB context needs a larger stdout cap or it fails as `hook_failed`/output-limit.
 - Validation is all-or-nothing per hook. Invalid JSON, missing/wrong `context_items`, unsupported role, empty/non-string content, or over-limit content injects nothing.
 - `hook_context_injection` records sanitized local audit status such as `success`, `invalid_json`, `invalid_shape`, `unsupported_role`, `empty_content`, `over_limit`, or `hook_failed`.
 - Child subagent injections stay in child conversation/session. Parent provider requests and parent `parallel_subagents` results do not receive child injected context unless child final answer intentionally includes it.
 
+#### `after_assistant` and `after_reasoning` phases
+
+These phases fire outside tool dispatch and give trusted local scripts two additional context injection points.
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "after_assistant": [
+      {
+        "label": "memory-inject-assistant",
+        "command": "./scripts/magi-hooks/memory-after-assistant.sh",
+        "provider_context_injection": true,
+        "provider_context_max_bytes": 4096
+      }
+    ],
+    "after_reasoning": [
+      {
+        "label": "memory-inject-reasoning",
+        "command": "./scripts/magi-hooks/memory-after-reasoning.sh",
+        "provider_context_injection": true,
+        "provider_context_max_bytes": 4096
+      }
+    ]
+  }
+}
+```
+
+Payload shape for `after_assistant`:
+
+```json
+{
+  "schema": "magi-code.tool_hook",
+  "schema_version": 1,
+  "phase": "after_assistant",
+  "hook": { "label": "memory-inject-assistant", "index": 0, "failure_policy": "warn", "payload_mode": "redacted" },
+  "tool": { "name": "assistant", "call_id": "assistant-turn-0" },
+  "context": { "cwd": "/Users/example/project", "invocation_mode": "print", "subagent": false },
+  "affected_paths": [],
+  "payload": { "inline": true, "status": "inline", "data": { "request": { "text": "<full assistant message text>" } } },
+  "payload_ref": null,
+  "cwd": "/Users/example/project",
+  "payload_mode": "redacted",
+  "request": { "text": "<full assistant message text>" }
+}
+```
+
+Payload shape for `after_reasoning`:
+
+```json
+{
+  "schema": "magi-code.tool_hook",
+  "schema_version": 1,
+  "phase": "after_reasoning",
+  "hook": { "label": "memory-inject-reasoning", "index": 0, "failure_policy": "warn", "payload_mode": "redacted" },
+  "tool": { "name": "reasoning", "call_id": "reasoning-turn-0" },
+  "context": { "cwd": "/Users/example/project", "invocation_mode": "print", "subagent": false },
+  "affected_paths": [],
+  "payload": { "inline": true, "status": "inline", "data": { "request": { "text": "<full reasoning summary text>" } } },
+  "payload_ref": null,
+  "cwd": "/Users/example/project",
+  "payload_mode": "redacted",
+  "request": { "text": "<full reasoning summary text>" }
+}
+```
+
+The `request.text` field contains the full assistant message or reasoning summary. The `result` field is absent (`null`) for these phases since there is no tool result. The same `context_items` JSON stdout contract applies for provider context injection.
+
 ### Failure policies
 
-| Policy | Before hook failure | After hook failure |
-| --- | --- | --- |
-| `ignore` | Continue silently. | Continue silently. |
-| `warn` | Continue and show sanitized local warning. Default. | Continue and show sanitized local warning. Default. |
-| `block` | Prevent target tool. Assistant receives sanitized blocked result. | Not allowed. `after_tool` cannot block because target already ran; config using it is rejected. |
-| `fail` | Stop the turn before target tool runs. | Preserve original tool result locally, then fail the turn before provider continuation. |
+| Policy | Before hook failure | After hook failure | `after_assistant` / `after_reasoning` failure |
+| --- | --- | --- | --- |
+| `ignore` | Continue silently. | Continue silently. | Continue silently. |
+| `warn` | Continue and show sanitized local warning. Default. | Continue and show sanitized local warning. Default. | Continue and show sanitized local warning. Default. |
+| `block` | Prevent target tool. Assistant receives sanitized blocked result. | Not allowed. `after_tool` cannot block because target already ran; config using it is rejected. | Not allowed. Same as `after_tool`; config using it is rejected. |
+| `fail` | Stop the turn before target tool runs. | Preserve original tool result locally, then fail the turn before provider continuation. | Fail the turn before provider continuation. |
 
 A hook failure means non-zero exit, timeout, runner/preflight error, stdin write error, or stdout/stderr exceeding configured capture limits.
 
@@ -588,7 +665,7 @@ Include/exclude tools example:
 | --- | --- | --- |
 | Hook never runs | `hooks.enabled` is `false`, arrays are empty, or filters do not match tool name. | Enable hooks and check exact names in `include_tools` / `exclude_tools`. |
 | Hooks run but no successful live rows appear in Mission Control | `hooks.show_in_tui` is `false`, Mission Control is not active, or no matching hook ran. Session `hook_lifecycle` records still persist when hooks run and sessions are enabled. | Set `"show_in_tui": true` under `hooks` for live rows, keep `hooks.enabled: true`, and run `magi-code --tui`. |
-| Settings fail to load with `block` error | `after_tool` hook inherits or sets `failure_policy: "block"`. | Set that after hook to `ignore`, `warn`, or `fail`. |
+| Settings fail to load with `block` error | `after_tool`, `after_assistant`, or `after_reasoning` hook inherits or sets `failure_policy: "block"`. | Set that after hook to `ignore`, `warn`, or `fail`. |
 | Command rejected before spawn | Command string contains `$`, `~`, backticks, `{}`, `cd`, `..`, or disallowed absolute path. | Move logic into a script and configure a simple script path. |
 | Hook times out | Script exceeds `timeout_seconds` or waits for interactive input. | Read stdin once, avoid prompts, increase timeout up to `60`. |
 | Hook fails with `stdin` | Child closed stdin early or a rare envelope construction path still exceeded the bounded stdin cap after summaries. Large trusted full payloads normally use `payload_ref` or `omitted_too_large` instead of failing before spawn. | Make script drain stdin; inspect `payload.status`, `payload_ref`, and hook diagnostics. |

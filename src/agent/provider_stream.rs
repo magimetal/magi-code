@@ -25,12 +25,18 @@ pub(super) struct ProviderEventCollector<'a, 'sink, 'run> {
     pub(super) request_input_tokens: usize,
 }
 
+pub(super) struct ProviderStreamResult {
+    pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) reasoning_summaries: Vec<String>,
+}
+
 pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     provider: &P,
     request: ProviderRequest,
     collector: ProviderEventCollector<'_, '_, '_>,
-) -> anyhow::Result<Vec<ToolCall>> {
+) -> anyhow::Result<ProviderStreamResult> {
     let mut tool_calls = Vec::new();
+    let mut reasoning_summaries = Vec::new();
     let mut projection_tracker = ContextProjectionTracker::new(
         collector.provider_id,
         collector.model,
@@ -167,6 +173,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         json!({"text": text}),
                         collector.output_sink,
                     )?;
+                    reasoning_summaries.push(text.clone());
                 }
                 ProviderEvent::ToolCall(call) => {
                     // Intentional ordering: flush text before tool processing; do not simplify unless equally ordered and faster.
@@ -216,7 +223,10 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
         return Err(error);
     }
     collector.cancellation.check()?;
-    Ok(tool_calls)
+    Ok(ProviderStreamResult {
+        tool_calls,
+        reasoning_summaries,
+    })
 }
 
 struct ContextProjectionTracker<'a> {

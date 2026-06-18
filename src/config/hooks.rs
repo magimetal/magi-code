@@ -33,6 +33,10 @@ pub struct HookSettings {
     pub before_tool: Vec<HookDefinition>,
     #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
     pub after_tool: Vec<HookDefinition>,
+    #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
+    pub after_assistant: Vec<HookDefinition>,
+    #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
+    pub after_reasoning: Vec<HookDefinition>,
 }
 
 impl Default for HookSettings {
@@ -49,6 +53,8 @@ impl Default for HookSettings {
             provider_context_max_bytes: HOOK_DEFAULT_PROVIDER_CONTEXT_MAX_BYTES,
             before_tool: Vec::new(),
             after_tool: Vec::new(),
+            after_assistant: Vec::new(),
+            after_reasoning: Vec::new(),
         }
     }
 }
@@ -69,14 +75,9 @@ impl HookSettings {
         for hook in &self.before_tool {
             hook.validate(false)?;
         }
-        for hook in &self.after_tool {
-            hook.validate(true)?;
-            if hook.failure_policy.unwrap_or(self.failure_policy) == HookFailurePolicy::Block {
-                return Err(
-                    "hook failure_policy 'block' is valid only for before_tool hooks".to_string(),
-                );
-            }
-        }
+        validate_post_phase_hooks(&self.after_tool, self.failure_policy)?;
+        validate_post_phase_hooks(&self.after_assistant, self.failure_policy)?;
+        validate_post_phase_hooks(&self.after_reasoning, self.failure_policy)?;
         Ok(())
     }
 }
@@ -236,6 +237,21 @@ fn validate_hook_provider_context_limit(value: usize, field: &str) -> Result<(),
     }
 }
 
+fn validate_post_phase_hooks(
+    hooks: &[HookDefinition],
+    default_policy: HookFailurePolicy,
+) -> Result<(), String> {
+    for hook in hooks {
+        hook.validate(true)?;
+        if hook.failure_policy.unwrap_or(default_policy) == HookFailurePolicy::Block {
+            return Err(
+                "hook failure_policy 'block' is valid only for before_tool hooks".to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn deserialize_hook_definitions<'de, D>(deserializer: D) -> Result<Vec<HookDefinition>, D::Error>
 where
     D: Deserializer<'de>,
@@ -289,6 +305,10 @@ impl<'de> Deserialize<'de> for HookSettings {
             before_tool: Vec<HookDefinition>,
             #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
             after_tool: Vec<HookDefinition>,
+            #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
+            after_assistant: Vec<HookDefinition>,
+            #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
+            after_reasoning: Vec<HookDefinition>,
         }
         let raw = RawHookSettings::deserialize(deserializer)?;
         let settings = HookSettings {
@@ -303,6 +323,8 @@ impl<'de> Deserialize<'de> for HookSettings {
             provider_context_max_bytes: raw.provider_context_max_bytes,
             before_tool: raw.before_tool,
             after_tool: raw.after_tool,
+            after_assistant: raw.after_assistant,
+            after_reasoning: raw.after_reasoning,
         };
         settings.validate().map_err(serde::de::Error::custom)?;
         Ok(settings)
