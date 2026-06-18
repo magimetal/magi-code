@@ -9,7 +9,7 @@ use crate::{
     agent::cancellation::AgentCancellation,
     herdr::HerdrReporter,
     hooks::{
-        HookAction, HookContextInjectionRecord, HookDiagnostic, HookLifecycleRecord,
+        HookAction, HookContextInjectionRecord, HookDiagnostic, HookLifecycleRecord, HookPhase,
         HookPolicyError, HookRuntime,
     },
     output::{
@@ -287,7 +287,7 @@ pub(super) fn emit_hook_diagnostics(
     Ok(())
 }
 
-fn record_provider_context_item(
+pub(super) fn record_provider_context_item(
     session_persistence: &mut SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     item: &ProviderConversationItem,
@@ -300,6 +300,68 @@ fn record_provider_context_item(
         json!({"role": message.role.as_api_str(), "content": message.content}),
         output_sink,
     )
+}
+
+/// Outcome of running `after_assistant` / `after_reasoning` hooks.
+pub(super) struct MessageHookOutcome {
+    pub(super) context_items: Vec<ProviderConversationItem>,
+    pub(super) failure: Option<HookDiagnostic>,
+}
+
+/// Run message-phase hooks (`after_assistant` or `after_reasoning`).
+///
+/// Mirrors the tool after-hook flow: emit lifecycle/injection audit records,
+/// collect provider-visible context items, and surface policy failures.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_message_phase_hooks(
+    hooks: Option<&HookRuntime>,
+    phase: HookPhase,
+    message_id: &str,
+    text: &str,
+    hook_context: &HookContextMetadata,
+    cancellation: &AgentCancellation,
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+) -> anyhow::Result<MessageHookOutcome> {
+    let Some(hooks) = hooks else {
+        return Ok(MessageHookOutcome {
+            context_items: Vec::new(),
+            failure: None,
+        });
+    };
+    let dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
+        Some(ActivityId::new(message_id)),
+        output_sink
+            .as_deref()
+            .and_then(AgentOutputSink::activity_sender),
+        hook_context.clone(),
+        cancellation.clone(),
+    );
+    let outcome = match phase {
+        HookPhase::AfterAssistant => hooks.run_after_assistant(message_id, text, &dispatch_context),
+        HookPhase::AfterReasoning => hooks.run_after_reasoning(message_id, text, &dispatch_context),
+        _ => unreachable!("run_message_phase_hooks called with non-message phase"),
+    };
+    emit_hook_lifecycle_records(session_persistence, output_sink, &outcome.lifecycle_records)?;
+    emit_hook_context_injection_records(
+        session_persistence,
+        output_sink,
+        &outcome.context_injection_records,
+    )?;
+    let mut failure = None;
+    let mut diagnostics = outcome.diagnostics;
+    match outcome.action {
+        HookAction::Continue => {}
+        HookAction::Block(diagnostic) | HookAction::Fail(diagnostic) => {
+            diagnostics.push(diagnostic.clone());
+            failure = Some(diagnostic);
+        }
+    }
+    emit_hook_diagnostics(session_persistence, output_sink, &diagnostics)?;
+    Ok(MessageHookOutcome {
+        context_items: outcome.context_items,
+        failure,
+    })
 }
 
 pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {

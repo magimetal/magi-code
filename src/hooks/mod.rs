@@ -44,6 +44,8 @@ const HOOK_PROVIDER_CONTEXT_SCHEMA_VERSION: u8 = 1;
 pub(crate) enum HookPhase {
     Before,
     After,
+    AfterAssistant,
+    AfterReasoning,
 }
 
 impl HookPhase {
@@ -51,7 +53,30 @@ impl HookPhase {
         match self {
             Self::Before => "before_tool",
             Self::After => "after_tool",
+            Self::AfterAssistant => "after_assistant",
+            Self::AfterReasoning => "after_reasoning",
         }
+    }
+
+    /// Phases that can inject provider-visible context via `context_items`.
+    pub(crate) fn supports_context_injection(self) -> bool {
+        matches!(
+            self,
+            Self::After | Self::AfterAssistant | Self::AfterReasoning
+        )
+    }
+
+    /// Whether the target event has already occurred when the hook fires.
+    pub(crate) fn is_after_event(self) -> bool {
+        matches!(
+            self,
+            Self::After | Self::AfterAssistant | Self::AfterReasoning
+        )
+    }
+
+    /// Whether `include_tools`/`exclude_tools` filtering applies to this phase.
+    pub(crate) fn uses_tool_filter(self) -> bool {
+        matches!(self, Self::Before | Self::After)
     }
 }
 
@@ -558,7 +583,10 @@ impl HookRuntime {
 
     pub(crate) fn is_inert(&self) -> bool {
         !self.settings.enabled
-            || (self.settings.before_tool.is_empty() && self.settings.after_tool.is_empty())
+            || (self.settings.before_tool.is_empty()
+                && self.settings.after_tool.is_empty()
+                && self.settings.after_assistant.is_empty()
+                && self.settings.after_reasoning.is_empty())
     }
 
     #[cfg(test)]
@@ -583,6 +611,26 @@ impl HookRuntime {
         self.run_phase(HookPhase::After, call, Some(result), Some(context))
     }
 
+    pub(crate) fn run_after_assistant(
+        &self,
+        message_id: &str,
+        text: &str,
+        context: &ToolDispatchContext,
+    ) -> HookOutcome {
+        let call = synthetic_text_call("assistant", message_id, text);
+        self.run_phase(HookPhase::AfterAssistant, &call, None, Some(context))
+    }
+
+    pub(crate) fn run_after_reasoning(
+        &self,
+        message_id: &str,
+        text: &str,
+        context: &ToolDispatchContext,
+    ) -> HookOutcome {
+        let call = synthetic_text_call("reasoning", message_id, text);
+        self.run_phase(HookPhase::AfterReasoning, &call, None, Some(context))
+    }
+
     fn run_phase(
         &self,
         phase: HookPhase,
@@ -596,6 +644,8 @@ impl HookRuntime {
         let hooks = match phase {
             HookPhase::Before => &self.settings.before_tool,
             HookPhase::After => &self.settings.after_tool,
+            HookPhase::AfterAssistant => &self.settings.after_assistant,
+            HookPhase::AfterReasoning => &self.settings.after_reasoning,
         };
         let mut diagnostics = Vec::new();
         let mut lifecycle_records = Vec::new();
@@ -604,7 +654,7 @@ impl HookRuntime {
         for (index, hook) in hooks
             .iter()
             .enumerate()
-            .filter(|(_, hook)| hook.matches_tool(&call.name))
+            .filter(|(_, hook)| !phase.uses_tool_filter() || hook.matches_tool(&call.name))
         {
             if let Some(context) = context
                 && context.cancellation.is_canceled()
@@ -614,10 +664,10 @@ impl HookRuntime {
                     call,
                     hook,
                     HookFailureCategory::Runner,
-                    result.is_some(),
+                    phase.is_after_event(),
                     "prompt canceled".to_string(),
                 );
-                if phase == HookPhase::After
+                if phase.supports_context_injection()
                     && hook.effective_provider_context_injection(&self.settings)
                 {
                     context_injection_records.push(hook_failed_context_injection_record(
@@ -642,7 +692,7 @@ impl HookRuntime {
                 hook,
                 index,
                 context,
-                result.is_some(),
+                phase.is_after_event(),
                 self.settings.failure_policy,
             );
             lifecycle_records.push(started_record.clone());
@@ -656,12 +706,12 @@ impl HookRuntime {
                             call,
                             hook,
                             HookFailureCategory::Runner,
-                            result.is_some(),
+                            phase.is_after_event(),
                             format!("hook payload construction failed: {error}"),
                         );
                         lifecycle_records.push(started_record.failed(&diagnostic, None));
                         emit_hook_activity_failed(&activity, phase, call, &diagnostic);
-                        if phase == HookPhase::After
+                        if phase.supports_context_injection()
                             && hook.effective_provider_context_injection(&self.settings)
                         {
                             context_injection_records.push(hook_failed_context_injection_record(
@@ -691,12 +741,12 @@ impl HookRuntime {
                     call,
                     hook,
                     HookFailureCategory::Runner,
-                    result.is_some(),
+                    phase.is_after_event(),
                     format!("hook command rejected: {error}"),
                 );
                 lifecycle_records.push(started_record.failed(&diagnostic, None));
                 emit_hook_activity_failed(&activity, phase, call, &diagnostic);
-                if phase == HookPhase::After
+                if phase.supports_context_injection()
                     && hook.effective_provider_context_injection(&self.settings)
                 {
                     context_injection_records.push(hook_failed_context_injection_record(
@@ -730,7 +780,7 @@ impl HookRuntime {
                 context.map(|context| &context.cancellation),
             ) {
                 Ok(run) if run.success() => {
-                    if phase == HookPhase::After
+                    if phase.supports_context_injection()
                         && hook.effective_provider_context_injection(&self.settings)
                     {
                         let max_bytes = hook.effective_provider_context_max_bytes(&self.settings);
@@ -754,7 +804,7 @@ impl HookRuntime {
                     emit_hook_activity_success(&activity, phase, call);
                 }
                 Ok(run) => {
-                    if phase == HookPhase::After
+                    if phase.supports_context_injection()
                         && hook.effective_provider_context_injection(&self.settings)
                     {
                         let max_bytes = hook.effective_provider_context_max_bytes(&self.settings);
@@ -776,7 +826,7 @@ impl HookRuntime {
                         call,
                         hook,
                         run.category(),
-                        result.is_some(),
+                        phase.is_after_event(),
                         run.sanitized_summary(),
                     );
                     lifecycle_records.push(
@@ -798,7 +848,7 @@ impl HookRuntime {
                     }
                 }
                 Err(error) => {
-                    if phase == HookPhase::After
+                    if phase.supports_context_injection()
                         && hook.effective_provider_context_injection(&self.settings)
                     {
                         let max_bytes = hook.effective_provider_context_max_bytes(&self.settings);
@@ -820,7 +870,7 @@ impl HookRuntime {
                         call,
                         hook,
                         HookFailureCategory::Runner,
-                        result.is_some(),
+                        phase.is_after_event(),
                         format!("hook runner failed: {error}"),
                     );
                     lifecycle_records.push(
@@ -1171,6 +1221,17 @@ impl HookRun {
             "hook exited with status {:?}; stdout/stderr suppressed",
             self.exit_code
         )
+    }
+}
+
+/// Construct a synthetic `ToolCall` representing an assistant or reasoning message.
+/// Used to reuse the entire existing hook payload pipeline for `after_assistant`
+/// and `after_reasoning` phases without tool-call/result state.
+pub(crate) fn synthetic_text_call(name: &str, message_id: &str, text: &str) -> ToolCall {
+    ToolCall {
+        id: message_id.to_string(),
+        name: name.to_string(),
+        arguments: json!({"text": text}),
     }
 }
 
@@ -3140,5 +3201,256 @@ mod tests {
             } if metadata.fields.iter().any(|(key, value)| key == "category" && value == "exit")
                 && metadata.fields.iter().any(|(key, value)| key == "policy" && value == "warn")
         ));
+    }
+
+    // --- after_assistant / after_reasoning phase tests ---
+
+    fn message_hook_settings(
+        phase: &str,
+        command: &str,
+        injection: bool,
+        failure_policy: Option<HookFailurePolicy>,
+    ) -> HookSettings {
+        let mut settings = HookSettings {
+            enabled: true,
+            provider_context_injection: injection,
+            ..HookSettings::default()
+        };
+        let hook = HookDefinition {
+            label: Some(format!("{phase}-memory")),
+            command: command.to_string(),
+            failure_policy,
+            ..HookDefinition::default()
+        };
+        match phase {
+            "after_assistant" => settings.after_assistant = vec![hook],
+            "after_reasoning" => settings.after_reasoning = vec![hook],
+            _ => {}
+        }
+        settings
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_assistant_hook_fires_and_records_lifecycle() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            message_hook_settings("after_assistant", "true", false, None),
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("msg_1")), None);
+
+        let outcome = runtime.run_after_assistant("msg_1", "hello world", &context);
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert_eq!(outcome.lifecycle_records.len(), 2);
+        assert_eq!(outcome.lifecycle_records[0].status.as_str(), "started");
+        assert_eq!(outcome.lifecycle_records[1].status.as_str(), "success");
+        assert_eq!(
+            outcome.lifecycle_records[0].phase.as_str(),
+            "after_assistant"
+        );
+        assert_eq!(outcome.lifecycle_records[0].target_tool, "assistant");
+        assert!(outcome.lifecycle_records[0].target_ran);
+        assert!(outcome.context_items.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_reasoning_hook_fires_and_records_lifecycle() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = HookRuntime::new(
+            temp.path(),
+            message_hook_settings("after_reasoning", "true", false, None),
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("reasoning_1")), None);
+
+        let outcome = runtime.run_after_reasoning("reasoning_1", "thinking...", &context);
+
+        assert!(matches!(outcome.action, HookAction::Continue));
+        assert_eq!(outcome.lifecycle_records.len(), 2);
+        assert_eq!(
+            outcome.lifecycle_records[0].phase.as_str(),
+            "after_reasoning"
+        );
+        assert_eq!(outcome.lifecycle_records[0].target_tool, "reasoning");
+        assert!(outcome.lifecycle_records[0].target_ran);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_assistant_hook_injects_provider_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"memory note"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            message_hook_settings("after_assistant", "cat hook.out", true, None),
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("msg_1")), None);
+
+        let outcome = runtime.run_after_assistant("msg_1", "assistant text", &context);
+
+        assert_eq!(outcome.context_items.len(), 1);
+        assert_eq!(
+            outcome.context_injection_records[0].status.as_str(),
+            "success"
+        );
+        assert!(matches!(
+            &outcome.context_items[0],
+            ProviderConversationItem::Message(message)
+                if message.content == "memory note"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_reasoning_hook_injects_provider_context() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"steer here"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            message_hook_settings("after_reasoning", "cat hook.out", true, None),
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("reasoning_1")), None);
+
+        let outcome = runtime.run_after_reasoning("reasoning_1", "thinking", &context);
+
+        assert_eq!(outcome.context_items.len(), 1);
+        assert_eq!(
+            outcome.context_injection_records[0].status.as_str(),
+            "success"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_assistant_hook_without_injection_backward_compat() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"not injected"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            message_hook_settings("after_assistant", "cat hook.out", false, None),
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("msg_1")), None);
+
+        let outcome = runtime.run_after_assistant("msg_1", "text", &context);
+
+        assert!(outcome.context_items.is_empty());
+        assert!(outcome.context_injection_records.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn after_assistant_hook_fail_policy_fails_and_records_hook_failed() {
+        let temp = tempfile::TempDir::new().unwrap();
+        write_stdout_hook(
+            &temp,
+            r#"{"context_items":[{"role":"user","content":"must not inject"}]}"#,
+        );
+        let runtime = HookRuntime::new(
+            temp.path(),
+            message_hook_settings(
+                "after_assistant",
+                "cat hook.out; exit 9",
+                true,
+                Some(HookFailurePolicy::Fail),
+            ),
+            true,
+        )
+        .unwrap();
+        let context = ToolDispatchContext::new(Some(ActivityId::new("msg_1")), None);
+
+        let outcome = runtime.run_after_assistant("msg_1", "text", &context);
+
+        assert!(matches!(outcome.action, HookAction::Fail(_)));
+        assert!(outcome.context_items.is_empty());
+        assert_eq!(
+            outcome.context_injection_records[0].status.as_str(),
+            "hook_failed"
+        );
+    }
+
+    #[test]
+    fn message_phase_hooks_ignore_include_tools_filter() {
+        let settings = HookSettings {
+            enabled: true,
+            after_assistant: vec![HookDefinition {
+                label: Some("no-filter".into()),
+                command: "true".into(),
+                include_tools: vec!["irrelevant".into()],
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        assert!(!HookPhase::AfterAssistant.uses_tool_filter());
+        assert!(!HookPhase::AfterReasoning.uses_tool_filter());
+        assert!(HookPhase::Before.uses_tool_filter());
+        assert!(HookPhase::After.uses_tool_filter());
+        assert!(!settings.is_default());
+    }
+
+    #[test]
+    fn config_rejects_block_failure_policy_for_after_assistant() {
+        let json =
+            r#"{"enabled":true,"after_assistant":[{"command":"true","failure_policy":"block"}]}"#;
+        let result: Result<HookSettings, _> = serde_json::from_str(json);
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("block"));
+    }
+
+    #[test]
+    fn config_rejects_block_failure_policy_for_after_reasoning() {
+        let json =
+            r#"{"enabled":true,"after_reasoning":[{"command":"true","failure_policy":"block"}]}"#;
+        let result: Result<HookSettings, _> = serde_json::from_str(json);
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("block"));
+    }
+
+    #[test]
+    fn config_accepts_after_assistant_and_after_reasoning_arrays() {
+        let json = r#"{"enabled":true,"after_assistant":[{"command":"true"}],"after_reasoning":[{"command":"true","provider_context_injection":true}]}"#;
+        let settings: HookSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.after_assistant.len(), 1);
+        assert_eq!(settings.after_reasoning.len(), 1);
+        assert!(
+            settings.after_reasoning[0]
+                .provider_context_injection
+                .unwrap_or(false)
+        );
+    }
+
+    #[test]
+    fn is_inert_false_when_only_message_phase_hooks_configured() {
+        let settings = HookSettings {
+            enabled: true,
+            after_assistant: vec![HookDefinition {
+                command: "true".into(),
+                ..HookDefinition::default()
+            }],
+            ..HookSettings::default()
+        };
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
+        assert!(!runtime.is_inert());
     }
 }

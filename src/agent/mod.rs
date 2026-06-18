@@ -16,9 +16,11 @@ mod util;
 use self::util::AssistantOnlySink;
 use self::{
     prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
-    provider_stream::{ProviderEventCollector, collect_provider_events},
+    provider_stream::{ProviderEventCollector, ProviderStreamResult, collect_provider_events},
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
-    tool_lifecycle::{ToolLifecycleRun, run_tool_lifecycle},
+    tool_lifecycle::{
+        ToolLifecycleRun, record_provider_context_item, run_message_phase_hooks, run_tool_lifecycle,
+    },
     turn_state::AgentTurnState,
     util::{AssistantChunkBatch, normalize_agent_identifier, safe_error_message},
 };
@@ -30,7 +32,7 @@ use crate::{
         project_provider_conversation_items_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
-    hooks::HookRuntime,
+    hooks::{HookPhase, HookPolicyError, HookRuntime},
     instructions::InstructionFile,
     output::{
         ActivityEvent, ActivityId, ActivitySender, HookContextMetadata, InvocationMode, OutputEvent,
@@ -673,7 +675,7 @@ impl AgentSession {
                     request_sequence: current_request_sequence,
                 })?;
             }
-            let tool_calls = collect_provider_events(
+            let stream_result = collect_provider_events(
                 provider,
                 request,
                 ProviderEventCollector {
@@ -690,6 +692,37 @@ impl AgentSession {
                     request_input_tokens: context_projection.tokens,
                 },
             )?;
+            let ProviderStreamResult {
+                tool_calls,
+                reasoning_summaries,
+            } = stream_result;
+
+            for reasoning_text in &reasoning_summaries {
+                let message_id = format!("reasoning-turn-{}", turn_state.iteration());
+                let hook_outcome = run_message_phase_hooks(
+                    run.hooks,
+                    HookPhase::AfterReasoning,
+                    &message_id,
+                    reasoning_text,
+                    &hook_context
+                        .for_tool_call(format!("turn-{}", turn_state.iteration()), &message_id),
+                    &cancellation,
+                    &mut session_persistence,
+                    &mut run.output_sink,
+                )?;
+                for item in &hook_outcome.context_items {
+                    record_provider_context_item(
+                        &mut session_persistence,
+                        &mut run.output_sink,
+                        item,
+                    )?;
+                }
+                turn_state.append_provider_context_items(hook_outcome.context_items);
+                if let Some(diagnostic) = hook_outcome.failure {
+                    return Err(HookPolicyError::new(diagnostic).into());
+                }
+                cancellation.check()?;
+            }
 
             if tool_calls.is_empty() {
                 cancellation.check()?;
@@ -709,6 +742,34 @@ impl AgentSession {
                         json!({"text": output.text, "usage": output.usage}),
                         &mut run.output_sink,
                     )?;
+                }
+                if !output.text.is_empty() {
+                    let assistant_message_id = format!("assistant-turn-{}", turn_state.iteration());
+                    let hook_outcome = run_message_phase_hooks(
+                        run.hooks,
+                        HookPhase::AfterAssistant,
+                        &assistant_message_id,
+                        &output.text,
+                        &hook_context.for_tool_call(
+                            format!("turn-{}", turn_state.iteration()),
+                            &assistant_message_id,
+                        ),
+                        &cancellation,
+                        &mut session_persistence,
+                        &mut run.output_sink,
+                    )?;
+                    for item in &hook_outcome.context_items {
+                        record_provider_context_item(
+                            &mut session_persistence,
+                            &mut run.output_sink,
+                            item,
+                        )?;
+                    }
+                    turn_state.append_provider_context_items(hook_outcome.context_items);
+                    if let Some(diagnostic) = hook_outcome.failure {
+                        return Err(HookPolicyError::new(diagnostic).into());
+                    }
+                    cancellation.check()?;
                 }
                 herdr_turn.done();
                 break;
