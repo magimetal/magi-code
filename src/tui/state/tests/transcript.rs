@@ -91,6 +91,47 @@ fn assistant_complete_updates_assistant_card_after_interleaved_thinking() {
 }
 
 #[test]
+fn assistant_complete_after_hard_boundary_appends_new_card() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "old".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "warning".to_string(),
+        message: "boundary".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "old new".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["assistant: old", "warning: boundary", "assistant: old new"]
+    );
+}
+
+#[test]
+fn thinking_complete_after_hard_boundary_appends_new_card() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "old".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::Diagnostic {
+        level: "warning".to_string(),
+        message: "boundary".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "old new".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: old", "warning: boundary", "thinking: old new"]
+    );
+}
+#[test]
 fn sequential_thinking_then_assistant_behavior_is_preserved() {
     let mut state = MissionControlState::default();
 

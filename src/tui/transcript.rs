@@ -144,10 +144,7 @@ pub(crate) fn latest_current_segment_entry_for_prefix(
     prefix: &str,
 ) -> Option<usize> {
     for (index, entry) in transcript.iter().enumerate().rev() {
-        if entry == TRANSCRIPT_TURN_SEPARATOR
-            || entry.starts_with("you: ")
-            || entry.starts_with("tool: ")
-        {
+        if !entry.starts_with("assistant: ") && !entry.starts_with("thinking: ") {
             break;
         }
         if entry.starts_with(prefix) {
