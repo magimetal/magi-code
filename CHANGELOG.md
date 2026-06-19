@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-06-19
+
 ### Added
 
 - Added Mission Control real-time message steering: submitting normal prompt text during an active provider/tool run now queues TUI-only steering, collapses pending steering into one labeled user message at the next post-tool continuation boundary, persists only injected steering, and reports when queued steering cannot be injected before final completion. Classic shell and `--print` remain unchanged.

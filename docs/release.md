@@ -44,6 +44,27 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.37.0`
+
+`v0.37.0` is a minor release because it adds user-visible Mission Control steering during active turns and expands provider-visible hook context injection phases while preserving existing stable CLI/config/session behavior.
+
+Before tagging `v0.37.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.37.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.37.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.37.0` changelog calls out:
+   - Mission Control users can queue real-time steering during active provider/tool runs, with injection only at the next safe post-tool continuation boundary.
+   - Classic shell and `--print` behavior remain unchanged.
+   - `after_assistant` and `after_reasoning` hooks support opt-in provider context injection through the bounded `context_items` JSON stdout contract.
+   - Mission Control live transcript reconciliation no longer duplicates or overwrites assistant/reasoning cards across interleaved reasoning/content streams.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.37.0`.
+8. Publish a GitHub Release for `v0.37.0` using the changelog notes.
+
+Do not tag `v0.37.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.36.2`, or from a dirty working tree.
+
 ## Release `v0.36.2`
 
 `v0.36.2` is a patch release because it adds a bounded opt-in hook context injection path without changing default hook stdout behavior or existing CLI/config/session contracts.
