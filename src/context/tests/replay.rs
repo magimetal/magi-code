@@ -106,6 +106,222 @@ fn full_conversation_replay_reads_all_provider_visible_events_in_order() {
 }
 
 #[test]
+fn mid_run_steering_user_input_preserves_preceding_tool_lifecycle_on_replay() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let call_item = function_call_item("call_1", "read");
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        ("assistant_chunk", json!({"text":"I'll read."})),
+        ("provider_response_item", json!({"item": call_item.clone()})),
+        (
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
+        ),
+        (
+            "user_input",
+            json!({"text":"Steering update from user while current run was active:\n\nstay focused"}),
+        ),
+        ("assistant_chunk", json!({"text":"Done."})),
+        ("assistant_output", json!({"text":"I'll read.Done."})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(replay.legacy_lossy_events, Vec::<String>::new());
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            assistant_message("I'll read."),
+            ProviderConversationItem::ResponseItem(call_item),
+            tool_result("call_1", "read", "file contents"),
+            user_message("Steering update from user while current run was active:\n\nstay focused"),
+            assistant_message("Done."),
+        ]
+    );
+}
+
+#[test]
+fn normal_user_input_after_completed_tool_turn_still_starts_new_replay_turn() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let call_item = function_call_item("call_1", "read");
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        ("assistant_chunk", json!({"text":"I'll read."})),
+        ("provider_response_item", json!({"item": call_item.clone()})),
+        (
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"file contents"}}),
+        ),
+        ("assistant_output", json!({"text":"I'll read. Done."})),
+        ("user_input", json!({"text":"next normal request"})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            assistant_message("I'll read."),
+            ProviderConversationItem::ResponseItem(call_item),
+            tool_result("call_1", "read", "file contents"),
+            user_message("next normal request"),
+        ]
+    );
+}
+
+#[test]
+fn multiple_mid_run_steering_inputs_across_tool_boundaries_replay_in_provider_order() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let first_call = function_call_item("call_1", "read");
+    let second_call = function_call_item("call_2", "bash");
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        ("assistant_chunk", json!({"text":"Read first."})),
+        (
+            "provider_response_item",
+            json!({"item": first_call.clone()}),
+        ),
+        (
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"first output"}}),
+        ),
+        (
+            "user_input",
+            json!({"text":"Steering update from user while current run was active:\n\nsteering one"}),
+        ),
+        ("assistant_chunk", json!({"text":"Run command."})),
+        (
+            "provider_response_item",
+            json!({"item": second_call.clone()}),
+        ),
+        (
+            "tool_result",
+            json!({"call_id":"call_2","result":{"tool_name":"bash","success":true,"content":"second output"}}),
+        ),
+        (
+            "user_input",
+            json!({"text":"Steering update from user while current run was active:\n\nsteering two"}),
+        ),
+        ("assistant_chunk", json!({"text":"Finished."})),
+        (
+            "assistant_output",
+            json!({"text":"Read first.Run command.Finished."}),
+        ),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            assistant_message("Read first."),
+            ProviderConversationItem::ResponseItem(first_call),
+            tool_result("call_1", "read", "first output"),
+            user_message("Steering update from user while current run was active:\n\nsteering one"),
+            assistant_message("Run command."),
+            ProviderConversationItem::ResponseItem(second_call),
+            tool_result("call_2", "bash", "second output"),
+            user_message("Steering update from user while current run was active:\n\nsteering two"),
+            assistant_message("Finished."),
+        ]
+    );
+}
+
+#[test]
+fn steering_input_followed_immediately_by_another_tool_call_replays_as_turn_continuation() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let first_call = function_call_item("call_1", "read");
+    let second_call = function_call_item("call_2", "bash");
+    for (event_type, payload) in [
+        ("user_input", json!({"text":"initial request"})),
+        (
+            "provider_response_item",
+            json!({"item": first_call.clone()}),
+        ),
+        (
+            "tool_result",
+            json!({"call_id":"call_1","result":{"tool_name":"read","success":true,"content":"first output"}}),
+        ),
+        (
+            "user_input",
+            json!({"text":"Steering update from user while current run was active:\n\nuse bash next"}),
+        ),
+        (
+            "provider_response_item",
+            json!({"item": second_call.clone()}),
+        ),
+        (
+            "tool_result",
+            json!({"call_id":"call_2","result":{"tool_name":"bash","success":true,"content":"second output"}}),
+        ),
+        ("assistant_output", json!({"text":"done"})),
+    ] {
+        append_test_event(&session, temp.path(), event_type, payload);
+    }
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+
+    assert_eq!(
+        replay.items,
+        vec![
+            user_message("initial request"),
+            ProviderConversationItem::ResponseItem(first_call),
+            tool_result("call_1", "read", "first output"),
+            user_message(
+                "Steering update from user while current run was active:\n\nuse bash next"
+            ),
+            ProviderConversationItem::ResponseItem(second_call),
+            tool_result("call_2", "bash", "second output"),
+            assistant_message("done"),
+        ]
+    );
+}
+
+fn user_message(text: &str) -> ProviderConversationItem {
+    ProviderConversationItem::Message(ChatMessage::user(text))
+}
+
+fn assistant_message(text: &str) -> ProviderConversationItem {
+    ProviderConversationItem::Message(ChatMessage::assistant(text))
+}
+
+fn function_call_item(call_id: &str, name: &str) -> Value {
+    json!({
+        "type": "function_call",
+        "call_id": call_id,
+        "name": name,
+        "arguments": "{}",
+        "status": "completed"
+    })
+}
+
+fn tool_result(call_id: &str, tool_name: &str, output: &str) -> ProviderConversationItem {
+    ProviderConversationItem::ToolResult(crate::providers::ProviderToolResult {
+        call_id: call_id.to_string(),
+        tool_name: tool_name.to_string(),
+        success: true,
+        output: output.to_string(),
+    })
+}
+
+#[test]
 fn conversation_replay_downgrades_orphan_tool_results_without_structured_replay() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));

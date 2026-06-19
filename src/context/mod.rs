@@ -13,6 +13,7 @@ pub(crate) use tokens::{
 };
 
 use crate::{
+    agent::steering::STEERING_HEADER,
     output::redact_sensitive_text,
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
     sessions::{
@@ -115,6 +116,7 @@ struct ReplayTurn {
     saw_provider_success_completion: bool,
     saw_provider_failure_diagnostic: bool,
     saw_turn_incomplete_marker: bool,
+    saw_turn_complete_marker: bool,
     provider_failure_categories: Vec<&'static str>,
     provider_visible_chars: usize,
     original_provider_visible_chars: usize,
@@ -163,8 +165,16 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::UserInput) => {
                 self.flush_assistant_chunks();
-                self.finalize_active_turn(false);
                 self.assistant_chunks_in_current_response = false;
+                if self.user_input_continues_active_turn(event) {
+                    if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
+                        self.push_message(ChatMessage::user(text));
+                    } else {
+                        self.push_legacy_note(event);
+                    }
+                    return;
+                }
+                self.finalize_active_turn(false);
                 self.active_turn = Some(ReplayTurn {
                     cwd: Some(event.cwd.clone()),
                     ..ReplayTurn::default()
@@ -222,10 +232,12 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::Compaction | SessionEventKind::ReasoningSummary) => {}
             Some(SessionEventKind::TurnStatus) => {
-                if let Some(turn) = self.active_turn.as_mut()
-                    && event.payload.get("status").and_then(Value::as_str) == Some("incomplete")
-                {
-                    turn.saw_turn_incomplete_marker = true;
+                if let Some(turn) = self.active_turn.as_mut() {
+                    match event.payload.get("status").and_then(Value::as_str) {
+                        Some("incomplete") => turn.saw_turn_incomplete_marker = true,
+                        Some("complete") => turn.saw_turn_complete_marker = true,
+                        _ => {}
+                    }
                 }
             }
             _ if is_local_only_session_event(event) => {
@@ -250,6 +262,23 @@ impl ConversationReplayBuilder {
         self.finalize_active_turn(true);
     }
 
+    fn user_input_continues_active_turn(&self, event: &SessionEvent) -> bool {
+        let Some(text) = event.payload.get("text").and_then(Value::as_str) else {
+            return false;
+        };
+        if !text.starts_with(STEERING_HEADER) {
+            return false;
+        }
+        self.active_turn.as_ref().is_some_and(|turn| {
+            turn.provider_activity_after_user
+                && !turn.saw_completed_assistant
+                && !turn.saw_provider_success_completion
+                && !turn.saw_provider_failure_diagnostic
+                && !turn.saw_turn_incomplete_marker
+                && !turn.saw_turn_complete_marker
+        })
+    }
+
     fn finalize_active_turn(&mut self, eof: bool) {
         let Some(turn) = self.active_turn.take() else {
             return;
@@ -259,7 +288,9 @@ impl ConversationReplayBuilder {
             self.exact_provider_call_ids.remove(call_id);
         }
         let turn_incomplete = turn.saw_turn_incomplete_marker;
-        let committed = turn.saw_completed_assistant || turn.saw_provider_success_completion;
+        let committed = turn.saw_completed_assistant
+            || turn.saw_provider_success_completion
+            || turn.saw_turn_complete_marker;
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
         if committed {

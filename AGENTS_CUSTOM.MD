@@ -1,5 +1,11 @@
 # Agent Memory Project — Learnings
 
+## magi-code Harness Command Execution
+- In this worktree, run verification commands from the repository cwd directly. Avoid shelling through `cd /Users/.../worktree-* && ...`; cwd-scope preflight rejects those absolute `cd` targets as unsafe.
+
+## Git / Release Workflow
+- Git operations for commits, changelog, push, and PR creation should follow the `git-commit` skill contract with `--changelog`, `--push`, and `--create-pr` arguments. Do not force push.
+
 ## Novelty Verification (2026-06)
 - Spreading activation for LLM agent memory: NOT novel. Synapse (arXiv:2601.02744) proved it beats RAG on LoCoMo benchmark. Multiple working implementations exist (CMM, m1nd, SCE).
 - HDC/VSA for agent memory: partially explored. HDM (Kelly et al. 2020) proved holographic vectors replace ACT-R declarative memory. HoloMemory, kohaku, Minuet/amari exist but are prototypes without coding-agent integration.

@@ -45,6 +45,317 @@ fn optimization_harness_executes_large_synthetic_tool_set_before_continuation() 
 }
 
 #[test]
+fn steering_update_injects_after_tool_result_and_persists_as_user_input() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_steer"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let steering = AgentSteering::new();
+    steering
+        .try_enqueue("prefer concise answer".to_string())
+        .unwrap();
+
+    let mut sink = CapturingOutputSink::default();
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+            steering,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let continuation = requests[1].conversation_items();
+    let tool_index = continuation
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                ProviderConversationItem::ToolResult(result)
+                    if result.call_id == "call_steer" && result.output == "file text"
+            )
+        })
+        .expect("tool result in continuation");
+    let steering_index = continuation
+        .iter()
+        .position(|item| matches!(
+            item,
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User
+                    && message.content == "Steering update from user while current run was active:\n\nprefer concise answer"
+        ))
+        .expect("steering user message in continuation");
+    assert!(tool_index < steering_index);
+
+    let user_prompt_events = sink
+        .outputs
+        .iter()
+        .filter_map(|event| match event {
+            OutputEvent::UserPrompt { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        user_prompt_events,
+        vec![
+            "read file",
+            "Steering update from user while current run was active:\n\nprefer concise answer",
+        ]
+    );
+    let tool_result_event = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::ToolResult { call, .. } if call.id == "call_steer"))
+        .expect("tool result event");
+    let steering_prompt_event = sink
+        .outputs
+        .iter()
+        .position(|event| matches!(event, OutputEvent::UserPrompt { text } if text.contains("prefer concise answer")))
+        .expect("steering prompt event");
+    assert!(tool_result_event < steering_prompt_event);
+
+    let user_inputs = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "user_input")
+        .map(|event| event.payload["text"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        user_inputs,
+        vec![
+            "read file".to_string(),
+            "Steering update from user while current run was active:\n\nprefer concise answer"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn empty_steering_queue_does_not_inject_or_persist_mid_turn_input() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_empty_steer"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    agent
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                prompt: "read file",
+                tools: Some(&tools),
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: None,
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+            AgentSteering::new(),
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[1].messages().iter().any(|message| {
+        message
+            .content
+            .contains("Steering update from user while current run was active")
+    }));
+    let user_input_count = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "user_input")
+        .count();
+    assert_eq!(user_input_count, 1);
+}
+
+#[test]
+fn absent_steering_handle_does_not_inject_and_continuation_still_runs() {
+    let temp = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "file text").unwrap();
+    let provider = ScriptedProvider::new(vec![
+        vec![read_call("call_no_steer"), ProviderEvent::Done],
+        vec![
+            ProviderEvent::TextDelta("done".to_string()),
+            ProviderEvent::Done,
+        ],
+    ]);
+    let tools = ToolRuntime::new(temp.path()).unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let output = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "read file",
+            Some(&tools),
+            None,
+            temp.path(),
+            None,
+        )
+        .unwrap();
+
+    let requests = provider.requests();
+    assert_eq!(output.text, "done");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].tool_results().len(), 1);
+    assert!(!requests[1].messages().iter().any(|message| {
+        message
+            .content
+            .contains("Steering update from user while current run was active")
+    }));
+}
+
+#[test]
+fn final_assistant_boundary_discards_pending_steering_and_emits_diagnostic() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let steering = AgentSteering::new();
+    steering
+        .try_enqueue("prefer concise answer".to_string())
+        .unwrap();
+    let steering_probe = steering.clone();
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                prompt: "answer directly",
+                tools: None,
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+            steering,
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert_eq!(provider.requests().len(), 1);
+    assert_eq!(steering_probe.pending_count(), 0);
+    assert!(sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { level, message }
+            if level == "info" && message == "Steering not injected; no continuation boundary"
+    )));
+
+    let user_inputs = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "user_input")
+        .map(|event| event.payload["text"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(user_inputs, vec!["answer directly".to_string()]);
+}
+
+#[test]
+fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("done".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = CapturingOutputSink::default();
+
+    let output = agent
+        .run_print_with_tools_streaming_output_cancellable_with_steering(
+            &provider,
+            AgentRunRequest {
+                prompt: "answer directly",
+                tools: None,
+                hooks: None,
+                session: Some(&session),
+                cwd: temp.path(),
+                output_sink: Some(&mut sink),
+                cancellation: AgentCancellation::default(),
+                session_title_job: None,
+                semantic_progress_timeout: None,
+                invocation_mode: InvocationMode::Print,
+                agent_id: None,
+                herdr_reporter: None,
+            },
+            AgentSteering::new(),
+        )
+        .unwrap();
+
+    assert_eq!(output.text, "done");
+    assert_eq!(provider.requests().len(), 1);
+    assert!(!sink.outputs.iter().any(|event| matches!(
+        event,
+        OutputEvent::Diagnostic { message, .. }
+            if message == "Steering not injected; no continuation boundary"
+    )));
+
+    let user_input_count = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "user_input")
+        .count();
+    assert_eq!(user_input_count, 1);
+}
+
+#[test]
 fn mixed_text_tool_turn_defers_assistant_complete_until_tools_finish() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
@@ -646,7 +957,7 @@ fn hooks_warn_continue_and_do_not_change_provider_tool_output() {
     let mut sink = CapturingOutputSink::default();
 
     agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "read file",
@@ -705,7 +1016,7 @@ fn before_hook_block_prevents_target_tool_dispatch() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "write file",
@@ -764,7 +1075,7 @@ fn after_hook_fail_preserves_tool_result_and_stops_before_provider_continuation(
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     let error = agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "read file",
@@ -819,7 +1130,7 @@ fn after_hook_block_action_stops_before_provider_continuation() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     let error = agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "read file",

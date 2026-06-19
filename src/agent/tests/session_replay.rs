@@ -192,7 +192,7 @@ fn visible_successful_hooks_do_not_persist_hook_diagnostics() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "read file",
@@ -288,7 +288,7 @@ fn after_hook_provider_context_reaches_next_request_and_session_replay() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "read file",
@@ -372,7 +372,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
     let mut sink = CapturingOutputSink::default();
 
     let error = agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "write file",

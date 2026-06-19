@@ -4,7 +4,7 @@ use crate::commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse
 pub(in crate::tui) enum SubmitDecision {
     Accept,
     IgnoreEmpty,
-    RejectActive,
+    QueueSteering,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,7 +83,7 @@ pub(in crate::tui) fn submit_decision(active_run: bool, prompt: &str) -> SubmitD
     if prompt.trim().is_empty() {
         SubmitDecision::IgnoreEmpty
     } else if active_run {
-        SubmitDecision::RejectActive
+        SubmitDecision::QueueSteering
     } else {
         SubmitDecision::Accept
     }

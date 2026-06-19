@@ -1,5 +1,6 @@
 use crate::{
     agent::cancellation::AgentCancellation,
+    agent::steering::AgentSteering,
     agent::{AgentSession, AgentSessionConfig},
     config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
     context::ContextBudget,
@@ -351,7 +352,27 @@ pub(crate) fn run_provider_once_streaming(
     config: &EffectiveConfig,
     instructions: &[crate::instructions::InstructionFile],
     skills: &crate::skills::SkillDiscovery,
+    options: ProviderRunOptions<'_, '_>,
+) -> Result<crate::agent::AgentRunOutput> {
+    run_provider_once_streaming_inner(config, instructions, skills, options, None)
+}
+
+pub(crate) fn run_provider_once_streaming_with_steering(
+    config: &EffectiveConfig,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
+    options: ProviderRunOptions<'_, '_>,
+    steering: AgentSteering,
+) -> Result<crate::agent::AgentRunOutput> {
+    run_provider_once_streaming_inner(config, instructions, skills, options, Some(steering))
+}
+
+fn run_provider_once_streaming_inner(
+    config: &EffectiveConfig,
+    instructions: &[crate::instructions::InstructionFile],
+    skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
+    steering: Option<AgentSteering>,
 ) -> Result<crate::agent::AgentRunOutput> {
     let cancellation = options
         .cancellation
@@ -528,26 +549,33 @@ pub(crate) fn run_provider_once_streaming(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_parallel_subagents(arguments, config)
     });
-    parent_agent_for_provider.run_print_with_tools_streaming_output_cancellable(
-        provider.as_ref(),
-        crate::agent::AgentRunRequest {
-            prompt: options.prompt,
-            tools: Some(&tools),
-            hooks: Some(&hooks),
-            session: options.session,
-            cwd: options.cwd,
-            output_sink: options.output_sink,
-            cancellation,
-            session_title_job: title_job,
-            semantic_progress_timeout: None,
-            invocation_mode: options.invocation_mode,
-            agent_id: options
-                .selected_primary_agent
-                .as_ref()
-                .map(|profile| profile.id.clone()),
-            herdr_reporter,
-        },
-    )
+    let request = crate::agent::AgentRunRequest {
+        prompt: options.prompt,
+        tools: Some(&tools),
+        hooks: Some(&hooks),
+        session: options.session,
+        cwd: options.cwd,
+        output_sink: options.output_sink,
+        cancellation,
+        session_title_job: title_job,
+        semantic_progress_timeout: None,
+        invocation_mode: options.invocation_mode,
+        agent_id: options
+            .selected_primary_agent
+            .as_ref()
+            .map(|profile| profile.id.clone()),
+        herdr_reporter,
+    };
+    match steering {
+        Some(steering) => parent_agent_for_provider
+            .run_print_with_tools_streaming_output_cancellable_with_steering(
+                provider.as_ref(),
+                request,
+                steering,
+            ),
+        None => parent_agent_for_provider
+            .run_print_with_tools_streaming_output_cancellable(provider.as_ref(), request),
+    }
 }
 
 #[cfg(test)]

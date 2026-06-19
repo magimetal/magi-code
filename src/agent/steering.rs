@@ -1,0 +1,266 @@
+use std::sync::{Arc, Mutex};
+
+const MAX_PENDING_STEERING_MESSAGES: usize = 16;
+pub(crate) const STEERING_HEADER: &str = "Steering update from user while current run was active:";
+
+#[derive(Clone, Debug)]
+pub(crate) struct AgentSteering {
+    inner: Arc<Mutex<SteeringQueue>>,
+}
+
+#[derive(Debug, Default)]
+struct SteeringQueue {
+    messages: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SteeringQueued {
+    pub(crate) position: usize,
+    pub(crate) pending_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SteeringRejected {
+    Empty,
+    Full { capacity: usize },
+}
+
+impl AgentSteering {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(SteeringQueue::default())),
+        }
+    }
+
+    pub(crate) fn try_enqueue(&self, text: String) -> Result<SteeringQueued, SteeringRejected> {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return Err(SteeringRejected::Empty);
+        }
+
+        let mut queue = self.inner.lock().expect("steering queue mutex poisoned");
+        if queue.messages.len() >= MAX_PENDING_STEERING_MESSAGES {
+            return Err(SteeringRejected::Full {
+                capacity: MAX_PENDING_STEERING_MESSAGES,
+            });
+        }
+
+        let position = queue.messages.len();
+        queue.messages.push(text);
+        Ok(SteeringQueued {
+            position,
+            pending_count: queue.messages.len(),
+        })
+    }
+
+    pub(crate) fn drain_collapsed(&self) -> Option<String> {
+        let messages = {
+            let mut queue = self.inner.lock().expect("steering queue mutex poisoned");
+            if queue.messages.is_empty() {
+                return None;
+            }
+            std::mem::take(&mut queue.messages)
+        };
+
+        Some(collapse_steering_messages(&messages))
+    }
+
+    pub(crate) fn pending_count(&self) -> usize {
+        self.inner
+            .lock()
+            .expect("steering queue mutex poisoned")
+            .messages
+            .len()
+    }
+
+    pub(crate) fn clear(&self) -> usize {
+        let mut queue = self.inner.lock().expect("steering queue mutex poisoned");
+        let count = queue.messages.len();
+        queue.messages.clear();
+        count
+    }
+}
+
+impl Default for AgentSteering {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn collapse_steering_messages(messages: &[String]) -> String {
+    if messages.len() == 1 {
+        return format!("{STEERING_HEADER}\n\n{}", messages[0]);
+    }
+
+    let numbered = messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| format!("{}. {message}", index + 1))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!("{STEERING_HEADER}\n\n{numbered}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enqueue_single_message_drain_returns_header_and_message() {
+        let steering = AgentSteering::new();
+
+        assert_eq!(
+            steering.try_enqueue("keep going".to_string()),
+            Ok(SteeringQueued {
+                position: 0,
+                pending_count: 1,
+            })
+        );
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some(
+                "Steering update from user while current run was active:\n\nkeep going".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn enqueue_multiple_messages_drain_returns_numbered_format() {
+        let steering = AgentSteering::new();
+
+        assert_eq!(
+            steering.try_enqueue("first".to_string()),
+            Ok(SteeringQueued {
+                position: 0,
+                pending_count: 1,
+            })
+        );
+        assert_eq!(
+            steering.try_enqueue("second".to_string()),
+            Ok(SteeringQueued {
+                position: 1,
+                pending_count: 2,
+            })
+        );
+        assert_eq!(
+            steering.try_enqueue("third".to_string()),
+            Ok(SteeringQueued {
+                position: 2,
+                pending_count: 3,
+            })
+        );
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some(
+                "Steering update from user while current run was active:\n\n1. first\n\n2. second\n\n3. third"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn enqueue_empty_or_whitespace_only_text_rejects_empty() {
+        let steering = AgentSteering::new();
+
+        assert_eq!(
+            steering.try_enqueue("".to_string()),
+            Err(SteeringRejected::Empty)
+        );
+        assert_eq!(
+            steering.try_enqueue("  \n\t  ".to_string()),
+            Err(SteeringRejected::Empty)
+        );
+        assert_eq!(steering.pending_count(), 0);
+    }
+
+    #[test]
+    fn enqueue_over_capacity_rejects_full() {
+        let steering = AgentSteering::new();
+        for index in 0..MAX_PENDING_STEERING_MESSAGES {
+            assert_eq!(
+                steering.try_enqueue(format!("message {index}")),
+                Ok(SteeringQueued {
+                    position: index,
+                    pending_count: index + 1,
+                })
+            );
+        }
+
+        assert_eq!(
+            steering.try_enqueue("overflow".to_string()),
+            Err(SteeringRejected::Full {
+                capacity: MAX_PENDING_STEERING_MESSAGES,
+            })
+        );
+        assert_eq!(steering.pending_count(), MAX_PENDING_STEERING_MESSAGES);
+    }
+
+    #[test]
+    fn drain_collapsed_on_empty_queue_returns_none() {
+        let steering = AgentSteering::new();
+
+        assert_eq!(steering.drain_collapsed(), None);
+    }
+
+    #[test]
+    fn clear_returns_count_and_empties_queue() {
+        let steering = AgentSteering::new();
+        steering.try_enqueue("one".to_string()).unwrap();
+        steering.try_enqueue("two".to_string()).unwrap();
+
+        assert_eq!(steering.clear(), 2);
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(steering.clear(), 0);
+    }
+
+    #[test]
+    fn pending_count_tracks_after_enqueue_and_drain() {
+        let steering = AgentSteering::new();
+        assert_eq!(steering.pending_count(), 0);
+
+        steering.try_enqueue("one".to_string()).unwrap();
+        steering.try_enqueue("two".to_string()).unwrap();
+        assert_eq!(steering.pending_count(), 2);
+
+        steering.drain_collapsed().unwrap();
+        assert_eq!(steering.pending_count(), 0);
+    }
+
+    #[test]
+    fn drain_collapsed_drains_only_non_empty_queue() {
+        let steering = AgentSteering::new();
+
+        assert_eq!(steering.drain_collapsed(), None);
+
+        steering.try_enqueue("one".to_string()).unwrap();
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some("Steering update from user while current run was active:\n\none".to_string())
+        );
+        assert_eq!(steering.drain_collapsed(), None);
+
+        steering.try_enqueue("two".to_string()).unwrap();
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some("Steering update from user while current run was active:\n\ntwo".to_string())
+        );
+        assert_eq!(steering.drain_collapsed(), None);
+    }
+
+    #[test]
+    fn enqueue_trims_surrounding_whitespace() {
+        let steering = AgentSteering::new();
+
+        steering
+            .try_enqueue("  trimmed text\n".to_string())
+            .unwrap();
+
+        assert_eq!(
+            steering.drain_collapsed(),
+            Some(
+                "Steering update from user while current run was active:\n\ntrimmed text"
+                    .to_string()
+            )
+        );
+    }
+}

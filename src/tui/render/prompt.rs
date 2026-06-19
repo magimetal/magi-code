@@ -179,7 +179,10 @@ fn prompt_agent_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'
 }
 
 fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<'static> {
-    if state.status.is_empty() && !state.running_prompt_cancelable() {
+    if state.status.is_empty()
+        && !state.running_prompt_cancelable()
+        && state.pending_steering_count == 0
+    {
         return Line::default();
     }
 
@@ -190,6 +193,15 @@ fn prompt_status_title(state: &MissionControlState, is_bash_mode: bool) -> Line<
     };
     let mut spans = Vec::new();
     spans.push(Span::styled(" ", title_style));
+    if state.pending_steering_count > 0 {
+        spans.push(Span::styled(
+            format!("{} steering queued", state.pending_steering_count),
+            MATRIX_GREEN.muted(state.is_prompt_focused()),
+        ));
+        if !state.status.is_empty() || state.running_prompt_cancelable() {
+            spans.push(Span::styled(PADDED_INLINE_SEPARATOR, title_style));
+        }
+    }
     if !state.status.is_empty() {
         spans.push(Span::styled(state.status.clone(), title_style));
     }

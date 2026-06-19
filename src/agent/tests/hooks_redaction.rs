@@ -141,7 +141,7 @@ fn visible_hook_lifecycle_activity_orders_around_target_dispatch() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
 
     agent
-        .run_print_with_tools_streaming_output_inner(
+        .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
                 prompt: "run bash",
