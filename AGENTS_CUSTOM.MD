@@ -18,6 +18,9 @@
 - Ablation proves each component load-bearing: remove decay → temporal F1 50.1→14.2, remove dynamics → avg 40.5→30.5.
 - Still query-driven, not passive. Conversation-text-only signal. LLM-dependent graph construction (every 5 turns).
 
+## PR Validation Records
+- For PR-specific "VR" requests, this repo may have no local validation-review/verification-record artifact; use `gh pr view <number> --json body,comments,reviews,files` to confirm convention. If no clear local VR file exists, update the PR body `## Verification` section only and avoid creating new docs.
+
 ## magi-code Hook System
 - Current hooks: read-only observe + block-only. CANNOT inject context, rewrite args, or modify results.
 - Hook stdout intentionally suppressed by design — not sent to providers.
