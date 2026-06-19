@@ -4,6 +4,7 @@ pub(crate) mod prompt_injections;
 mod provider_stream;
 pub(crate) mod runner;
 mod session_persistence;
+pub(crate) mod steering;
 #[cfg(test)]
 mod tests;
 mod tool_continuation;
@@ -18,6 +19,7 @@ use self::{
     prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
     provider_stream::{ProviderEventCollector, ProviderStreamResult, collect_provider_events},
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
+    steering::AgentSteering,
     tool_lifecycle::{
         ToolLifecycleRun, record_provider_context_item, run_message_phase_hooks, run_tool_lifecycle,
     },
@@ -53,8 +55,40 @@ use std::{
     time::Duration,
 };
 
+fn inject_steering_update_at_tool_boundary(
+    steering: Option<&AgentSteering>,
+    turn_state: &mut AgentTurnState,
+    session_persistence: &SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+) -> anyhow::Result<bool> {
+    let Some(steering_text) = steering.and_then(AgentSteering::drain_collapsed) else {
+        return Ok(false);
+    };
+
+    session_persistence
+        .record_required(
+            SessionEventKind::UserInput,
+            json!({"text": steering_text.clone()}),
+        )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "failed to persist steering input before provider continuation: {error}"
+            )
+        })?;
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::UserPrompt {
+            text: steering_text.clone(),
+        })?;
+    }
+    turn_state.append_provider_context_items([ProviderConversationItem::Message(
+        ChatMessage::user(steering_text),
+    )]);
+    Ok(true)
+}
+
+#[cfg(test)]
+pub(crate) use self::cancellation::is_run_canceled;
 pub(crate) use self::prompt::load_compact_prompt;
-pub(crate) use crate::agent::cancellation::is_run_canceled;
 
 // Retained for crate-internal compatibility tests around text-delta callbacks;
 // normal CLI/TUI paths use `AgentOutputSink`.
@@ -515,7 +549,18 @@ impl AgentSession {
         provider: &P,
         request: AgentRunRequest<'_, '_>,
     ) -> anyhow::Result<AgentRunOutput> {
-        self.run_print_with_tools_streaming_output_inner(provider, request)
+        self.run_print_with_tools_streaming_output_inner(provider, request, None)
+    }
+
+    pub(crate) fn run_print_with_tools_streaming_output_cancellable_with_steering<
+        P: Provider + ?Sized,
+    >(
+        &self,
+        provider: &P,
+        request: AgentRunRequest<'_, '_>,
+        steering: AgentSteering,
+    ) -> anyhow::Result<AgentRunOutput> {
+        self.run_print_with_tools_streaming_output_inner(provider, request, Some(steering))
     }
 
     #[cfg(test)]
@@ -544,6 +589,7 @@ impl AgentSession {
                 agent_id: None,
                 herdr_reporter: None,
             },
+            None,
         )
     }
 
@@ -551,7 +597,9 @@ impl AgentSession {
         &self,
         provider: &P,
         mut run: AgentRunRequest<'_, '_>,
+        steering: Option<AgentSteering>,
     ) -> anyhow::Result<AgentRunOutput> {
+        let steering = steering;
         let cancellation = run.cancellation;
         cancellation.check()?;
         let effective_prompt = if should_expand_prompt_context(run.invocation_mode) {
@@ -771,6 +819,16 @@ impl AgentSession {
                     }
                     cancellation.check()?;
                 }
+                if let Some(steering) = steering.as_ref()
+                    && steering.pending_count() > 0
+                    && steering.clear() > 0
+                    && let Some(sink) = run.output_sink.as_deref_mut()
+                {
+                    sink.output_event(OutputEvent::Diagnostic {
+                        level: "info".to_string(),
+                        message: "Steering not injected; no continuation boundary".to_string(),
+                    })?;
+                }
                 herdr_turn.done();
                 break;
             }
@@ -805,6 +863,12 @@ impl AgentSession {
             }
             turn_state.finish_tool_iteration();
             cancellation.check()?;
+            inject_steering_update_at_tool_boundary(
+                steering.as_ref(),
+                &mut turn_state,
+                &session_persistence,
+                &mut run.output_sink,
+            )?;
         }
         title_guard.finish();
         Ok(output)

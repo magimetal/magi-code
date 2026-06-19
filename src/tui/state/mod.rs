@@ -169,6 +169,7 @@ pub(crate) struct MissionControlState {
     pub(crate) supports_reasoning_effort: bool,
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) running_prompt: Option<RunningPromptState>,
+    pub(crate) pending_steering_count: usize,
 
     // prompt affordances and transient UI overlays
     pub(crate) show_help: bool,
@@ -647,6 +648,30 @@ impl MissionControlState {
     pub(crate) fn show_copy_failure_toast(&mut self, now: Instant) {
         self.toast = Some(ToastState::new(
             "Clipboard copy failed",
+            ToastSeverity::Error,
+            now,
+        ));
+    }
+
+    pub(crate) fn set_pending_steering_count(&mut self, count: usize) -> bool {
+        let changed = self.pending_steering_count != count;
+        self.pending_steering_count = count;
+        changed
+    }
+
+    pub(crate) fn show_steering_injected_feedback(&mut self, now: Instant) {
+        self.status = "Steering injected".to_string();
+        self.toast = Some(ToastState::new(
+            "Steering injected",
+            ToastSeverity::Success,
+            now,
+        ));
+    }
+
+    pub(crate) fn show_steering_not_injected_feedback(&mut self, now: Instant) {
+        self.status = "Steering not injected; no continuation boundary".to_string();
+        self.toast = Some(ToastState::new(
+            "Steering not injected; no continuation boundary",
             ToastSeverity::Error,
             now,
         ));
@@ -1207,6 +1232,7 @@ impl MissionControlState {
         self.active_thinking_text.clear();
         self.active_thinking_transcript_index = None;
         self.context_usage = None;
+        self.pending_steering_count = 0;
         self.selected = 0;
         self.transcript_scroll = 0;
         self.activity_scroll = 0;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
 
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
@@ -9,10 +10,12 @@ pub(crate) struct MissionControlApp {
     pub(crate) state: ShellState,
     pub(crate) events: Sender<TuiEvent>,
     pub(crate) active_run: bool,
+    pub(crate) last_steering_pending_count: usize,
     pub(crate) worker: Option<WorkerState>,
     pub(crate) model_catalog_loading: bool,
     pub(crate) next_model_catalog_request_id: u64,
     pub(crate) git_refresh: GitRefreshCoordinator,
+    pub(crate) steering: crate::agent::steering::AgentSteering,
 }
 
 impl MissionControlApp {
@@ -39,10 +42,12 @@ impl MissionControlApp {
             state,
             events,
             active_run: false,
+            last_steering_pending_count: 0,
             worker: None,
             model_catalog_loading: false,
             next_model_catalog_request_id: 0,
             git_refresh: GitRefreshCoordinator::default(),
+            steering: crate::agent::steering::AgentSteering::new(),
         }
     }
 
@@ -130,6 +135,9 @@ impl MissionControlApp {
         let mut pacer = VisualPacer::default();
         loop {
             let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+            if self.sync_steering_feedback(&mut state, &drain_result) {
+                redraw_intent.request_immediate();
+            }
             if self.handle_git_refresh_drain(&mut state, &drain_result) {
                 redraw_intent.request_immediate();
             }
@@ -387,6 +395,24 @@ impl MissionControlApp {
         Ok(())
     }
 
+    pub(crate) fn sync_steering_feedback(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        drain_result: &DrainResult,
+    ) -> bool {
+        let pending = self.steering.pending_count();
+        let mut changed = ui_state.set_pending_steering_count(pending);
+        if pending == 0
+            && self.last_steering_pending_count > 0
+            && !drain_result.steering_not_injected
+        {
+            ui_state.show_steering_injected_feedback(Instant::now());
+            changed = true;
+        }
+        self.last_steering_pending_count = pending;
+        changed
+    }
+
     pub(crate) fn handle_git_refresh_drain(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -640,6 +666,10 @@ impl MissionControlApp {
         {
             apply_worker_final_event(ui_state, event);
         }
+        let pending_steering = worker.steering.pending_count();
+        if ui_state.set_pending_steering_count(pending_steering) {
+            self.last_steering_pending_count = pending_steering;
+        }
         ui_state.finish_assistant_streaming();
         ui_state.clear_running_prompt();
     }
@@ -856,13 +886,27 @@ impl MissionControlApp {
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
             SubmitDecision::IgnoreEmpty => return false,
-            SubmitDecision::RejectActive => {
-                let _ = send_critical(
-                    &self.events,
-                    TuiEvent::Error("prompt already running; wait for completion".to_string()),
-                );
-                return false;
-            }
+            SubmitDecision::QueueSteering => match self.steering.try_enqueue(prompt.clone()) {
+                Ok(queued) => {
+                    ui_state.clear_prompt_input();
+                    ui_state.set_pending_steering_count(queued.pending_count);
+                    self.last_steering_pending_count = queued.pending_count;
+                    ui_state.status = "Steering queued".to_string();
+                    return false;
+                }
+                Err(SteeringRejected::Full { capacity }) => {
+                    let message = format!("Steering queue full ({capacity} max)");
+                    ui_state.input = prompt;
+                    ui_state.prompt_cursor = ui_state.input.len();
+                    ui_state.prompt_scroll = 0;
+                    ui_state.prompt_target_column = None;
+                    ui_state.focus_prompt();
+                    ui_state.status = message.clone();
+                    let _ = send_critical(&self.events, TuiEvent::Error(message));
+                    return false;
+                }
+                Err(SteeringRejected::Empty) => return false,
+            },
         }
         if self.worker.is_some() {
             let _ = send_critical(
@@ -940,6 +984,11 @@ impl MissionControlApp {
         let outcome = Arc::new(WorkerOutcomeState::default());
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
+        let steering = crate::agent::steering::AgentSteering::new();
+        self.last_steering_pending_count = 0;
+        let worker_steering = steering.clone();
+        self.steering = steering.clone();
+        let thread_steering = steering.clone();
         let handle = thread::spawn(move || {
             if worker_cancel.load(Ordering::SeqCst) {
                 send_completion(
@@ -981,7 +1030,7 @@ impl MissionControlApp {
                     },
                 )
             } else {
-                run_provider_once_streaming(
+                run_provider_once_streaming_with_steering(
                     &run_config,
                     &instructions,
                     &skills,
@@ -996,6 +1045,7 @@ impl MissionControlApp {
                         session_title_notifier: Some(title_notifier),
                         invocation_mode: crate::output::InvocationMode::MissionControl,
                     },
+                    thread_steering,
                 )
             };
             if worker_cancel.load(Ordering::SeqCst) {
@@ -1012,7 +1062,7 @@ impl MissionControlApp {
                 Ok(_) => {
                     send_completion(&sender, &worker_outcome, Some(WorkerFinalEvent::Done));
                 }
-                Err(error) if crate::agent::is_run_canceled(&error) => {
+                Err(error) if is_run_canceled(&error) => {
                     send_completion(
                         &sender,
                         &worker_outcome,
@@ -1044,6 +1094,7 @@ impl MissionControlApp {
             login_manual: None,
             outcome,
             outcome_reconciled: false,
+            steering: worker_steering,
         });
         true
     }
@@ -1143,6 +1194,7 @@ impl MissionControlApp {
             login_manual: None,
             outcome,
             outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::new(),
         });
     }
 
@@ -1375,6 +1427,7 @@ impl MissionControlApp {
             login_manual: Some(manual_tx),
             outcome,
             outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::new(),
         });
     }
 

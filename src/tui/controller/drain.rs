@@ -7,6 +7,7 @@ pub(crate) struct DrainResult {
     pub(crate) model_catalog_finished: bool,
     pub(crate) git_refresh: Option<git::GitRefreshReason>,
     pub(crate) git_refresh_finished: Vec<u64>,
+    pub(crate) steering_not_injected: bool,
 }
 
 pub(crate) fn strongest_git_refresh(
@@ -122,11 +123,23 @@ fn apply_output_event_to_state(
     result: &mut DrainResult,
 ) {
     state.apply_output_event(&event);
+    if is_steering_not_injected_diagnostic(&event) {
+        state.show_steering_not_injected_feedback(Instant::now());
+        result.steering_not_injected = true;
+    }
     result.changed = true;
     result.git_refresh = strongest_git_refresh(
         result.git_refresh,
         git_refresh_for_output_event(state, &event),
     );
+}
+
+fn is_steering_not_injected_diagnostic(event: &OutputEvent) -> bool {
+    matches!(
+        event,
+        OutputEvent::Diagnostic { message, .. }
+            if message == "Steering not injected; no continuation boundary"
+    )
 }
 
 fn git_refresh_for_output_event(

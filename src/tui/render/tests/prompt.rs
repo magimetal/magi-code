@@ -83,6 +83,46 @@ fn render_running_status_and_cancel_hint_on_prompt_bottom_left_only() {
 }
 
 #[test]
+fn render_prompt_shows_pending_steering_count_on_bottom_left_border() {
+    let state = MissionControlState {
+        pending_steering_count: 3,
+        provider_ready: true,
+        ..Default::default()
+    };
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
+    let queued = find_text_in_area(buffer, layout.prompt, "3 steering queued").expect("queued");
+
+    assert_eq!(queued.1, layout.prompt.y + layout.prompt.height - 1);
+    let transcript = rendered_text_in_area(buffer, layout.transcript);
+    assert!(!transcript.contains("3 steering queued"), "{transcript}");
+}
+
+#[test]
+fn render_prompt_hides_pending_steering_count_when_clear() {
+    let state = MissionControlState {
+        pending_steering_count: 0,
+        provider_ready: true,
+        ..Default::default()
+    };
+    let backend = TestBackend::new(100, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+
+    assert!(!rendered.contains("steering queued"));
+}
+
+#[test]
 fn render_shows_block_prompt_cursor_when_prompt_focused() {
     let mut state = MissionControlState {
         input: "hello".to_string(),
