@@ -93,23 +93,68 @@ fn compact_error_message(message: &str) -> String {
         .join(PADDED_INLINE_SEPARATOR)
 }
 
-pub(crate) fn reconcile_assistant_text(transcript: &mut Vec<String>, text: &str) -> usize {
+pub(crate) fn reconcile_assistant_text(
+    transcript: &mut Vec<String>,
+    text: &str,
+    active_index: Option<usize>,
+) -> (usize, Option<usize>) {
     let text = sanitize_preview(text);
     if text.trim().is_empty() {
-        return 0;
+        return (0, active_index);
     }
     let final_line = format!("assistant: {text}");
-    if let Some(last) = transcript.last_mut()
-        && last.starts_with("assistant: ")
+    if let Some(index) = active_index
+        && let Some(line) = transcript.get_mut(index)
+        && line.starts_with("assistant: ")
     {
-        let streamed = last.trim_start_matches("assistant: ");
-        if text.starts_with(streamed) || !streamed.ends_with(&text) {
-            *last = final_line;
-        }
-        return 0;
+        reconcile_prefixed_line(line, "assistant: ", &text, final_line);
+        return (0, Some(index));
+    }
+    if let Some(index) = latest_current_segment_entry_for_prefix(transcript, "assistant: ")
+        && let Some(line) = transcript.get_mut(index)
+        && line.starts_with("assistant: ")
+        && prefixed_line_matches(line, "assistant: ", &text)
+    {
+        reconcile_prefixed_line(line, "assistant: ", &text, final_line);
+        return (0, Some(index));
     }
     transcript.push(final_line);
-    truncate_transcript(transcript)
+    let original_index = transcript.len().saturating_sub(1);
+    let drained = truncate_transcript(transcript);
+    let index = original_index
+        .checked_sub(drained)
+        .map(|index| index.min(transcript.len().saturating_sub(1)));
+    (drained, index)
+}
+
+fn prefixed_line_matches(line: &str, prefix: &str, text: &str) -> bool {
+    let streamed = line.trim_start_matches(prefix);
+    text.starts_with(streamed) || streamed.ends_with(text) || streamed == text
+}
+
+fn reconcile_prefixed_line(line: &mut String, prefix: &str, text: &str, final_line: String) {
+    let streamed = line.trim_start_matches(prefix);
+    if text.starts_with(streamed) || !streamed.ends_with(text) {
+        *line = final_line;
+    }
+}
+
+pub(crate) fn latest_current_segment_entry_for_prefix(
+    transcript: &[String],
+    prefix: &str,
+) -> Option<usize> {
+    for (index, entry) in transcript.iter().enumerate().rev() {
+        if entry == TRANSCRIPT_TURN_SEPARATOR
+            || entry.starts_with("you: ")
+            || entry.starts_with("tool: ")
+        {
+            break;
+        }
+        if entry.starts_with(prefix) {
+            return Some(index);
+        }
+    }
+    None
 }
 
 fn truncate_transcript(transcript: &mut Vec<String>) -> usize {

@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 pub(crate) use super::activity::{activity_status_mark, compact_activity_metadata};
-pub(crate) use super::transcript::{TranscriptRenderCache, transcript_entry_parts};
+pub(crate) use super::transcript::TranscriptRenderCache;
 #[cfg(test)]
 use super::transcript::{ratatui_wrapped_visual_rows, sanitize_preview};
 pub(crate) use super::transcript_cards::TranscriptActivityLink;
@@ -134,6 +134,7 @@ pub(crate) struct MissionControlState {
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
+    pub(crate) active_assistant_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
     pub(crate) active_thinking_transcript_index: Option<usize>,
     pub(crate) context_usage: Option<ContextUsageState>,
@@ -776,13 +777,7 @@ impl MissionControlState {
         if !self.assistant_streaming {
             return None;
         }
-        self.latest_transcript_index_for_kind("assistant")
-    }
-
-    fn latest_transcript_index_for_kind(&self, target_kind: &str) -> Option<usize> {
-        self.transcript.iter().rposition(|entry| {
-            transcript_entry_parts(entry).is_some_and(|(_, kind, _)| kind == target_kind)
-        })
+        self.active_assistant_transcript_index
     }
 
     pub(crate) fn scroll_activity_tree_up_by(&mut self, rows: u16, visible_rows: u16) -> bool {
@@ -1204,6 +1199,7 @@ impl MissionControlState {
         self.running_prompt = None;
         self.assistant_streaming = false;
         self.active_assistant_text.clear();
+        self.active_assistant_transcript_index = None;
         self.active_thinking_text.clear();
         self.active_thinking_transcript_index = None;
         self.context_usage = None;
@@ -1382,25 +1378,19 @@ impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
             OutputEvent::SessionHeader { model, cwd, .. } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
-                self.assistant_streaming = false;
+                self.finish_hard_stream_boundary();
                 self.push_transcript(format!(
                     "session: {model}{PADDED_INLINE_SEPARATOR}{}",
                     cwd.display()
                 ))
             }
             OutputEvent::UserPrompt { text } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
-                self.assistant_streaming = false;
+                self.finish_hard_stream_boundary();
                 self.context_usage = None;
                 self.push_transcript(format!("you: {text}"));
             }
             OutputEvent::BashCommand { command } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
-                self.assistant_streaming = false;
+                self.finish_hard_stream_boundary();
                 self.context_usage = None;
                 self.push_transcript(format!("bash: {command}"));
             }
@@ -1420,12 +1410,10 @@ impl MissionControlState {
                 );
             }
             OutputEvent::ThinkingSummaryDelta { text } => {
-                self.finish_assistant_live_redaction();
                 self.assistant_streaming = false;
                 self.append_thinking_delta(text);
             }
             OutputEvent::ThinkingSummaryComplete { text } => {
-                self.finish_assistant_live_redaction();
                 self.assistant_streaming = false;
                 self.reconcile_thinking_summary(text);
             }
@@ -1440,9 +1428,7 @@ impl MissionControlState {
                 self.reconcile_assistant_text(text);
             }
             OutputEvent::Diagnostic { level, message } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
-                self.assistant_streaming = false;
+                self.finish_hard_stream_boundary();
                 self.push_transcript(format!(
                     "{}: {}",
                     level,
@@ -1450,14 +1436,11 @@ impl MissionControlState {
                 ));
             }
             OutputEvent::HookDiagnostic { diagnostic } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
-                self.assistant_streaming = false;
+                self.finish_hard_stream_boundary();
                 self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
             }
             OutputEvent::ToolStarted { call, label } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
+                self.finish_hard_stream_boundary();
                 if !call.id.trim().is_empty() {
                     self.start_tool_transcript(call, label);
                 }
@@ -1467,8 +1450,7 @@ impl MissionControlState {
                 result,
                 summary,
             } => {
-                self.finish_assistant_live_redaction();
-                self.finish_thinking_live_redaction();
+                self.finish_hard_stream_boundary();
                 self.finish_tool_transcript(
                     ActivityId::new(call.id.clone()),
                     call.name.clone(),
@@ -1509,7 +1491,7 @@ impl MissionControlState {
 
     pub(crate) fn finish_assistant_streaming(&mut self) {
         if self.assistant_streaming {
-            let changed_index = self.latest_transcript_index_for_kind("assistant");
+            let changed_index = self.active_assistant_transcript_index;
             self.finish_assistant_live_redaction();
             self.assistant_streaming = false;
             self.invalidate_transcript_changed_entry_cache(0, changed_index);
@@ -1520,6 +1502,7 @@ impl MissionControlState {
         if is_transient_status_error(message) {
             return;
         }
+        self.finish_hard_stream_boundary();
         let before = self.transcript.len();
         let last = self.transcript.last().cloned();
         let drained = transcript::push_error_transcript(&mut self.transcript, message);
@@ -1530,6 +1513,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn record_canceled_transcript(&mut self, prompt_preview: &str) {
+        self.finish_hard_stream_boundary();
         let preview = transcript::sanitize_preview(prompt_preview);
         let line = if preview.trim().is_empty() {
             "canceled: prompt".to_string()
@@ -1561,7 +1545,6 @@ impl MissionControlState {
     }
 
     fn push_transcript(&mut self, line: String) {
-        self.active_thinking_transcript_index = None;
         let drained = transcript::push_transcript(&mut self.transcript, line);
         self.normalize_transcript_indices_after_drain(drained);
         self.retain_valid_active_tool_transcripts();
@@ -1569,7 +1552,6 @@ impl MissionControlState {
     }
 
     fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
-        self.active_thinking_transcript_index = None;
         let id = ActivityId::new(call.id.clone());
         let label = normalize_inline_separators(&transcript::sanitize_preview(label));
         let activity = pending_tool_display_summary(call)
@@ -1628,7 +1610,6 @@ impl MissionControlState {
         }
     }
     fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
-        self.active_thinking_transcript_index = None;
         self.retain_valid_active_tool_transcripts();
         if let Some(active) = self.active_tool_transcripts.remove(&id)
             && let Some(line) = self.transcript.get_mut(active.index)
@@ -1679,6 +1660,9 @@ impl MissionControlState {
                 false
             }
         });
+        self.active_assistant_transcript_index = self
+            .active_assistant_transcript_index
+            .and_then(|index| index.checked_sub(drained));
         self.active_thinking_transcript_index = self
             .active_thinking_transcript_index
             .and_then(|index| index.checked_sub(drained));
@@ -1690,44 +1674,56 @@ impl MissionControlState {
 
     fn finish_thinking_live_redaction(&mut self) {
         self.active_thinking_text.clear();
+    }
+
+    fn finish_hard_stream_boundary(&mut self) {
+        self.finish_assistant_live_redaction();
+        self.finish_thinking_live_redaction();
+        self.active_assistant_transcript_index = None;
         self.active_thinking_transcript_index = None;
+        self.assistant_streaming = false;
     }
 
     fn append_assistant_delta(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.active_thinking_transcript_index = None;
+        if self.active_assistant_text.is_empty()
+            && self.active_assistant_transcript_index.is_some()
+            && transcript::latest_current_segment_entry_for_prefix(&self.transcript, "assistant: ")
+                .is_none()
+        {
+            self.active_assistant_transcript_index = None;
+        }
         self.active_assistant_text.push_str(text);
-        let drained = transcript::reconcile_assistant_text(
+        let (drained, index) = transcript::reconcile_assistant_text(
             &mut self.transcript,
             self.active_assistant_text.as_str(),
+            self.active_assistant_transcript_index,
         );
         self.normalize_transcript_indices_after_drain(drained);
-        self.invalidate_transcript_changed_entry_cache(
-            drained,
-            self.latest_transcript_index_for_kind("assistant"),
-        );
+        self.active_assistant_transcript_index = index;
+        self.invalidate_transcript_changed_entry_cache(drained, index);
     }
 
     fn reconcile_assistant_text(&mut self, text: &str) {
         if text.trim().is_empty() {
             self.active_assistant_text.clear();
-            self.active_thinking_transcript_index = None;
             self.invalidate_transcript_changed_entry_cache(
                 0,
-                self.latest_transcript_index_for_kind("assistant"),
+                self.active_assistant_transcript_index,
             );
             return;
         }
         self.active_assistant_text.clear();
-        self.active_thinking_transcript_index = None;
-        let drained = transcript::reconcile_assistant_text(&mut self.transcript, text);
-        self.normalize_transcript_indices_after_drain(drained);
-        self.invalidate_transcript_changed_entry_cache(
-            drained,
-            self.latest_transcript_index_for_kind("assistant"),
+        let (drained, index) = transcript::reconcile_assistant_text(
+            &mut self.transcript,
+            text,
+            self.active_assistant_transcript_index,
         );
+        self.normalize_transcript_indices_after_drain(drained);
+        self.active_assistant_transcript_index = None;
+        self.invalidate_transcript_changed_entry_cache(drained, index);
     }
 
     fn append_thinking_delta(&mut self, text: &str) {
@@ -1787,6 +1783,17 @@ impl MissionControlState {
             .is_some_and(|last| last == &final_line)
         {
             self.active_thinking_transcript_index = None;
+            return;
+        }
+        if let Some(index) =
+            transcript::latest_current_segment_entry_for_prefix(&self.transcript, "thinking: ")
+            && let Some(line) = self.transcript.get_mut(index)
+            && let Some(streamed) = line.strip_prefix("thinking: ")
+            && (text.starts_with(streamed) || streamed.ends_with(&text) || streamed == text)
+        {
+            *line = final_line;
+            self.active_thinking_transcript_index = None;
+            self.invalidate_transcript_entry_cache(index);
             return;
         }
         self.push_transcript(final_line);

@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added `after_assistant` and `after_reasoning` hook phases that fire after complete assistant messages and reasoning summaries, respectively. Both phases support `provider_context_injection: true` with the same `context_items` JSON stdout contract as `after_tool`. Reuses the existing hook payload pipeline via synthetic `ToolCall` entries. `failure_policy: "block"` is rejected for both new phases, matching `after_tool` semantics.
 
+### Fixed
+
+- Fixed Mission Control live transcript duplicate assistant and reasoning cards during interleaved OpenAI-compatible reasoning/content streams (for example z.ai GLM). Live reconciliation now updates the original transcript entries instead of relying on the latest row heuristic, and hard transcript boundaries now reset stale active reasoning/assistant row indexes so new turns cannot overwrite prior incomplete reasoning cards.
+
 ## [0.36.2] - 2026-06-17
 
 ### Added

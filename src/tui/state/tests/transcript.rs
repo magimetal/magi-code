@@ -43,6 +43,110 @@ fn tool_activity_started_before_tool_started_links_row_to_existing_node() {
 }
 
 #[test]
+fn interleaved_thinking_and_assistant_complete_update_existing_cards() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "R1".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "A1".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "R1".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "A1".to_string(),
+    });
+
+    assert_eq!(state.transcript, vec!["thinking: R1", "assistant: A1"]);
+}
+
+#[test]
+fn assistant_complete_updates_assistant_card_after_interleaved_thinking() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "A1".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "R".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "A2".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "A1A2".to_string(),
+    });
+
+    assert_eq!(
+        state
+            .transcript
+            .iter()
+            .filter(|entry| entry.starts_with("assistant: "))
+            .count(),
+        1
+    );
+    assert_eq!(state.transcript, vec!["assistant: A1A2", "thinking: R"]);
+}
+
+#[test]
+fn sequential_thinking_then_assistant_behavior_is_preserved() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "reason".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "reason final".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "answer".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "answer final".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["thinking: reason final", "assistant: answer final"]
+    );
+}
+
+#[test]
+fn multiple_thinking_segments_before_assistant_do_not_duplicate() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "R1".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "R1 final".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "R2".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantDelta {
+        text: "A".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "R2 final".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "A final".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec![
+            "thinking: R1 final",
+            "thinking: R2 final",
+            "assistant: A final"
+        ]
+    );
+}
+
+#[test]
 fn tool_result_upserts_final_preview_without_duplicate_activity_root() {
     let mut state = MissionControlState::default();
     let call = test_tool_call(
@@ -908,6 +1012,33 @@ fn thinking_summary_deltas_update_one_active_transcript_entry() {
     });
 
     assert_eq!(state.transcript, vec!["thinking: thinking".to_string()]);
+}
+
+#[test]
+fn user_prompt_starts_new_thinking_card_after_incomplete_stream() {
+    let mut state = MissionControlState::default();
+
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "old".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::UserPrompt {
+        text: "next".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryDelta {
+        text: "new".to_string(),
+    });
+    state.apply_output_event(&OutputEvent::ThinkingSummaryComplete {
+        text: "new".to_string(),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec![
+            "thinking: old".to_string(),
+            "you: next".to_string(),
+            "thinking: new".to_string(),
+        ]
+    );
 }
 
 #[test]
