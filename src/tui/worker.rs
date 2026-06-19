@@ -76,6 +76,7 @@ pub(super) struct WorkerState {
     pub(super) outcome: Arc<WorkerOutcomeState>,
     pub(super) outcome_reconciled: bool,
     pub(super) steering: crate::agent::steering::AgentSteering,
+    pub(super) accepts_steering: bool,
 }
 
 pub(super) fn send_completion(

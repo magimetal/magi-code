@@ -683,6 +683,11 @@ impl MissionControlApp {
             return None;
         };
         worker.cancel.store(true, Ordering::SeqCst);
+        let cleared = worker.steering.clear();
+        if cleared > 0 || ui_state.pending_steering_count > 0 {
+            ui_state.set_pending_steering_count(0);
+            self.last_steering_pending_count = 0;
+        }
         let deadline = Instant::now() + CANCEL_JOIN_GRACE_PERIOD;
         while !worker.handle.is_finished() && Instant::now() < deadline {
             thread::sleep(CANCEL_JOIN_POLL_INTERVAL);
@@ -886,27 +891,43 @@ impl MissionControlApp {
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
             SubmitDecision::IgnoreEmpty => return false,
-            SubmitDecision::QueueSteering => match self.steering.try_enqueue(prompt.clone()) {
-                Ok(queued) => {
-                    ui_state.clear_prompt_input();
-                    ui_state.set_pending_steering_count(queued.pending_count);
-                    self.last_steering_pending_count = queued.pending_count;
-                    ui_state.status = "Steering queued".to_string();
-                    return false;
-                }
-                Err(SteeringRejected::Full { capacity }) => {
-                    let message = format!("Steering queue full ({capacity} max)");
+            SubmitDecision::QueueSteering => {
+                let Some(worker) = self
+                    .worker
+                    .as_ref()
+                    .filter(|worker| worker.accepts_steering)
+                else {
                     ui_state.input = prompt;
                     ui_state.prompt_cursor = ui_state.input.len();
                     ui_state.prompt_scroll = 0;
                     ui_state.prompt_target_column = None;
                     ui_state.focus_prompt();
-                    ui_state.status = message.clone();
-                    let _ = send_critical(&self.events, TuiEvent::Error(message));
+                    ui_state.status =
+                        "active run cannot accept steering; wait for it to finish".to_string();
                     return false;
+                };
+                match worker.steering.try_enqueue(prompt.clone()) {
+                    Ok(queued) => {
+                        ui_state.clear_prompt_input();
+                        ui_state.set_pending_steering_count(queued.pending_count);
+                        self.last_steering_pending_count = queued.pending_count;
+                        ui_state.status = "Steering queued".to_string();
+                        return false;
+                    }
+                    Err(SteeringRejected::Full { capacity }) => {
+                        let message = format!("Steering queue full ({capacity} max)");
+                        ui_state.input = prompt;
+                        ui_state.prompt_cursor = ui_state.input.len();
+                        ui_state.prompt_scroll = 0;
+                        ui_state.prompt_target_column = None;
+                        ui_state.focus_prompt();
+                        ui_state.status = message.clone();
+                        let _ = send_critical(&self.events, TuiEvent::Error(message));
+                        return false;
+                    }
+                    Err(SteeringRejected::Empty) => return false,
                 }
-                Err(SteeringRejected::Empty) => return false,
-            },
+            }
         }
         if self.worker.is_some() {
             let _ = send_critical(
@@ -1095,6 +1116,7 @@ impl MissionControlApp {
             outcome,
             outcome_reconciled: false,
             steering: worker_steering,
+            accepts_steering: !is_bash_mode,
         });
         true
     }
@@ -1195,6 +1217,7 @@ impl MissionControlApp {
             outcome,
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
     }
 
@@ -1428,6 +1451,7 @@ impl MissionControlApp {
             outcome,
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
     }
 

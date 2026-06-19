@@ -549,6 +549,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
         let mut pacer = VisualPacer::default();
 
@@ -598,6 +599,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
         let mut ui_state = state::MissionControlState::default();
         let mut pacer = VisualPacer::default();
@@ -1687,6 +1689,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: steering.clone(),
+            accepts_steering: true,
         });
         app.steering = steering.clone();
         let mut ui_state = state::MissionControlState {
@@ -1722,6 +1725,142 @@ mod tests {
     }
 
     #[test]
+    fn bash_mode_active_submit_preserves_input_without_queueing_steering() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        let mut app = test_app(&temp, sender);
+        let running = Arc::new(AtomicBool::new(true));
+        let thread_running = Arc::clone(&running);
+        let steering = crate::agent::steering::AgentSteering::default();
+        app.active_run = true;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while thread_running.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }),
+            cancel: Arc::new(AtomicBool::new(false)),
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            steering: steering.clone(),
+            accepts_steering: false,
+        });
+        app.steering = steering.clone();
+        let mut ui_state = state::MissionControlState {
+            input: "keep this draft".to_string(),
+            prompt_cursor: "keep this draft".len(),
+            ..Default::default()
+        };
+
+        let submitted = app.submit(
+            "keep this draft".to_string(),
+            &mut ui_state,
+            &receiver,
+            test_area(),
+        );
+
+        assert!(!submitted);
+        assert_eq!(
+            ui_state.status,
+            "active run cannot accept steering; wait for it to finish"
+        );
+        assert_eq!(ui_state.input, "keep this draft");
+        assert_eq!(ui_state.prompt_cursor, "keep this draft".len());
+        assert_eq!(ui_state.pending_steering_count, 0);
+        assert_eq!(steering.pending_count(), 0);
+        assert!(receiver.try_recv().is_err());
+        running.store(false, Ordering::SeqCst);
+        let worker = app.worker.take().unwrap();
+        worker.handle.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_active_worker_clears_pending_steering_before_fast_join() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let steering = crate::agent::steering::AgentSteering::default();
+        steering.try_enqueue("stale steering".to_string()).unwrap();
+        app.steering = steering.clone();
+        app.last_steering_pending_count = 1;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while !worker_cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }),
+            cancel,
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            steering: steering.clone(),
+            accepts_steering: true,
+        });
+        let mut ui_state = state::MissionControlState {
+            pending_steering_count: 1,
+            ..Default::default()
+        };
+
+        let status = app.cancel_active_worker(&mut ui_state);
+
+        assert!(status.is_none());
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(ui_state.pending_steering_count, 0);
+        assert_eq!(app.last_steering_pending_count, 0);
+        assert!(app.worker.is_none());
+    }
+
+    #[test]
+    fn cancel_active_worker_clears_pending_steering_while_still_shutting_down() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let steering = crate::agent::steering::AgentSteering::default();
+        steering.try_enqueue("stale steering".to_string()).unwrap();
+        app.steering = steering.clone();
+        app.last_steering_pending_count = 1;
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while !worker_cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                thread::sleep(CANCEL_JOIN_GRACE_PERIOD + Duration::from_millis(25));
+            }),
+            cancel,
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            steering: steering.clone(),
+            accepts_steering: true,
+        });
+        let mut ui_state = state::MissionControlState {
+            pending_steering_count: 1,
+            ..Default::default()
+        };
+
+        let status = app.cancel_active_worker(&mut ui_state);
+
+        assert!(status.is_some());
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(ui_state.pending_steering_count, 0);
+        assert_eq!(app.last_steering_pending_count, 0);
+        assert!(app.worker.is_some());
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+        assert!(app.finish_worker_if_ready(&mut ui_state));
+        assert_eq!(steering.pending_count(), 0);
+        assert_eq!(ui_state.pending_steering_count, 0);
+    }
+
+    #[test]
     fn submit_active_prompt_reports_full_steering_queue_and_restores_prompt() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(4);
@@ -1744,6 +1883,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: steering.clone(),
+            accepts_steering: true,
         });
         app.steering = steering.clone();
         let mut ui_state = state::MissionControlState::default();
@@ -2775,6 +2915,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
@@ -3064,6 +3205,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
@@ -3090,6 +3232,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
         while !app.worker.as_ref().unwrap().handle.is_finished() {
             thread::yield_now();
@@ -3123,6 +3266,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
 
         let mut ui_state = state::MissionControlState::default();
@@ -3154,6 +3298,7 @@ mod tests {
             outcome: Arc::new(WorkerOutcomeState::default()),
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
 
         let mut ui_state = state::MissionControlState::default();
@@ -3201,6 +3346,7 @@ mod tests {
             outcome,
             outcome_reconciled: false,
             steering: crate::agent::steering::AgentSteering::new(),
+            accepts_steering: false,
         });
         let mut ui_state = state::MissionControlState::default();
         ui_state.start_running_prompt("inspect".to_string());
