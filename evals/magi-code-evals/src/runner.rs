@@ -12,6 +12,7 @@ pub struct RunnerConfig {
     pub model: String,
     pub cases_dir: PathBuf,
     pub report_path: PathBuf,
+    pub results_dir: Option<PathBuf>,
     pub temperature: f32,
 }
 
@@ -27,6 +28,7 @@ impl RunnerConfig {
             model: model.into(),
             cases_dir: cases_dir.into(),
             report_path: report_path.into(),
+            results_dir: None,
             temperature: 0.0,
         }
     }
@@ -56,11 +58,16 @@ pub fn run_cases_with_agent(
     cases: &[MagiCodeEvalCase],
     agent: &impl Agent,
 ) -> Result<RunnerSummary, EvalError> {
+    let label = format!("{}/{}", config.provider, config.model);
     let meta = RunMeta::new(
         config.temperature,
-        format!("{}/{}", config.provider, config.model),
+        label.clone(),
         "system prompt omitted from magi-code-evals report",
     );
+    let meta = match &config.results_dir {
+        Some(results_dir) => meta.persist_to(results_dir, label),
+        None => meta,
+    };
     let report = run_suite_with_meta(agent, cases, meta);
     write_report(&config.report_path, &report.to_string())?;
     Ok(RunnerSummary {
@@ -87,4 +94,63 @@ fn write_report(path: &Path, contents: &str) -> Result<(), EvalError> {
         path: Some(path.to_path_buf()),
         source,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use eval_core::{RunArtifacts, ToolCall};
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn runner_persists_results_when_configured() {
+        let cases_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cases/read");
+        let cases = load_eval_cases(&cases_dir).expect("load read cases");
+        let temp = tempdir().expect("tempdir");
+        let results_dir = temp.path().join("results");
+        let report_path = temp.path().join("read-report.txt");
+        let mut config = RunnerConfig::new("synthetic", "read-agent", cases_dir, &report_path);
+        config.results_dir = Some(results_dir.clone());
+
+        let summary = run_cases_with_agent(&config, &cases, &SyntheticReadAgent)
+            .expect("run synthetic cases");
+
+        assert_eq!(summary.total, 4);
+        assert_eq!(summary.passed, 4);
+        assert!(report_path.exists());
+        assert_eq!(json_file_count(&results_dir), 1);
+        assert!(results_dir.join("report.html").exists());
+    }
+
+    struct SyntheticReadAgent;
+
+    impl Agent for SyntheticReadAgent {
+        fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
+            let args = if instruction.contains("Cargo.toml and README.md") {
+                json!({"paths": ["Cargo.toml", "README.md"]})
+            } else if instruction.contains("offset 10 and limit 25") {
+                json!({"paths": ["src/lib.rs"], "offset": 10, "limit": 25})
+            } else if instruction.contains("Cargo.toml") {
+                json!({"paths": ["Cargo.toml"]})
+            } else {
+                json!({"paths": ["README.md"]})
+            };
+            Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new("read", args)]))
+        }
+    }
+
+    fn json_file_count(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .expect("read results dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            })
+            .count()
+    }
 }

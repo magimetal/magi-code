@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added eval-core HTML/JSON report output for the eval harness. The matrix runner now accepts `--matrix-results <DIR>` and the single-run runner accepts `--results <DIR>`; when set, `RunMeta::persist_to` auto-writes one JSON `RunRecord` per model and regenerates a self-contained offline `report.html` (sortable leaderboard, model × case heatmap, per-case transcripts). The matrix runner was restructured to run all 44 tool cases per model in one combined `run_suite_with_meta` call so each model produces a single complete `RunRecord` instead of one per tool directory.
+
+### Fixed
+
+- Fixed OpenAI-compatible eval adapter sending `null` tool names by passing `fixture.tool_schemas` through raw instead of re-reading name/description/parameters from the top level of each tool object; the fixture schema nests them under `tool.function`, so the old reshape produced `null` names rejected by foundry/vLLM with HTTP 400.
+- Fixed stale `evals/magi-code-evals/matrix.toml` Foundry entry pointing at a dead `localhost:8080` URL and wrong model name (`qwen/qwen35b`); updated to the live Foundry base URL and `Qwen/Qwen3.6-35B-A3B-FP8`.
+
 ## [0.38.0] - 2026-06-20
 
 ### Added

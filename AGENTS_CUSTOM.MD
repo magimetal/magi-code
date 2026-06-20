@@ -14,7 +14,8 @@
 
 ## magi-code Eval Harness
 - `run_cases_with_agent` emits shared progress output; integration tests that invoke it in multiple test functions should guard those calls with a process-local `Mutex` or run serially to avoid interleaved eval reporter state under Rust's default parallel test execution.
-- Matrix evals live in `evals/magi-code-evals/src/matrix.rs`; default matrix config is `evals/magi-code-evals/matrix.toml`, CLI entry is `magi-code-evals --matrix`, matrix flags are `--matrix-config`, `--matrix-cases`, and `--matrix-report`, and openai-compatible entries with `base_url` display as `foundry/<last-model-segment>` in comparison reports.
+- Matrix evals live in `evals/magi-code-evals/src/matrix.rs`; default matrix config is `evals/magi-code-evals/matrix.toml`, CLI entry is `magi-code-evals --matrix`, matrix flags are `--matrix-config`, `--matrix-cases`, `--matrix-report`, and `--matrix-results`, and openai-compatible entries with `base_url` display as `foundry/<last-model-segment>` in comparison reports.
+- `eval-core` 0.2 `RunMeta::persist_to(results_dir, model)` auto-writes one JSON run record plus regenerates `report.html`; matrix persistence must call `run_suite_with_meta` once per non-skipped model with all tool cases combined, not once per tool, or HTML/JSON output fragments by tool.
 
 ## Dependency Migration Notes
 - reqwest 0.13 uses `rustls` feature name instead of `rustls-tls`; blocking form posts need explicit `form` feature while JSON request/response paths need `json`.

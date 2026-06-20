@@ -131,7 +131,7 @@ impl OpenAiCompatibleProvider {
                 {"role": "system", "content": fixture.system_prompt},
                 {"role": "user", "content": instruction}
             ],
-            "tools": chat_completion_tools(&fixture.tool_schemas),
+            "tools": fixture.tool_schemas.clone(),
             "tool_choice": "auto"
         })
     }
@@ -260,24 +260,6 @@ fn parse_arguments(text: &str) -> Result<Value> {
     })
 }
 
-fn chat_completion_tools(tools: &Value) -> Value {
-    tools
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|tool| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": tool.get("name").cloned().unwrap_or(Value::Null),
-                    "description": tool.get("description").cloned().unwrap_or(Value::Null),
-                    "parameters": tool.get("parameters").cloned().unwrap_or(Value::Null),
-                }
-            })
-        })
-        .collect()
-}
-
 fn sse_data_events(text: &str) -> Vec<String> {
     text.split("\n\n")
         .flat_map(|event| event.split("\r\n\r\n"))
@@ -310,6 +292,27 @@ fn bounded_text(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_body_preserves_fixture_tool_function_names() {
+        let provider =
+            OpenAiCompatibleProvider::new(OpenAiCompatibleConfig::new("qwen-test", "test-key"));
+        let fixture = PromptFixture {
+            system_prompt: "system".to_owned(),
+            tool_schemas: json!([{
+                "type": "function",
+                "function": {
+                    "name": "read",
+                    "description": "Read files",
+                    "parameters": {"type": "object"}
+                }
+            }]),
+        };
+
+        let body = provider.request_body(&fixture, "use read");
+
+        assert_eq!(body["tools"][0]["function"]["name"], "read");
+    }
 
     #[test]
     fn openai_compatible_sse_parser_extracts_tool_call_text_and_tokens() {
