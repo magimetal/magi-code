@@ -26,7 +26,6 @@ use serde_json::json;
 pub(crate) struct StartedToolActivity {
     pub(crate) activity_id: ActivityId,
     pub(crate) activity_sender: Option<ActivitySender>,
-    pub(crate) display_call: ToolCall,
 }
 
 pub(crate) fn emit_tool_started(
@@ -63,7 +62,6 @@ pub(crate) fn emit_tool_started(
     Ok(StartedToolActivity {
         activity_id,
         activity_sender,
-        display_call,
     })
 }
 
@@ -97,6 +95,16 @@ pub(crate) enum ToolExecutionOutcome {
     BeforeHookFailed {
         diagnostic: HookDiagnostic,
     },
+}
+
+fn display_tool_result_call(call: &ToolCall, context: &ToolDispatchContext) -> ToolCall {
+    let mut display_call = call.clone();
+    if display_call.id.trim().is_empty()
+        && let Some(activity_id) = &context.parent_activity_id
+    {
+        display_call.id = activity_id.as_str().to_string();
+    }
+    display_call
 }
 
 pub(crate) fn before_hook_failure_activity_result(
@@ -146,6 +154,13 @@ pub(crate) fn execute_tool_call(
                     metadata: json!({"call_id": call.id.clone(), "hook_blocked": true}),
                     display: ToolResultDisplay::default(),
                 };
+                if let Some(sink) = output_sink.as_deref_mut() {
+                    sink.output_event(OutputEvent::ToolResult {
+                        summary: Box::new(tool_display_summary(&call, &result)),
+                        call: Box::new(display_tool_result_call(&call, &context)),
+                        result: Box::new(result.clone()),
+                    })?;
+                }
                 session_persistence.try_record(
                     SessionEventKind::ToolResult,
                     json!({"call_id": call.id.clone(), "result": result.clone()}),
@@ -182,6 +197,13 @@ pub(crate) fn execute_tool_call(
         },
         |tools| tools.dispatch_with_context(&call.name, call.arguments.clone(), context.clone()),
     );
+    if let Some(sink) = output_sink.as_deref_mut() {
+        sink.output_event(OutputEvent::ToolResult {
+            summary: Box::new(tool_display_summary(&call, &result)),
+            call: Box::new(display_tool_result_call(&call, &context)),
+            result: Box::new(result.clone()),
+        })?;
+    }
     session_persistence.try_record(
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone()}),
@@ -419,7 +441,6 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
                 after_hook_failure,
                 after_hook_context_items,
             } => {
-                let summary = tool_display_summary(&call, &tool_result);
                 emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
                 run.turn_state.append_tool_result(provider_result);
                 for item in &after_hook_context_items {
@@ -428,13 +449,6 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
                 run.turn_state
                     .append_provider_context_items(after_hook_context_items);
                 run.output.tool_results.push((*tool_result).clone());
-                if let Some(sink) = run.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::ToolResult {
-                        summary: Box::new(summary),
-                        call: Box::new(activity.display_call),
-                        result: tool_result,
-                    })?;
-                }
 
                 if let Some(diagnostic) = after_hook_failure {
                     return Err(HookPolicyError::new(diagnostic).into());
@@ -952,12 +966,14 @@ mod tests {
         let mut session_persistence = SessionPersistence::new(None, temp.path());
         let mut output_sink = None;
 
+        let call = call("read");
+
         execute_tool_call(
             None,
             Some(&hooks),
             &mut session_persistence,
             &mut output_sink,
-            call("read"),
+            call,
             ToolDispatchContext::new(Some(ActivityId::new("call_1")), None),
         )
         .unwrap();

@@ -908,21 +908,22 @@ fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
 }
 
 fn sse_data(raw_event: &str) -> Option<Cow<'_, str>> {
-    let mut lines = raw_event
-        .lines()
-        .filter_map(|line| line.strip_prefix("data:").map(str::trim));
+    let mut lines = raw_event.lines().filter_map(|line| {
+        line.strip_prefix("data:")
+            .map(|payload| Cow::Borrowed(payload.strip_prefix(' ').unwrap_or(payload)))
+    });
     let first = lines.next()?;
     let Some(second) = lines.next() else {
-        return Some(Cow::Borrowed(first));
+        return Some(first);
     };
 
     let mut data = String::with_capacity(first.len() + 1 + second.len());
-    data.push_str(first);
+    data.push_str(&first);
     data.push('\n');
-    data.push_str(second);
+    data.push_str(&second);
     for line in lines {
         data.push('\n');
-        data.push_str(line);
+        data.push_str(&line);
     }
     Some(Cow::Owned(data))
 }
@@ -1041,7 +1042,7 @@ fn parse_usage(value: &Value) -> Option<ParsedUsage> {
     let total = usage
         .get("total_tokens")
         .and_then(Value::as_u64)
-        .unwrap_or(input + output);
+        .unwrap_or_else(|| input.saturating_add(output));
     let reasoning_tokens = usage
         .get("output_tokens_details")
         .and_then(|details| details.get("reasoning_tokens"))
@@ -1122,6 +1123,18 @@ mod tests {
         parser.push_chunk("data: {\"type\"").unwrap();
         let error = parser.finish().unwrap_err().to_string();
         assert!(error.contains("incomplete event buffer"));
+    }
+
+    #[test]
+    fn sse_data_strips_only_one_optional_leading_space() {
+        assert_eq!(sse_data("data: {json}").as_deref(), Some("{json}"));
+        assert_eq!(sse_data("data:  payload  ").as_deref(), Some(" payload  "));
+
+        let mut parser = StreamParser::default();
+        assert_eq!(
+            parser.push_chunk("data: [DONE]\n\n").unwrap(),
+            vec![ProviderEvent::Done]
+        );
     }
 
     #[test]
@@ -1282,6 +1295,21 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(nested_response_usage.usage.reasoning_tokens, Some(5));
+    }
+
+    #[test]
+    fn parse_usage_saturates_missing_total_tokens_fallback() {
+        let parsed = parse_usage(&json!({
+            "usage": {
+                "input_tokens": u64::MAX,
+                "output_tokens": 1
+            }
+        }))
+        .unwrap();
+
+        assert_eq!(parsed.usage.input, u64::MAX);
+        assert_eq!(parsed.usage.output, 1);
+        assert_eq!(parsed.usage.total, u64::MAX);
     }
 
     #[test]

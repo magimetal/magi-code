@@ -182,9 +182,15 @@ fn streaming_sink_error_returns_after_provider_callback_without_final_output() {
             .iter()
             .map(|event| event.event_type.as_str())
             .collect::<Vec<_>>(),
-        vec!["user_input", "assistant_chunk"]
+        vec!["user_input", "assistant_chunk", "turn_status"]
     );
-    assert_eq!(assistant_chunk_text(&events), "okfail");
+    assert_eq!(assistant_chunk_text(&events), "ok");
+    let turn_status = events
+        .iter()
+        .find(|event| event.event_type == "turn_status")
+        .unwrap();
+    assert_eq!(turn_status.payload["status"], "failed");
+    assert_eq!(turn_status.payload["assistant_text"], "ok");
 }
 
 #[test]

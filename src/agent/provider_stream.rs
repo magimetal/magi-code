@@ -3,7 +3,7 @@ use super::{
     turn_state::AgentTurnState, util::AssistantChunkBatch,
 };
 use crate::{
-    agent::cancellation::{AgentCancellation, AgentRunCanceled},
+    agent::cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
     context::{project_text_tokens, usage_input_tokens},
     output::{ContextUsageSource, OutputEvent},
     providers::{Provider, ProviderEvent, ProviderRequest, ToolCall},
@@ -56,24 +56,16 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                     let mut emit_delta = |text: &str,
                                           record_turn_state: bool|
                      -> anyhow::Result<()> {
+                        if let Some(sink) = collector.output_sink.as_deref_mut() {
+                            sink.output_event(OutputEvent::AssistantDelta {
+                                text: text.to_string(),
+                            })?;
+                        }
                         collector.output.text.push_str(text);
                         if record_turn_state {
                             collector.turn_state.push_assistant_delta(text);
                         }
                         collector.assistant_chunk_batch.push(text);
-                        if let Some(sink) = collector.output_sink.as_deref_mut()
-                            && let Err(error) = sink.output_event(OutputEvent::AssistantDelta {
-                                text: text.to_string(),
-                            })
-                        {
-                            if let Err(persistence_error) = collector.assistant_chunk_batch.flush()
-                            {
-                                collector
-                                    .session_persistence
-                                    .warn_once(collector.output_sink, &persistence_error)?;
-                            }
-                            return Err(error);
-                        }
                         if let Some(event) = projection_tracker.update_after_delta(text)
                             && let Some(sink) = collector.output_sink.as_deref_mut()
                             && let Err(error) = sink.output_event(event)
@@ -220,7 +212,29 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 .session_persistence
                 .warn_once(collector.output_sink, &persistence_error)?;
         }
+        let status = if is_run_canceled(&error) {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        collector.session_persistence.record_terminal_status(
+            status,
+            &collector.output.text,
+            collector.output_sink,
+        )?;
         return Err(error);
+    }
+    if collector.cancellation.is_canceled() {
+        if let Err(persistence_error) = collector.assistant_chunk_batch.flush() {
+            collector
+                .session_persistence
+                .warn_once(collector.output_sink, &persistence_error)?;
+        }
+        collector.session_persistence.record_terminal_status(
+            "cancelled",
+            &collector.output.text,
+            collector.output_sink,
+        )?;
     }
     collector.cancellation.check()?;
     Ok(ProviderStreamResult {

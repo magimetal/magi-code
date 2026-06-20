@@ -116,6 +116,8 @@ struct ReplayTurn {
     saw_provider_success_completion: bool,
     saw_provider_failure_diagnostic: bool,
     saw_turn_incomplete_marker: bool,
+    saw_turn_cancelled_marker: bool,
+    saw_turn_failed_marker: bool,
     saw_turn_complete_marker: bool,
     provider_failure_categories: Vec<&'static str>,
     provider_visible_chars: usize,
@@ -235,6 +237,30 @@ impl ConversationReplayBuilder {
                 if let Some(turn) = self.active_turn.as_mut() {
                     match event.payload.get("status").and_then(Value::as_str) {
                         Some("incomplete") => turn.saw_turn_incomplete_marker = true,
+                        Some("cancelled" | "canceled") => {
+                            turn.saw_turn_cancelled_marker = true;
+                            if !self.assistant_chunks_in_current_response
+                                && self.pending_assistant.trim().is_empty()
+                                && let Some(text) =
+                                    event.payload.get("assistant_text").and_then(Value::as_str)
+                                && !text.trim().is_empty()
+                            {
+                                self.pending_assistant.push_str(text);
+                                self.assistant_chunks_in_current_response = true;
+                            }
+                        }
+                        Some("failed") => {
+                            turn.saw_turn_failed_marker = true;
+                            if !self.assistant_chunks_in_current_response
+                                && self.pending_assistant.trim().is_empty()
+                                && let Some(text) =
+                                    event.payload.get("assistant_text").and_then(Value::as_str)
+                                && !text.trim().is_empty()
+                            {
+                                self.pending_assistant.push_str(text);
+                                self.assistant_chunks_in_current_response = true;
+                            }
+                        }
                         Some("complete") => turn.saw_turn_complete_marker = true,
                         _ => {}
                     }
@@ -275,6 +301,8 @@ impl ConversationReplayBuilder {
                 && !turn.saw_provider_success_completion
                 && !turn.saw_provider_failure_diagnostic
                 && !turn.saw_turn_incomplete_marker
+                && !turn.saw_turn_cancelled_marker
+                && !turn.saw_turn_failed_marker
                 && !turn.saw_turn_complete_marker
         })
     }
@@ -288,6 +316,7 @@ impl ConversationReplayBuilder {
             self.exact_provider_call_ids.remove(call_id);
         }
         let turn_incomplete = turn.saw_turn_incomplete_marker;
+        let turn_partial_terminal = turn.saw_turn_cancelled_marker || turn.saw_turn_failed_marker;
         let committed = turn.saw_completed_assistant
             || turn.saw_provider_success_completion
             || turn.saw_turn_complete_marker;
@@ -296,7 +325,16 @@ impl ConversationReplayBuilder {
         if committed {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
-            if turn.saw_provider_failure_diagnostic {
+            if turn_partial_terminal && !oversized {
+                self.items
+                    .extend(pending_user_and_assistant_items(&turn.items));
+                self.replay_diagnostics.push(format!(
+                    "replayed_partial_historical_turn cancelled={} failed={} chars={}",
+                    turn.saw_turn_cancelled_marker,
+                    turn.saw_turn_failed_marker,
+                    turn.original_provider_visible_chars
+                ));
+            } else if turn.saw_provider_failure_diagnostic {
                 if let Some(summary) = failed_turn_recovery_summary(&turn, oversized) {
                     let summary_chars = summary.chars().count();
                     self.items
@@ -330,12 +368,23 @@ impl ConversationReplayBuilder {
                     turn.original_provider_visible_chars
                 ));
             }
-            if eof && !turn.saw_provider_failure_diagnostic && !oversized && !turn_incomplete {
+            if eof
+                && !turn.saw_provider_failure_diagnostic
+                && !oversized
+                && !turn_incomplete
+                && !turn_partial_terminal
+            {
                 self.items.extend(pending_user_only_items(&turn.items));
             } else if turn_incomplete {
                 self.replay_diagnostics.push(format!(
                     "dropped_incomplete_historical_turn provider_activity_after_user=true chars={}",
                     turn.original_provider_visible_chars
+                ));
+            } else if turn_partial_terminal && oversized {
+                self.replay_diagnostics.push(format!(
+                    "skipped_partial_historical_turn oversized=true chars={} limit={}",
+                    turn.original_provider_visible_chars,
+                    UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT
                 ));
             }
         } else if turn_incomplete {
@@ -513,6 +562,25 @@ impl ConversationReplayBuilder {
             content,
         });
     }
+}
+
+fn pending_user_and_assistant_items(
+    items: &[ProviderConversationItem],
+) -> Vec<ProviderConversationItem> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ProviderConversationItem::Message(message)
+                if matches!(
+                    message.role,
+                    crate::providers::MessageRole::User | crate::providers::MessageRole::Assistant
+                ) =>
+            {
+                Some(ProviderConversationItem::Message(message.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn pending_user_only_items(items: &[ProviderConversationItem]) -> Vec<ProviderConversationItem> {

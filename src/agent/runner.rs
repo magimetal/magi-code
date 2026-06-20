@@ -315,7 +315,6 @@ pub(crate) fn run_bash_mode_once(
             after_hook_failure,
             ..
         } => {
-            let summary = crate::output::tool_display_summary(&call, &tool_result);
             crate::agent::tool_lifecycle::emit_tool_finished(
                 &mut options.output_sink,
                 activity.activity_id,
@@ -323,13 +322,6 @@ pub(crate) fn run_bash_mode_once(
                 &tool_result,
             )?;
             output.tool_results.push((*tool_result).clone());
-            if let Some(sink) = options.output_sink.as_deref_mut() {
-                sink.output_event(OutputEvent::ToolResult {
-                    summary: Box::new(summary),
-                    call: Box::new(activity.display_call),
-                    result: tool_result,
-                })?;
-            }
             if let Some(diagnostic) = after_hook_failure {
                 return Err(crate::hooks::HookPolicyError::new(diagnostic).into());
             }

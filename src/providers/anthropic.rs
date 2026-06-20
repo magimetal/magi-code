@@ -416,6 +416,7 @@ impl AnthropicStreamParser {
                 diagnostic_snippet(&raw_event)
             );
         }
+        self.ensure_no_pending_tools("stream finish")?;
         if !self.saw_terminal_completion {
             return Err(crate::providers::error::ProviderError::stream_terminal(
                 "missing provider stream completion before EOF",
@@ -460,10 +461,12 @@ impl AnthropicStreamParser {
                 if value.pointer("/content_block/type").and_then(Value::as_str)
                     == Some("tool_use") =>
             {
-                let index = value
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default();
+                let index = event_index(&value, "content_block_start")?;
+                if self.pending_tools.contains_key(&index) {
+                    anyhow::bail!(
+                        "anthropic provider stream duplicate active tool content block index {index}"
+                    );
+                }
                 let id = value
                     .pointer("/content_block/id")
                     .and_then(Value::as_str)
@@ -492,10 +495,7 @@ impl AnthropicStreamParser {
                     }
                 }
                 Some("input_json_delta") => {
-                    let index = value
-                        .get("index")
-                        .and_then(Value::as_u64)
-                        .unwrap_or_default();
+                    let index = event_index(&value, "content_block_delta input_json_delta")?;
                     if let Some(delta) =
                         value.pointer("/delta/partial_json").and_then(Value::as_str)
                         && let Some(pending) = self.pending_tools.get_mut(&index)
@@ -513,10 +513,7 @@ impl AnthropicStreamParser {
                 _ => {}
             },
             "content_block_stop" => {
-                let index = value
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default();
+                let index = event_index(&value, "content_block_stop")?;
                 if let Some(pending) = self.pending_tools.remove(&index) {
                     let arguments = parse_arguments_text(&pending.arguments_text)?;
                     let response_item = json!({
@@ -536,6 +533,7 @@ impl AnthropicStreamParser {
                 }
             }
             "message_stop" => {
+                self.ensure_no_pending_tools("message_stop")?;
                 self.saw_terminal_completion = true;
                 semantic_progress = true;
                 if !self.emitted_done {
@@ -574,14 +572,39 @@ impl AnthropicStreamParser {
         if let Some(cache_write) = cache_write {
             self.usage.cache_write = cache_write;
         }
-        self.usage.total =
-            self.usage.input + self.usage.output + self.usage.cache_read + self.usage.cache_write;
+        self.usage.total = self
+            .usage
+            .input
+            .saturating_add(self.usage.output)
+            .saturating_add(self.usage.cache_read)
+            .saturating_add(self.usage.cache_write);
         Some(if input.is_some() {
             ProviderEvent::Usage(self.usage.clone())
         } else {
             ProviderEvent::UsagePartial(self.usage.clone())
         })
     }
+
+    fn ensure_no_pending_tools(&self, context: &str) -> anyhow::Result<()> {
+        if self.pending_tools.is_empty() {
+            return Ok(());
+        }
+        let indexes = self
+            .pending_tools
+            .keys()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        anyhow::bail!(
+            "anthropic provider stream {context} with incomplete tool_use content block index(es): {indexes}"
+        );
+    }
+}
+
+fn event_index(value: &Value, event_context: &str) -> anyhow::Result<u64> {
+    value.get("index").and_then(Value::as_u64).ok_or_else(|| {
+        anyhow::anyhow!("anthropic provider stream {event_context} missing required index")
+    })
 }
 
 impl crate::providers::openai_stream::ProviderStreamParser for AnthropicStreamParser {
@@ -617,9 +640,10 @@ fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
 }
 
 fn sse_data(raw_event: &str) -> Option<String> {
-    let mut lines = raw_event
-        .lines()
-        .filter_map(|line| line.strip_prefix("data:").map(str::trim));
+    let mut lines = raw_event.lines().filter_map(|line| {
+        line.strip_prefix("data:")
+            .map(|data| data.strip_prefix(' ').unwrap_or(data))
+    });
     let first = lines.next()?;
     let mut data = first.to_string();
     for line in lines {
@@ -971,6 +995,90 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("maximum size")
+        );
+    }
+
+    #[test]
+    fn anthropic_stream_parser_errors_on_pending_tool_at_message_stop() {
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let error = parser
+            .push_chunk_outcome("data: {\"type\":\"message_stop\"}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("incomplete tool_use"));
+        assert!(error.contains("1"));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_errors_on_pending_tool_at_finish() {
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let error = parser.finish().unwrap_err().to_string();
+        assert!(error.contains("incomplete tool_use"));
+        assert!(error.contains("1"));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_requires_tool_event_indexes() {
+        let mut parser = AnthropicStreamParser::default();
+        let start_error = parser
+            .push_chunk_outcome("data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(start_error.contains("missing required index"));
+
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let delta_error = parser
+            .push_chunk_outcome("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(delta_error.contains("missing required index"));
+
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let stop_error = parser
+            .push_chunk_outcome("data: {\"type\":\"content_block_stop\"}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(stop_error.contains("missing required index"));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_rejects_duplicate_active_tool_index() {
+        let mut parser = AnthropicStreamParser::default();
+        parser.push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read\"}}\n\n").unwrap();
+        let error = parser
+            .push_chunk_outcome("data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_2\",\"name\":\"write\"}}\n\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("duplicate active tool content block index 1"));
+    }
+
+    #[test]
+    fn anthropic_stream_parser_saturates_usage_total() {
+        let mut parser = AnthropicStreamParser::default();
+        let event = json!({"type":"message_start","message":{"usage":{"input_tokens":u64::MAX,"output_tokens":1,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}});
+        let events = parser
+            .push_chunk_outcome(&format!("data: {event}\n\n"))
+            .unwrap()
+            .events;
+        assert!(events.contains(&ProviderEvent::Usage(Usage {
+            input: u64::MAX,
+            output: 1,
+            total: u64::MAX,
+            cache_read: 1,
+            cache_write: 1,
+            ..Usage::default()
+        })));
+    }
+
+    #[test]
+    fn anthropic_sse_data_strips_only_one_optional_space() {
+        assert_eq!(
+            sse_data("data:  hello  \ndata:\tthere\t").as_deref(),
+            Some(" hello  \n\tthere\t")
         );
     }
 

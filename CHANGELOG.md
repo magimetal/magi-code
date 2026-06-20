@@ -12,6 +12,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed cancelled or failed partial assistant text being dropped on session resume: turns ending in cancellation or stream error now persist explicit terminal state (`turn_status` with `status=cancelled|failed` and accumulated `assistant_text`), and context replay now includes that partial assistant text as provider-visible history instead of discarding it as uncommitted EOF activity.
+- Fixed stream delta ordering so `OutputEvent::AssistantDelta` is emitted to the output sink before `AgentRunOutput`, `AgentTurnState`, and the assistant chunk batch mutate; sink rejection no longer advances internal/session state.
+- Fixed Anthropic streaming silently dropping a pending tool-use block when `message_stop` arrives without a matching `content_block_stop`; `message_stop`/finish now errors if any pending tool-use blocks remain incomplete.
+- Fixed Anthropic tool stream merging/overwriting tool calls when the `index` field is missing (previously defaulted to 0); index is now required for tool start/delta/stop events and duplicate active indexes are rejected.
+- Fixed potential `u64` overflow in OpenAI and Anthropic usage-token totals by replacing eager `+` additions with `saturating_add`.
+- Fixed SSE `data:` line parsing in the OpenAI/Codex/custom and Anthropic stream parsers to strip at most one optional leading space per the SSE spec instead of `str::trim()` (which removed all leading/trailing whitespace and could alter payloads).
+- Fixed mid-stream network-drop errors after semantic progress surfacing as a generic failure; they now carry a clear "partial/incomplete" diagnostic while preserving the no-retry-after-progress policy, and actionable provider errors (e.g. Codex 401 session-expired) retain their identity for auth-refresh handling.
+- Fixed detached provider transport worker threads on cancellation/timeout; the cancel/timeout/disconnect paths now drop the receiver and join workers with a bounded wait instead of leaving them detached until the reqwest wall-clock timeout.
+- Fixed stale cross-process session lock files blocking writes for 30s after a holder process is killed; locks now record the owner PID and recover dead/stale locks via PID-liveness checks (Unix) with the existing 30s timeout as a final backstop.
+- Fixed a crash-consistency gap where the first JSONL session append synced file data but not the parent directory entry; newly-created session files now fsync the parent directory after the first successful append.
+- Fixed tool results being persisted before their `OutputEvent::ToolResult` reached the output sink; persistence now follows successful sink emission so the transcript cannot include tool results the UI never saw.
+
 - Fixed OpenAI-compatible eval adapter sending `null` tool names by passing `fixture.tool_schemas` through raw instead of re-reading name/description/parameters from the top level of each tool object; the fixture schema nests them under `tool.function`, so the old reshape produced `null` names rejected by foundry/vLLM with HTTP 400.
 - Fixed stale `evals/magi-code-evals/matrix.toml` Foundry entry pointing at a dead `localhost:8080` URL and wrong model name (`qwen/qwen35b`); updated to the live Foundry base URL and `Qwen/Qwen3.6-35B-A3B-FP8`.
 

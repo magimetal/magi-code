@@ -1,6 +1,9 @@
 use crate::{
-    agent::cancellation::AgentCancellation,
-    providers::{HttpRequest, HttpTransport, ProviderEvent, error::retryable_provider_error},
+    agent::cancellation::{AgentCancellation, is_run_canceled},
+    providers::{
+        HttpRequest, HttpTransport, ProviderEvent,
+        error::{ProviderError, retryable_provider_error},
+    },
 };
 use std::time::{Duration, Instant};
 
@@ -190,7 +193,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         });
     if let Err(error) = stream_result {
         return Err(StreamAttemptError {
-            error,
+            error: incomplete_stream_error(error, made_semantic_progress),
             made_semantic_progress,
         });
     }
@@ -198,7 +201,7 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         Ok(events) => events,
         Err(error) => {
             return Err(StreamAttemptError {
-                error,
+                error: incomplete_stream_error(error, made_semantic_progress),
                 made_semantic_progress,
             });
         }
@@ -221,6 +224,26 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         }
     }
     Ok(())
+}
+
+fn incomplete_stream_error(error: anyhow::Error, made_semantic_progress: bool) -> anyhow::Error {
+    if !made_semantic_progress
+        || is_run_canceled(&error)
+        || contains_actionable_provider_error(&error)
+    {
+        return error;
+    }
+    ProviderError::stream_failed_incomplete(format!(
+        "provider stream ended prematurely after partial response; response is incomplete: {error}"
+    ))
+    .into()
+}
+
+fn contains_actionable_provider_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ProviderError>()
+        .and_then(ProviderError::http_status_code)
+        .is_some()
 }
 
 pub(super) fn sleep_cancellable(
@@ -250,4 +273,159 @@ fn provider_retry_backoff(attempt: usize) -> Duration {
 #[cfg(test)]
 fn provider_retry_backoff(_attempt: usize) -> Duration {
     Duration::from_millis(100)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::stream::StreamParseOutcome;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct ProgressParser;
+
+    impl ProviderStreamParser for ProgressParser {
+        fn push_chunk_outcome(&mut self, _chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+            Ok(StreamParseOutcome {
+                events: vec![ProviderEvent::TextDelta("partial".to_string())],
+                semantic_progress: true,
+            })
+        }
+
+        fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct ErrorAfterChunkTransport;
+
+    impl HttpTransport for ErrorAfterChunkTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_chunk("data")?;
+            Err(ProviderError::transport("connection reset").into())
+        }
+    }
+
+    struct HttpStatusAfterChunkTransport;
+
+    impl HttpTransport for HttpStatusAfterChunkTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            on_chunk("data")?;
+            Err(ProviderError::http_status(
+                401,
+                format!(
+                    "provider request failed for {} with status 401 Unauthorized: {}",
+                    crate::providers::CODEX_RESPONSES_URL,
+                    crate::providers::error::CODEX_SESSION_EXPIRED_MESSAGE
+                ),
+            )
+            .into())
+        }
+    }
+
+    struct ImmediateErrorTransport;
+
+    impl HttpTransport for ImmediateErrorTransport {
+        fn stream_json(
+            &self,
+            _request: HttpRequest,
+            _on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            anyhow::bail!("connection reset")
+        }
+    }
+
+    fn request() -> HttpRequest {
+        HttpRequest {
+            method: "POST".to_string(),
+            url: "https://provider.test/v1/chat/completions".to_string(),
+            headers: BTreeMap::new(),
+            body: Value::Null,
+        }
+    }
+
+    #[test]
+    fn stream_error_after_partial_progress_reports_incomplete_response() {
+        let mut events = Vec::new();
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
+            ErrorAfterChunkTransport,
+            ProgressParser,
+        >(
+            &ErrorAfterChunkTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        let error = attempt_error.error.to_string();
+        assert!(attempt_error.made_semantic_progress);
+        assert!(matches!(events.as_slice(), [ProviderEvent::TextDelta(text)] if text == "partial"));
+        assert!(error.contains("partial response"), "{error}");
+        assert!(error.contains("incomplete"), "{error}");
+        assert!(error.contains("connection reset"), "{error}");
+        assert!(
+            attempt_error
+                .error
+                .downcast_ref::<ProviderError>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn actionable_provider_error_after_partial_progress_keeps_original_identity() {
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
+            HttpStatusAfterChunkTransport,
+            ProgressParser,
+        >(
+            &HttpStatusAfterChunkTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+
+        let error = attempt_error.error.to_string();
+        assert!(attempt_error.made_semantic_progress);
+        assert!(!error.contains("partial response"), "{error}");
+        assert!(
+            attempt_error
+                .error
+                .downcast_ref::<ProviderError>()
+                .is_some_and(ProviderError::is_codex_session_expired_401)
+        );
+    }
+
+    #[test]
+    fn stream_error_before_progress_keeps_clean_failure_diagnostic() {
+        let attempt_error = stream_with_transport_attempt_result_with_parser::<
+            ImmediateErrorTransport,
+            ProgressParser,
+        >(
+            &ImmediateErrorTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            &mut |_| Ok(()),
+        )
+        .unwrap_err();
+
+        let error = attempt_error.error.to_string();
+        assert!(!attempt_error.made_semantic_progress);
+        assert_eq!(error, "connection reset");
+    }
 }

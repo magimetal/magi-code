@@ -1945,7 +1945,7 @@ fn conversation_replay_drops_eof_uncommitted_tool_pair_but_keeps_user() {
 }
 
 #[test]
-fn conversation_replay_does_not_commit_failed_turn_from_partial_assistant_chunk() {
+fn conversation_replay_replays_failed_partial_assistant_chunk() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -1964,8 +1964,8 @@ fn conversation_replay_does_not_commit_failed_turn_from_partial_assistant_chunk(
     append_test_event(
         &session,
         temp.path(),
-        "diagnostic",
-        json!({"message":"response.failed"}),
+        "turn_status",
+        json!({"status":"failed", "assistant_text":"partial answer"}),
     );
     append_test_event(
         &session,
@@ -1979,7 +1979,46 @@ fn conversation_replay_does_not_commit_failed_turn_from_partial_assistant_chunk(
 
     assert!(material.contains("new pending"));
     assert!(material.contains("chunk failed"));
-    assert!(!material.contains("partial answer"));
+    assert!(material.contains("partial answer"));
+    assert!(replay.replay_diagnostics.iter().any(|diagnostic| {
+        diagnostic.contains("replayed_partial_historical_turn")
+            && diagnostic.contains("failed=true")
+    }));
+}
+
+#[test]
+fn conversation_replay_replays_cancelled_partial_assistant_chunk_at_eof() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"cancelled prompt"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "assistant_chunk",
+        json!({"text":"partial cancelled answer"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "turn_status",
+        json!({"status":"cancelled", "assistant_text":"partial cancelled answer"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+
+    assert!(material.contains("cancelled prompt"));
+    assert!(material.contains("partial cancelled answer"));
+    assert!(replay.replay_diagnostics.iter().any(|diagnostic| {
+        diagnostic.contains("replayed_partial_historical_turn")
+            && diagnostic.contains("cancelled=true")
+    }));
 }
 
 #[test]

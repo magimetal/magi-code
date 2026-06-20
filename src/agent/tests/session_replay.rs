@@ -149,17 +149,62 @@ fn cancellation_after_text_delta_flushes_pending_assistant_chunk_to_session() {
         .unwrap_err();
 
     assert!(is_run_canceled(&error));
-    assert_eq!(
-        assistant_chunk_text(&session.read_events().unwrap()),
-        "chunk-0"
-    );
+    let events = session.read_events().unwrap();
+    assert_eq!(assistant_chunk_text(&events), "chunk-0");
     assert!(
-        session
-            .read_events()
-            .unwrap()
+        events
             .iter()
             .all(|event| event.event_type != "assistant_output")
     );
+    let turn_status = events
+        .iter()
+        .find(|event| event.event_type == "turn_status")
+        .unwrap();
+    assert_eq!(turn_status.payload["status"], "cancelled");
+    assert_eq!(turn_status.payload["assistant_text"], "chunk-0");
+}
+
+#[test]
+fn provider_error_after_text_records_failed_terminal_status_for_replay() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let provider = FailingProvider {
+        events: vec![ProviderEvent::TextDelta("partial before error".to_string())],
+    };
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+
+    let error = agent
+        .run_print_with_tools_streaming_output(
+            &provider,
+            "will fail",
+            None,
+            Some(&session),
+            temp.path(),
+            None,
+        )
+        .unwrap_err();
+
+    assert_eq!(error.to_string(), "provider broke");
+    let events = session.read_events().unwrap();
+    assert_eq!(assistant_chunk_text(&events), "partial before error");
+    let turn_status = events
+        .iter()
+        .find(|event| event.event_type == "turn_status")
+        .unwrap();
+    assert_eq!(turn_status.payload["status"], "failed");
+    assert_eq!(
+        turn_status.payload["assistant_text"],
+        "partial before error"
+    );
+
+    let replay = crate::context::build_conversation_replay(Some(&session)).unwrap();
+    assert!(replay.items.iter().any(|item| matches!(
+        item,
+        ProviderConversationItem::Message(message)
+            if message.role == crate::providers::MessageRole::Assistant
+                && message.content == "partial before error"
+    )));
 }
 
 #[test]
@@ -569,6 +614,39 @@ fn assistant_delta_reaches_sink_before_best_effort_session_chunk_recording() {
 }
 
 #[test]
+fn assistant_delta_sink_failure_does_not_advance_output_or_session_state() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let provider = ScriptedProvider::new(vec![vec![
+        ProviderEvent::TextDelta("not accepted".to_string()),
+        ProviderEvent::Done,
+    ]]);
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let mut sink = |_delta: &str| anyhow::bail!("sink rejected delta");
+
+    let error = agent
+        .run_print_with_tools_streaming(
+            &provider,
+            "say hi",
+            None,
+            Some(&session),
+            temp.path(),
+            Some(&mut sink),
+        )
+        .unwrap_err();
+
+    assert_eq!(error.to_string(), "sink rejected delta");
+    let event_types = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .map(|event| event.event_type)
+        .collect::<Vec<_>>();
+    assert_eq!(event_types, vec!["user_input"]);
+}
+
+#[test]
 fn agent_streaming_batches_assistant_chunk_persistence() {
     let temp = tempfile::TempDir::new().unwrap();
     let deltas = (0..100)
@@ -822,8 +900,8 @@ fn write_start_activity_happens_before_file_mutation_and_session_order_is_unchan
         vec![
             "activity_started",
             "tool_started",
-            "activity_finished",
-            "tool_result"
+            "tool_result",
+            "activity_finished"
         ]
     );
     assert!(tool_event_positions[0].1 < tool_event_positions[1].1);

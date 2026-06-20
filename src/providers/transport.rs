@@ -17,6 +17,8 @@ const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
+const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
@@ -131,37 +133,49 @@ where
 
     match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
         Ok(result) => {
-            let mut worker = Some(worker);
-            join_provider_worker_if_finished(&mut worker);
+            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
             result
         }
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(ProviderError::transport(format!(
-            "provider response header timeout after {}s without bytes",
-            idle_timeout.as_secs()
-        ))
-        .into()),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            drop(receiver);
+            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            Err(ProviderError::transport(format!(
+                "provider response header timeout after {}s without bytes",
+                idle_timeout.as_secs()
+            ))
+            .into())
+        }
         Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
+            drop(receiver);
+            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
             cancellation.check()?;
             Err(ProviderError::transport(
                 "provider response header wait worker disconnected".to_string(),
             )
             .into())
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ProviderError::transport(
-            "provider response header wait worker disconnected".to_string(),
-        )
-        .into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            drop(receiver);
+            join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+            Err(ProviderError::transport(
+                "provider response header wait worker disconnected".to_string(),
+            )
+            .into())
+        }
     }
 }
 
-fn join_provider_worker_if_finished(worker: &mut Option<thread::JoinHandle<()>>) {
-    let Some(handle) = worker.take() else {
-        return;
-    };
-    if handle.is_finished() {
-        let _ = handle.join();
-    } else {
-        *worker = Some(handle);
+fn join_provider_worker_with_timeout(handle: thread::JoinHandle<()>, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if handle.is_finished() {
+            let _ = handle.join();
+            return;
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
+        thread::sleep(PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL);
     }
 }
 
@@ -225,16 +239,23 @@ where
     loop {
         match recv_timeout_cancellable(&receiver, idle_timeout, cancellation) {
             Ok(Ok(bytes)) if bytes.is_empty() => {
-                join_provider_worker_if_finished(&mut worker);
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
                 break;
             }
             Ok(Ok(bytes)) => dispatch_utf8_bytes(&mut pending_utf8, &bytes, on_chunk)?,
             Ok(Err(error)) => {
-                join_provider_worker_if_finished(&mut worker);
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
                 return Err(ProviderError::transport(error.to_string()).into());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                join_provider_worker_if_finished(&mut worker);
+                drop(receiver);
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
                 return Err(ProviderError::stream_terminal(format!(
                     "provider stream idle timeout after {}s without bytes",
                     idle_timeout.as_secs()
@@ -242,12 +263,18 @@ where
                 .into());
             }
             Err(mpsc::RecvTimeoutError::Disconnected) if cancellation.is_canceled() => {
-                join_provider_worker_if_finished(&mut worker);
+                drop(receiver);
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
                 cancellation.check()?;
                 break;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                join_provider_worker_if_finished(&mut worker);
+                drop(receiver);
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
                 break;
             }
         }

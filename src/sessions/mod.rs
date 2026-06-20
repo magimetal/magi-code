@@ -963,6 +963,18 @@ fn append_event_line_durably(
     Ok(())
 }
 
+fn sync_session_parent_dir(parent: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = parent;
+    }
+    Ok(())
+}
+
 static SESSION_APPEND_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
 
 fn session_append_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
@@ -1035,6 +1047,7 @@ impl Session {
             .map_err(|_| anyhow::anyhow!("session append lock was poisoned"))?;
         let _file_guard = CrossProcessFileLock::acquire(&self.path)?;
         let previous_metadata = read_session_metadata(self).ok().flatten();
+        let is_new_session_file = !self.path.exists();
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -1044,6 +1057,14 @@ impl Session {
         append_event_line_durably(&mut file, &event).with_context(|| {
             format!("failed to append session JSONL at {}", self.path.display())
         })?;
+        if is_new_session_file && let Some(parent) = self.path.parent() {
+            sync_session_parent_dir(parent).with_context(|| {
+                format!(
+                    "failed to sync session JSONL parent directory at {}",
+                    parent.display()
+                )
+            })?;
+        }
         let _ = update_session_metadata_after_append(self, previous_metadata, &event);
         Ok(())
     }
