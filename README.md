@@ -166,7 +166,7 @@ MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
 ## Security essentials
 
 - Never commit `~/.mc/auth.json`, access tokens, refresh tokens, API keys, account ids, transcripts containing secrets, or live auth output.
-- Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` removes API-key env vars before spawning Claude Code to avoid API billing.
+- Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` isolates API-key env vars from its Claude Code OAuth direct HTTP path to avoid API billing.
 - Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.
 - Search tools require `EXA_API_KEY` from process environment only; never store it in settings, auth files, sessions, hooks, fixtures, or prompts.
