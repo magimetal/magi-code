@@ -35,7 +35,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 regex = "1.10"
 sha2 = "0.10"
 pulldown-cmark = "0.13"
-ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 ratatui-comfy-tabs = "0.5.9"
 ratatui-cheese = "0.7.0"
 ratatui-core = "0.1.0"

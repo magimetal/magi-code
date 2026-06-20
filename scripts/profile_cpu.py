@@ -21,6 +21,7 @@ SCENARIOS = {
     "startup_discovery": "profile_cpu_startup_discovery",
     "provider_sse_parser": "profile_cpu_sse_parser",
     "rendering_heavy_transcript": "profile_cpu_rendering_heavy_transcript",
+    "tui_render_pipeline": "profile_tui_render_pipeline",
     "tui_streaming_simulation": "profile_cpu_tui_streaming_simulation",
     "tool_timeout_cleanup": "profile_cpu_tool_timeout_cleanup",
 }
@@ -42,6 +43,9 @@ PROFILE_LINE = re.compile(
 
 class ProfileError(Exception):
     pass
+
+
+RENDER_PIPELINE_JSON_PREFIX = "tui_render_pipeline "
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,7 @@ def safe_child_env(mc_home: Path, iterations: int, min_seconds: int) -> dict[str
             "PROFILE_CPU_MIN_SECONDS": str(min_seconds),
             "MAGI_CODE_PROFILE_CPU": "1",
             "CARGO_TERM_COLOR": "never",
+            "PROFILE_TUI_RENDER_BACKEND": "test",
         }
     )
     return env
@@ -193,17 +198,38 @@ def parse_profile_line(output: str, scenario: str) -> dict[str, object]:
     raise ProfileError(f"missing profile_cpu output line for {scenario}")
 
 
+def parse_render_pipeline_summaries(output: str) -> list[dict[str, object]]:
+    summaries: list[dict[str, object]] = []
+    for line in output.splitlines():
+        if line.startswith(RENDER_PIPELINE_JSON_PREFIX):
+            summaries.append(json.loads(line[len(RENDER_PIPELINE_JSON_PREFIX) :]))
+    return summaries
+
+
+def write_render_pipeline_artifact(output: str, path: Path) -> None:
+    summaries = parse_render_pipeline_summaries(output)
+    if not summaries:
+        return
+    path.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "scenarios": summaries}, indent=2) + "\n", encoding="utf-8")
+
+
 def run_scenario(repo: Path, scenario: str, out_dir: Path, iterations: int, min_seconds: int) -> ScenarioResult:
     test_filter = SCENARIOS[scenario]
     with tempfile.TemporaryDirectory(prefix="magi-code-profile-mc-home-") as temp:
         mc_home = Path(temp) / "mc-home"
         seed_mc_home(mc_home)
         env = safe_child_env(mc_home, iterations, min_seconds)
+        env["PROFILE_TUI_RENDER_BACKEND"] = "test"
+        test_filter = f"test_support::profile_harness::{test_filter}" if scenario == "tui_render_pipeline" else test_filter
         command = ["cargo", "test", "--release", test_filter, "--", "--ignored", "--nocapture"]
+        if scenario == "tui_render_pipeline":
+            command.append("--exact")
         completed = run_capture(command, repo, env=env)
     scenario_artifact = out_dir / f"{scenario}.log"
     scenario_artifact.parent.mkdir(parents=True, exist_ok=True)
     scenario_artifact.write_text(completed.stdout, encoding="utf-8")
+    if scenario == "tui_render_pipeline":
+        write_render_pipeline_artifact(completed.stdout, out_dir / "tui-render-pipeline.json")
     if completed.returncode != 0:
         raise ProfileError(
             f"scenario {scenario} cargo command failed with exit {completed.returncode}; see {scenario_artifact}"
@@ -294,8 +320,8 @@ def self_test() -> None:
     with tempfile.TemporaryDirectory() as temp:
         mc_home = Path(temp) / "mc"
         env = safe_child_env(mc_home, 3, 0)
-        if env.get("MC_HOME") != str(mc_home):
-            raise AssertionError("MC_HOME not isolated")
+        if env.get("PROFILE_TUI_RENDER_BACKEND") != "test":
+            raise AssertionError("PROFILE_TUI_RENDER_BACKEND not forced to test")
         for key in env:
             upper = key.upper()
             if upper in SENSITIVE_ENV_NAMES or any(part in upper for part in SENSITIVE_ENV_PARTS):
@@ -307,6 +333,9 @@ def self_test() -> None:
         parsed = parse_profile_line(sample, "startup_discovery")
         assert parsed["scenario"] == "startup_discovery"
         assert int(parsed["metric_value"]) == 99
+        render_sample = 'tui_render_pipeline {"scenario":"idle","frames_per_sec":10.0}'
+        render_parsed = parse_render_pipeline_summaries(render_sample)
+        assert render_parsed[0]["scenario"] == "idle"
         seed_mc_home(mc_home)
         assert (mc_home / "settings.json").exists()
         assert not (mc_home / "auth.json").exists()

@@ -27,94 +27,27 @@ pub(crate) fn strongest_git_refresh(
     }
 }
 
-#[cfg(test)]
 pub(crate) fn drain_tui_events(
     receiver: &Receiver<TuiEvent>,
     state: &mut state::MissionControlState,
 ) -> DrainResult {
-    let mut pacer = VisualPacer::default();
-    let mut result = drain_tui_events_with_pacer(receiver, state, &mut pacer);
-    while pacer.has_pending() {
-        result.merge(pacer.apply_next_step(state));
-    }
-    result
-}
-
-pub(crate) fn drain_tui_events_with_pacer(
-    receiver: &Receiver<TuiEvent>,
-    state: &mut state::MissionControlState,
-    pacer: &mut VisualPacer,
-) -> DrainResult {
     let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
-        match event {
-            TuiEvent::Output(OutputEvent::AssistantDelta { text }) => {
-                pacer.enqueue_assistant_delta(text);
-            }
-            TuiEvent::Output(event) => {
-                if output_event_flushes_pending(&event) {
-                    result.merge(pacer.flush_pending(state));
-                }
-                apply_output_event_to_state(state, event, &mut result);
-            }
-            TuiEvent::Activity(event) => {
-                if activity_event_flushes_pending(&event) {
-                    result.merge(pacer.flush_pending(state));
-                    apply_activity_event_to_state(state, event, &mut result);
-                } else {
-                    pacer.enqueue_activity(event);
-                }
-            }
-            event => {
-                if tui_event_flushes_pending(&event) {
-                    result.merge(pacer.flush_pending(state));
-                }
-                apply_control_event_to_state(state, event, &mut result);
-            }
-        }
+        apply_tui_event_to_state(state, event, &mut result);
     }
-    result.merge(pacer.apply_next_step(state));
     result
 }
 
-fn activity_event_flushes_pending(event: &ActivityEvent) -> bool {
-    matches!(
-        event,
-        ActivityEvent::Started { .. }
-            | ActivityEvent::FinalPreview { .. }
-            | ActivityEvent::Finished { .. }
-    )
-}
-
-fn output_event_flushes_pending(event: &OutputEvent) -> bool {
-    matches!(
-        event,
-        OutputEvent::SessionHeader { .. }
-            | OutputEvent::UserPrompt { .. }
-            | OutputEvent::BashCommand { .. }
-            | OutputEvent::ThinkingSummaryDelta { .. }
-            | OutputEvent::ThinkingSummaryComplete { .. }
-            | OutputEvent::AssistantComplete { .. }
-            | OutputEvent::ToolStarted { .. }
-            | OutputEvent::ToolResult { .. }
-            | OutputEvent::Diagnostic { .. }
-            | OutputEvent::HookDiagnostic { .. }
-    )
-}
-
-fn tui_event_flushes_pending(event: &TuiEvent) -> bool {
-    matches!(
-        event,
-        TuiEvent::Error(_)
-            | TuiEvent::ModelCatalog { .. }
-            | TuiEvent::LoginInstructions(_)
-            | TuiEvent::CompactionFinished { .. }
-            | TuiEvent::LoginFinished { .. }
-            | TuiEvent::Done
-            | TuiEvent::RunCanceled { .. }
-            | TuiEvent::RunFinished
-            | TuiEvent::GitRefresh { .. }
-    )
+pub(crate) fn apply_tui_event_to_state(
+    state: &mut state::MissionControlState,
+    event: TuiEvent,
+    result: &mut DrainResult,
+) {
+    match event {
+        TuiEvent::Output(event) => apply_output_event_to_state(state, event, result),
+        TuiEvent::Activity(event) => apply_activity_event_to_state(state, event, result),
+        event => apply_control_event_to_state(state, event, result),
+    }
 }
 
 fn apply_output_event_to_state(
