@@ -255,7 +255,7 @@ fn hash_root_label(root: &Path) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(root.to_string_lossy().as_bytes());
-    format!("{:x}", hasher.finalize())[..16].to_string()
+    crate::hex::lower_hex(hasher.finalize())[..16].to_string()
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -1287,7 +1287,7 @@ fn hash_content_search_pattern(pattern: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(pattern.as_bytes());
-    format!("{:x}", hasher.finalize())[..16].to_string()
+    crate::hex::lower_hex(hasher.finalize())[..16].to_string()
 }
 
 #[derive(Debug)]

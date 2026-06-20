@@ -1,7 +1,12 @@
 # Agent Memory Project — Learnings
 
+## Dependency Migration Notes
+- reqwest 0.13 uses `rustls` feature name instead of `rustls-tls`; blocking form posts need explicit `form` feature while JSON request/response paths need `json`.
+- sha2 0.11 digest output no longer implements `LowerHex`; use crate-local byte-to-hex helper before formatting SHA-256 digests.
+
 ## magi-code Harness Command Execution
 - In this worktree, run verification commands from the repository cwd directly. Avoid shelling through `cd /Users/.../worktree-* && ...`; cwd-scope preflight rejects those absolute `cd` targets as unsafe.
+- `cargo test` output can exceed harness capture and trigger a BrokenPipe during test listing. If direct run fails with `io error when listing tests: Broken pipe`, rerun exact `cargo test` with stdout/stderr redirected to `/tmp/...log` and report exit status plus tail.
 
 ## Git / Release Workflow
 - Git operations for commits, changelog, push, and PR creation should follow the `git-commit` skill contract with `--changelog`, `--push`, and `--create-pr` arguments. Do not force push.

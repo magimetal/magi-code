@@ -6,6 +6,7 @@ mod compaction;
 pub mod config;
 pub mod context;
 mod herdr;
+mod hex;
 mod hooks;
 mod instructions;
 mod login;

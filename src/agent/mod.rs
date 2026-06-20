@@ -34,6 +34,7 @@ use crate::{
         project_provider_conversation_items_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
+    hex::lower_hex,
     hooks::{HookPhase, HookPolicyError, HookRuntime},
     instructions::InstructionFile,
     output::{
@@ -227,7 +228,7 @@ fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
 
 fn prompt_cache_key_for_session_id(session_id: &str) -> String {
     let digest = Sha256::digest(session_id.as_bytes());
-    format!("magi-code-session-{digest:x}")
+    format!("magi-code-session-{}", lower_hex(digest))
         .chars()
         .take("magi-code-session-".len() + 32)
         .collect()
