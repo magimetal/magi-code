@@ -1,7 +1,6 @@
 use crate::{
     providers::{
-        ChatMessage, MessageRole, OPENAI_CODEX_PROVIDER, ProviderConversationItem, ProviderRequest,
-        ProviderToolResult,
+        ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
     },
     tools::mvp_tool_definitions_json_with_parallel_subagents,
 };
@@ -28,7 +27,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
         body["tools"] = chat_completion_tools_json(request.parallel_subagents_tool_enabled());
         body["tool_choice"] = json!("auto");
     }
-    if request.explicit_reasoning_supported()
+    if request.send_default_reasoning_summary()
         && let Some(effort) = request.thinking_level.explicit_effort()
     {
         body["reasoning_effort"] = json!(effort);
@@ -59,7 +58,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         );
         body["tool_choice"] = json!("auto");
     }
-    if request.explicit_reasoning_supported() {
+    if request.send_default_reasoning_summary() {
         let mut reasoning = json!({"summary": "auto"});
         if let Some(effort) = request.thinking_level.explicit_effort() {
             reasoning["effort"] = json!(effort);
@@ -285,7 +284,11 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(true);
     }
-    insert_reasoning(&mut body, model, request.thinking_level);
+    insert_reasoning(
+        &mut body,
+        request.thinking_level,
+        request.send_default_reasoning_summary(),
+    );
     body
 }
 
@@ -422,8 +425,12 @@ fn has_function_call_output(input: &[Value], call_id: &str) -> bool {
     })
 }
 
-fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinking::ThinkingLevel) {
-    if !crate::thinking::supports_explicit_reasoning(OPENAI_CODEX_PROVIDER, model) {
+fn insert_reasoning(
+    body: &mut Value,
+    thinking_level: crate::thinking::ThinkingLevel,
+    send_default_reasoning_summary: bool,
+) {
+    if !send_default_reasoning_summary {
         return;
     }
     let mut reasoning = json!({"summary": "auto"});
@@ -431,4 +438,59 @@ fn insert_reasoning(body: &mut Value, model: &str, thinking_level: crate::thinki
         reasoning["effort"] = json!(effort);
     }
     body["reasoning"] = reasoning;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{ChatMessage, ProviderRequest};
+    use crate::thinking::ThinkingLevel;
+
+    fn request(level: ThinkingLevel, summary: bool) -> ProviderRequest {
+        ProviderRequest::new("model", vec![ChatMessage::user("hello")])
+            .with_thinking_level(level)
+            .with_default_reasoning_summary(summary)
+    }
+
+    #[test]
+    fn chat_body_serializes_xhigh_and_max_efforts() {
+        assert_eq!(
+            openai_compatible_chat_completions_body(
+                "gpt-5.5",
+                &request(ThinkingLevel::XHigh, true)
+            )["reasoning_effort"],
+            json!("xhigh")
+        );
+        assert_eq!(
+            openai_compatible_chat_completions_body("glm-5.2", &request(ThinkingLevel::Max, true))
+                ["reasoning_effort"],
+            json!("max")
+        );
+    }
+
+    #[test]
+    fn responses_body_serializes_xhigh_max_and_omits_default_effort() {
+        assert_eq!(
+            openai_compatible_responses_body("gpt-5.5", &request(ThinkingLevel::XHigh, true))["reasoning"]
+                ["effort"],
+            json!("xhigh")
+        );
+        assert_eq!(
+            openai_compatible_responses_body("glm-5.2", &request(ThinkingLevel::Max, true))["reasoning"]
+                ["effort"],
+            json!("max")
+        );
+        let body =
+            openai_compatible_responses_body("gpt-5", &request(ThinkingLevel::Default, true));
+        assert_eq!(body["reasoning"]["summary"], json!("auto"));
+        assert!(body["reasoning"].get("effort").is_none());
+    }
+
+    #[test]
+    fn codex_body_uses_request_summary_gate_not_model_rules() {
+        let body = codex_responses_body("unsupported", &request(ThinkingLevel::XHigh, true));
+        assert_eq!(body["reasoning"]["effort"], json!("xhigh"));
+        let body = codex_responses_body("gpt-5.5", &request(ThinkingLevel::XHigh, false));
+        assert!(body.get("reasoning").is_none());
+    }
 }

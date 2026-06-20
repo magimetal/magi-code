@@ -91,10 +91,13 @@ Mission Control users also need to see the currently selected thinking level and
 
 Implemented user-controllable model thinking/reasoning level selection across settings, runtime request plumbing, provider serialization, and Mission Control. The shipped behavior adds the normalized `default`/`low`/`medium`/`high` thinking-level vocabulary, persists the selected level as non-secret settings, resolves safe per-model fallbacks, sends `reasoning.effort` only for supported OpenAI Codex models and explicit `low`/`medium`/`high` levels, omits unsupported/default reasoning fields, displays the effective Thinking value in Mission Control, and supports `Alt-T` cycling with immediate persistence and bounded unsupported-model diagnostics. README and TUI help/status documentation were updated. No ADR was created or needed.
 
+2026-06-20 update: exact per-model vocabularies expanded the parseable setting values to `default`/`low`/`medium`/`high`/`xhigh`/`max`. Effective lists are model-specific: `openai-codex/gpt-5.5` supports `default|low|medium|high|xhigh`, `zai/glm-5.2` supports `default|high|max`, older `openai-codex` `gpt-5*`/`o*` models keep `default|low|medium|high`, and unsupported models remain `default` only. Runtime, catalog metadata, provider bodies, and Mission Control now use one exact-level resolver instead of boolean reasoning support.
+
 Verification reported by implementation and execution review passed: `cargo fmt --check`, `cargo check`, `cargo test -q`, and `cargo clippy -- -D warnings`. Manual real-TTY Mission Control smoke for `Alt-T` terminal delivery, prompt-border rendering, cycling order, unsupported-model behavior, and `Shift-Tab` coexistence was not performed in the non-interactive environment and remains a maintainer follow-up caveat.
 
 ## Revision History
 
+- 2026-06-20: Expanded thinking-level vocabulary and capability resolution to exact per-model lists: `gpt-5.5` adds `xhigh`, `zai/glm-5.2` adds `max`, older Codex `gpt-5*`/`o*` behavior remains four-level, and unsupported models remain default-only.
 - 2026-05-23: Follow-up correction changed Mission Control thinking-level cycling from the unreliable prior terminal chord to `Alt-T`; completed status is preserved, with real-TTY smoke still a maintainer follow-up caveat.
 - 2026-05-23: Status changed from Active to Completed after implementation and execution review PASS; delivered non-secret thinking-level settings, provider-safe OpenAI Codex reasoning-effort serialization, Mission Control Thinking display and initial cycling hotkey, docs/tests, and preserved the manual real-TTY smoke caveat.
 - 2026-05-23: Draft created.

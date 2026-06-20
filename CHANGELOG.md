@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed per-model thinking-level selection so `openai-codex/gpt-5.5` exposes `xhigh`, Z.ai `glm-5.2` exposes `high` and `max`, and runtime/provider/TUI paths resolve exact supported levels instead of legacy boolean reasoning support.
+
 ### Added
 
 - Added `view_image` built-in tool: passes a local image path and prompt to a settings-configured vision model and returns the model's text response to the agent. Supports `anthropic` (Messages API), `claude-code` (direct Anthropic Messages with Claude Code OAuth/headers), `openai-codex` (Responses API with `input_image` blocks), `openai` (Responses API), and OpenAI-compatible custom providers (Chat Completions with `image_url` data URLs). Tool-internal blocking HTTP requests refresh OAuth tokens before use and never fall back to `selected_model`.

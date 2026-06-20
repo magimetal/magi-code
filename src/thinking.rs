@@ -10,10 +10,29 @@ pub enum ThinkingLevel {
     Low,
     Medium,
     High,
+    XHigh,
+    Max,
 }
 
 impl ThinkingLevel {
-    pub(crate) const ALL: [Self; 4] = [Self::Default, Self::Low, Self::Medium, Self::High];
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Default,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::XHigh,
+        Self::Max,
+    ];
+    pub(crate) const GENERIC_EXPLICIT: [Self; 4] =
+        [Self::Default, Self::Low, Self::Medium, Self::High];
+    pub(crate) const GPT_5_5: [Self; 5] = [
+        Self::Default,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::XHigh,
+    ];
+    pub(crate) const GLM_5_2: [Self; 3] = [Self::Default, Self::High, Self::Max];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -21,6 +40,8 @@ impl ThinkingLevel {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::XHigh => "xhigh",
+            Self::Max => "max",
         }
     }
 
@@ -30,6 +51,8 @@ impl ThinkingLevel {
             Self::Low => "Low",
             Self::Medium => "Medium",
             Self::High => "High",
+            Self::XHigh => "XHigh",
+            Self::Max => "Max",
         }
     }
 
@@ -39,6 +62,8 @@ impl ThinkingLevel {
             Self::Low => Some("low"),
             Self::Medium => Some("medium"),
             Self::High => Some("high"),
+            Self::XHigh => Some("xhigh"),
+            Self::Max => Some("max"),
         }
     }
 }
@@ -58,52 +83,93 @@ impl FromStr for ThinkingLevel {
             "low" => Ok(Self::Low),
             "medium" => Ok(Self::Medium),
             "high" => Ok(Self::High),
+            "xhigh" => Ok(Self::XHigh),
+            "max" => Ok(Self::Max),
             other => Err(format!(
-                "invalid thinking_level '{other}'; expected one of: default, low, medium, high"
+                "invalid thinking_level '{other}'; expected one of: default, low, medium, high, xhigh, max"
             )),
         }
     }
 }
 
-pub(crate) fn supports_explicit_reasoning(provider: &str, model: &str) -> bool {
-    provider == crate::providers::OPENAI_CODEX_PROVIDER
-        && (model.starts_with("gpt-5") || model.starts_with('o'))
+pub(crate) fn built_in_thinking_levels(
+    provider: &str,
+    model: &str,
+) -> Option<&'static [ThinkingLevel]> {
+    if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+        if model == "gpt-5.5" {
+            return Some(&ThinkingLevel::GPT_5_5);
+        }
+        if model.starts_with("gpt-5") || model.starts_with('o') {
+            return Some(&ThinkingLevel::GENERIC_EXPLICIT);
+        }
+    }
+    if (provider == "zai" && model == "glm-5.2") || model == "zai/glm-5.2" {
+        return Some(&ThinkingLevel::GLM_5_2);
+    }
+    None
 }
 
-pub(crate) fn available_thinking_levels_for_support(
-    explicit_reasoning_supported: bool,
+pub(crate) fn default_thinking_levels() -> Vec<ThinkingLevel> {
+    vec![ThinkingLevel::Default]
+}
+
+pub(crate) fn available_thinking_levels(
+    provider: &str,
+    model: &str,
+    catalog_levels: Option<&[ThinkingLevel]>,
 ) -> Vec<ThinkingLevel> {
-    if explicit_reasoning_supported {
-        ThinkingLevel::ALL.to_vec()
+    if let Some(levels) = catalog_levels.filter(|levels| !levels.is_empty()) {
+        return normalize_thinking_levels(levels);
+    }
+    built_in_thinking_levels(provider, model)
+        .map(<[ThinkingLevel]>::to_vec)
+        .unwrap_or_else(default_thinking_levels)
+}
+
+pub(crate) fn normalize_thinking_levels(levels: &[ThinkingLevel]) -> Vec<ThinkingLevel> {
+    let mut normalized = Vec::new();
+    if !levels.is_empty() {
+        normalized.push(ThinkingLevel::Default);
+    }
+    for candidate in ThinkingLevel::ALL {
+        if candidate != ThinkingLevel::Default
+            && levels.contains(&candidate)
+            && !normalized.contains(&candidate)
+        {
+            normalized.push(candidate);
+        }
+    }
+    if normalized.is_empty() {
+        default_thinking_levels()
     } else {
-        vec![ThinkingLevel::Default]
+        normalized
     }
 }
 
-pub(crate) fn resolve_thinking_level_for_support(
-    explicit_reasoning_supported: bool,
+pub(crate) fn resolve_thinking_level(
+    available: &[ThinkingLevel],
     selected: ThinkingLevel,
 ) -> ThinkingLevel {
-    if explicit_reasoning_supported {
+    if available.contains(&selected) {
         selected
     } else {
         ThinkingLevel::Default
     }
 }
 
-pub(crate) fn next_thinking_level_for_support(
-    explicit_reasoning_supported: bool,
+pub(crate) fn next_thinking_level(
+    available: &[ThinkingLevel],
     selected: ThinkingLevel,
 ) -> Option<ThinkingLevel> {
-    let levels = available_thinking_levels_for_support(explicit_reasoning_supported);
-    if levels.len() <= 1 {
+    if available.len() <= 1 {
         return None;
     }
-    let current = levels
+    let current = available
         .iter()
         .position(|level| *level == selected)
         .unwrap_or(0);
-    Some(levels[(current + 1) % levels.len()])
+    Some(available[(current + 1) % available.len()])
 }
 
 #[cfg(test)]
@@ -117,8 +183,16 @@ mod tests {
             ThinkingLevel::Default
         );
         assert_eq!("low".parse::<ThinkingLevel>().unwrap(), ThinkingLevel::Low);
+        assert_eq!(
+            "xhigh".parse::<ThinkingLevel>().unwrap(),
+            ThinkingLevel::XHigh
+        );
+        assert_eq!("max".parse::<ThinkingLevel>().unwrap(), ThinkingLevel::Max);
         assert_eq!(ThinkingLevel::Medium.to_string(), "medium");
+        assert_eq!(ThinkingLevel::XHigh.to_string(), "xhigh");
+        assert_eq!(ThinkingLevel::Max.to_string(), "max");
         assert_eq!(ThinkingLevel::High.label(), "High");
+        assert_eq!(ThinkingLevel::XHigh.label(), "XHigh");
         assert!("invalid".parse::<ThinkingLevel>().is_err());
         assert_eq!(
             ThinkingLevel::ALL,
@@ -126,52 +200,102 @@ mod tests {
                 ThinkingLevel::Default,
                 ThinkingLevel::Low,
                 ThinkingLevel::Medium,
-                ThinkingLevel::High
+                ThinkingLevel::High,
+                ThinkingLevel::XHigh,
+                ThinkingLevel::Max,
             ]
         );
     }
 
     #[test]
-    fn codex_reasoning_models_support_explicit_levels() {
+    fn built_in_exact_thinking_levels_match_model_capabilities() {
+        assert_eq!(
+            available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-5.5", None),
+            vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::Low,
+                ThinkingLevel::Medium,
+                ThinkingLevel::High,
+                ThinkingLevel::XHigh,
+            ]
+        );
+        assert_eq!(
+            available_thinking_levels("zai", "glm-5.2", None),
+            vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::High,
+                ThinkingLevel::Max
+            ]
+        );
+        assert_eq!(
+            available_thinking_levels("custom", "zai/glm-5.2", None),
+            vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::High,
+                ThinkingLevel::Max
+            ]
+        );
         for model in ["gpt-5", "gpt-5-nano", "o3", "o4-mini"] {
-            assert!(supports_explicit_reasoning(
-                crate::providers::OPENAI_CODEX_PROVIDER,
-                model
-            ));
             assert_eq!(
-                available_thinking_levels_for_support(supports_explicit_reasoning(
-                    crate::providers::OPENAI_CODEX_PROVIDER,
-                    model,
-                )),
-                ThinkingLevel::ALL
+                available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, model, None),
+                ThinkingLevel::GENERIC_EXPLICIT
             );
         }
     }
 
     #[test]
-    fn unsupported_models_fall_back_to_default() {
-        assert!(!supports_explicit_reasoning(
-            crate::providers::OPENAI_CODEX_PROVIDER,
-            "gpt-4.1"
-        ));
-        assert!(!supports_explicit_reasoning("custom", "gpt-5"));
+    fn unsupported_models_and_unsupported_selected_levels_fall_back_to_default() {
+        let available =
+            available_thinking_levels(crate::providers::OPENAI_CODEX_PROVIDER, "gpt-4.1", None);
+        assert_eq!(available, vec![ThinkingLevel::Default]);
         assert_eq!(
-            available_thinking_levels_for_support(supports_explicit_reasoning("custom", "gpt-5")),
+            available_thinking_levels("custom", "gpt-5", None),
             vec![ThinkingLevel::Default]
         );
         assert_eq!(
-            resolve_thinking_level_for_support(
-                supports_explicit_reasoning("custom", "gpt-5"),
-                ThinkingLevel::High,
-            ),
+            resolve_thinking_level(&available, ThinkingLevel::High),
             ThinkingLevel::Default
         );
         assert_eq!(
-            next_thinking_level_for_support(
-                supports_explicit_reasoning("custom", "gpt-5"),
-                ThinkingLevel::Default,
-            ),
+            next_thinking_level(&available, ThinkingLevel::Default),
             None
+        );
+    }
+
+    #[test]
+    fn catalog_levels_take_precedence_and_cycle_within_allowed_levels() {
+        let available = available_thinking_levels(
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-5.5",
+            Some(&[ThinkingLevel::Max, ThinkingLevel::High, ThinkingLevel::High]),
+        );
+        assert_eq!(
+            available,
+            vec![
+                ThinkingLevel::Default,
+                ThinkingLevel::High,
+                ThinkingLevel::Max
+            ]
+        );
+        assert_eq!(
+            resolve_thinking_level(&available, ThinkingLevel::Max),
+            ThinkingLevel::Max
+        );
+        assert_eq!(
+            resolve_thinking_level(&available, ThinkingLevel::XHigh),
+            ThinkingLevel::Default
+        );
+        assert_eq!(
+            next_thinking_level(&available, ThinkingLevel::Default),
+            Some(ThinkingLevel::High)
+        );
+        assert_eq!(
+            next_thinking_level(&available, ThinkingLevel::High),
+            Some(ThinkingLevel::Max)
+        );
+        assert_eq!(
+            next_thinking_level(&available, ThinkingLevel::Max),
+            Some(ThinkingLevel::Default)
         );
     }
 }

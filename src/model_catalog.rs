@@ -5,6 +5,7 @@ use crate::{
     },
     persistence::atomic_write,
     providers::{self, AnthropicProvider, OpenAiCodexProvider, ReqwestHttpTransport},
+    thinking::ThinkingLevel,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -89,7 +90,9 @@ pub struct ModelCatalogEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub supports_reasoning_effort: Option<bool>,
+    pub reasoning_efforts: Option<Vec<ThinkingLevel>>,
+    #[serde(default, rename = "supports_reasoning_effort", skip_serializing)]
+    pub legacy_supports_reasoning_effort: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_cost: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,7 +117,8 @@ impl ModelCatalogEntry {
             context_window: None,
             max_context_window: None,
             max_output_tokens: None,
-            supports_reasoning_effort: None,
+            reasoning_efforts: None,
+            legacy_supports_reasoning_effort: None,
             input_cost: None,
             output_cost: None,
             modalities: None,
@@ -781,8 +785,8 @@ fn enrich_with_models_dev_namespace(
                 .max_output_tokens
                 .or_else(|| limit.get("output").and_then(serde_json::Value::as_u64));
         }
-        if let Some(supported) = explicit_reasoning_effort_supported(model) {
-            entry.supports_reasoning_effort = entry.supports_reasoning_effort.or(Some(supported));
+        if let Some(efforts) = explicit_reasoning_efforts(model) {
+            entry.reasoning_efforts = entry.reasoning_efforts.take().or(Some(efforts));
         }
         if let Some(cost) = model.get("cost") {
             entry.input_cost = entry
@@ -810,24 +814,29 @@ fn enrich_with_models_dev_namespace(
     entries
 }
 
-fn explicit_reasoning_effort_supported(model: &serde_json::Value) -> Option<bool> {
-    if let Some(effort) = model
-        .pointer("/reasoning/effort")
-        .and_then(serde_json::Value::as_bool)
-    {
-        return Some(effort);
-    }
+fn explicit_reasoning_efforts(model: &serde_json::Value) -> Option<Vec<ThinkingLevel>> {
     if let Some(efforts) = model
         .pointer("/reasoning/efforts")
         .and_then(serde_json::Value::as_array)
     {
-        return Some(efforts.iter().any(|item| {
-            item.as_str()
-                .is_some_and(|level| matches!(level, "low" | "medium" | "high"))
-        }));
+        let levels = efforts
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter_map(|level| level.parse::<ThinkingLevel>().ok())
+            .collect::<Vec<_>>();
+        let normalized = crate::thinking::normalize_thinking_levels(&levels);
+        return (normalized != crate::thinking::default_thinking_levels()).then_some(normalized);
     }
-    if let Some(reasoning) = model.get("reasoning").and_then(serde_json::Value::as_bool) {
-        return Some(reasoning);
+    if model
+        .pointer("/reasoning/effort")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+        || model
+            .get("reasoning")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    {
+        return Some(ThinkingLevel::GENERIC_EXPLICIT.to_vec());
     }
     None
 }
@@ -846,17 +855,24 @@ pub fn cached_model_context_window(paths: &McPaths, provider: &str, model: &str)
     usize::try_from(context_window).ok()
 }
 
-pub(crate) fn cached_model_supports_reasoning_effort(
+pub(crate) fn cached_model_thinking_levels(
     paths: &McPaths,
     provider: &str,
     model: &str,
-) -> Option<bool> {
+) -> Option<Vec<ThinkingLevel>> {
     let cached = read_catalog_cache_for_configured_provider(paths, provider)?;
     cached
         .entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
-        .and_then(|entry| entry.supports_reasoning_effort)
+        .and_then(|entry| {
+            entry.reasoning_efforts.clone().or_else(|| {
+                entry
+                    .legacy_supports_reasoning_effort
+                    .filter(|supported| *supported)
+                    .map(|_| ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+            })
+        })
 }
 
 pub fn switch_model(
@@ -1144,6 +1160,40 @@ mod tests {
     #[test]
     fn model_usage_mentions_claude_code() {
         assert!(model_usage().contains("claude-code/sonnet"));
+    }
+
+    #[test]
+    fn model_catalog_parses_exact_reasoning_efforts_in_canonical_order() {
+        let model =
+            serde_json::json!({"reasoning": {"efforts": ["max", "unknown", "high", "high"]}});
+        assert_eq!(
+            explicit_reasoning_efforts(&model),
+            Some(vec![
+                crate::thinking::ThinkingLevel::Default,
+                crate::thinking::ThinkingLevel::High,
+                crate::thinking::ThinkingLevel::Max,
+            ])
+        );
+        let model = serde_json::json!({"reasoning": {"efforts": ["medium", "low", "high"]}});
+        assert_eq!(
+            explicit_reasoning_efforts(&model),
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        );
+        let model = serde_json::json!({"reasoning": {"efforts": ["unknown"]}});
+        assert_eq!(explicit_reasoning_efforts(&model), None);
+    }
+
+    #[test]
+    fn model_catalog_legacy_reasoning_booleans_preserve_generic_levels() {
+        for model in [
+            serde_json::json!({"reasoning": {"effort": true}}),
+            serde_json::json!({"reasoning": true}),
+        ] {
+            assert_eq!(
+                explicit_reasoning_efforts(&model),
+                Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+            );
+        }
     }
 
     #[test]
@@ -1633,7 +1683,10 @@ mod tests {
         assert_eq!(enriched.context_window, Some(128000));
         assert_eq!(enriched.max_context_window, None);
         assert_eq!(enriched.max_output_tokens, Some(4096));
-        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(
+            enriched.reasoning_efforts,
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        );
         assert_eq!(enriched.modalities, Some(vec!["text".to_string()]));
     }
 
@@ -1675,7 +1728,10 @@ mod tests {
         assert_eq!(enriched.description.as_deref(), Some("fixture description"));
         assert_eq!(enriched.context_window, Some(400000));
         assert_eq!(enriched.max_output_tokens, Some(32768));
-        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(
+            enriched.reasoning_efforts,
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        );
         assert_eq!(enriched.input_cost.as_deref(), Some("1"));
         assert_eq!(enriched.output_cost.as_deref(), Some("8"));
         assert_eq!(
@@ -1721,7 +1777,10 @@ mod tests {
         assert_eq!(enriched.description.as_deref(), Some("fixture description"));
         assert_eq!(enriched.context_window, Some(400000));
         assert_eq!(enriched.max_output_tokens, Some(32768));
-        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(
+            enriched.reasoning_efforts,
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        );
         assert_eq!(enriched.modalities, Some(vec!["text".to_string()]));
     }
 
@@ -1846,7 +1905,10 @@ mod tests {
         assert_eq!(enriched.description.as_deref(), Some("fixture description"));
         assert_eq!(enriched.context_window, Some(400000));
         assert_eq!(enriched.max_output_tokens, Some(32768));
-        assert_eq!(enriched.supports_reasoning_effort, Some(true));
+        assert_eq!(
+            enriched.reasoning_efforts,
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
+        );
         assert_eq!(
             enriched.modalities,
             Some(vec!["text".to_string(), "image".to_string()])
@@ -2330,7 +2392,8 @@ mod tests {
         )
         .unwrap();
         let mut supported = ModelCatalogEntry::new("local-ai", "gpt-test");
-        supported.supports_reasoning_effort = Some(true);
+        supported.reasoning_efforts =
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec());
         let unsupported = ModelCatalogEntry::new("local-ai", "plain-test");
         let settings = crate::config::read_settings(&paths).unwrap();
         let custom = settings.custom_providers.get("local-ai").unwrap();
@@ -2338,19 +2401,23 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            cached_model_supports_reasoning_effort(&paths, "local-ai", "gpt-test"),
-            Some(true)
+            cached_model_thinking_levels(&paths, "local-ai", "gpt-test"),
+            Some(crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec())
         );
         assert_eq!(
-            crate::thinking::available_thinking_levels_for_support(true),
-            crate::thinking::ThinkingLevel::ALL
+            crate::thinking::available_thinking_levels(
+                "local-ai",
+                "gpt-test",
+                Some(&crate::thinking::ThinkingLevel::GENERIC_EXPLICIT),
+            ),
+            crate::thinking::ThinkingLevel::GENERIC_EXPLICIT
         );
         assert_eq!(
-            cached_model_supports_reasoning_effort(&paths, "local-ai", "plain-test"),
+            cached_model_thinking_levels(&paths, "local-ai", "plain-test"),
             None
         );
         assert_eq!(
-            crate::thinking::available_thinking_levels_for_support(false),
+            crate::thinking::available_thinking_levels("local-ai", "plain-test", None),
             vec![crate::thinking::ThinkingLevel::Default]
         );
     }
@@ -2662,7 +2729,8 @@ mod tests {
                 context_window: None,
                 max_context_window: None,
                 max_output_tokens: None,
-                supports_reasoning_effort: None,
+                reasoning_efforts: None,
+                legacy_supports_reasoning_effort: None,
                 input_cost: None,
                 output_cost: None,
                 modalities: None,

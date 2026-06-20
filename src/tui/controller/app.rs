@@ -62,19 +62,19 @@ impl MissionControlApp {
         autocomplete_candidates.extend(tui_skill_autocomplete_candidates(&self.skills));
         let provider = self.state.auth_state.provider().to_string();
         let model = self.state.model.clone();
-        let reasoning_supported =
-            cached_reasoning_support_for_model(&self.config.paths, &provider, &model);
+        let thinking_levels =
+            cached_thinking_levels_for_model(&self.config.paths, &provider, &model);
         let mut state = state::MissionControlState {
             provider,
             model,
             provider_ready: self.state.auth_state.is_ready(),
             thinking_level: self.config.thinking_level,
-            supports_reasoning_effort: reasoning_supported,
+            thinking_levels: thinking_levels.clone(),
             focus_pane: state::TuiFocusPane::Prompt,
             prompt_cursor_visible: true,
             ..Default::default()
         };
-        state.refresh_thinking_levels(self.config.thinking_level);
+        state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
         let primary_agent_discovery = crate::primary_agents::discover_primary_agent_profiles(
             &self.config.paths.primary_agents,
         );
@@ -619,7 +619,10 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
     ) {
         if self.active_run || self.worker.is_some() {
-            ui_state.refresh_thinking_levels(self.config.thinking_level);
+            ui_state.refresh_thinking_levels(
+                self.config.thinking_level,
+                ui_state.thinking_levels.clone(),
+            );
             ui_state.status = "cannot change thinking while a prompt is running".to_string();
             return;
         }
@@ -629,11 +632,14 @@ impl MissionControlApp {
                 if let Some(config) = &mut self.state.config {
                     config.thinking_level = level;
                 }
-                ui_state.refresh_thinking_levels(level);
+                ui_state.refresh_thinking_levels(level, ui_state.thinking_levels.clone());
                 ui_state.status = format!("thinking level selected: {}", ui_state.thinking_label());
             }
             Err(error) => {
-                ui_state.refresh_thinking_levels(self.config.thinking_level);
+                ui_state.refresh_thinking_levels(
+                    self.config.thinking_level,
+                    ui_state.thinking_levels.clone(),
+                );
                 ui_state.status = format!("failed to save thinking level: {error}");
             }
         }
@@ -1657,9 +1663,12 @@ impl MissionControlApp {
                 ui_state.provider = provider.clone();
                 ui_state.provider_ready = self.state.auth_state.is_ready();
                 ui_state.model = model.clone();
-                ui_state.supports_reasoning_effort =
-                    cached_reasoning_support_for_model(&self.config.paths, &provider, &model);
-                ui_state.refresh_thinking_levels(self.config.thinking_level);
+                ui_state.thinking_levels =
+                    cached_thinking_levels_for_model(&self.config.paths, &provider, &model);
+                ui_state.refresh_thinking_levels(
+                    self.config.thinking_level,
+                    ui_state.thinking_levels.clone(),
+                );
                 let context_window = crate::model_catalog::cached_model_context_window(
                     &self.config.paths,
                     &provider,

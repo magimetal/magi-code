@@ -694,3 +694,51 @@ fn autocomplete_file_token_terminators_preserve_slash_dot_underscore_and_dash() 
     assert_eq!(autocomplete.token_end, input.len() - 1);
     assert_eq!(autocomplete.candidates[0].name, "src/foo_bar-baz.rs");
 }
+
+#[test]
+fn thinking_level_cycle_uses_exact_available_levels() {
+    let mut state = MissionControlState::default();
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::Default,
+        vec![
+            crate::thinking::ThinkingLevel::Default,
+            crate::thinking::ThinkingLevel::Low,
+            crate::thinking::ThinkingLevel::Medium,
+            crate::thinking::ThinkingLevel::High,
+            crate::thinking::ThinkingLevel::XHigh,
+        ],
+    );
+    assert_eq!(
+        state.next_thinking_level(),
+        Some(crate::thinking::ThinkingLevel::Low)
+    );
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        vec![
+            crate::thinking::ThinkingLevel::Default,
+            crate::thinking::ThinkingLevel::High,
+            crate::thinking::ThinkingLevel::Max,
+        ],
+    );
+    assert_eq!(
+        state.next_thinking_level(),
+        Some(crate::thinking::ThinkingLevel::Max)
+    );
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::Medium,
+        vec![
+            crate::thinking::ThinkingLevel::Default,
+            crate::thinking::ThinkingLevel::High,
+            crate::thinking::ThinkingLevel::Max,
+        ],
+    );
+    assert_eq!(
+        state.effective_thinking_level,
+        crate::thinking::ThinkingLevel::Default
+    );
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        vec![crate::thinking::ThinkingLevel::Default],
+    );
+    assert_eq!(state.next_thinking_level(), None);
+}
