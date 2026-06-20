@@ -29,6 +29,8 @@ pub struct HookSettings {
     pub provider_context_injection: bool,
     #[serde(default = "default_hook_provider_context_max_bytes")]
     pub provider_context_max_bytes: usize,
+    #[serde(default)]
+    pub injected_content: InjectedContentSettings,
     #[serde(default, deserialize_with = "deserialize_hook_definitions")]
     pub before_tool: Vec<HookDefinition>,
     #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
@@ -51,6 +53,7 @@ impl Default for HookSettings {
             failure_policy: HookFailurePolicy::Warn,
             provider_context_injection: false,
             provider_context_max_bytes: HOOK_DEFAULT_PROVIDER_CONTEXT_MAX_BYTES,
+            injected_content: InjectedContentSettings::default(),
             before_tool: Vec::new(),
             after_tool: Vec::new(),
             after_assistant: Vec::new(),
@@ -118,6 +121,24 @@ impl HookFailurePolicy {
             Self::Fail => "fail",
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct InjectedContentSettings {
+    #[serde(default)]
+    pub show_in_transcript: bool,
+    #[serde(default)]
+    pub show_in_activity_tree: bool,
+    #[serde(default)]
+    pub style: InjectedContentStyle,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InjectedContentStyle {
+    #[default]
+    Content,
+    Metadata,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -301,6 +322,8 @@ impl<'de> Deserialize<'de> for HookSettings {
             provider_context_injection: bool,
             #[serde(default = "default_hook_provider_context_max_bytes")]
             provider_context_max_bytes: usize,
+            #[serde(default)]
+            injected_content: InjectedContentSettings,
             #[serde(default, deserialize_with = "deserialize_hook_definitions")]
             before_tool: Vec<HookDefinition>,
             #[serde(default, deserialize_with = "deserialize_after_hook_definitions")]
@@ -321,6 +344,7 @@ impl<'de> Deserialize<'de> for HookSettings {
             failure_policy: raw.failure_policy,
             provider_context_injection: raw.provider_context_injection,
             provider_context_max_bytes: raw.provider_context_max_bytes,
+            injected_content: raw.injected_content,
             before_tool: raw.before_tool,
             after_tool: raw.after_tool,
             after_assistant: raw.after_assistant,
@@ -328,5 +352,88 @@ impl<'de> Deserialize<'de> for HookSettings {
         };
         settings.validate().map_err(serde::de::Error::custom)?;
         Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Settings;
+    use schemars::schema_for;
+    use serde_json::json;
+
+    #[test]
+    fn injected_content_defaults_when_missing() {
+        let settings: HookSettings = serde_json::from_str("{}").unwrap();
+
+        assert_eq!(
+            settings.injected_content,
+            InjectedContentSettings::default()
+        );
+        assert!(!settings.injected_content.show_in_transcript);
+        assert!(!settings.injected_content.show_in_activity_tree);
+        assert_eq!(
+            settings.injected_content.style,
+            InjectedContentStyle::Content
+        );
+    }
+
+    #[test]
+    fn injected_content_deserializes_explicit_values() {
+        let settings: HookSettings = serde_json::from_value(json!({
+            "injected_content": {
+                "show_in_transcript": true,
+                "show_in_activity_tree": true,
+                "style": "metadata"
+            }
+        }))
+        .unwrap();
+
+        assert!(settings.injected_content.show_in_transcript);
+        assert!(settings.injected_content.show_in_activity_tree);
+        assert_eq!(
+            settings.injected_content.style,
+            InjectedContentStyle::Metadata
+        );
+    }
+
+    #[test]
+    fn injected_content_serializes_non_defaults() {
+        let settings = HookSettings {
+            injected_content: InjectedContentSettings {
+                show_in_transcript: true,
+                show_in_activity_tree: true,
+                style: InjectedContentStyle::Metadata,
+            },
+            ..HookSettings::default()
+        };
+
+        let value = serde_json::to_value(settings).unwrap();
+        assert_eq!(value["injected_content"]["show_in_transcript"], true);
+        assert_eq!(value["injected_content"]["show_in_activity_tree"], true);
+        assert_eq!(value["injected_content"]["style"], "metadata");
+    }
+
+    #[test]
+    fn injected_content_rejects_unknown_style() {
+        let error = serde_json::from_value::<HookSettings>(json!({
+            "injected_content": { "style": "raw" }
+        }))
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("unknown variant"), "{error}");
+    }
+
+    #[test]
+    fn settings_schema_includes_injected_content_fields() {
+        let schema = serde_json::to_value(schema_for!(Settings)).unwrap();
+        let schema_text = serde_json::to_string(&schema).unwrap();
+
+        assert!(schema_text.contains("injected_content"));
+        assert!(schema_text.contains("show_in_transcript"));
+        assert!(schema_text.contains("show_in_activity_tree"));
+        assert!(schema_text.contains("content"));
+        assert!(schema_text.contains("metadata"));
     }
 }

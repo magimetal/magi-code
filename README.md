@@ -147,7 +147,7 @@ Feature docs index: [docs/features/](docs/features/)
 - `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths` plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
 - `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
-- Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md).
+- Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
 
 Example `view_image` vision tool settings:
 

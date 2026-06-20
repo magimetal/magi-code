@@ -222,6 +222,7 @@ fn activity_kind_label(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "tool",
         ActivityKind::Hook => "hook",
+        ActivityKind::ProviderContextInjection => "provider context injection",
         ActivityKind::SubagentBatch => "subagent batch",
         ActivityKind::SubagentTask => "subagent task",
         ActivityKind::Assistant => "assistant",

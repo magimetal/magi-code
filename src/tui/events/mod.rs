@@ -135,6 +135,9 @@ fn namespace_output_event(event: OutputEvent, activity_namespace: &str) -> Outpu
                 summary,
             }
         }
+        OutputEvent::ProviderContextInjection { metadata } => {
+            OutputEvent::ProviderContextInjection { metadata }
+        }
         event => event,
     }
 }

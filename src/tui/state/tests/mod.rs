@@ -176,4 +176,5 @@ mod layout_focus;
 mod misc;
 mod modals;
 mod pickers;
+mod provider_context_injection;
 mod transcript;

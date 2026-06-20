@@ -12,7 +12,7 @@ use super::{
 use crate::output::ActivityEvent;
 use crate::output::{
     ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, ContextUsageSource, OutputEvent,
-    pending_tool_display_summary,
+    ProviderContextInjectionDisplay, pending_tool_display_summary,
 };
 use crate::rendering::{DisplayLine, plain_projection};
 use crate::tool_display::format_tool_activity_detail_block;
@@ -1397,6 +1397,34 @@ impl MissionControlState {
     }
 }
 
+fn provider_context_injection_transcript_row(metadata: &ProviderContextInjectionDisplay) -> String {
+    let mut row = format!(
+        "provider context injection · {} · {} · {} · {} bytes",
+        metadata.label,
+        metadata.status,
+        provider_context_injection_item_count(metadata.item_count),
+        metadata.byte_count
+    );
+    if let Some(content) = metadata
+        .content
+        .as_deref()
+        .map(transcript::sanitize_preview)
+        .filter(|content| !content.trim().is_empty())
+    {
+        row.push('\n');
+        row.push_str(&content);
+    }
+    row
+}
+
+fn provider_context_injection_item_count(count: usize) -> String {
+    if count == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{count} items")
+    }
+}
+
 impl MissionControlState {
     pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
         match event {
@@ -1461,6 +1489,10 @@ impl MissionControlState {
             OutputEvent::HookDiagnostic { diagnostic } => {
                 self.finish_hard_stream_boundary();
                 self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
+            }
+            OutputEvent::ProviderContextInjection { metadata } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(provider_context_injection_transcript_row(metadata));
             }
             OutputEvent::ToolStarted { call, label } => {
                 self.finish_hard_stream_boundary();

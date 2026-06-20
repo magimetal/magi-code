@@ -14,6 +14,7 @@ Hook facts:
 
 - Disabled by default. No hook process starts unless `hooks.enabled` is `true` and at least one matching hook is configured.
 - Successful hook visibility in Mission Control is separate and off by default. Set `hooks.show_in_tui: true` to show running/success/failure hook rows in the TUI activity tree; this does not enable hooks by itself.
+- Provider context injection visibility in Mission Control uses separate `hooks.injected_content.*` settings. `hooks.show_in_tui` does not control injected-content transcript or activity-tree rows.
 - Hooks wrap built-in tools only: `read`, `bash`/`shell`, `edit`, `write`, `ffgrep`, `skill`, `parallel_subagents`, `web_search`, and `code_search`.
 - Each hook receives one JSON payload on stdin and runs in the active agent cwd. For subagent child tool calls, inherited hooks run in the child task cwd, not the parent cwd.
 - Hook stdout/stderr is local diagnostic material by default. It is not sent to providers and cannot rewrite tool arguments or results. Exception: successful `after_tool`, `after_assistant`, and `after_reasoning` hooks can opt in to provider-visible context injection with `provider_context_injection: true` and a bounded `context_items` JSON stdout contract.
@@ -33,6 +34,11 @@ Add this to `~/.mc/settings.json`:
   "hooks": {
     "enabled": true,
     "show_in_tui": true,
+    "injected_content": {
+      "show_in_transcript": false,
+      "show_in_activity_tree": false,
+      "style": "content"
+    },
     "payload": "redacted",
     "failure_policy": "warn",
     "before_tool": [
@@ -84,7 +90,10 @@ Global settings under `hooks`:
 | Field | Type | Default | Bounds / values | Meaning |
 | --- | --- | --- | --- | --- |
 | `enabled` | boolean | `false` | `true` or `false` | Master switch. `false` makes hooks inert. |
-| `show_in_tui` | boolean | `false` | `true` or `false` | Display-only Mission Control opt-in. Shows matching hook start/success/failure activity rows when hooks are enabled; does not enable hook execution. |
+| `show_in_tui` | boolean | `false` | `true` or `false` | Display-only Mission Control opt-in. Shows matching hook start/success/failure activity rows when hooks are enabled; does not enable hook execution. Does not control provider context injection visibility. |
+| `injected_content.show_in_transcript` | boolean | `false` | `true` or `false` | Display provider context injection rows in Mission Control transcript. Visibility only; does not enable provider context injection. |
+| `injected_content.show_in_activity_tree` | boolean | `false` | `true` or `false` | Display provider context injection rows in Mission Control activity tree under the related tool/message activity when available, or as root rows otherwise. Visibility only; does not enable provider context injection. |
+| `injected_content.style` | string | `"content"` | `"content"`, `"metadata"` | Transcript display style for injected content. `content` shows redacted/truncated injected content when a surface gate is enabled; `metadata` hides injected content and shows only label, status, item count, and byte count. |
 | `payload` | string | `"redacted"` | `"redacted"`, `"full"` | Default payload mode for hooks. |
 | `timeout_seconds` | integer | `5` | `1` to `60` | Per-hook process timeout. Timeout is hook failure. |
 | `stdout_max_bytes` | integer | `8192` | `1` to `65536` | Max captured stdout bytes. Exceeding cap is hook failure; output is suppressed in diagnostics. |
@@ -122,6 +131,11 @@ Complete example:
   "hooks": {
     "enabled": true,
     "show_in_tui": true,
+    "injected_content": {
+      "show_in_transcript": false,
+      "show_in_activity_tree": false,
+      "style": "content"
+    },
     "payload": "redacted",
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,
@@ -197,7 +211,25 @@ Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-li
 
 When enabled, matching hooks appear live as child rows under the related tool activity with phase, label, target tool, running/success/failure status, and failure category/policy when relevant. Successful live hook rows do not create `hook_diagnostic` session JSONL and are not provider-visible. Inherited subagent hook rows may appear under the child task/tool activity; this is local Mission Control activity only and is not parent provider replay or parent tool-result material. If `hooks.enabled` is `false`, `show_in_tui` alone does nothing.
 
-Persisted `hook_lifecycle` history is independent of `hooks.show_in_tui`: resumed Mission Control session history displays recorded hook rows from JSONL without rerunning hook commands.
+Provider context injection visibility is controlled by `hooks.injected_content`, not `hooks.show_in_tui`:
+
+```json
+{
+  "hooks": {
+    "enabled": true,
+    "provider_context_injection": true,
+    "injected_content": {
+      "show_in_transcript": true,
+      "show_in_activity_tree": true,
+      "style": "metadata"
+    }
+  }
+}
+```
+
+`show_in_transcript` adds a distinct local/system transcript row such as `provider context injection · memory-after · success · 1 item · 42 bytes`. `show_in_activity_tree` adds a child row under the related tool/message activity when available, or a root row when no parent exists. Both gates default to `false` and are independent from each other. Default `style` is `content`, which shows redacted/truncated injected content when a surface gate is enabled; `style: "metadata"` hides injected content and shows only label, status, item count, and byte count. These settings do not enable provider context injection and do not change provider-visible injected content.
+
+Persisted `hook_lifecycle` history is independent of `hooks.show_in_tui`: resumed Mission Control session history displays recorded hook rows from JSONL without rerunning hook commands. Provider context injection display also hydrates from session JSONL when `hooks.injected_content.show_in_transcript` or `hooks.injected_content.show_in_activity_tree` is enabled.
 
 ### Payloads
 

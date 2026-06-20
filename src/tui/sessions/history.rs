@@ -1,7 +1,9 @@
 use crate::{
+    config::{InjectedContentSettings, InjectedContentStyle},
+    hooks::HookPhase,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus, OutputEvent,
-        redact_sensitive_text,
+        ProviderContextInjectionDisplay, redact_sensitive_text,
     },
     providers::ToolCall,
     sessions::{SessionEvent, SessionEventKind},
@@ -12,7 +14,10 @@ use crate::{
 pub(crate) fn hydrate_session_history(
     ui_state: &mut state::MissionControlState,
     events: &[SessionEvent],
+    injected_content_settings: &InjectedContentSettings,
 ) {
+    let provider_context_content =
+        provider_context_content_pairs(events, injected_content_settings);
     let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
     let mut tool_activity_ids = std::collections::HashMap::<String, ActivityId>::new();
     let mut hook_activity_sequence = 0usize;
@@ -147,6 +152,20 @@ pub(crate) fn hydrate_session_history(
                     &mut hook_activity_sequence,
                 );
             }
+            Some(SessionEventKind::HookContextInjection) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                hydrate_hook_context_injection_event(
+                    ui_state,
+                    event,
+                    injected_content_settings,
+                    &provider_context_content,
+                    &tool_activity_ids,
+                );
+            }
             _ => {}
         }
     }
@@ -156,6 +175,278 @@ pub(crate) fn hydrate_session_history(
         &mut flushed_assistant_text,
     );
     ui_state.finish_assistant_streaming();
+}
+
+fn provider_context_content_pairs(
+    events: &[SessionEvent],
+    settings: &InjectedContentSettings,
+) -> std::collections::HashMap<String, String> {
+    if settings.style != InjectedContentStyle::Content {
+        return std::collections::HashMap::new();
+    }
+
+    let injections = events
+        .iter()
+        .filter(|event| event.kind() == Some(SessionEventKind::HookContextInjection))
+        .filter_map(HydratedContextInjection::from_event)
+        .collect::<Vec<_>>();
+    let provider_items = events
+        .iter()
+        .filter(|event| event.kind() == Some(SessionEventKind::ProviderContextItem))
+        .filter_map(provider_context_item_content)
+        .collect::<Vec<_>>();
+
+    let successful = injections
+        .iter()
+        .filter(|injection| injection.status == "success" && injection.item_count > 0)
+        .collect::<Vec<_>>();
+    let total_items = successful
+        .iter()
+        .map(|injection| injection.item_count)
+        .sum::<usize>();
+    if successful.is_empty() || total_items != provider_items.len() {
+        return std::collections::HashMap::new();
+    }
+    let can_pair_by_order = successful
+        .iter()
+        .all(|injection| injection.injection_id.is_some())
+        || successful.len() == 1;
+    if !can_pair_by_order {
+        return std::collections::HashMap::new();
+    }
+
+    let mut pairs = std::collections::HashMap::new();
+    let mut cursor = 0usize;
+    for injection in successful {
+        let end = cursor.saturating_add(injection.item_count);
+        let content = provider_items[cursor..end].join("\n");
+        if !content.is_empty() {
+            pairs.insert(injection.content_key(), bounded_injected_content(&content));
+        }
+        cursor = end;
+    }
+    pairs
+}
+
+#[derive(Debug, Clone)]
+struct HydratedContextInjection {
+    phase: HookPhase,
+    label: String,
+    target: String,
+    status: String,
+    item_count: usize,
+    byte_count: usize,
+    hook_index: usize,
+    tool_call_id: Option<String>,
+    injection_id: Option<String>,
+}
+
+impl HydratedContextInjection {
+    fn from_event(event: &SessionEvent) -> Option<Self> {
+        let payload = &event.payload;
+        Some(Self {
+            phase: parse_hook_phase(payload.get("phase")?.as_str()?),
+            label: sanitized_payload_str(payload, "label").unwrap_or_else(|| "hook".to_string()),
+            target: sanitized_payload_str(payload, "target_tool")
+                .or_else(|| sanitized_payload_str(payload, "target"))
+                .unwrap_or_else(|| "unknown".to_string()),
+            status: sanitized_payload_str(payload, "status")
+                .unwrap_or_else(|| "unknown".to_string()),
+            item_count: payload
+                .get("item_count")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize,
+            byte_count: payload
+                .get("byte_count")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize,
+            hook_index: payload
+                .get("hook_index")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize,
+            tool_call_id: sanitized_payload_str(payload, "tool_call_id"),
+            injection_id: sanitized_payload_str(payload, "injection_id"),
+        })
+    }
+
+    fn content_key(&self) -> String {
+        self.injection_id.clone().unwrap_or_else(|| {
+            format!(
+                "{}:{}:{}",
+                self.phase.as_str(),
+                self.target,
+                self.hook_index
+            )
+        })
+    }
+}
+
+fn parse_hook_phase(value: &str) -> HookPhase {
+    match value {
+        "before_tool" => HookPhase::Before,
+        "after_assistant" => HookPhase::AfterAssistant,
+        "after_reasoning" => HookPhase::AfterReasoning,
+        _ => HookPhase::After,
+    }
+}
+
+fn provider_context_item_content(event: &SessionEvent) -> Option<String> {
+    let role = event.payload.get("role")?.as_str()?;
+    if role != "user" {
+        return None;
+    }
+    event
+        .payload
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+fn hydrate_hook_context_injection_event(
+    ui_state: &mut state::MissionControlState,
+    event: &SessionEvent,
+    settings: &InjectedContentSettings,
+    content_pairs: &std::collections::HashMap<String, String>,
+    tool_activity_ids: &std::collections::HashMap<String, ActivityId>,
+) {
+    if !settings.show_in_transcript && !settings.show_in_activity_tree {
+        return;
+    }
+    let Some(injection) = HydratedContextInjection::from_event(event) else {
+        return;
+    };
+    let content =
+        if settings.style == InjectedContentStyle::Content && injection.status == "success" {
+            injection
+                .injection_id
+                .as_ref()
+                .and_then(|id| content_pairs.get(id).cloned())
+                .or_else(|| content_pairs.get(&injection.content_key()).cloned())
+        } else {
+            None
+        };
+    let display = ProviderContextInjectionDisplay::new(
+        injection.phase,
+        injection.label.clone(),
+        injection.target.clone(),
+        injection.status.clone(),
+        injection.item_count,
+        injection.byte_count,
+        content,
+    );
+    if settings.show_in_transcript {
+        ui_state.apply_output_event(&OutputEvent::ProviderContextInjection {
+            metadata: display.clone(),
+        });
+    }
+    if settings.show_in_activity_tree {
+        hydrate_provider_context_injection_activity(
+            ui_state,
+            &injection,
+            &display,
+            tool_activity_ids,
+        );
+    }
+}
+
+fn hydrate_provider_context_injection_activity(
+    ui_state: &mut state::MissionControlState,
+    injection: &HydratedContextInjection,
+    display: &ProviderContextInjectionDisplay,
+    tool_activity_ids: &std::collections::HashMap<String, ActivityId>,
+) {
+    let parent_id = injection
+        .tool_call_id
+        .as_deref()
+        .and_then(|call_id| tool_activity_ids.get(call_id).cloned());
+    let id = provider_context_injection_activity_id(parent_id.as_ref(), injection);
+    let metadata = provider_context_injection_activity_metadata(display);
+    let status = if injection.status == "success" {
+        ActivityStatus::Success
+    } else {
+        ActivityStatus::Failed
+    };
+    ui_state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id,
+        kind: ActivityKind::ProviderContextInjection,
+        status: ActivityStatus::Running,
+        metadata: metadata.clone(),
+    });
+    ui_state.apply_activity_event(ActivityEvent::Finished {
+        id,
+        status,
+        metadata: Some(metadata),
+    });
+}
+
+fn provider_context_injection_activity_id(
+    parent_activity_id: Option<&ActivityId>,
+    injection: &HydratedContextInjection,
+) -> ActivityId {
+    let phase = injection.phase.as_str();
+    if let Some(parent_activity_id) = parent_activity_id {
+        ActivityId::new(format!(
+            "{}/{phase}-provider-context-injection-{}",
+            parent_activity_id.as_str(),
+            injection.content_key()
+        ))
+    } else {
+        ActivityId::new(format!(
+            "provider-context-injection/{}/{}/{}",
+            injection.target,
+            phase,
+            injection.content_key()
+        ))
+    }
+}
+
+fn provider_context_injection_activity_metadata(
+    display: &ProviderContextInjectionDisplay,
+) -> ActivityMetadata {
+    ActivityMetadata {
+        label: format!("provider context injection {}", display.label),
+        detail: Some(format!(
+            "provider context injection '{}' for {} {}: {} {} {} bytes",
+            display.label,
+            display.target,
+            display.phase.as_str(),
+            display.status,
+            item_count_text(display.item_count),
+            display.byte_count
+        )),
+        fields: vec![
+            ("phase".to_string(), display.phase.as_str().to_string()),
+            ("hook_label".to_string(), display.label.clone()),
+            ("target".to_string(), display.target.clone()),
+            ("status".to_string(), display.status.clone()),
+            ("item_count".to_string(), display.item_count.to_string()),
+            ("bytes".to_string(), display.byte_count.to_string()),
+        ],
+    }
+}
+
+fn item_count_text(count: usize) -> String {
+    if count == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{count} items")
+    }
+}
+
+fn bounded_injected_content(text: &str) -> String {
+    const MAX_INJECTED_CONTENT_CHARS: usize = 2000;
+    let redacted = redact_sensitive_text(text);
+    let mut chars = redacted.chars();
+    let truncated = chars
+        .by_ref()
+        .take(MAX_INJECTED_CONTENT_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
 }
 
 fn flush_pending_assistant_history(
@@ -359,7 +650,7 @@ mod tests {
         ];
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &events);
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         assert_eq!(
             ui_state.transcript,
@@ -404,7 +695,7 @@ mod tests {
         ];
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &events);
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         assert_eq!(
             ui_state.transcript,
@@ -459,7 +750,7 @@ mod tests {
         ];
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &events);
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         assert_eq!(
             ui_state.roots,
@@ -504,7 +795,7 @@ mod tests {
         ];
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &events);
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         let detail = ui_state.selected_activity_text();
         assert!(!detail.contains("TOOL START"));
@@ -561,7 +852,7 @@ mod tests {
         ];
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &events);
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
 
         let hook_id = ActivityId::new("call_bash/before_tool-hook-0");
         assert_eq!(
@@ -597,7 +888,7 @@ mod tests {
         );
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &[event]);
+        hydrate_session_history(&mut ui_state, &[event], &InjectedContentSettings::default());
 
         assert_eq!(ui_state.roots.len(), 1);
         let root = ui_state.roots[0].clone();
@@ -631,7 +922,7 @@ mod tests {
         );
         let mut ui_state = state::MissionControlState::default();
 
-        hydrate_session_history(&mut ui_state, &[event]);
+        hydrate_session_history(&mut ui_state, &[event], &InjectedContentSettings::default());
 
         let detail = ui_state.selected_activity_text();
         assert!(detail.contains("<redacted>"));
@@ -639,5 +930,234 @@ mod tests {
         assert!(!detail.contains("echo"));
         assert!(!detail.contains("stdout"));
         assert!(!detail.contains("stderr"));
+    }
+
+    #[test]
+    fn hydrate_session_history_replays_provider_context_injection_metadata_style() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![provider_context_injection_event(
+            temp.path(),
+            "success",
+            1,
+            Some("after_tool:call_bash:0"),
+            None,
+        )];
+        let mut ui_state = state::MissionControlState::default();
+        let settings = InjectedContentSettings {
+            show_in_transcript: true,
+            show_in_activity_tree: true,
+            style: InjectedContentStyle::Metadata,
+        };
+
+        hydrate_session_history(&mut ui_state, &events, &settings);
+
+        assert_eq!(
+            ui_state.transcript,
+            vec!["provider context injection · inject docs · success · 1 item · 42 bytes"]
+        );
+        let id =
+            ActivityId::new("provider-context-injection/bash/after_tool/after_tool:call_bash:0");
+        let node = ui_state.nodes.get(&id).unwrap();
+        assert_eq!(node.kind, ActivityKind::ProviderContextInjection);
+        assert_eq!(node.status, ActivityStatus::Success);
+        assert_eq!(
+            node.metadata.fields,
+            vec![
+                ("phase".to_string(), "after_tool".to_string()),
+                ("hook_label".to_string(), "inject docs".to_string()),
+                ("target".to_string(), "bash".to_string()),
+                ("status".to_string(), "success".to_string()),
+                ("item_count".to_string(), "1".to_string()),
+                ("bytes".to_string(), "42".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_replays_provider_context_injection_content_style() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            provider_context_injection_event(
+                temp.path(),
+                "success",
+                1,
+                Some("after_tool:call_bash:0"),
+                None,
+            ),
+            provider_context_item_event(temp.path(), "injected content body"),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+        let settings = InjectedContentSettings {
+            show_in_transcript: true,
+            show_in_activity_tree: false,
+            style: InjectedContentStyle::Content,
+        };
+
+        hydrate_session_history(&mut ui_state, &events, &settings);
+
+        assert_eq!(
+            ui_state.transcript,
+            vec![
+                "provider context injection · inject docs · success · 1 item · 42 bytes\ninjected content body"
+            ]
+        );
+        assert!(ui_state.nodes.is_empty());
+    }
+
+    #[test]
+    fn hydrate_session_history_provider_context_injection_ambiguous_multi_hook_is_metadata_only() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            provider_context_injection_event(temp.path(), "success", 1, None, None),
+            provider_context_injection_event(temp.path(), "success", 1, None, None),
+            provider_context_item_event(temp.path(), "first injected content"),
+            provider_context_item_event(temp.path(), "second injected content"),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+        let settings = InjectedContentSettings {
+            show_in_transcript: true,
+            show_in_activity_tree: false,
+            style: InjectedContentStyle::Content,
+        };
+
+        hydrate_session_history(&mut ui_state, &events, &settings);
+
+        assert_eq!(ui_state.transcript.len(), 2);
+        assert!(!ui_state.transcript[0].contains("first injected content"));
+        assert!(!ui_state.transcript[1].contains("second injected content"));
+    }
+
+    #[test]
+    fn hydrate_session_history_provider_context_injection_distinguishes_repeated_call_ids() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            provider_context_injection_event(
+                temp.path(),
+                "success",
+                1,
+                Some("after_tool:call_one:0"),
+                Some("call_one"),
+            ),
+            provider_context_injection_event(
+                temp.path(),
+                "success",
+                1,
+                Some("after_tool:call_two:0"),
+                Some("call_two"),
+            ),
+            provider_context_item_event(temp.path(), "first injected content"),
+            provider_context_item_event(temp.path(), "second injected content"),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+        let settings = InjectedContentSettings {
+            show_in_transcript: true,
+            show_in_activity_tree: false,
+            style: InjectedContentStyle::Content,
+        };
+
+        hydrate_session_history(&mut ui_state, &events, &settings);
+
+        assert!(ui_state.transcript[0].contains("first injected content"));
+        assert!(ui_state.transcript[1].contains("second injected content"));
+    }
+
+    #[test]
+    fn hydrate_session_history_provider_context_injection_nests_under_tool_call_id() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            crate::sessions::SessionEvent::new(
+                "tool_call",
+                "injection-session".to_string(),
+                temp.path().to_path_buf(),
+                serde_json::json!({"id":"call_bash","name":"bash","arguments":{"command":"true"}}),
+            ),
+            provider_context_injection_event(
+                temp.path(),
+                "success",
+                1,
+                Some("after_tool:call_bash:0"),
+                Some("call_bash"),
+            ),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+        let settings = InjectedContentSettings {
+            show_in_transcript: false,
+            show_in_activity_tree: true,
+            style: InjectedContentStyle::Metadata,
+        };
+
+        hydrate_session_history(&mut ui_state, &events, &settings);
+
+        let id = ActivityId::new(
+            "call_bash/after_tool-provider-context-injection-after_tool:call_bash:0",
+        );
+        assert_eq!(
+            ui_state.nodes.get(&id).unwrap().parent_id,
+            Some(ActivityId::new("call_bash"))
+        );
+    }
+
+    #[test]
+    fn hydrate_session_history_provider_context_injection_disabled_settings_emit_no_rows() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let events = vec![
+            provider_context_injection_event(
+                temp.path(),
+                "success",
+                1,
+                Some("after_tool:call_bash:0"),
+                None,
+            ),
+            provider_context_item_event(temp.path(), "injected content body"),
+        ];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert!(ui_state.transcript.is_empty());
+        assert!(ui_state.nodes.is_empty());
+    }
+
+    fn provider_context_injection_event(
+        path: &std::path::Path,
+        status: &str,
+        item_count: usize,
+        injection_id: Option<&str>,
+        tool_call_id: Option<&str>,
+    ) -> crate::sessions::SessionEvent {
+        let mut payload = serde_json::json!({
+            "phase":"after_tool",
+            "label":"inject docs",
+            "target_tool":"bash",
+            "status":status,
+            "item_count":item_count,
+            "byte_count":42,
+            "max_bytes":2048,
+            "hook_index":0
+        });
+        if let Some(injection_id) = injection_id {
+            payload["injection_id"] = serde_json::Value::String(injection_id.to_string());
+        }
+        if let Some(tool_call_id) = tool_call_id {
+            payload["tool_call_id"] = serde_json::Value::String(tool_call_id.to_string());
+        }
+        crate::sessions::SessionEvent::new(
+            "hook_context_injection",
+            "injection-session".to_string(),
+            path.to_path_buf(),
+            payload,
+        )
+    }
+
+    fn provider_context_item_event(
+        path: &std::path::Path,
+        content: &str,
+    ) -> crate::sessions::SessionEvent {
+        crate::sessions::SessionEvent::new(
+            "provider_context_item",
+            "injection-session".to_string(),
+            path.to_path_buf(),
+            serde_json::json!({"role":"user","content":content}),
+        )
     }
 }

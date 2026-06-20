@@ -1,5 +1,7 @@
 use crate::{
-    config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
+    config::{
+        HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
+    },
     hex::lower_hex,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
@@ -237,6 +239,8 @@ pub(crate) struct HookContextInjectionRecord {
     pub(crate) byte_count: usize,
     pub(crate) max_bytes: usize,
     pub(crate) hook_index: usize,
+    pub(crate) tool_call_id: Option<String>,
+    pub(crate) injection_id: String,
 }
 
 struct HookContextInjectionRecordInput<'a> {
@@ -252,15 +256,27 @@ struct HookContextInjectionRecordInput<'a> {
 
 impl HookContextInjectionRecord {
     fn new(input: HookContextInjectionRecordInput<'_>) -> Self {
+        let target_tool = redact_sensitive_text(&input.call.name);
+        let tool_call_id =
+            (!input.call.id.trim().is_empty()).then(|| redact_sensitive_text(&input.call.id));
+        let target_id = tool_call_id.as_deref().unwrap_or(&target_tool);
+        let injection_id = redact_sensitive_text(&format!(
+            "{}:{}:{}",
+            input.phase.as_str(),
+            target_id,
+            input.hook_index
+        ));
         Self {
             phase: input.phase,
             label: redact_sensitive_text(&input.hook.effective_label()),
-            target_tool: redact_sensitive_text(&input.call.name),
+            target_tool,
             status: input.status,
             item_count: input.item_count,
             byte_count: input.byte_count,
             max_bytes: input.max_bytes,
             hook_index: input.hook_index,
+            tool_call_id,
+            injection_id,
         }
     }
 
@@ -275,6 +291,8 @@ impl HookContextInjectionRecord {
             "byte_count": self.byte_count,
             "max_bytes": self.max_bytes,
             "hook_index": self.hook_index,
+            "tool_call_id": self.tool_call_id,
+            "injection_id": self.injection_id,
         })
     }
 }
@@ -588,6 +606,10 @@ impl HookRuntime {
                 && self.settings.after_tool.is_empty()
                 && self.settings.after_assistant.is_empty()
                 && self.settings.after_reasoning.is_empty())
+    }
+
+    pub(crate) fn injected_content_settings(&self) -> InjectedContentSettings {
+        self.settings.injected_content.clone()
     }
 
     #[cfg(test)]
@@ -2272,6 +2294,7 @@ mod tests {
             vec![
                 "byte_count",
                 "hook_index",
+                "injection_id",
                 "item_count",
                 "label",
                 "max_bytes",
@@ -2279,9 +2302,12 @@ mod tests {
                 "schema_version",
                 "status",
                 "target_tool",
+                "tool_call_id",
             ]
         );
         assert!(!payload.to_string().contains("sk-secret"));
+        assert_eq!(payload["tool_call_id"], "call_1");
+        assert_eq!(payload["injection_id"], "after_tool:call_1:0");
     }
 
     #[test]

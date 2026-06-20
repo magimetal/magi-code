@@ -84,6 +84,11 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
   "hooks": {
     "enabled": false,
     "show_in_tui": false,
+    "injected_content": {
+      "show_in_transcript": false,
+      "show_in_activity_tree": false,
+      "style": "content"
+    },
     "payload": "redacted",
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,
@@ -156,7 +161,8 @@ Notes:
 - `tools.output_compression.enabled` defaults to `false`. Set it to `true` to send curated provider-visible summaries for recognized `bash` outputs (`git status`, `git diff`, `cargo check`, `cargo test`) while preserving raw local/session tool results. See [Tool output compression](tool-output-compression.md).
 - `tools.bash.shell_expansion` defaults to `true`, so the `bash` / `shell` tool permits normal shell expansion such as `$VAR`, `~`, command substitution, and brace expansion. Set it to `false` to restore the stricter cwd preflight that rejects `$`, `~`, backticks, `{`, and `}` before execution.
 - `bash` / `shell` still runs through the host shell with configurable preflight and is not an OS sandbox; `tools.bash.absolute_paths` and `tools.bash.shell_expansion` only control pre-execution checks, not OS-level isolation.
-- `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hooks: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`.
+- `hooks.show_in_tui` is optional, non-secret, and defaults to `false`. It only affects Mission Control display for already-enabled matching hook lifecycle rows: `true` shows hook running/success/failure activity rows; it does not make hooks execute when `hooks.enabled` is `false`, and it does not control provider context injection visibility.
+- `hooks.injected_content` is optional, non-secret, and controls Mission Control visibility for provider context injection only. `show_in_transcript` and `show_in_activity_tree` both default to `false`; enable either surface gate to display provider context injection rows without changing provider injection behavior. `style` defaults to `content`, which shows redacted/truncated injected content; set `style: "metadata"` to hide injected content and show only label, status, item count, and byte count.
 - `skills.disabled` is normally maintained by `/skills` in Mission Control TUI. It stores skill names only; skill files are not edited or deleted.
 - `selected_primary_agent` is optional. Mission Control TUI writes a primary-agent profile id there, or `null` when cycling back to `None`.
 - API-key values, OAuth tokens, refresh tokens, account ids, bearer headers, primary-agent prompt bodies, and auth metadata do not belong in `settings.json`.
@@ -185,7 +191,8 @@ Notes:
 | Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Parallel subagent max depth | `tools.parallel_subagents.max_depth` | None | Optional non-secret tool limit. Defaults `2`, bounded `1`–`4`; set `1` for top-level-only subagents. |
 | Tool output compression | `tools.output_compression.enabled` | None | Optional non-secret provider-visible compression flag. Defaults off; when true, recognized `bash` commands send curated summaries to provider while raw local/session tool results stay preserved. |
-| Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook activity in Mission Control. |
+| Hook TUI visibility | `hooks.show_in_tui` | None | Optional non-secret display flag. Defaults off; only shows already-enabled hook lifecycle activity in Mission Control. Does not control provider context injection visibility. |
+| Provider context injection UI visibility | `hooks.injected_content.show_in_transcript`, `hooks.injected_content.show_in_activity_tree`, `hooks.injected_content.style` | None | Optional non-secret Mission Control display settings. Surface gates default off; style defaults `content`, or `metadata` to hide injected content text. Does not enable provider context injection itself. |
 | Primary-agent profile id selected in Mission Control | `selected_primary_agent` | None | Optional non-secret id only; prompt bodies and credentials are never stored in settings. |
 
 Search tool setup uses environment only:

@@ -35,6 +35,7 @@ impl AgentOutputSink for CapturingOutputSink {
             | OutputEvent::ThinkingSummaryComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
+            | OutputEvent::ProviderContextInjection { .. }
             | OutputEvent::ToolStarted { .. } => {}
             OutputEvent::ToolResult { call, result, .. } => {
                 self.blocks.push(format_tool_block(call, result));

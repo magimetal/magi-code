@@ -283,7 +283,13 @@ pub(crate) fn execute_switch_session_command(
     drain_stale_tui_events(receiver);
     shell_state.current_session = Some(session);
     ui_state.reset_for_new_session();
-    history::hydrate_session_history(ui_state, &events);
+    let injected_content_settings = shell_state
+        .config
+        .as_ref()
+        .and_then(|config| crate::config::read_settings(&config.paths).ok())
+        .map(|settings| settings.hooks.injected_content)
+        .unwrap_or_default();
+    history::hydrate_session_history(ui_state, &events, &injected_content_settings);
     for diagnostic in tolerant.diagnostics {
         ui_state.apply_output_event(&crate::output::OutputEvent::Diagnostic {
             level: "warning".to_string(),

@@ -7,15 +7,16 @@ use super::{
 };
 use crate::{
     agent::cancellation::AgentCancellation,
+    config::{InjectedContentSettings, InjectedContentStyle},
     herdr::HerdrReporter,
     hooks::{
-        HookAction, HookContextInjectionRecord, HookDiagnostic, HookLifecycleRecord, HookPhase,
-        HookPolicyError, HookRuntime,
+        HookAction, HookContextInjectionRecord, HookContextInjectionStatus, HookDiagnostic,
+        HookLifecycleRecord, HookPhase, HookPolicyError, HookRuntime,
     },
     output::{
-        ActivityEvent, ActivityId, ActivityKind, ActivitySender, ActivityStatus,
-        HookContextMetadata, OutputEvent, ToolDispatchContext, pending_activity_status,
-        tool_display_summary,
+        ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
+        HookContextMetadata, OutputEvent, ProviderContextInjectionDisplay, ToolDispatchContext,
+        pending_activity_status, tool_display_summary,
     },
     providers::{ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
@@ -231,6 +232,14 @@ pub(crate) fn execute_tool_call(
             output_sink,
             &outcome.context_injection_records,
         )?;
+        emit_provider_context_injection_display(
+            output_sink,
+            &outcome.context_injection_records,
+            &outcome.context_items,
+            &hooks.injected_content_settings(),
+            context.parent_activity_id.as_ref(),
+            context.activity_sender.as_ref(),
+        )?;
         let mut phase_diagnostics = outcome.diagnostics;
         after_hook_context_items = outcome.context_items;
         match outcome.action {
@@ -279,6 +288,163 @@ pub(super) fn emit_hook_context_injection_records(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn emit_provider_context_injection_display(
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    records: &[HookContextInjectionRecord],
+    context_items: &[ProviderConversationItem],
+    settings: &InjectedContentSettings,
+    parent_activity_id: Option<&ActivityId>,
+    activity_sender: Option<&ActivitySender>,
+) -> anyhow::Result<()> {
+    if !settings.show_in_transcript && !settings.show_in_activity_tree {
+        return Ok(());
+    }
+
+    let mut provider_messages = context_items.iter().filter_map(|item| match item {
+        ProviderConversationItem::Message(message) => Some(message.content.as_str()),
+        _ => None,
+    });
+
+    for record in records {
+        let content = if settings.style == InjectedContentStyle::Content
+            && record.status == HookContextInjectionStatus::Success
+        {
+            let joined = provider_messages
+                .by_ref()
+                .take(record.item_count)
+                .collect::<Vec<_>>()
+                .join("\n");
+            (!joined.is_empty()).then(|| bounded_injected_content(&joined))
+        } else {
+            None
+        };
+        let display = provider_context_injection_display(record, content);
+        if settings.show_in_transcript
+            && let Some(sink) = output_sink.as_deref_mut()
+        {
+            sink.output_event(OutputEvent::ProviderContextInjection {
+                metadata: display.clone(),
+            })?;
+        }
+        if settings.show_in_activity_tree
+            && let Some(sender) = activity_sender
+        {
+            emit_provider_context_injection_activity(sender, parent_activity_id, record, &display);
+        }
+    }
+    Ok(())
+}
+
+fn provider_context_injection_display(
+    record: &HookContextInjectionRecord,
+    content: Option<String>,
+) -> ProviderContextInjectionDisplay {
+    ProviderContextInjectionDisplay::new(
+        record.phase,
+        record.label.clone(),
+        record.target_tool.clone(),
+        record.status.as_str(),
+        record.item_count,
+        record.byte_count,
+        content,
+    )
+}
+
+fn emit_provider_context_injection_activity(
+    sender: &ActivitySender,
+    parent_activity_id: Option<&ActivityId>,
+    record: &HookContextInjectionRecord,
+    display: &ProviderContextInjectionDisplay,
+) {
+    let id = provider_context_injection_activity_id(parent_activity_id, record);
+    let metadata = provider_context_injection_activity_metadata(display);
+    let status = if record.status == HookContextInjectionStatus::Success {
+        ActivityStatus::Success
+    } else {
+        ActivityStatus::Failed
+    };
+    sender(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: parent_activity_id.cloned(),
+        kind: ActivityKind::ProviderContextInjection,
+        status: ActivityStatus::Running,
+        metadata: metadata.clone(),
+    });
+    sender(ActivityEvent::Finished {
+        id,
+        status,
+        metadata: Some(metadata),
+    });
+}
+
+fn provider_context_injection_activity_id(
+    parent_activity_id: Option<&ActivityId>,
+    record: &HookContextInjectionRecord,
+) -> ActivityId {
+    let phase = record.phase.as_str();
+    if let Some(parent_activity_id) = parent_activity_id {
+        ActivityId::new(format!(
+            "{}/{phase}-provider-context-injection-{}",
+            parent_activity_id.as_str(),
+            record.hook_index
+        ))
+    } else {
+        ActivityId::new(format!(
+            "provider-context-injection/{}/{}/{}",
+            record.target_tool, phase, record.hook_index
+        ))
+    }
+}
+
+fn provider_context_injection_activity_metadata(
+    display: &ProviderContextInjectionDisplay,
+) -> ActivityMetadata {
+    let label = format!("provider context injection {}", display.label);
+    ActivityMetadata {
+        label,
+        detail: Some(format!(
+            "provider context injection '{}' for {} {}: {} {} {} bytes",
+            display.label,
+            display.target,
+            display.phase.as_str(),
+            display.status,
+            item_count_text(display.item_count),
+            display.byte_count
+        )),
+        fields: vec![
+            ("phase".to_string(), display.phase.as_str().to_string()),
+            ("hook_label".to_string(), display.label.clone()),
+            ("target".to_string(), display.target.clone()),
+            ("status".to_string(), display.status.clone()),
+            ("item_count".to_string(), display.item_count.to_string()),
+            ("bytes".to_string(), display.byte_count.to_string()),
+        ],
+    }
+}
+
+fn item_count_text(count: usize) -> String {
+    if count == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{count} items")
+    }
+}
+
+fn bounded_injected_content(text: &str) -> String {
+    const MAX_INJECTED_CONTENT_CHARS: usize = 2000;
+    let redacted = crate::output::redact_sensitive_text(text);
+    let mut chars = redacted.chars();
+    let truncated = chars
+        .by_ref()
+        .take(MAX_INJECTED_CONTENT_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
 }
 
 pub(super) fn emit_hook_diagnostics(
@@ -369,6 +535,14 @@ pub(super) fn run_message_phase_hooks(
         session_persistence,
         output_sink,
         &outcome.context_injection_records,
+    )?;
+    emit_provider_context_injection_display(
+        output_sink,
+        &outcome.context_injection_records,
+        &outcome.context_items,
+        &hooks.injected_content_settings(),
+        dispatch_context.parent_activity_id.as_ref(),
+        dispatch_context.activity_sender.as_ref(),
     )?;
     let mut failure = None;
     let mut diagnostics = outcome.diagnostics;
@@ -468,12 +642,20 @@ pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::R
 mod tests {
     use super::*;
     use crate::{
-        config::{HookDefinition, HookFailurePolicy, HookSettings},
+        config::{
+            HookDefinition, HookFailurePolicy, HookSettings, InjectedContentSettings,
+            InjectedContentStyle,
+        },
         hooks::HookRuntime,
+        output::ActivitySender,
+        providers::{ChatMessage, ProviderConversationItem},
         sessions::SessionManager,
     };
     use serde_json::Value;
-    use std::fs;
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+    };
 
     fn call(name: &str) -> ToolCall {
         ToolCall {
@@ -490,6 +672,161 @@ mod tests {
             .into_iter()
             .map(|event| event.event_type)
             .collect()
+    }
+
+    #[derive(Default)]
+    struct CaptureSink {
+        outputs: Vec<OutputEvent>,
+    }
+
+    impl AgentOutputSink for CaptureSink {
+        fn assistant_delta(&mut self, _text: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
+            self.outputs.push(event);
+            Ok(())
+        }
+
+        fn tool_block(&mut self, _block: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn context_record(status: HookContextInjectionStatus) -> HookContextInjectionRecord {
+        HookContextInjectionRecord {
+            phase: HookPhase::After,
+            label: "after-context".to_string(),
+            target_tool: "read".to_string(),
+            status,
+            item_count: usize::from(status == HookContextInjectionStatus::Success),
+            byte_count: 14,
+            max_bytes: 4096,
+            hook_index: 0,
+            tool_call_id: Some("call_1".to_string()),
+            injection_id: "after_tool:call_1:0".to_string(),
+        }
+    }
+
+    fn provider_item(content: &str) -> ProviderConversationItem {
+        ProviderConversationItem::Message(ChatMessage::user(content))
+    }
+
+    #[test]
+    fn injection_display_transcript_gate_and_content_style() {
+        let mut capture = CaptureSink::default();
+        let mut sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+        let records = vec![context_record(HookContextInjectionStatus::Success)];
+        let items = vec![provider_item("visible injected content")];
+
+        emit_provider_context_injection_display(
+            &mut sink,
+            &records,
+            &items,
+            &InjectedContentSettings {
+                show_in_transcript: true,
+                show_in_activity_tree: false,
+                style: InjectedContentStyle::Content,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(capture.outputs.len(), 1);
+        let OutputEvent::ProviderContextInjection { metadata } = &capture.outputs[0] else {
+            panic!("expected provider context injection output");
+        };
+        assert_eq!(
+            metadata.content.as_deref(),
+            Some("visible injected content")
+        );
+    }
+
+    #[test]
+    fn injection_display_metadata_style_omits_content() {
+        let mut capture = CaptureSink::default();
+        let mut sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+        let records = vec![context_record(HookContextInjectionStatus::Success)];
+        let items = vec![provider_item("hidden injected content")];
+
+        emit_provider_context_injection_display(
+            &mut sink,
+            &records,
+            &items,
+            &InjectedContentSettings {
+                show_in_transcript: true,
+                show_in_activity_tree: false,
+                style: InjectedContentStyle::Metadata,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+
+        let OutputEvent::ProviderContextInjection { metadata } = &capture.outputs[0] else {
+            panic!("expected provider context injection output");
+        };
+        assert_eq!(metadata.content, None);
+    }
+
+    #[test]
+    fn injection_display_activity_gate_ignores_transcript_and_show_in_tui() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sender_events = Arc::clone(&events);
+        let sender: ActivitySender =
+            Arc::new(move |event| sender_events.lock().unwrap().push(event));
+        let mut sink = None;
+        let records = vec![context_record(HookContextInjectionStatus::InvalidJson)];
+
+        emit_provider_context_injection_display(
+            &mut sink,
+            &records,
+            &[],
+            &InjectedContentSettings {
+                show_in_transcript: false,
+                show_in_activity_tree: true,
+                style: InjectedContentStyle::Content,
+            },
+            Some(&ActivityId::new("tool-1")),
+            Some(&sender),
+        )
+        .unwrap();
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0], ActivityEvent::Started { .. }));
+        assert!(matches!(
+            events[1],
+            ActivityEvent::Finished {
+                status: ActivityStatus::Failed,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn injection_display_disabled_gates_emit_nothing() {
+        let mut capture = CaptureSink::default();
+        let mut sink: Option<&mut dyn AgentOutputSink> = Some(&mut capture);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sender_events = Arc::clone(&events);
+        let sender: ActivitySender =
+            Arc::new(move |event| sender_events.lock().unwrap().push(event));
+
+        emit_provider_context_injection_display(
+            &mut sink,
+            &[context_record(HookContextInjectionStatus::Success)],
+            &[provider_item("ignored")],
+            &InjectedContentSettings::default(),
+            Some(&ActivityId::new("tool-1")),
+            Some(&sender),
+        )
+        .unwrap();
+
+        assert!(capture.outputs.is_empty());
+        assert!(events.lock().unwrap().is_empty());
     }
 
     #[cfg(unix)]

@@ -25,6 +25,7 @@ pub(super) fn output_event_delivery(event: &OutputEvent) -> EventDelivery {
         | OutputEvent::AssistantComplete { .. }
         | OutputEvent::Diagnostic { .. }
         | OutputEvent::HookDiagnostic { .. }
+        | OutputEvent::ProviderContextInjection { .. }
         | OutputEvent::ToolStarted { .. }
         | OutputEvent::ToolResult { .. } => EventDelivery::Critical,
     }

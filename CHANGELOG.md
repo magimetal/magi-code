@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Added Mission Control visibility for provider-context injection so hook-supplied context items now appear in the activity tree, transcript replay/history, output events, and configuration docs instead of staying invisible provider-only payloads.
+
 - Added eval-core HTML/JSON report output for the eval harness. The matrix runner now accepts `--matrix-results <DIR>` and the single-run runner accepts `--results <DIR>`; when set, `RunMeta::persist_to` auto-writes one JSON `RunRecord` per model and regenerates a self-contained offline `report.html` (sortable leaderboard, model × case heatmap, per-case transcripts). The matrix runner was restructured to run all 44 tool cases per model in one combined `run_suite_with_meta` call so each model produces a single complete `RunRecord` instead of one per tool directory.
 
 ### Fixed

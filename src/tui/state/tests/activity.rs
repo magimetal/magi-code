@@ -201,6 +201,57 @@ fn activity_detail_cache_invalidates_after_status_change() {
 }
 
 #[test]
+fn provider_context_injection_child_does_not_fail_successful_parent_tool() {
+    let mut state = MissionControlState::default();
+    let tool = ActivityId::new("tool-1");
+    let injection = ActivityId::new("tool-1/after-provider-context-injection-0");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: tool.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("read file"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: injection.clone(),
+        parent_id: Some(tool.clone()),
+        kind: ActivityKind::ProviderContextInjection,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("provider context injection after-context"),
+    });
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: injection,
+        status: ActivityStatus::Failed,
+        metadata: None,
+    });
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: tool.clone(),
+        status: ActivityStatus::Success,
+        metadata: None,
+    });
+
+    assert_eq!(state.nodes[&tool].status, ActivityStatus::Success);
+}
+
+#[test]
+fn provider_context_injection_missing_parent_becomes_root() {
+    let mut state = MissionControlState::default();
+    let injection = ActivityId::new("missing/after-provider-context-injection-0");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: injection.clone(),
+        parent_id: Some(ActivityId::new("missing-parent")),
+        kind: ActivityKind::ProviderContextInjection,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("provider context injection after-context"),
+    });
+
+    assert_eq!(state.roots, vec![injection.clone()]);
+    assert_eq!(state.nodes[&injection].parent_id, None);
+}
+
+#[test]
 fn hook_activity_child_rows_attach_without_overriding_successful_tool() {
     let mut state = MissionControlState::default();
     let tool = ActivityId::new("tool-1");

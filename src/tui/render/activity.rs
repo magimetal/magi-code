@@ -199,6 +199,7 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "⚙",
         ActivityKind::Hook => "↪",
+        ActivityKind::ProviderContextInjection => "⇢",
         ActivityKind::SubagentBatch => "▣",
         ActivityKind::SubagentTask => "◇",
         ActivityKind::Assistant => "✦",

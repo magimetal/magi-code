@@ -243,6 +243,7 @@ pub(super) fn activity_kind_text(kind: &ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Tool => "tool",
         ActivityKind::Hook => "hook",
+        ActivityKind::ProviderContextInjection => "provider context injection",
         ActivityKind::SubagentBatch => "batch",
         ActivityKind::SubagentTask => "subagent",
         ActivityKind::Assistant => "assistant",
@@ -307,8 +308,10 @@ impl MissionControlState {
                 invalidate_visible_nodes |= new_node;
                 invalidate_selected_detail |=
                     self.activity_update_affects_selected_detail(&previous_selected, &id);
+                let attached_parent_id =
+                    parent_id.filter(|parent_id| self.nodes.contains_key(parent_id));
                 if new_node {
-                    self.attach(&id, parent_id.as_ref());
+                    self.attach(&id, attached_parent_id.as_ref());
                     self.expanded.insert(id.clone());
                 }
                 let (preview, preview_truncated) = self
@@ -316,7 +319,7 @@ impl MissionControlState {
                     .get(&id)
                     .map(|n| (n.preview.clone(), n.preview_truncated))
                     .unwrap_or_default();
-                let parent_for_transcript = parent_id.clone();
+                let parent_for_transcript = attached_parent_id.clone();
                 let metadata_label = metadata.label.clone();
                 let root_activity = parent_for_transcript
                     .is_none()
@@ -325,7 +328,7 @@ impl MissionControlState {
                     id.clone(),
                     ActivityNode {
                         id: id.clone(),
-                        parent_id,
+                        parent_id: attached_parent_id,
                         kind: kind.clone(),
                         status,
                         metadata,
@@ -539,7 +542,7 @@ impl MissionControlState {
     }
 
     pub(super) fn attach(&mut self, id: &ActivityId, parent: Option<&ActivityId>) {
-        match parent {
+        match parent.filter(|parent| self.nodes.contains_key(*parent)) {
             Some(parent) => {
                 let children = self.children.entry(parent.clone()).or_default();
                 if !children.contains(id) {
@@ -560,7 +563,10 @@ impl MissionControlState {
             let statuses = self.children.get(&parent_id).cloned().unwrap_or_default();
             let failed = statuses.iter().any(|child| {
                 self.nodes.get(child).is_some_and(|node| {
-                    node.kind != ActivityKind::Hook && node.status == ActivityStatus::Failed
+                    !matches!(
+                        node.kind,
+                        ActivityKind::Hook | ActivityKind::ProviderContextInjection
+                    ) && node.status == ActivityStatus::Failed
                 })
             });
             if failed && let Some(node) = self.nodes.get_mut(&parent_id) {

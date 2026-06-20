@@ -124,6 +124,7 @@ pub trait AgentOutputSink {
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
+            | OutputEvent::ProviderContextInjection { .. }
             | OutputEvent::ToolStarted { .. } => Ok(()),
         }
     }

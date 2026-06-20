@@ -69,6 +69,11 @@
   "hooks": {
     "enabled": false,
     "show_in_tui": false,
+    "injected_content": {
+      "show_in_transcript": false,
+      "show_in_activity_tree": false,
+      "style": "content"
+    },
     "payload": "redacted",
     "timeout_seconds": 5,
     "stdout_max_bytes": 8192,

@@ -137,6 +137,39 @@ pub(crate) enum ContextUsageSource {
     ProviderPartial,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProviderContextInjectionDisplay {
+    pub(crate) phase: crate::hooks::HookPhase,
+    pub(crate) label: String,
+    pub(crate) target: String,
+    pub(crate) status: String,
+    pub(crate) item_count: usize,
+    pub(crate) byte_count: usize,
+    pub(crate) content: Option<String>,
+}
+
+impl ProviderContextInjectionDisplay {
+    pub(crate) fn new(
+        phase: crate::hooks::HookPhase,
+        label: impl Into<String>,
+        target: impl Into<String>,
+        status: impl Into<String>,
+        item_count: usize,
+        byte_count: usize,
+        content: Option<String>,
+    ) -> Self {
+        Self {
+            phase,
+            label: redact_sensitive_text(&label.into()),
+            target: redact_sensitive_text(&target.into()),
+            status: redact_sensitive_text(&status.into()),
+            item_count,
+            byte_count,
+            content: content.map(|text| redact_sensitive_text(&text)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum OutputEvent {
     SessionHeader {
@@ -183,6 +216,9 @@ pub(crate) enum OutputEvent {
     HookDiagnostic {
         diagnostic: Box<crate::hooks::HookDiagnostic>,
     },
+    ProviderContextInjection {
+        metadata: ProviderContextInjectionDisplay,
+    },
     ToolResult {
         call: Box<ToolCall>,
         result: Box<ToolResult>,
@@ -225,6 +261,7 @@ impl ActivityId {
 pub(crate) enum ActivityKind {
     Tool,
     Hook,
+    ProviderContextInjection,
     SubagentBatch,
     SubagentTask,
     Assistant,
@@ -603,7 +640,8 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             | OutputEvent::UserPrompt { .. }
             | OutputEvent::BashCommand { .. }
             | OutputEvent::ContextUsage { .. }
-            | OutputEvent::AssistantComplete { .. } => Ok(()),
+            | OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ProviderContextInjection { .. } => Ok(()),
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
             OutputEvent::ToolStarted { call, .. } => {
@@ -931,7 +969,9 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::AssistantDelta { text } => self.render_assistant_delta(text),
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
-            OutputEvent::AssistantComplete { .. } | OutputEvent::ContextUsage { .. } => Ok(()),
+            OutputEvent::AssistantComplete { .. }
+            | OutputEvent::ContextUsage { .. }
+            | OutputEvent::ProviderContextInjection { .. } => Ok(()),
             OutputEvent::Diagnostic { level, message } => {
                 self.flush_assistant()?;
                 self.begin_section(RichSection::Tool, level)?;

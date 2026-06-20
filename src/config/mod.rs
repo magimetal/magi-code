@@ -21,7 +21,10 @@ pub use custom_provider_config::{
     looks_like_secret_value, make_custom_provider_config, normalize_custom_provider_base_url,
     validate_custom_provider_id, validate_env_var_name, validate_optional_env_var_name,
 };
-pub use hooks::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings};
+pub use hooks::{
+    HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
+    InjectedContentStyle,
+};
 pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub use settings::{

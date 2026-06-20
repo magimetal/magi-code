@@ -191,6 +191,7 @@ impl AgentOutputSink for SubagentActivitySink {
             | OutputEvent::BashCommand { .. }
             | OutputEvent::Diagnostic { .. }
             | OutputEvent::HookDiagnostic { .. }
+            | OutputEvent::ProviderContextInjection { .. }
             | OutputEvent::AssistantComplete { .. } => {
                 self.close_reasoning_summary_group();
                 Ok(())
