@@ -24,7 +24,7 @@ mod view_image;
 
 pub use capability::ToolCapability;
 #[cfg(test)]
-pub use capability::mvp_tool_definitions_json;
+pub(crate) use capability::mvp_tool_definitions_json;
 pub(crate) use capability::{
     MVP_TOOL_CAPABILITIES, mvp_tool_definitions_json_with_parallel_subagents,
 };

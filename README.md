@@ -107,6 +107,14 @@ magi-code --update
 
 Common slash commands: `/help`, `/login`, `/logout`, `/model`, `/new`, `/compact`, `/prune-sessions`, `/sessions`, `/skills`, `/system-prompt`, `/quit`. Full flags, slash-command behavior, and prompt tags live in [Commands and interfaces](docs/features/commands-and-interfaces.md).
 
+Maintainer/debug prompt fixture dump:
+
+```sh
+magi-code --dump-prompt --provider anthropic
+```
+
+`--dump-prompt` prints machine-readable JSON with provider-ready runtime system prompt and tool schemas, then exits without authentication. Eval harness docs live in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
+
 User customization files live under `~/.mc` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 
 See [Installation and updates](docs/features/installation-and-updates.md) for release-tag installs, stable `magi-code --update`, built binaries, and aliases.
@@ -128,6 +136,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Subagent delegation | [Parallel subagents](docs/features/parallel-subagents.md) |
 | Common fixes | [Troubleshooting](docs/features/troubleshooting.md) |
 | Credential and shell safety | [Security notes](docs/features/security.md) |
+| Prompt-guidance eval harness | [Eval harness](evals/magi-code-evals/README.md) |
 
 Feature docs index: [docs/features/](docs/features/)
 
@@ -201,6 +210,7 @@ See [Security notes](docs/features/security.md) and [Tools and safety model](doc
 ├── Cargo.lock                 # Locked dependency graph
 ├── config/                    # Example non-secret settings
 ├── docs/                      # Feature docs, PRDs, ADRs, RFCs, release notes
+├── evals/                     # Maintainer eval harness crates and cases
 ├── prompts/                   # Bundled runtime prompt fragments
 ├── scripts/                   # Maintainer audit/profiling/live-check helpers
 ├── src/                       # CLI, provider, tool, session, skill, subagent, TUI code
@@ -212,6 +222,7 @@ See [Security notes](docs/features/security.md) and [Tools and safety model](doc
 Public Rust API compatibility is guarded in CI with `cargo semver-checks` on pull requests against base branch. New public exports should be intentional and covered by `tests/foundation.rs` or equivalent external-use evidence.
 
 - [Feature documentation](docs/features/)
+- [Eval harness](evals/magi-code-evals/README.md)
 - [Release checklist and update policy](docs/release.md)
 - [PRDs](docs/prd/)
 - [ADRs](docs/adr/)

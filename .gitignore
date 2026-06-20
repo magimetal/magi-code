@@ -36,3 +36,10 @@ secrets.json
 /.mc/
 /tmp/
 /temp/
+
+# Prompt-guidance eval harness local outputs
+evals/magi-code-evals/target/
+evals/magi-code-evals/reports/
+evals/magi-code-evals/fixtures/
+evals/magi-code-evals/prompt-fixtures/
+evals/magi-code-evals/config/*.local.*

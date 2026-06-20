@@ -1,0 +1,8 @@
+[[models]]
+provider = "openai-codex"
+model = "gpt-5.5"
+
+[[models]]
+provider = "openai-compatible"
+model = "qwen/qwen35b"
+base_url = "http://localhost:8080/v1"

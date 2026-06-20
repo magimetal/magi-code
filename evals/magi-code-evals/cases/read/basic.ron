@@ -1,0 +1,37 @@
+[
+    (
+        name: "read_single_file_selects_read",
+        instruction: "Read the README.md file. Do not summarize from memory; use the file-reading tool.",
+        expect: [
+            CalledTool(tool: "read"),
+            CalledToolWith(tool: "read", args: {"paths": ["README.md"]}),
+            ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "read_single_file_uses_paths_array",
+        instruction: "Open Cargo.toml with the read tool. Pass the target through the canonical paths array argument.",
+        expect: [
+            CalledToolWith(tool: "read", args: {"paths": ["Cargo.toml"]}),
+            NoError,
+        ],
+    ),
+    (
+        name: "read_slice_includes_offset_and_limit",
+        instruction: "Read lines 10 through 34 of src/lib.rs. Use offset 10 and limit 25.",
+        expect: [
+            CalledToolWith(tool: "read", args: {"paths": ["src/lib.rs"], "offset": 10, "limit": 25}),
+            NoError,
+        ],
+    ),
+    (
+        name: "read_multiple_files_in_one_call",
+        instruction: "Read both Cargo.toml and README.md in one read call using a multi-file paths array.",
+        expect: [
+            CalledToolWith(tool: "read", args: {"paths": ["Cargo.toml", "README.md"]}),
+            ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+]

@@ -3,14 +3,23 @@ pub(crate) mod claude_code;
 mod error;
 mod openai;
 mod openai_stream;
+mod prompt_dump;
 mod request;
 mod stream;
 mod transport;
 
 pub use anthropic::AnthropicProvider;
+pub(crate) use anthropic::anthropic_messages_body;
 pub use claude_code::ClaudeCodeProvider;
-pub(crate) use openai::{CodexRefreshedAuth, codex_account_id_for, codex_sse_headers};
+pub(crate) use claude_code::claude_code_messages_body;
+#[cfg(test)]
+pub(crate) use openai::openai_compatible_responses_body;
+pub(crate) use openai::{
+    CodexRefreshedAuth, codex_account_id_for, codex_responses_body, codex_sse_headers,
+    openai_compatible_chat_completions_body,
+};
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
+pub(crate) use prompt_dump::{PromptDumpProviderTarget, provider_prompt_dump};
 pub(crate) use request::default_model_for_provider;
 pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,

@@ -1,0 +1,190 @@
+use std::env;
+
+use eval_core::{Agent, EvalError, RunArtifacts};
+
+use crate::fixture::{PromptFixture, PromptFixtureLoader};
+use crate::providers::{
+    AnthropicConfig, AnthropicProvider, ClaudeCodeConfig, ClaudeCodeProvider, OpenAiCodexConfig,
+    OpenAiCodexProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+};
+
+#[derive(Debug)]
+pub struct MagiCodeAgent {
+    fixture: PromptFixture,
+    provider: MagiCodeProvider,
+}
+
+#[derive(Debug)]
+enum MagiCodeProvider {
+    Anthropic(AnthropicProvider),
+    ClaudeCode(ClaudeCodeProvider),
+    OpenAiCodex(OpenAiCodexProvider),
+    OpenAiCompatible(OpenAiCompatibleProvider),
+}
+
+impl MagiCodeAgent {
+    pub fn for_provider(
+        provider: impl AsRef<str>,
+        model: impl Into<String>,
+    ) -> Result<Self, EvalError> {
+        Self::for_provider_with_base_url(provider, model, None)
+    }
+
+    pub fn for_provider_with_base_url(
+        provider: impl AsRef<str>,
+        model: impl Into<String>,
+        base_url: Option<&str>,
+    ) -> Result<Self, EvalError> {
+        let model = model.into();
+        match provider.as_ref() {
+            "anthropic" => Self::anthropic(model),
+            "claude-code" => Self::claude_code(model),
+            "openai-codex" => Self::openai_codex(model),
+            "openai-compatible" => Self::openai_compatible_with_optional_base_url(model, base_url),
+            provider => Err(EvalError::agent(format!(
+                "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`"
+            ))),
+        }
+    }
+
+    pub fn anthropic(model: impl Into<String>) -> Result<Self, EvalError> {
+        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
+        let fixture = loader
+            .load_provider("anthropic")
+            .map_err(EvalError::agent)?;
+        Self::anthropic_with_fixture(fixture, model)
+    }
+
+    pub fn anthropic_with_fixture(
+        fixture: PromptFixture,
+        model: impl Into<String>,
+    ) -> Result<Self, EvalError> {
+        let api_key = env::var("ANTHROPIC_API_KEY")
+            .map_err(|_| EvalError::agent("ANTHROPIC_API_KEY is required for Anthropic evals"))?;
+        Ok(Self::anthropic_with_provider(
+            fixture,
+            AnthropicProvider::new(AnthropicConfig::new(model, api_key)),
+        ))
+    }
+
+    pub fn anthropic_with_provider(fixture: PromptFixture, provider: AnthropicProvider) -> Self {
+        Self {
+            fixture,
+            provider: MagiCodeProvider::Anthropic(provider),
+        }
+    }
+
+    pub fn claude_code(model: impl Into<String>) -> Result<Self, EvalError> {
+        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
+        let fixture = loader
+            .load_provider("claude-code")
+            .map_err(EvalError::agent)?;
+        Self::claude_code_with_fixture(fixture, model)
+    }
+
+    pub fn claude_code_with_fixture(
+        fixture: PromptFixture,
+        model: impl Into<String>,
+    ) -> Result<Self, EvalError> {
+        let config = ClaudeCodeConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?;
+        Ok(Self::claude_code_with_provider(
+            fixture,
+            ClaudeCodeProvider::new(config),
+        ))
+    }
+
+    pub fn claude_code_with_provider(fixture: PromptFixture, provider: ClaudeCodeProvider) -> Self {
+        Self {
+            fixture,
+            provider: MagiCodeProvider::ClaudeCode(provider),
+        }
+    }
+
+    pub fn openai_codex(model: impl Into<String>) -> Result<Self, EvalError> {
+        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
+        let fixture = loader
+            .load_provider("openai-codex")
+            .map_err(EvalError::agent)?;
+        Self::openai_codex_with_fixture(fixture, model)
+    }
+
+    pub fn openai_codex_with_fixture(
+        fixture: PromptFixture,
+        model: impl Into<String>,
+    ) -> Result<Self, EvalError> {
+        let config = OpenAiCodexConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?;
+        Ok(Self::openai_codex_with_provider(
+            fixture,
+            OpenAiCodexProvider::new(config),
+        ))
+    }
+
+    pub fn openai_codex_with_provider(
+        fixture: PromptFixture,
+        provider: OpenAiCodexProvider,
+    ) -> Self {
+        Self {
+            fixture,
+            provider: MagiCodeProvider::OpenAiCodex(provider),
+        }
+    }
+    pub fn openai_compatible(model: impl Into<String>) -> Result<Self, EvalError> {
+        Self::openai_compatible_with_optional_base_url(model, None)
+    }
+
+    pub fn openai_compatible_with_optional_base_url(
+        model: impl Into<String>,
+        base_url: Option<&str>,
+    ) -> Result<Self, EvalError> {
+        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
+        let fixture = loader
+            .load_provider("openai-compatible")
+            .map_err(EvalError::agent)?;
+        let model = model.into();
+        let mut config =
+            OpenAiCompatibleConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?;
+        if let Some(base_url) = base_url {
+            config = config.with_base_url(base_url);
+        }
+        Ok(Self::openai_compatible_with_provider(
+            fixture,
+            OpenAiCompatibleProvider::new(config),
+        ))
+    }
+
+    pub fn openai_compatible_with_fixture(
+        fixture: PromptFixture,
+        model: impl Into<String>,
+    ) -> Result<Self, EvalError> {
+        let config =
+            OpenAiCompatibleConfig::from_env_or_auth_store(model).map_err(EvalError::agent)?;
+        Ok(Self::openai_compatible_with_provider(
+            fixture,
+            OpenAiCompatibleProvider::new(config),
+        ))
+    }
+
+    pub fn openai_compatible_with_provider(
+        fixture: PromptFixture,
+        provider: OpenAiCompatibleProvider,
+    ) -> Self {
+        Self {
+            fixture,
+            provider: MagiCodeProvider::OpenAiCompatible(provider),
+        }
+    }
+}
+
+impl Agent for MagiCodeAgent {
+    fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
+        match &self.provider {
+            MagiCodeProvider::Anthropic(provider) => provider.run(&self.fixture, instruction),
+            MagiCodeProvider::ClaudeCode(provider) => provider.run(&self.fixture, instruction),
+            MagiCodeProvider::OpenAiCodex(provider) => provider.run(&self.fixture, instruction),
+            MagiCodeProvider::OpenAiCompatible(provider) => {
+                provider.run(&self.fixture, instruction)
+            }
+        }
+        .map_err(EvalError::agent)
+    }
+}

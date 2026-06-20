@@ -14,6 +14,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added `view_image` built-in tool: passes a local image path and prompt to a settings-configured vision model and returns the model's text response to the agent. Supports `anthropic` (Messages API), `claude-code` (direct Anthropic Messages with Claude Code OAuth/headers), `openai-codex` (Responses API with `input_image` blocks), `openai` (Responses API), and OpenAI-compatible custom providers (Chat Completions with `image_url` data URLs). Tool-internal blocking HTTP requests refresh OAuth tokens before use and never fall back to `selected_model`.
 
+- Added `--dump-prompt --provider <target>` CLI mode that outputs provider-ready prompt fixtures as JSON (`{ system_prompt, tools }`) for the prompt-guidance eval harness. Exits before session creation, provider calls, tool execution, or TUI startup. Supports all provider targets: `anthropic`, `openai`, `openai-compatible`, `openai-codex`, `claude-code`. Reads settings only; does not authenticate.
+
+- Added prompt-guidance eval harness (`evals/magi-code-evals/`) built on the published `eval-core` crate. Tests whether models emit the expected `magi-code` tool call when given the real runtime system prompt and provider-specific tool schemas in a single-turn call. Includes `MagiCodeAgent` implementing `eval_core::Agent`, four provider adapters (Anthropic, Claude Code, OpenAI Codex, OpenAI-compatible) with SSE parsing, 44 RON eval cases across all 11 built-in tools, model matrix runner with TOML config and comparison reports, mock EXA server, and comprehensive documentation.
+
 ### Changed
 
 - Upgraded dependency graph for reqwest 0.13, sha2 0.11, tiktoken-rs 0.12, dirs 6.0, latest ratatui-family crates, and current patch releases; added crate-local lowercase hex encoding for SHA-256 digest formatting compatibility.
@@ -26,7 +30,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
-- Added PRD-0063 (view_image tool), ADR-0042 (tool-internal vision HTTP requests), and implementation plan.
+- Added `evals/magi-code-evals/README.md` covering running evals, adding/modifying tool cases, adding models, running the matrix, available expectations, and security.
+- Added PRD-0063 (view_image tool), PRD-0064 (prompt-guidance eval harness), ADR-0042 (tool-internal vision HTTP requests), ADR-0043 (prompt-guidance eval harness architecture), and implementation plan.
 
 ## [0.37.0] - 2026-06-19
 

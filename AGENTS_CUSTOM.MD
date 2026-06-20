@@ -1,5 +1,21 @@
 # Agent Memory Project — Learnings
 
+## Prompt Dump Harness
+- `magi-code --dump-prompt` must use `src/agent/runner::new_parent_agent_with_subagent_profiles` so dumped system prompts include runtime prompt dir overrides, discovered AGENTS instructions, skills, and subagent profiles without creating sessions or providers.
+- Dump prompt mode must load settings with `read_settings(&paths)` only. Do not call `load_config_with_settings`/`EffectiveConfig::load` here because those read and validate `auth.json`; dump mode does not authenticate and must succeed even when `auth.json` permissions/content are invalid.
+- Provider-ready tool schema shapes are centralized in provider request body builders: Anthropic/Claude Code Messages use `{name, description, input_schema}`, OpenAI chat completions use `{type:"function", function:{...}}`, and Codex/Responses use direct tool definitions.
+- `openai-codex` auth in `auth.json` is provider-keyed under `"openai-codex"` as `{type:"oauth", access, refresh?, expires?, accountId}`; eval adapter can also accept `OPENAI_CODEX_ACCESS_TOKEN`/`MC_OPENAI_CODEX_ACCESS_TOKEN` plus `OPENAI_CODEX_ACCOUNT_ID`/`MC_OPENAI_CODEX_ACCOUNT_ID`.
+
+## Prompt-Guidance Eval Harness
+- `eval-core` 0.2 `RunArtifacts.transcript` is `Vec<serde_json::Value>`, not `Option<Value>`; use `.with_transcript(vec![...])` for eval harness provider summaries.
+- Phase 3 Anthropic eval adapter stays network-free in default tests by using a local `TcpListener` mock server and `MagiCodeAgent::anthropic_with_provider(...)` instead of mutating `ANTHROPIC_API_KEY` in tests.
+- `eval-core` 0.2 RON expectations use struct-style variant names: `CalledTool(tool: "read")`, `CalledToolWith(tool: "read", args: {...})`, `ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1))`, `CalledToolsInOrder(tools: [...])`, and `NoToolCalls`.
+- Claude Code eval adapter should read OAuth from `CLAUDE_CODE_ACCESS_TOKEN`/`MC_CLAUDE_CODE_ACCESS_TOKEN`, then `MC_CLAUDE_CODE_CREDENTIALS_PATH` or `~/.claude/.credentials.json`; runtime Claude Code credentials use `claudeAiOauth.accessToken` and Claude Code OAuth headers, not ambient Anthropic/OpenAI API keys.
+
+## magi-code Eval Harness
+- `run_cases_with_agent` emits shared progress output; integration tests that invoke it in multiple test functions should guard those calls with a process-local `Mutex` or run serially to avoid interleaved eval reporter state under Rust's default parallel test execution.
+- Matrix evals live in `evals/magi-code-evals/src/matrix.rs`; default matrix config is `evals/magi-code-evals/matrix.toml`, CLI entry is `magi-code-evals --matrix`, matrix flags are `--matrix-config`, `--matrix-cases`, and `--matrix-report`, and openai-compatible entries with `base_url` display as `foundry/<last-model-segment>` in comparison reports.
+
 ## Dependency Migration Notes
 - reqwest 0.13 uses `rustls` feature name instead of `rustls-tls`; blocking form posts need explicit `form` feature while JSON request/response paths need `json`.
 - sha2 0.11 digest output no longer implements `LowerHex`; use crate-local byte-to-hex helper before formatting SHA-256 digests.

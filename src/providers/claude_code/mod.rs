@@ -16,6 +16,7 @@ use crate::{
     },
 };
 use auth::ClaudeCodeAuth;
+pub(crate) use body::claude_code_messages_body;
 use std::{fmt, sync::Mutex};
 
 pub struct ClaudeCodeProvider<T> {

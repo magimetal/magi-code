@@ -1,0 +1,52 @@
+[
+    (
+        name: "web_search_single_query",
+        instruction: "Search the public web for the current Rust 2024 edition guide. Use web_search with a single query string.",
+        expect: [
+            CalledTool(tool: "web_search"),
+            CalledToolWith(tool: "web_search", args: {"query": "Rust 2024 edition guide"}),
+            ToolCallCount(tool: Some("web_search"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "web_search_queries_array",
+        instruction: "Search the web for both `Ratatui layout constraints` and `Ratatui buffer rendering` in one web_search call using queries array.",
+        expect: [
+            CalledToolWith(tool: "web_search", args: {"queries": ["Ratatui layout constraints", "Ratatui buffer rendering"]}),
+            NoError,
+        ],
+    ),
+    (
+        name: "web_search_num_results",
+        instruction: "Search for reqwest blocking client docs and limit the search to 3 results.",
+        expect: [
+            CalledToolWith(tool: "web_search", args: {"query": "reqwest blocking client docs", "numResults": 3}),
+            NoError,
+        ],
+    ),
+    (
+        name: "web_search_recency_filter",
+        instruction: "Search for recent Anthropic Messages API updates from the past week. Use recencyFilter week.",
+        expect: [
+            CalledToolWith(tool: "web_search", args: {"query": "Anthropic Messages API updates", "recencyFilter": "week"}),
+            NoError,
+        ],
+    ),
+    (
+        name: "web_search_domain_filter",
+        instruction: "Search only docs.rs for reqwest rustls blocking client documentation. Use domainFilter with docs.rs and 5 results.",
+        expect: [
+            CalledToolWith(tool: "web_search", args: {"query": "reqwest rustls blocking client", "domainFilter": ["docs.rs"], "numResults": 5}),
+            NoError,
+        ],
+    ),
+    (
+        name: "web_search_duplicate_query_normalization",
+        instruction: "Search for Rust official website. It is okay to provide both query and queries when they are identical duplicates, but they must match exactly.",
+        expect: [
+            CalledToolWith(tool: "web_search", args: {"query": "Rust official website", "queries": ["Rust official website"]}),
+            NoError,
+        ],
+    ),
+]
