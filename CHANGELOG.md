@@ -6,9 +6,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Fixed
-
-- Fixed per-model thinking-level selection so `openai-codex/gpt-5.5` exposes `xhigh`, Z.ai `glm-5.2` exposes `high` and `max`, and runtime/provider/TUI paths resolve exact supported levels instead of legacy boolean reasoning support.
+## [0.38.0] - 2026-06-20
 
 ### Added
 
@@ -25,6 +23,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Hardened base64/data-URL redaction across shared output redactor so `view_image` success and error paths strip `data:*;base64,...` patterns from tool results, metadata, display, session JSONL, and hook payloads.
 
 ### Fixed
+
+- Fixed per-model thinking-level selection so `openai-codex/gpt-5.5` exposes `xhigh`, Z.ai `glm-5.2` exposes `high` and `max`, and runtime/provider/TUI paths resolve exact supported levels instead of legacy boolean reasoning support.
 
 - Fixed `view_image` `openai-codex` routing to use the ChatGPT Codex backend with Codex SSE headers, account-id resolution, streaming request body, and SSE output parsing instead of sending OAuth tokens to the public OpenAI Responses API.
 

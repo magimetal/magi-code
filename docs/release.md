@@ -44,6 +44,30 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.38.0`
+
+`v0.38.0` is a minor release because it adds the `view_image` built-in tool and prompt-guidance eval harness, upgrades core dependencies, and ships focused provider/model fixes while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.38.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.38.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.38.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.38.0` changelog calls out:
+   - `view_image` can inspect local images through a settings-configured vision model across Anthropic, Claude Code, OpenAI Codex, OpenAI, and OpenAI-compatible custom providers.
+   - `view_image` refreshes OAuth tokens before tool-internal HTTP requests, never falls back to `selected_model`, and redacts base64/data URLs in outputs, sessions, metadata, and hooks.
+   - `--dump-prompt --provider <target>` outputs provider-ready prompt fixtures without sessions, providers, tools, TUI startup, or auth validation.
+   - The prompt-guidance eval harness covers real runtime prompts and tool schemas across provider adapters, eval cases, model matrix runs, and documentation.
+   - Dependency upgrades include reqwest 0.13, sha2 0.11, tiktoken-rs 0.12, dirs 6.0, ratatui-family crates, and current patch releases.
+   - Per-model thinking-level selection exposes exact supported levels for `openai-codex/gpt-5.5` and Z.ai `glm-5.2`.
+   - `view_image` `openai-codex` routing uses the ChatGPT Codex backend instead of the public OpenAI Responses API.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.38.0`.
+8. Publish a GitHub Release for `v0.38.0` using the changelog notes.
+
+Do not tag `v0.38.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.37.0`, or from a dirty working tree.
+
 ## Release `v0.37.0`
 
 `v0.37.0` is a minor release because it adds user-visible Mission Control steering during active turns and expands provider-visible hook context injection phases while preserving existing stable CLI/config/session behavior.
