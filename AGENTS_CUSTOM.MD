@@ -7,6 +7,7 @@
 ## magi-code Harness Command Execution
 - In this worktree, run verification commands from the repository cwd directly. Avoid shelling through `cd /Users/.../worktree-* && ...`; cwd-scope preflight rejects those absolute `cd` targets as unsafe.
 - `cargo test` output can exceed harness capture and trigger a BrokenPipe during test listing. If direct run fails with `io error when listing tests: Broken pipe`, rerun exact `cargo test` with stdout/stderr redirected to `/tmp/...log` and report exit status plus tail.
+- If raw `cargo test` emits enough test-list output to hit a harness broken pipe, rerun same command with output redirected to `/tmp/...log` and inspect tail/summary; `cargo test --quiet` also avoids provider-side output pipe failures.
 
 ## Git / Release Workflow
 - Git operations for commits, changelog, push, and PR creation should follow the `git-commit` skill contract with `--changelog`, `--push`, and `--create-pr` arguments. Do not force push.

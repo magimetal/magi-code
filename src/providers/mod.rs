@@ -9,18 +9,17 @@ mod transport;
 
 pub use anthropic::AnthropicProvider;
 pub use claude_code::ClaudeCodeProvider;
-pub(crate) use openai::CodexRefreshedAuth;
+pub(crate) use openai::{CodexRefreshedAuth, codex_account_id_for, codex_sse_headers};
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub(crate) use request::default_model_for_provider;
 pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
 };
+pub(crate) use stream::StreamParser;
 pub use stream::{ProviderEvent, ToolCall, Usage};
 pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
 
-#[cfg(test)]
-pub(crate) use stream::StreamParser;
 #[cfg(test)]
 pub(crate) use transport::dispatch_utf8_bytes;
 

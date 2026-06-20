@@ -16,6 +16,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Hardened base64/data-URL redaction across shared output redactor so `view_image` success and error paths strip `data:*;base64,...` patterns from tool results, metadata, display, session JSONL, and hook payloads.
 
+### Fixed
+
+- Fixed `view_image` `openai-codex` routing to use the ChatGPT Codex backend with Codex SSE headers, account-id resolution, streaming request body, and SSE output parsing instead of sending OAuth tokens to the public OpenAI Responses API.
+
 ### Documentation
 
 - Added PRD-0063 (view_image tool), ADR-0042 (tool-internal vision HTTP requests), and implementation plan.
