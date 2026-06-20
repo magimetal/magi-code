@@ -515,7 +515,7 @@ fn expected_prompt_cache_key_for_session_id(session_id: &str) -> String {
     use sha2::{Digest, Sha256};
 
     let digest = Sha256::digest(session_id.as_bytes());
-    format!("magi-code-session-{digest:x}")
+    format!("magi-code-session-{}", crate::hex::lower_hex(digest))
         .chars()
         .take("magi-code-session-".len() + 32)
         .collect()

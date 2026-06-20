@@ -12,6 +12,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Upgraded dependency graph for reqwest 0.13, sha2 0.11, tiktoken-rs 0.12, dirs 6.0, latest ratatui-family crates, and current patch releases; added crate-local lowercase hex encoding for SHA-256 digest formatting compatibility.
+
 - Hardened base64/data-URL redaction across shared output redactor so `view_image` success and error paths strip `data:*;base64,...` patterns from tool results, metadata, display, session JSONL, and hook payloads.
 
 ### Fixed
