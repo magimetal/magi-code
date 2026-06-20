@@ -1,6 +1,7 @@
 use super::capability::ToolCapability;
 
 const READ: &str = include_str!("../../prompts/tools/read.md");
+const VIEW_IMAGE: &str = include_str!("../../prompts/tools/view_image.md");
 const BASH: &str = include_str!("../../prompts/tools/bash.md");
 const BROWSER: &str = include_str!("../../prompts/tools/browser.md");
 const EDIT: &str = include_str!("../../prompts/tools/edit.md");
@@ -15,6 +16,7 @@ const CODE_SEARCH: &str = include_str!("../../prompts/tools/code_search.md");
 pub(super) fn get(tool: ToolCapability) -> &'static str {
     match tool {
         ToolCapability::Read => READ.trim(),
+        ToolCapability::ViewImage => VIEW_IMAGE.trim(),
         ToolCapability::Bash => BASH.trim(),
         ToolCapability::Browser => BROWSER.trim(),
         ToolCapability::Edit => EDIT.trim(),

@@ -9,6 +9,7 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             .collect::<Vec<_>>(),
         vec![
             contract::tool_name::READ,
+            contract::tool_name::VIEW_IMAGE,
             contract::tool_name::BASH,
             contract::tool_name::BROWSER,
             contract::tool_name::EDIT,

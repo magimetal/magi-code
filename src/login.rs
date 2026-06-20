@@ -388,6 +388,13 @@ pub(crate) fn login_openai_codex_with_controls(
 }
 
 pub(crate) fn codex_credential_from_store(paths: &McPaths) -> anyhow::Result<ProviderCredential> {
+    codex_credential_from_store_with_exchange(paths, refresh_token)
+}
+
+pub(crate) fn codex_credential_from_store_with_exchange(
+    paths: &McPaths,
+    exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
+) -> anyhow::Result<ProviderCredential> {
     let auth = config::read_auth(paths)?;
     let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
         anyhow::bail!("missing OAuth auth for provider 'openai-codex'; run /login openai-codex")
@@ -409,7 +416,7 @@ pub(crate) fn codex_credential_from_store(paths: &McPaths) -> anyhow::Result<Pro
     let refresh = refresh
         .filter(|value| !value.is_empty())
         .ok_or_else(|| anyhow::anyhow!(OPENAI_CODEX_RELOGIN_GUIDANCE))?;
-    let token = refresh_token(&refresh)?;
+    let token = exchange(&refresh)?;
     persist_token(paths, token.clone())?;
     Ok(ProviderCredential::OAuth {
         access: token.access,
@@ -625,11 +632,11 @@ fn parse_redirect_target(target: &str, expected_state: &str) -> anyhow::Result<S
 }
 
 #[derive(Debug, Clone)]
-struct NormalizedToken {
-    access: String,
-    refresh: Option<String>,
-    expires: Option<i64>,
-    account_id: String,
+pub(crate) struct NormalizedToken {
+    pub(crate) access: String,
+    pub(crate) refresh: Option<String>,
+    pub(crate) expires: Option<i64>,
+    pub(crate) account_id: String,
 }
 
 #[derive(Deserialize)]
@@ -654,7 +661,7 @@ fn exchange_code(attempt: &OAuthAttempt, code: &str) -> anyhow::Result<Normalize
     post_token_form(&body)
 }
 
-fn refresh_token(refresh: &str) -> anyhow::Result<NormalizedToken> {
+pub(crate) fn refresh_token(refresh: &str) -> anyhow::Result<NormalizedToken> {
     let body = [
         ("grant_type", "refresh_token"),
         ("client_id", OPENAI_CODEX_CLIENT_ID),
