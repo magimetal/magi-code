@@ -152,7 +152,8 @@ pub struct AgentSession {
     system_prompt: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
-    explicit_reasoning_supported: bool,
+    thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
 }
 
@@ -162,7 +163,8 @@ pub(crate) struct AgentSessionConfig {
     model: String,
     context_budget: ContextBudget,
     thinking_level: crate::thinking::ThinkingLevel,
-    explicit_reasoning_supported: bool,
+    thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    send_default_reasoning_summary: bool,
     context_cache_dir: Option<PathBuf>,
 }
 
@@ -173,7 +175,8 @@ impl AgentSessionConfig {
             model: normalize_agent_identifier(model.into(), "model"),
             context_budget: ContextBudget::default(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            explicit_reasoning_supported: false,
+            thinking_levels: crate::thinking::default_thinking_levels(),
+            send_default_reasoning_summary: false,
             context_cache_dir: None,
         }
     }
@@ -200,8 +203,18 @@ impl AgentSessionConfig {
         self
     }
 
-    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
-        self.explicit_reasoning_supported = supported;
+    pub(crate) fn with_thinking_levels(
+        mut self,
+        thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    ) -> Self {
+        self.thinking_levels = crate::thinking::normalize_thinking_levels(&thinking_levels);
+        self.thinking_level =
+            crate::thinking::resolve_thinking_level(&self.thinking_levels, self.thinking_level);
+        self
+    }
+
+    pub(crate) fn with_default_reasoning_summary(mut self, supported: bool) -> Self {
+        self.send_default_reasoning_summary = supported;
         self
     }
 }
@@ -406,7 +419,8 @@ impl AgentSession {
             system_prompt,
             context_budget: config.context_budget,
             thinking_level: config.thinking_level,
-            explicit_reasoning_supported: config.explicit_reasoning_supported,
+            thinking_levels: config.thinking_levels,
+            send_default_reasoning_summary: config.send_default_reasoning_summary,
             context_cache_dir: config.context_cache_dir,
         }
     }
@@ -417,7 +431,8 @@ impl AgentSession {
         let mut agent = self
             .with_provider_id(config.provider_id)
             .with_thinking_level(config.thinking_level)
-            .with_explicit_reasoning_support(config.explicit_reasoning_supported)
+            .with_thinking_levels(config.thinking_levels)
+            .with_default_reasoning_summary(config.send_default_reasoning_summary)
             .with_context_budget(config.context_budget);
         if let Some(cache_dir) = config.context_cache_dir {
             agent = agent.with_context_cache_dir(cache_dir);
@@ -467,8 +482,18 @@ impl AgentSession {
         self
     }
 
-    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
-        self.explicit_reasoning_supported = supported;
+    pub(crate) fn with_thinking_levels(
+        mut self,
+        thinking_levels: Vec<crate::thinking::ThinkingLevel>,
+    ) -> Self {
+        self.thinking_levels = crate::thinking::normalize_thinking_levels(&thinking_levels);
+        self.thinking_level =
+            crate::thinking::resolve_thinking_level(&self.thinking_levels, self.thinking_level);
+        self
+    }
+
+    pub(crate) fn with_default_reasoning_summary(mut self, supported: bool) -> Self {
+        self.send_default_reasoning_summary = supported;
         self
     }
 
@@ -476,10 +501,8 @@ impl AgentSession {
         mut self,
         thinking_level: crate::thinking::ThinkingLevel,
     ) -> Self {
-        self.thinking_level = crate::thinking::resolve_thinking_level_for_support(
-            self.explicit_reasoning_supported,
-            thinking_level,
-        );
+        self.thinking_level =
+            crate::thinking::resolve_thinking_level(&self.thinking_levels, thinking_level);
         self
     }
 
@@ -487,17 +510,18 @@ impl AgentSession {
         self,
         provider_id: impl Into<String>,
         model: impl Into<String>,
-        explicit_reasoning_supported: bool,
+        thinking_levels: Vec<crate::thinking::ThinkingLevel>,
         thinking_level: Option<crate::thinking::ThinkingLevel>,
     ) -> Self {
         let selected_thinking = thinking_level.unwrap_or(self.thinking_level);
+        let send_default_reasoning_summary = thinking_levels.len() > 1;
+        let effective_thinking =
+            crate::thinking::resolve_thinking_level(&thinking_levels, selected_thinking);
         self.with_provider_id(provider_id)
             .with_model(model)
-            .with_explicit_reasoning_support(explicit_reasoning_supported)
-            .with_thinking_level(crate::thinking::resolve_thinking_level_for_support(
-                explicit_reasoning_supported,
-                selected_thinking,
-            ))
+            .with_thinking_levels(thinking_levels)
+            .with_default_reasoning_summary(send_default_reasoning_summary)
+            .with_thinking_level(effective_thinking)
     }
 
     // Retained for crate-internal compatibility tests around simple print-mode runs;
@@ -908,7 +932,7 @@ impl AgentSession {
             .unwrap_or(true);
         let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
-            .with_explicit_reasoning_support(self.explicit_reasoning_supported)
+            .with_default_reasoning_summary(self.send_default_reasoning_summary)
             .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled);
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
@@ -936,7 +960,7 @@ impl AgentSession {
             turn_items,
         )
         .with_thinking_level(self.thinking_level)
-        .with_explicit_reasoning_support(self.explicit_reasoning_supported)
+        .with_default_reasoning_summary(self.send_default_reasoning_summary)
         .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled);
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);

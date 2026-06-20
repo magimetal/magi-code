@@ -647,7 +647,7 @@ fn apply_action(
         }
         TuiAction::CycleThinkingLevel => {
             if let Some(next) = state.next_thinking_level() {
-                state.refresh_thinking_levels(next);
+                state.refresh_thinking_levels(next, state.thinking_levels.clone());
                 return InputAction::ThinkingLevelSelectionChanged(next);
             }
             state.status = "thinking level is not configurable for this model".to_string();
@@ -3064,10 +3064,13 @@ mod tests {
             input: "draft".to_string(),
             prompt_cursor: "draft".len(),
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-            supports_reasoning_effort: true,
+            thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
             ..Default::default()
         };
-        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Default);
+        state.refresh_thinking_levels(
+            crate::thinking::ThinkingLevel::Default,
+            state.thinking_levels.clone(),
+        );
 
         assert_eq!(
             handle_key(key(KeyCode::Char('t')), &mut state),
@@ -3156,7 +3159,10 @@ mod tests {
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
             ..Default::default()
         };
-        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
+        state.refresh_thinking_levels(
+            crate::thinking::ThinkingLevel::High,
+            state.thinking_levels.clone(),
+        );
 
         assert_eq!(
             handle_key(
@@ -3180,10 +3186,13 @@ mod tests {
             model: "gpt-5".to_string(),
             input: "draft".to_string(),
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-            supports_reasoning_effort: true,
+            thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
             ..Default::default()
         };
-        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::Default);
+        state.refresh_thinking_levels(
+            crate::thinking::ThinkingLevel::Default,
+            state.thinking_levels.clone(),
+        );
 
         assert_eq!(
             handle_key(
@@ -3207,10 +3216,13 @@ mod tests {
             model: "gpt-5".to_string(),
             input: "draft".to_string(),
             focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-            supports_reasoning_effort: false,
+            thinking_levels: vec![crate::thinking::ThinkingLevel::Default],
             ..Default::default()
         };
-        state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
+        state.refresh_thinking_levels(
+            crate::thinking::ThinkingLevel::High,
+            state.thinking_levels.clone(),
+        );
 
         assert_eq!(
             handle_key(

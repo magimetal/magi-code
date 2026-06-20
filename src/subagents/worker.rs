@@ -291,7 +291,7 @@ pub(super) fn child_agent_with_profile_overrides(
             model: model.model.clone(),
         };
         provider = (override_context.resolve_provider)(&selection, cwd)?;
-        let reasoning_supported = subagent_model_supports_reasoning(
+        let thinking_levels = subagent_model_thinking_levels(
             &override_context.paths,
             &selection.provider,
             &selection.model,
@@ -299,7 +299,7 @@ pub(super) fn child_agent_with_profile_overrides(
         agent = agent.with_provider_model_reasoning(
             selection.provider,
             selection.model,
-            reasoning_supported,
+            thinking_levels,
             profile.reasoning,
         );
     } else if let Some(reasoning) = profile.reasoning {
@@ -308,13 +308,13 @@ pub(super) fn child_agent_with_profile_overrides(
     Ok(ChildAgentRun { agent, provider })
 }
 
-pub(super) fn subagent_model_supports_reasoning(
+pub(super) fn subagent_model_thinking_levels(
     paths: &crate::config::McPaths,
     provider: &str,
     model: &str,
-) -> bool {
-    crate::model_catalog::cached_model_supports_reasoning_effort(paths, provider, model)
-        .unwrap_or_else(|| crate::thinking::supports_explicit_reasoning(provider, model))
+) -> Vec<crate::thinking::ThinkingLevel> {
+    let cached = crate::model_catalog::cached_model_thinking_levels(paths, provider, model);
+    crate::thinking::available_thinking_levels(provider, model, cached.as_deref())
 }
 
 pub(super) fn subagent_prompt(id: &str, task: &SubagentTask) -> String {

@@ -61,6 +61,10 @@
 - Baseline docs: `docs/features/cpu-benchmark-history.md#render-pipeline-history`; workflow docs: `docs/features/cpu-hotspot-profiling.md#mission-control-render-pipeline`.
 - TestBackend baseline records process-side render/diff only; stdout/write/flush are 0. Do not claim real-TTY validation unless a real stdout terminal run is explicitly captured.
 
+## magi-code Model Thinking Levels
+- Exact reasoning capability source is `src/thinking.rs::available_thinking_levels(provider, model, catalog_levels)`. Do not reintroduce bool plumbing in runner/TUI/provider bodies.
+- Built-ins: `openai-codex/gpt-5.5` = `default|low|medium|high|xhigh`; `zai/glm-5.2` = `default|high|max`; older `openai-codex` `gpt-5*`/`o*` = `default|low|medium|high`; unsupported = `default` only.
+
 ## The Three Sub-Problems → Hook Mapping
 - Automatic relevance → pre-hook activates HDC graph, injects above-threshold memories
 - Automatic capture → post-hook observes action+result, updates graph via VSA binding

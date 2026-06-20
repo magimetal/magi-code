@@ -409,18 +409,19 @@ fn run_provider_once_streaming_inner(
         selected_custom_provider,
     );
     let model = selection.model.clone();
-    let reasoning_supported = crate::model_catalog::cached_model_supports_reasoning_effort(
+    let cached_thinking_levels = crate::model_catalog::cached_model_thinking_levels(
         &config.paths,
         &selection.provider,
         &selection.model,
-    )
-    .unwrap_or_else(|| {
-        crate::thinking::supports_explicit_reasoning(&selection.provider, &selection.model)
-    });
-    let thinking_level = crate::thinking::resolve_thinking_level_for_support(
-        reasoning_supported,
-        config.thinking_level,
     );
+    let thinking_levels = crate::thinking::available_thinking_levels(
+        &selection.provider,
+        &selection.model,
+        cached_thinking_levels.as_deref(),
+    );
+    let thinking_level =
+        crate::thinking::resolve_thinking_level(&thinking_levels, config.thinking_level);
+    let send_default_reasoning_summary = thinking_levels.len() > 1;
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
     let subagent_profiles_prompt = crate::subagents::profiles::render_subagent_profiles_prompt(
@@ -429,7 +430,8 @@ fn run_provider_once_streaming_inner(
     )?;
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
         .with_thinking_level(thinking_level)
-        .with_explicit_reasoning_support(reasoning_supported)
+        .with_thinking_levels(thinking_levels)
+        .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget)
         .with_context_cache_dir(config.paths.cache.clone());
     let agent = AgentSession::new_with_prompt_dir(
