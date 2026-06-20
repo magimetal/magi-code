@@ -17,6 +17,7 @@ use std::{
 };
 
 mod diagnostics;
+mod dump_prompt;
 mod interactive;
 mod print;
 
@@ -94,6 +95,12 @@ pub struct CliArgs {
     )]
     pub tui_experimental: bool,
 
+    #[arg(
+        long,
+        help = "Print provider-ready runtime system prompt and tool schemas as JSON, then exit"
+    )]
+    pub dump_prompt: bool,
+
     #[arg(long, help = "Override model name")]
     pub model: Option<String>,
 
@@ -127,6 +134,15 @@ pub fn run(args: CliArgs) -> Result<()> {
     }
 
     let cwd = env::current_dir()?;
+    if args.dump_prompt {
+        validate_dump_prompt_launch(&args)?;
+        let provider = args.provider.as_deref().expect("validated dump provider");
+        let target = provider.parse()?;
+        let paths = McPaths::resolve()?;
+        let stdout = io::stdout();
+        let mut writer = stdout.lock();
+        return dump_prompt::run_dump_prompt(&mut writer, paths, &cwd, target);
+    }
     validate_tui_launch(&args)?;
     if args.api_key.is_some() {
         eprintln!(
@@ -229,6 +245,11 @@ fn validate_update_launch(args: &CliArgs) -> Result<()> {
     if !args.update {
         return Ok(());
     }
+    if args.dump_prompt {
+        anyhow::bail!(
+            "--update cannot be combined with --dump-prompt; use one mode per invocation"
+        );
+    }
     if args.print {
         anyhow::bail!("--update cannot be combined with --print; use one mode per invocation");
     }
@@ -271,6 +292,54 @@ fn validate_update_launch(args: &CliArgs) -> Result<()> {
         anyhow::bail!(
             "--update does not accept trailing PROMPT arguments; run only `magi-code --update`"
         );
+    }
+    Ok(())
+}
+
+fn validate_dump_prompt_launch(args: &CliArgs) -> Result<()> {
+    if !args.dump_prompt {
+        return Ok(());
+    }
+    if args.provider.is_none() {
+        anyhow::bail!(
+            "--dump-prompt requires --provider with one of: anthropic, openai, openai-compatible, openai-codex, claude-code"
+        );
+    }
+    if args.print {
+        anyhow::bail!("--dump-prompt cannot be combined with --print; use one mode per invocation");
+    }
+    if args.tui || args.tui_experimental {
+        anyhow::bail!(
+            "--dump-prompt cannot be combined with --tui or --tui-experimental; use one mode per invocation"
+        );
+    }
+    if args.continue_session {
+        anyhow::bail!(
+            "--dump-prompt cannot be combined with --continue; dump mode never attaches to sessions"
+        );
+    }
+    if args.resume.is_some() {
+        anyhow::bail!(
+            "--dump-prompt cannot be combined with --resume; dump mode never attaches to sessions"
+        );
+    }
+    if args.no_session {
+        anyhow::bail!(
+            "--dump-prompt cannot be combined with --no-session; dump mode never creates sessions"
+        );
+    }
+    if args.model.is_some() {
+        anyhow::bail!(
+            "--dump-prompt cannot be combined with --model; provider schema target is selected by --provider"
+        );
+    }
+    if args.api_key.is_some() {
+        anyhow::bail!(
+            "--dump-prompt cannot be combined with --api-key; dump mode does not authenticate"
+        );
+    }
+    if !args.prompt.is_empty() {
+        anyhow::bail!("--dump-prompt does not accept trailing PROMPT arguments");
     }
     Ok(())
 }

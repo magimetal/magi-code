@@ -6,6 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `--dump-prompt --provider <target>` CLI mode that outputs provider-ready prompt fixtures as JSON (`{ system_prompt, tools }`) for the prompt-guidance eval harness. Exits before session creation, provider calls, tool execution, or TUI startup. Supports all provider targets: `anthropic`, `openai`, `openai-compatible`, `openai-codex`, `claude-code`. Reads settings only; does not authenticate.
+
+- Added prompt-guidance eval harness (`evals/magi-code-evals/`) built on the published `eval-core` crate. Tests whether models emit the expected `magi-code` tool call when given the real runtime system prompt and provider-specific tool schemas in a single-turn call. Includes `MagiCodeAgent` implementing `eval_core::Agent`, four provider adapters (Anthropic, Claude Code, OpenAI Codex, OpenAI-compatible) with SSE parsing, 44 RON eval cases across all 11 built-in tools, model matrix runner with TOML config and comparison reports, mock EXA server, and comprehensive documentation.
+
+### Documentation
+
+- Added `evals/magi-code-evals/README.md` covering running evals, adding/modifying tool cases, adding models, running the matrix, available expectations, and security.
+- Added PRD-0063 and ADR-0043 for the prompt-guidance eval harness.
+
 ## [0.37.0] - 2026-06-19
 
 ### Added

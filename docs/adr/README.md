@@ -108,3 +108,5 @@ Maintain in `docs/adr/README.md`:
 | 0039 | Defer Cargo-Vet Adoption | Accepted | 2026-06-14 |
 | 0040 | Remove TachyonFX from Mission Control | Accepted | 2026-06-14 |
 | 0041 | Opt-in Hook Provider Context Injection | Accepted | 2026-06-17 |
+| 0042 | after_assistant and after_reasoning Hook Phases | Accepted | 2026-06-14 |
+| 0043 | Prompt-Guidance Eval Harness Architecture | Accepted | 2026-06-20 |

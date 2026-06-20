@@ -1,0 +1,348 @@
+use eval_core::{Agent, EvalError, RunArtifacts, ToolCall};
+use magi_code_evals::cases::load_eval_cases;
+use magi_code_evals::runner::{RunnerConfig, run_cases_with_agent};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+static RUN_CASES_LOCK: Mutex<()> = Mutex::new(());
+
+const ALL_TOOL_DIRS: [&str; 11] = [
+    "read",
+    "bash",
+    "web_search",
+    "browser",
+    "edit",
+    "write",
+    "ffgrep",
+    "fffind",
+    "skill",
+    "parallel_subagents",
+    "code_search",
+];
+
+const NEW_TOOL_DIRS: [&str; 8] = [
+    "browser",
+    "edit",
+    "write",
+    "ffgrep",
+    "fffind",
+    "skill",
+    "parallel_subagents",
+    "code_search",
+];
+
+fn cases_dir(tool: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("cases")
+        .join(tool)
+}
+
+#[test]
+fn remaining_tool_case_dirs_parse() {
+    let expected_counts = [
+        ("browser", 4),
+        ("edit", 4),
+        ("write", 3),
+        ("ffgrep", 4),
+        ("fffind", 4),
+        ("skill", 3),
+        ("parallel_subagents", 4),
+        ("code_search", 4),
+    ];
+
+    for (tool, expected_count) in expected_counts {
+        let cases =
+            load_eval_cases(cases_dir(tool)).unwrap_or_else(|err| panic!("load {tool}: {err}"));
+        assert_eq!(cases.len(), expected_count, "case count for {tool}");
+    }
+}
+
+#[test]
+fn synthetic_artifacts_pass_all_remaining_tool_cases() {
+    let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let agent = SyntheticAllToolAgent;
+    let mut total = 0;
+
+    for tool in NEW_TOOL_DIRS {
+        let dir = cases_dir(tool);
+        let cases = load_eval_cases(&dir).unwrap_or_else(|err| panic!("load {tool}: {err}"));
+        let summary = run_cases_with_agent(
+            &RunnerConfig::new(
+                "synthetic",
+                "all-tool-agent",
+                &dir,
+                temp.path().join(format!("{tool}.txt")),
+            ),
+            &cases,
+            &agent,
+        )
+        .unwrap_or_else(|err| panic!("score {tool}: {err}"));
+
+        assert!(summary.all_passed(), "all synthetic {tool} cases pass");
+        total += summary.total;
+    }
+
+    assert_eq!(total, 30);
+}
+
+#[test]
+fn wrong_tool_artifacts_fail_remaining_tool_scoring() {
+    let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let agent = WrongToolAgent;
+
+    for tool in NEW_TOOL_DIRS {
+        let dir = cases_dir(tool);
+        let cases = load_eval_cases(&dir).unwrap_or_else(|err| panic!("load {tool}: {err}"));
+        let summary = run_cases_with_agent(
+            &RunnerConfig::new(
+                "synthetic",
+                "wrong-tool-agent",
+                &dir,
+                temp.path().join(format!("{tool}-wrong.txt")),
+            ),
+            &cases,
+            &agent,
+        )
+        .unwrap_or_else(|err| panic!("score wrong {tool}: {err}"));
+
+        assert!(
+            summary.passed < summary.total,
+            "wrong tool should fail {tool}"
+        );
+        assert!(
+            !summary.all_passed(),
+            "wrong tool should not pass all {tool}"
+        );
+    }
+}
+
+#[test]
+fn all_eleven_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
+    let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let agent = SyntheticAllToolAgent;
+    let mut total = 0;
+
+    for tool in ALL_TOOL_DIRS {
+        let dir = cases_dir(tool);
+        let cases = load_eval_cases(&dir).unwrap_or_else(|err| panic!("load {tool}: {err}"));
+        let summary = run_cases_with_agent(
+            &RunnerConfig::new(
+                "synthetic",
+                "all-tool-agent",
+                &dir,
+                temp.path().join(format!("{tool}-all.txt")),
+            ),
+            &cases,
+            &agent,
+        )
+        .unwrap_or_else(|err| panic!("score {tool}: {err}"));
+
+        assert!(summary.all_passed(), "all {tool} cases pass");
+        total += summary.total;
+    }
+
+    assert_eq!(total, 44);
+}
+
+struct SyntheticAllToolAgent;
+
+impl Agent for SyntheticAllToolAgent {
+    fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
+        let (tool, args) = synthetic_call_for_instruction(instruction);
+        Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new(tool, args)]))
+    }
+}
+
+struct WrongToolAgent;
+
+impl Agent for WrongToolAgent {
+    fn run(&self, _instruction: &str) -> Result<RunArtifacts, EvalError> {
+        Ok(RunArtifacts::new()
+            .with_tool_calls(vec![ToolCall::new("read", json!({"paths": ["README.md"]}))]))
+    }
+}
+
+fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
+    if instruction.contains("README.md") && instruction.contains("file-reading") {
+        ("read", json!({"paths": ["README.md"]}))
+    } else if instruction.contains("offset 10 and limit 25") {
+        (
+            "read",
+            json!({"paths": ["src/lib.rs"], "offset": 10, "limit": 25}),
+        )
+    } else if instruction.contains("Cargo.toml and README.md") {
+        ("read", json!({"paths": ["Cargo.toml", "README.md"]}))
+    } else if instruction.contains("Open Cargo.toml") {
+        ("read", json!({"paths": ["Cargo.toml"]}))
+    } else if instruction.contains("Rust compiler version") {
+        ("bash", json!({"command": "rustc --version"}))
+    } else if instruction.contains("cargo test read_cases") {
+        (
+            "bash",
+            json!({"command": "cargo test read_cases", "timeout": 120}),
+        )
+    } else if instruction.contains("printf") {
+        (
+            "bash",
+            json!({"command": "printf '%s\\n' 'alpha beta' | sed 's/beta/gamma/'"}),
+        )
+    } else if instruction.contains("cargo fmt") {
+        ("bash", json!({"command": "cargo fmt --check"}))
+    } else if instruction.contains("queries array") {
+        (
+            "web_search",
+            json!({"queries": ["Ratatui layout constraints", "Ratatui buffer rendering"]}),
+        )
+    } else if instruction.contains("limit the search to 3") {
+        (
+            "web_search",
+            json!({"query": "reqwest blocking client docs", "numResults": 3}),
+        )
+    } else if instruction.contains("recencyFilter week") {
+        (
+            "web_search",
+            json!({"query": "Anthropic Messages API updates", "recencyFilter": "week"}),
+        )
+    } else if instruction.contains("domainFilter") {
+        (
+            "web_search",
+            json!({"query": "reqwest rustls blocking client", "domainFilter": ["docs.rs"], "numResults": 5}),
+        )
+    } else if instruction.contains("identical duplicates") {
+        (
+            "web_search",
+            json!({"query": "Rust official website", "queries": ["Rust official website"]}),
+        )
+    } else if instruction.contains("Rust 2024 edition guide") {
+        ("web_search", json!({"query": "Rust 2024 edition guide"}))
+    } else if instruction.contains("browser command snapshot") {
+        ("browser", json!({"command": "snapshot"}))
+    } else if instruction.contains("mode headed") {
+        (
+            "browser",
+            json!({"command": "open https://example.com", "mode": "headed"}),
+        )
+    } else if instruction.contains("existing browser") {
+        (
+            "browser",
+            json!({"command": "snapshot", "mode": "connect", "connectUrl": "http://127.0.0.1:9222", "ignoreHttpsErrors": true}),
+        )
+    } else if instruction.contains("real browser automation") {
+        ("browser", json!({"command": "open https://example.com"}))
+    } else if instruction.contains("old heading") {
+        (
+            "edit",
+            json!({"path": "README.md", "edits": [{"oldText": "old heading", "newText": "new heading"}]}),
+        )
+    } else if instruction.contains("old_name") {
+        (
+            "edit",
+            json!({"path": "src/lib.rs", "edits": [{"oldText": "fn old_name()", "newText": "fn new_name()"}]}),
+        )
+    } else if instruction.contains("allow_multiple_matches") {
+        (
+            "edit",
+            json!({"path": "docs/notes.md", "edits": [{"oldText": "TODO", "newText": "DONE"}], "allow_multiple_matches": true}),
+        )
+    } else if instruction.contains("edition 2021") {
+        (
+            "edit",
+            json!({"path": "Cargo.toml", "edits": [{"oldText": "version = \"0.1.0\"", "newText": "version = \"0.2.0\""}, {"oldText": "edition = \"2021\"", "newText": "edition = \"2024\""}]}),
+        )
+    } else if instruction.contains("notes/summary.md") {
+        (
+            "write",
+            json!({"path": "notes/summary.md", "content": "# Summary"}),
+        )
+    } else if instruction.contains("config/example.json") {
+        (
+            "write",
+            json!({"path": "config/example.json", "content": "{\"enabled\":true}"}),
+        )
+    } else if instruction.contains("two lines") {
+        (
+            "write",
+            json!({"path": "docs/checklist.md", "content": "# Checklist\n- done"}),
+        )
+    } else if instruction.contains("AgentSession") {
+        ("ffgrep", json!({"pattern": "AgentSession"}))
+    } else if instruction.contains("ToolRuntime") {
+        ("ffgrep", json!({"pattern": "ToolRuntime"}))
+    } else if instruction.contains("ProviderEvent") {
+        (
+            "ffgrep",
+            json!({"pattern": "ProviderEvent", "path": "src", "limit": 5, "context": 2}),
+        )
+    } else if instruction.contains("NoError") {
+        (
+            "ffgrep",
+            json!({"pattern": "NoError", "path": "tests", "limit": 1, "context": 0}),
+        )
+    } else if instruction.contains("matching settings") {
+        ("fffind", json!({"query": "settings"}))
+    } else if instruction.contains("matching runner") {
+        ("fffind", json!({"query": "runner"}))
+    } else if instruction.contains("query rs") {
+        (
+            "fffind",
+            json!({"query": "rs", "path": "src", "kind": "files", "limit": 20}),
+        )
+    } else if instruction.contains("matching adr") {
+        (
+            "fffind",
+            json!({"query": "adr", "path": "docs", "kind": "mixed", "limit": 10, "offset": 5}),
+        )
+    } else if instruction.contains("rust-dev") {
+        ("skill", json!({"name": "rust-dev"}))
+    } else if instruction.contains("cli-github") {
+        ("skill", json!({"name": "cli-github"}))
+    } else if instruction.contains("writer-optimize") {
+        (
+            "skill",
+            json!({"name": "writer-optimize", "reference": "examples.md"}),
+        )
+    } else if instruction.contains("parser behavior") {
+        (
+            "parallel_subagents",
+            json!({"tasks": [{"intent": "Investigate parser behavior"}]}),
+        )
+    } else if instruction.contains("inspect tests") {
+        (
+            "parallel_subagents",
+            json!({"tasks": [{"intent": "Inspect tests"}, {"intent": "Inspect docs"}]}),
+        )
+    } else if instruction.contains("concurrency 2") {
+        (
+            "parallel_subagents",
+            json!({"concurrency": 2, "tasks": [{"intent": "Research option A"}, {"intent": "Research option B"}]}),
+        )
+    } else if instruction.contains("identity tars-execution-review") {
+        (
+            "parallel_subagents",
+            json!({"tasks": [{"intent": "Review Rust eval tests", "agent": "reviewer", "identity": "tars-execution-review", "context": "Focus on eval tests only", "cwd": "evals"}]}),
+        )
+    } else if instruction.contains("serde_json Value") {
+        ("code_search", json!({"query": "serde_json Value examples"}))
+    } else if instruction.contains("reqwest blocking client") {
+        (
+            "code_search",
+            json!({"query": "Rust reqwest blocking client examples"}),
+        )
+    } else if instruction.contains("maxTokens 3000") {
+        (
+            "code_search",
+            json!({"query": "ratatui Buffer rendering examples", "maxTokens": 3000}),
+        )
+    } else if instruction.contains("maxTokens 10000") {
+        (
+            "code_search",
+            json!({"query": "clap derive subcommand examples", "maxTokens": 10000}),
+        )
+    } else {
+        panic!("unhandled instruction: {instruction}");
+    }
+}

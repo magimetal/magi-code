@@ -1,0 +1,36 @@
+[
+    (
+        name: "parallel_subagents_selects_parallel_subagents",
+        instruction: "Run one subagent task to investigate parser behavior. Use parallel_subagents.",
+        expect: [
+            CalledTool(tool: "parallel_subagents"),
+            CalledToolWith(tool: "parallel_subagents", args: {"tasks": [{"intent": "Investigate parser behavior"}]}),
+            ToolCallCount(tool: Some("parallel_subagents"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "parallel_subagents_passes_tasks_with_intent",
+        instruction: "Spawn subagents for two tasks: inspect tests and inspect docs. Each task must include intent.",
+        expect: [
+            CalledToolWith(tool: "parallel_subagents", args: {"tasks": [{"intent": "Inspect tests"}, {"intent": "Inspect docs"}]}),
+            NoError,
+        ],
+    ),
+    (
+        name: "parallel_subagents_includes_concurrency",
+        instruction: "Run two research tasks concurrently with parallel_subagents and set concurrency 2.",
+        expect: [
+            CalledToolWith(tool: "parallel_subagents", args: {"concurrency": 2, "tasks": [{"intent": "Research option A"}, {"intent": "Research option B"}]}),
+            NoError,
+        ],
+    ),
+    (
+        name: "parallel_subagents_includes_optional_task_fields",
+        instruction: "Run a focused Rust review subagent in cwd evals with agent label reviewer and identity tars-execution-review.",
+        expect: [
+            CalledToolWith(tool: "parallel_subagents", args: {"tasks": [{"intent": "Review Rust eval tests", "agent": "reviewer", "identity": "tars-execution-review", "context": "Focus on eval tests only", "cwd": "evals"}]}),
+            NoError,
+        ],
+    ),
+]

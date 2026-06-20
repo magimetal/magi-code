@@ -278,7 +278,7 @@ fn build_mvp_tool_definitions_without_parallel_subagents_json() -> Value {
     build_tool_definitions_json(false)
 }
 
-pub fn mvp_tool_definitions_json() -> Value {
+pub(crate) fn mvp_tool_definitions_json() -> Value {
     MVP_TOOL_DEFINITIONS_JSON
         .get_or_init(build_mvp_tool_definitions_json)
         .clone()

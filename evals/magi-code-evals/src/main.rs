@@ -1,0 +1,114 @@
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use magi_code_evals::matrix::{MatrixRunnerConfig, run_matrix};
+use magi_code_evals::runner::{RunnerConfig, run_eval};
+
+enum CommandConfig {
+    Single(RunnerConfig),
+    Matrix(MatrixRunnerConfig),
+}
+
+fn main() -> ExitCode {
+    match parse_args().and_then(run_command) {
+        Ok(CommandSummary::Single(summary)) => {
+            println!(
+                "report: {} (passed {}/{})",
+                summary.report_path.display(),
+                summary.passed,
+                summary.total
+            );
+            if summary.all_passed() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        Ok(CommandSummary::Matrix(report_path)) => {
+            println!("matrix report: {}", report_path.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+enum CommandSummary {
+    Single(magi_code_evals::runner::RunnerSummary),
+    Matrix(PathBuf),
+}
+
+fn run_command(config: CommandConfig) -> Result<CommandSummary, String> {
+    match config {
+        CommandConfig::Single(config) => run_eval(&config)
+            .map(CommandSummary::Single)
+            .map_err(|error| error.to_string()),
+        CommandConfig::Matrix(config) => {
+            run_matrix(&config).map_err(|error| error.to_string())?;
+            Ok(CommandSummary::Matrix(config.report_path))
+        }
+    }
+}
+
+fn parse_args() -> Result<CommandConfig, String> {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut provider = "anthropic".to_owned();
+    let mut model = "claude-sonnet-4-20250514".to_owned();
+    let mut cases = manifest_dir.join("cases/read");
+    let mut report = manifest_dir.join("reports/read.txt");
+    let mut matrix_path = manifest_dir.join("matrix.toml");
+    let mut matrix_cases_root = manifest_dir.join("cases");
+    let mut matrix_report = manifest_dir.join("reports/model-comparison.txt");
+    let mut matrix_mode = false;
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                print_help();
+                std::process::exit(0);
+            }
+            "--matrix" => matrix_mode = true,
+            "--matrix-config" => {
+                matrix_path = PathBuf::from(next_value(&mut args, "--matrix-config")?)
+            }
+            "--matrix-cases" => {
+                matrix_cases_root = PathBuf::from(next_value(&mut args, "--matrix-cases")?)
+            }
+            "--matrix-report" => {
+                matrix_report = PathBuf::from(next_value(&mut args, "--matrix-report")?)
+            }
+            "--provider" => provider = next_value(&mut args, "--provider")?,
+            "--model" => model = next_value(&mut args, "--model")?,
+            "--cases" => cases = PathBuf::from(next_value(&mut args, "--cases")?),
+            "--report" => report = PathBuf::from(next_value(&mut args, "--report")?),
+            unknown => return Err(format!("unknown argument `{unknown}`")),
+        }
+    }
+
+    if matrix_mode {
+        Ok(CommandConfig::Matrix(MatrixRunnerConfig::new(
+            matrix_path,
+            matrix_cases_root,
+            matrix_report,
+        )))
+    } else {
+        Ok(CommandConfig::Single(RunnerConfig::new(
+            provider, model, cases, report,
+        )))
+    }
+}
+
+fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
+    args.next()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn print_help() {
+    println!(
+        "magi-code-evals\n\nUsage: magi-code-evals [OPTIONS]\n\nOptions:\n  --matrix               Run model matrix from matrix.toml\n  --matrix-config <PATH> Matrix TOML path (default: matrix.toml)\n  --matrix-cases <DIR>   Root containing tool case directories (default: cases)\n  --matrix-report <PATH> Comparison report output path (default: reports/model-comparison.txt)\n  --provider <PROVIDER>  Provider adapter to use: anthropic, claude-code, openai-codex, openai-compatible (default: anthropic)\n  --model <MODEL>        Model id (default: claude-sonnet-4-20250514)\n  --cases <DIR>          Directory containing *.ron eval cases (default: cases/read)\n  --report <PATH>        Text report output path (default: reports/read.txt)\n  -h, --help             Print help"
+    );
+}
