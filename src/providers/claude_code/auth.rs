@@ -67,6 +67,17 @@ impl ClaudeCodeAuth {
         }
     }
 
+    pub(crate) fn resolve_with_api_key_fallback(auth: &Auth) -> anyhow::Result<Self> {
+        let store = ClaudeCodeCredentialStore::default();
+        if let Some(oauth) = store.read_oauth_credential()? {
+            return Ok(Self::OAuth(oauth));
+        }
+        match auth.providers.get(crate::providers::CLAUDE_CODE_PROVIDER) {
+            Some(AuthProviderRecord::ApiKey { key }) => Ok(Self::ApiKey { key: key.clone() }),
+            _ => anyhow::bail!(missing_claude_code_auth_message()),
+        }
+    }
+
     pub(crate) fn access_mode(&self) -> ClaudeCodeAccessMode<'_> {
         match self {
             Self::OAuth(oauth) => ClaudeCodeAccessMode::OAuth(&oauth.access_token),

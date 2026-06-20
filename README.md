@@ -40,7 +40,7 @@
 | Multiple interfaces | Classic interactive shell, one-shot `--print` mode, and opt-in Mission Control TUI. | [Commands and interfaces](docs/features/commands-and-interfaces.md), [Mission Control TUI](docs/features/mission-control-tui.md) |
 | Provider support | `openai-codex`, first-class Anthropic Messages API-key provider, direct `claude-code` Anthropic Messages integration using Claude Code OAuth with API-key fallback, plus configured OpenAI-compatible custom providers, with provider-authored reasoning summaries where supported and hidden chain-of-thought kept hidden. | [Provider authentication](docs/features/provider-authentication.md) |
 | Local configuration | Defaults to `~/.mc`; supports `MC_HOME` for isolated profiles/tests and non-secret settings in `settings.json`. | [Configuration](docs/features/configuration.md) |
-| Bounded tools | File read/write/edit/search, guarded shell execution, browser control, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
+| Bounded tools | File read/write/edit/search, guarded shell execution, local image inspection through configured vision models, browser control, web/code search, skill loading, visible tool effects, and safe subagent summaries. | [Tools and safety model](docs/features/tools-and-safety.md), [Security notes](docs/features/security.md) |
 | Sessions and context | JSONL sessions, structured replay, context budget checks, `/compact` checkpoints, `/prune-sessions`, and local cache data. | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Extensibility | User/repo skills, prompt fragment overrides, primary-agent profiles, subagent identity profiles, tool-call hooks, and optional tool output compression. | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md), [Tool-call hooks](docs/features/tool-call-hooks.md), [Tool output compression](docs/features/tool-output-compression.md), [Parallel subagents](docs/features/parallel-subagents.md) |
 
@@ -139,6 +139,25 @@ Feature docs index: [docs/features/](docs/features/)
 - `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md).
+
+Example `view_image` vision tool settings:
+
+```json
+{
+  "tools": {
+    "view_image": {
+      "vision_model": {
+        "provider": "local-vision",
+        "model": "vision-model-id"
+      },
+      "absolute_paths": true,
+      "max_image_bytes": 5242880
+    }
+  }
+}
+```
+
+`view_image` requires an absolute `path` and `prompt`, supports `png`, `jpg`, `jpeg`, `gif`, and `webp`, and sends image bytes to configured `openai-codex`/`openai` Responses API, Anthropic, Claude Code direct Anthropic Messages API, or OpenAI-compatible custom provider vision model. It never falls back to active chat model.
 
 Example custom provider catalog override:
 

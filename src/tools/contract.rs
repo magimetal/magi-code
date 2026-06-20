@@ -1,5 +1,6 @@
 pub(crate) mod arg_key {
     pub(crate) const PATH: &str = "path";
+    pub(crate) const PROMPT: &str = "prompt";
     pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
@@ -60,6 +61,10 @@ pub(crate) mod display_label {
     pub(crate) const RESULTS: &str = "RESULTS";
     pub(crate) const INCLUDE_CONTENT: &str = "INCLUDE_CONTENT";
     pub(crate) const TRUNCATED: &str = "TRUNCATED";
+    pub(crate) const PROVIDER: &str = "PROVIDER";
+    pub(crate) const MODEL: &str = "MODEL";
+    pub(crate) const MEDIA_TYPE: &str = "MEDIA_TYPE";
+    pub(crate) const IMAGE_BYTES: &str = "IMAGE_BYTES";
     pub(crate) const MODE: &str = "MODE";
     pub(crate) const ACTION: &str = "ACTION";
     pub(crate) const CONNECT_URL: &str = "CONNECT_URL";
@@ -73,6 +78,10 @@ pub(crate) mod metadata_key {
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const LIMIT: &str = "limit";
     pub(crate) const TRUNCATED: &str = "truncated";
+    pub(crate) const MODEL: &str = "model";
+    pub(crate) const MEDIA_TYPE: &str = "media_type";
+    pub(crate) const IMAGE_BYTES: &str = "image_bytes";
+    pub(crate) const PROMPT_CHARS: &str = "prompt_chars";
     pub(crate) const TOTAL_LINES: &str = "total_lines";
     pub(crate) const BYTES: &str = "bytes";
     pub(crate) const BYTE_LIMIT: &str = "byte_limit";
@@ -144,6 +153,7 @@ pub(crate) mod summary_metadata_label {
 
 pub(crate) mod tool_name {
     pub(crate) const READ: &str = "read";
+    pub(crate) const VIEW_IMAGE: &str = "view_image";
     pub(crate) const BASH: &str = "bash";
     pub(crate) const EDIT: &str = "edit";
     pub(crate) const WRITE: &str = "write";

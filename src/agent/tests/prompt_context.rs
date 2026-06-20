@@ -223,7 +223,7 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 1_200,
+            max_tokens: 2_000,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -246,7 +246,7 @@ fn context_usage_estimate_emits_before_first_provider_response_with_budget_max()
         sink.outputs[1],
         OutputEvent::ContextUsage {
             current_tokens,
-            max_tokens: 1_200,
+            max_tokens: 2_000,
             ..
         } if current_tokens > 0
     ));
@@ -265,7 +265,7 @@ fn streaming_context_usage_projection_updates_during_assistant_delta() {
     ]]);
     let agent = AgentSession::new("gpt-5.5", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 1_200,
+            max_tokens: 2_000,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -402,7 +402,7 @@ fn context_usage_emits_again_before_tool_continuation_request() {
     let tools = ToolRuntime::new(temp.path()).unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 1_200,
+            max_tokens: 2_000,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -432,7 +432,7 @@ fn context_usage_emits_again_before_tool_continuation_request() {
                     | crate::output::ContextUsageSource::TokenizerEstimate,
                 ..
             } => {
-                assert_eq!(*max_tokens, 1_200);
+                assert_eq!(*max_tokens, 2_000);
                 Some(index)
             }
             _ => None,
@@ -466,7 +466,7 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
     ]]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         crate::context::ContextBudget {
-            max_tokens: 1200,
+            max_tokens: 2_000,
             reserve_tokens: 0,
             ..crate::context::ContextBudget::default()
         },
@@ -488,7 +488,7 @@ fn context_usage_refreshes_from_provider_usage_input_tokens() {
         event,
         OutputEvent::ContextUsage {
             current_tokens: 42,
-            max_tokens: 1200,
+            max_tokens: 2_000,
             ..
         }
     )));

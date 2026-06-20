@@ -30,6 +30,13 @@ impl ExistingPathPolicy {
         }
     }
 
+    pub(super) fn view_image(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.view_image.absolute_paths",
+        }
+    }
+
     pub(super) fn edit(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,

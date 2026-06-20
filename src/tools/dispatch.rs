@@ -2,7 +2,7 @@ use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs,
-        SkillArgs, WebSearchArgs,
+        SkillArgs, ViewImageArgs, WebSearchArgs,
     },
 };
 use crate::output::ToolDispatchContext;
@@ -47,6 +47,10 @@ impl ToolRuntime {
             ToolCapability::Read => {
                 self.read(serde_json::from_value::<ReadArgs>(arguments)?.validate()?)
             }
+            ToolCapability::ViewImage => self.view_image(
+                serde_json::from_value::<ViewImageArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::Bash => {
                 self.bash(serde_json::from_value(arguments)?, &context.cancellation)
             }

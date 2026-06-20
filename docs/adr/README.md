@@ -108,3 +108,4 @@ Maintain in `docs/adr/README.md`:
 | 0039 | Defer Cargo-Vet Adoption | Accepted | 2026-06-14 |
 | 0040 | Remove TachyonFX from Mission Control | Accepted | 2026-06-14 |
 | 0041 | Opt-in Hook Provider Context Injection | Accepted | 2026-06-17 |
+| 0042 | View Image Tool Uses Tool-Internal Vision HTTP Requests | Accepted | 2026-06-20 |

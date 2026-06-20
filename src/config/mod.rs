@@ -28,14 +28,16 @@ pub use settings::{
     BashToolSettings, CompactionSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
     HerdrSettings, InstructionsSettings, IntegrationsSettings, ParallelSubagentsToolSettings,
     ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
-    ToolOutputCompressionSettings, ToolSettings, TuiSettings, WriteToolSettings,
-    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
-    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
-    update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
+    ToolOutputCompressionSettings, ToolSettings, TuiSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names, read_settings,
+    remove_custom_provider, selected_primary_agent, set_selected_primary_agent, set_skill_disabled,
+    set_thinking_level, update_settings_preserving_unknown_top_level_fields,
+    upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
-    ensure_settings_schema_files,
+    default_view_image_max_image_bytes, ensure_settings_schema_files,
+    validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 
@@ -858,8 +860,10 @@ mod tests {
             "my-provider-1"
         );
         assert!(derive_custom_provider_id("!!!").is_err());
-        assert_eq!(derive_custom_provider_id("openai").unwrap(), "openai");
+        assert!(derive_custom_provider_id("openai").is_err());
         assert!(derive_custom_provider_id("openai codex").is_err());
+        assert!(validate_custom_provider_id("anthropic").is_err());
+        assert!(validate_custom_provider_id("claude-code").is_err());
     }
 
     #[test]

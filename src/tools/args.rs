@@ -26,6 +26,32 @@ pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
 pub(crate) const FFFIND_DEFAULT_LIMIT: usize = 50;
 pub(crate) const FFFIND_MAX_LIMIT: usize = 200;
 
+pub(crate) const VIEW_IMAGE_RESPONSE_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ViewImageArgs {
+    pub(crate) path: String,
+    pub(crate) prompt: String,
+}
+
+impl ViewImageArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.path = self.path.trim().to_string();
+        self.prompt = self.prompt.trim().to_string();
+        if self.path.is_empty() {
+            anyhow::bail!("path must not be empty");
+        }
+        if self.prompt.is_empty() {
+            anyhow::bail!("prompt must not be empty");
+        }
+        if !PathBuf::from(&self.path).is_absolute() {
+            anyhow::bail!("view_image path must be absolute");
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReadArgs {

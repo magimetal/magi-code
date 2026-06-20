@@ -266,8 +266,12 @@ pub(crate) fn run_bash_mode_once(
 
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let tools = crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings.clone())?
-        .with_skills(skills);
+    let tools = crate::tools::ToolRuntime::new_with_full_settings(
+        options.cwd,
+        config.paths.clone(),
+        settings.clone(),
+    )?
+    .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
         hook_settings,
@@ -498,9 +502,12 @@ fn run_provider_once_streaming_inner(
     };
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let base_tools =
-        crate::tools::ToolRuntime::new_with_settings(options.cwd, tool_settings.clone())?
-            .with_skills(skills);
+    let base_tools = crate::tools::ToolRuntime::new_with_full_settings(
+        options.cwd,
+        config.paths.clone(),
+        settings.clone(),
+    )?
+    .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
         hook_settings,

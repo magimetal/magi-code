@@ -62,7 +62,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(
         ContextBudget {
             enabled: true,
-            max_tokens: 1200,
+            max_tokens: 2_000,
             reserve_tokens: 0,
             keep_recent_tokens: 0,
         },
@@ -85,7 +85,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
         event,
         OutputEvent::ContextUsage {
             current_tokens: 42,
-            max_tokens: 1200,
+            max_tokens: 2_000,
             reasoning_tokens: Some(9),
             ..
         }

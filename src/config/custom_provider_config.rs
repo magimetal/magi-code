@@ -74,7 +74,13 @@ fn validate_custom_provider_label(label: &str) -> anyhow::Result<()> {
 
 pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
     let id = id.trim();
-    if matches!(id, crate::providers::OPENAI_CODEX_PROVIDER) {
+    if matches!(
+        id,
+        crate::providers::OPENAI_CODEX_PROVIDER
+            | crate::providers::ANTHROPIC_PROVIDER
+            | crate::providers::CLAUDE_CODE_PROVIDER
+            | "openai"
+    ) {
         anyhow::bail!("custom provider id '{id}' is reserved");
     }
     if id.len() > 63

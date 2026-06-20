@@ -20,6 +20,7 @@ pub(crate) mod process;
 mod result;
 mod runtime;
 mod skill;
+mod view_image;
 
 pub use capability::ToolCapability;
 #[cfg(test)]

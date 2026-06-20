@@ -250,6 +250,19 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 meta::LIMIT,
             );
         }
+        Some(ToolCapability::ViewImage) => {
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_meta_value(lines, label::PROVIDER, &result.metadata, meta::PROVIDER);
+            push_meta_value(lines, label::MODEL, &result.metadata, meta::MODEL);
+            push_meta_value(lines, label::MEDIA_TYPE, &result.metadata, meta::MEDIA_TYPE);
+            push_meta_value(
+                lines,
+                label::IMAGE_BYTES,
+                &result.metadata,
+                meta::IMAGE_BYTES,
+            );
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+        }
         Some(ToolCapability::Bash) => {
             for key in crate::tools::contract::BASH_COMMAND_ARG_KEYS {
                 push_arg_string(lines, label::COMMAND, &call.arguments, key);
@@ -594,15 +607,17 @@ fn tool_label(call: &ToolCall) -> String {
                 .map(|path| format!("{} {path}", call.name))
                 .unwrap_or_else(|| call.name.clone())
         }
-        Some(ToolCapability::Read) => string_arg(&call.arguments, arg_key::PATH)
-            .map(|path| format!("{} {path}", call.name))
-            .or_else(|| {
-                call.arguments
-                    .get(arg_key::PATHS)
-                    .and_then(Value::as_array)
-                    .map(|paths| format!("{} {}", call.name, file_count_label(paths.len())))
-            })
-            .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::Read | ToolCapability::ViewImage) => {
+            string_arg(&call.arguments, arg_key::PATH)
+                .map(|path| format!("{} {path}", call.name))
+                .or_else(|| {
+                    call.arguments
+                        .get(arg_key::PATHS)
+                        .and_then(Value::as_array)
+                        .map(|paths| format!("{} {}", call.name, file_count_label(paths.len())))
+                })
+                .unwrap_or_else(|| call.name.clone())
+        }
         Some(ToolCapability::Ffgrep) => string_arg(&call.arguments, arg_key::PATTERN)
             .map(|pattern| format!("{} {pattern}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -638,6 +653,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
         Some(
             ToolCapability::Write
             | ToolCapability::Edit
+            | ToolCapability::ViewImage
             | ToolCapability::Fffind
             | ToolCapability::WebSearch
             | ToolCapability::CodeSearch
@@ -694,7 +710,7 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 metadata.push((meta::QUERY_COUNT.to_string(), "1".to_string()));
             }
         }
-        Some(ToolCapability::CodeSearch) => {}
+        Some(ToolCapability::CodeSearch) | Some(ToolCapability::ViewImage) => {}
         Some(ToolCapability::Browser) => {
             if let Some(mode) = string_arg(&call.arguments, arg_key::MODE) {
                 metadata.push((meta::MODE.to_string(), mode));
@@ -793,6 +809,34 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 summary_label::OUTPUT_LINES.to_string(),
                 line_count(&result.content).to_string(),
             ));
+        }
+        Some(ToolCapability::ViewImage) => {
+            push_summary_arg_or_meta(
+                &mut metadata,
+                summary_label::PATH,
+                &call.arguments,
+                &result.metadata,
+                meta::PATH,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::PROVIDER,
+                &result.metadata,
+                meta::PROVIDER,
+            );
+            push_summary_meta(&mut metadata, meta::MODEL, &result.metadata, meta::MODEL);
+            push_summary_meta(
+                &mut metadata,
+                meta::IMAGE_BYTES,
+                &result.metadata,
+                meta::IMAGE_BYTES,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::TRUNCATED,
+                &result.metadata,
+                meta::TRUNCATED,
+            );
         }
         Some(ToolCapability::Ffgrep) => {
             push_summary_arg_or_meta(
