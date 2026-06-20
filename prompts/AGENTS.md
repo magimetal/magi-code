@@ -2,35 +2,37 @@
 # prompts KNOWLEDGE BASE
 
 ## OVERVIEW
-Bundled provider-visible prompt templates for system behavior, skills, subagents, compaction, and individual tool descriptions. Runtime code loads these as prompt inputs; edits can alter model/tool behavior without Rust changes.
-
-## STRUCTURE
-```text
-prompts/
-├── system.md       # base provider instructions
-├── tools.md        # tool section wrapper
-├── skills.md       # skills section wrapper
-├── subagents.md    # parallel subagent instructions
-├── compact.md      # compaction prompt
-└── tools/*.md      # per-tool provider descriptions
-```
+Provider-visible prompt templates; edits change model, tool, skill, subagent, and compaction behavior without Rust edits.
 
 ## WHERE TO LOOK
-| Task | Location | Notes |
-|------|----------|-------|
-| Prompt loading | `../src/agent/prompt.rs`, `../src/instructions/mod.rs` | Assembly and instruction source order. |
-| Tool schemas | `../src/tools/args.rs`, `../src/tools/descriptions.rs` | Prompt text must match actual schema and tool names. |
-| Skill exposure | `../src/skills/mod.rs`, `skills.md` | Discovery/filtering and provider-visible skill list. |
-| Subagent behavior | `../src/subagents/`, `subagents.md` | Parent-visible child task contract. |
-| Compaction | `../src/compaction.rs`, `compact.md` | Session summary generation. |
+| Prompt file | Role |
+|-------------|------|
+| `system.md` | Base system contract, user environment placeholders, critical instruction prelude. |
+| `tools.md` | Available-tools wrapper around runtime-generated tool list. |
+| `tools/*.md` | Per-tool provider descriptions; names/args must match runtime schemas. |
+| `skills.md` | Available-skills wrapper around discovered skill list. |
+| `subagents.md` | Subagent identity list wrapper and parent dispatch guidance. |
+| `compact.md` | Continuation-summary prompt for session compaction. |
+| `view_image_system.md` | Vision-model inspection prompt context. |
+| `../src/agent/prompt.rs` | Prompt assembly and ordering. |
+| `../src/instructions/` | Instruction loading sources. |
+| `../src/tools/` | Tool names, args, limits, descriptions, runtime behavior. |
+| `../src/skills/` | Skill discovery and provider-visible skill text. |
+| `../src/subagents/` | Subagent profiles, limits, task dispatch. |
 
 ## CONVENTIONS
-- Treat prompt files as code: keep claims aligned with schemas, tool limits, safety behavior, and output contracts.
-- Mention exact tool names used by provider schemas; preserve aliases only when runtime supports them.
-- Keep instructions secret-free and provider-safe; never include local credentials, auth outputs, or live account identifiers.
-- Run focused prompt/tool tests when changing tool descriptions or assembly behavior.
+- Treat prompts as code; small wording changes can alter provider behavior.
+- Keep prompt claims aligned with schemas, tool names, runtime limits, safety rules.
+- Preserve placeholders exactly: `{{TOOLS_LIST}}`, `{{SKILLS_LIST}}`, `{{LIST_SUBAGENTS}}`, env placeholders.
+- Tool prompt text must match provider-facing schemas and runtime names.
+- Skill, subagent, compact prompts map to runtime assembly; update paired Rust/tests when semantics move.
+- Run focused prompt/tool tests after tool descriptions, prompt assembly, or placeholder changes.
+- Keep provider-visible text secret-free: no keys, tokens, auth bodies, account ids.
+- Use exact capability language; describe current behavior only.
 
 ## ANTI-PATTERNS
-- Do not promise capabilities absent from `src/tools` or provider code.
-- Do not duplicate long generic agent rules already enforced by runtime instructions.
-- Do not expose hidden reasoning, raw hook payloads, bearer headers, OAuth tokens, API keys, or auth codes.
+- Schema mismatch: prompt says arg/name exists but `src/tools` rejects it.
+- Capability promises: prompt advertises absent browser, network, write, subagent, or skill behavior.
+- Placeholder drift: renamed token leaves literal braces in provider prompt.
+- Generic root-rule duplication: child doc repeats repo-wide policy instead of prompt-specific facts.
+- Hidden-data exposure: reasoning internals, hook payloads, bearer headers, OAuth tokens, API keys.

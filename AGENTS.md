@@ -22,6 +22,7 @@ magi-code/
 ├── tests/        # integration/public API checks
 ├── scripts/      # profiling/cache-audit helpers
 ├── config/       # example non-secret settings
+├── evals/        # eval harness crate (magi-code-evals)
 └── Cargo.toml    # single bin + library crate metadata
 ```
 
@@ -29,7 +30,7 @@ magi-code/
 | Task | Location | Notes |
 |------|----------|-------|
 | Entrypoint | `src/lib.rs`, `src/bin/magi-code.rs`, `src/cli/mod.rs` | Binary enters through `run_from_env()`. No in-repo short alias bin. |
-| CLI/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings/auth/session routing; provider semantics stay below CLI. |
+| CLI/auth/settings | `src/cli/`, `src/config/`, `src/login.rs`, `src/model_catalog.rs` | Clap/env/settings auth/session routing; provider semantics stay below CLI. |
 | Agent turn | `src/agent/` | Prompt assembly, provider stream, tool continuation, cancellation, session persistence. |
 | Providers | `src/providers/` | OpenAI Codex, Anthropic API, Claude Code CLI, custom OpenAI-compatible transports. |
 | Tools/skills/subagents | `src/tools/`, `src/skills/`, `src/subagents/`, `src/tool_display.rs` | Built-in dispatch, cwd/root safety, skills, bounded child runs, display metadata. |
@@ -61,13 +62,20 @@ magi-code/
 - Prompt templates in `prompts/*.md` are runtime inputs. Treat like provider-visible code.
 - `MC_HOME` selection happens before settings reads. `settings.json` is non-secret; `auth.json` is protected.
 
-## ANTI-PATTERNS
+## ANTI-PATTERNS (THIS PROJECT)
 - Do not log, fixture, snapshot, or document real API keys, OAuth tokens, refresh tokens, account ids, bearer headers, auth codes, or credential bodies.
 - Do not widen cwd/root access, child cwd handling, shell execution, subagent limits, skill access, provider loops, hook payloads, event channels, or TUI drain loops without safety coverage.
 - Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`, `anthropic`, or `claude-code`.
 - Do not serialize TUI focus/layout/render state into JSONL sessions or provider payloads.
 - Do not add another Cargo binary target; users may define shell aliases externally.
 - Do not treat `docs/plans` as shipped truth when source, README, PRD/ADR indexes, or tests disagree.
+
+## UNIQUE STYLES
+- Project docs use compressed, telegraphic guidance; prefer direct rules over generic Rust advice.
+- Runtime stays blocking/synchronous (`reqwest::blocking`, threads, bounded channels); async requires an ADR-level decision.
+- Prompt templates in `prompts/*.md` are runtime code inputs; edit and verify them like source.
+- JSONL session files are durable replay format; keep session fields explicit and redacted.
+- Hierarchical `AGENTS.md` files are generated knowledge-base docs; place manual memory in matching `AGENTS_CUSTOM.MD`.
 
 ## COMMANDS
 ```bash
@@ -80,5 +88,4 @@ cargo run --bin magi-code -- --help
 
 ## NOTES
 - Live OAuth/provider/model-catalog smoke tests need credentials and network; default verification stays credential-free.
-- `rg` is optional at runtime but expected for fastest `ffgrep` validation path.
 - Hierarchical generated docs exist because `$generate-agent-docs --create-new --filename=AGENTS.md --create-symlink=false` requested them.

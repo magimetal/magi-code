@@ -2,41 +2,36 @@
 # src/providers KNOWLEDGE BASE
 
 ## OVERVIEW
-Provider transport boundary. Normalizes request construction, streaming events, usage, retries, cancellation, and redaction across OpenAI Codex, Anthropic Messages API, Claude Code CLI, and custom OpenAI-compatible providers.
-
-## STRUCTURE
-```text
-src/providers/
-├── mod.rs request.rs stream.rs error.rs  # shared provider contracts
-├── openai/                               # Codex + custom OpenAI-compatible structs/body/header/catalog code
-├── openai_stream.rs                      # retry/no-progress/cancellable SSE transport loop
-├── anthropic.rs                          # Anthropic Messages API-key provider
-├── claude_code.rs                        # Claude Code CLI bridge
-└── transport.rs                          # blocking HTTP boundary and test doubles
-```
+Provider transport/auth boundary for OpenAI Codex, Anthropic, Claude Code CLI bridge, and custom OpenAI-compatible endpoints.
 
 ## WHERE TO LOOK
-| Task | Location | Notes |
-|------|----------|-------|
-| Provider traits/types | `mod.rs`, `error.rs`, `stream.rs` | Chat messages, usage, stream events, retry/error contracts. |
-| OpenAI request bodies | `openai/bodies.rs` | Codex responses API and custom chat-completions shapes. |
-| OpenAI auth/catalog | `openai/headers.rs`, `openai/catalog.rs` | Headers, `/models`, catalog parsing. |
-| OpenAI structs | `openai/codex.rs`, `openai/compatible.rs` | Provider-specific routing. |
-| Anthropic | `anthropic.rs` | Messages API-key transport. |
-| Claude Code | `claude_code.rs` | Spawns `claude -p` and sanitizes env. |
-| HTTP boundary | `transport.rs` | Blocking client calls and test doubles. |
-| Auth/config | `../login.rs`, `../model_catalog.rs`, `../config/auth.rs` | Provider-keyed credentials and model selection. |
+| Need | File/dir | Contract |
+|------|----------|----------|
+| Module surface | `mod.rs` | Provider exports, IDs, defaults, shared trait/types. Keep boundary crate-private unless tests prove public need. |
+| Request model | `request.rs` | `ProviderRequest`, conversation items, tool mode, reasoning, cache key, default provider model mapping. |
+| Stream events | `stream.rs` | SSE parser, `ProviderEvent`, tool-call assembly, usage, reasoning summaries, buffer limits. |
+| Retry/cancel loop | `openai_stream.rs` | Shared streaming attempts, semantic-progress timeout, retry gating, cancellable sleep. |
+| HTTP boundary | `transport.rs` | Blocking `reqwest`, timeout threads, bounded/redacted error bodies, transport test doubles. |
+| Provider errors | `error.rs` | Retryability, sanitized diagnostics, user-visible failure categories. |
+| Prompt dump | `prompt_dump.rs` | Provider request preview path. Redaction still required. |
+| OpenAI family | `openai/` | Codex Responses API plus custom compatible chat-completions/responses bodies, headers, catalog. |
+| Anthropic | `anthropic.rs` | Messages API, Anthropic SSE parser, tool-use/result shape, model catalog. |
+| Claude Code | `claude_code/` | Claude Code auth/body/header bridge; Anthropic-like stream parser, separate credential path. |
 
 ## CONVENTIONS
-- Credentials never cross provider IDs: Codex OAuth, Anthropic API key, Claude Code OAuth, and custom OpenAI-compatible keys are separate.
-- Use blocking `reqwest`; do not introduce async transport casually.
-- Redact before errors/debug strings become user-visible, metadata, transcripts, or fixtures.
-- Preserve stream item ordering, tool-call IDs, usage parsing, retry semantics, and reasoning-summary handling.
-- Tests may use transport doubles; no live credentials in default test suite.
+- Provider IDs own credential lanes: `openai-codex` uses Codex OAuth/account data, `anthropic` uses Anthropic API keys, `claude-code` uses Claude Code credentials, compatible endpoints use configured endpoint keys.
+- OpenAI Codex uses ChatGPT/Codex OAuth/account headers. Custom compatible uses explicit compatible endpoint/key path.
+- Anthropic uses `x-api-key` Messages API headers. Claude Code uses Claude Code auth/header/body modules, not Anthropic API-key path.
+- Transport stays blocking `reqwest`. No casual async fork, no second stream driver.
+- Provider tool schemas live in request/body builders. OpenAI/Codex, Anthropic, Claude Code shapes differ; do not normalize by wish.
+- Preserve event order: text deltas, reasoning summary deltas/completion, response items, tool calls, usage, done.
+- Preserve tool-call IDs and argument accumulation. Tool result replay depends on exact IDs.
+- Retry only before semantic progress. Cancellation checks must survive header wait, stream read, and backoff sleep.
+- Usage parsing matters for token reports and cache accounting; keep partial/final usage semantics distinct.
+- Transport diagnostics must be redacted before surfacing through errors, prompt dumps, fixtures, or catalog/debug paths.
 
 ## ANTI-PATTERNS
-- Do not route `OPENAI_API_KEY`, `MC_API_KEY`, or `--api-key` into `openai-codex`, `anthropic`, or `claude-code`.
-- Do not scrape Claude credential files or feed Claude Code subscription auth into Anthropic API-key paths.
-- Do not log bearer headers, OAuth access/refresh tokens, auth codes, account IDs, raw credential bodies, or encrypted reasoning content.
-- Do not make provider-specific quirks leak into CLI/TUI dispatch logic.
-- Do not broaden retry loops or stream buffering without bounded-output and cancellation coverage.
+- Do not feed Claude Code subscription auth into Anthropic API-key transport.
+- Do not reorder stream events, collapse tool-call chunks early, drop `call_id`, or emit `Done` before terminal completion.
+- Do not broaden retry buffering, wall timeouts, idle timeouts, or buffer caps without focused cancellation/redaction tests.
+- Do not push provider-specific body/header quirks into CLI/TUI/agent dispatch; keep shape code here.

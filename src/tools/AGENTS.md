@@ -2,34 +2,42 @@
 # src/tools KNOWLEDGE BASE
 
 ## OVERVIEW
-Built-in provider tool runtime. Owns dispatch names, JSON args, cwd/root containment, file mutation locks, bounded shell output/timeouts, grep/FFF search, skill reads, subagent schema exposure, and display metadata.
+Built-in provider tool runtime: dispatch, JSON args, cwd/root containment, mutation locks, bounded shell/search/browser/subagents, provider-safe results.
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Facade/schema tests | `mod.rs` | Public test surface, aliases, provider schema exposure. |
-| Runtime state | `runtime.rs` | `ToolRuntime`, settings, roots, mutation locks. |
-| Dispatch/results | `dispatch.rs`, `result.rs` | Tool routing and provider-visible result shape. |
-| Args/schema | `args.rs`, `capability.rs`, `contract.rs` | Provider tool definitions and validation. |
-| File safety | `fs.rs` | Path resolution, link/escape rejection, exact read/write/edit semantics. |
-| Shell safety | `bash.rs`, `process.rs` | cwd preflight, timeouts, process-tree termination, bounded pipes. |
-| Search | `grep.rs`, `fff.rs` | `rg`/FFF paths and bounded fallback behavior. |
-| Skill tool | `skill.rs` | UTF-8 skill/reference reads from discovered skill map only. |
-| Display/hooks | `../tool_display.rs`, `../output.rs`, `../hooks/`, `../config/hooks.rs` | Local metadata and before/after wrappers. |
-| Subagents | `../subagents/` | Bounded child dispatch implementation. |
+| Module boundary | `mod.rs` | Facade exports, test-only aliases, schema exposure. |
+| Runtime state | `runtime.rs` | `ToolRuntime`, cwd canonicalization, settings, shared locks, skill/subagent/browser handles. |
+| Dispatch path | `dispatch.rs` | Tool name -> validated args -> implementation -> `ToolResult`. |
+| Schemas/names | `capability.rs`, `contract.rs`, `descriptions.rs` | Canonical names, aliases, provider JSON schemas, prompt descriptions, metadata keys. |
+| Args/limits | `args.rs` | `serde(deny_unknown_fields)`, hard caps, validation helpers. |
+| Filesystem | `fs.rs` | Path resolution, containment, symlink rejection, read/write/edit behavior. |
+| Shell | `bash.rs`, `process.rs` | cwd preflight, bounded pipes, timeout/cancel cleanup. |
+| Search | `grep.rs`, `fff.rs` | `rg` first, bounded fallback/index search. |
+| Browser/image/web | `browser.rs`, `view_image.rs`, `exa.rs` | External tool bridges with bounded stdout/content. |
+| Skills | `skill.rs` | Discovered skill/reference reads only; no arbitrary path mode. |
+| Tests | `tests/`, inline `#[cfg(test)]` | Safety contracts, schemas, aliases, limits. |
 
 ## CONVENTIONS
-- Scope every filesystem operation to runtime cwd/root before disk access.
-- `edit` uses exact replacement semantics; ambiguous, missing, or overlapping regions are errors.
-- Serialize mutations to same normalized path through shared mutation locks.
-- Keep shell output bounded and timeout-enforced; terminate child process trees on timeout.
-- Preserve `bash`/`shell` alias behavior and provider schema order unless tests change intentionally.
-- Skill tool reads selected discovered skills; unknown names never become arbitrary paths.
-- Display diffs/previews are local display data; provider results stay sanitized and bounded.
+- Filesystem tools resolve through `ToolRuntime.cwd_root` helpers before disk access; setting-gated absolute paths must name the setting in errors.
+- Reject symlink targets for writes/edits; re-check parent containment before atomic write.
+- `edit` is exact text replacement: missing, ambiguous, empty, overlapping edits fail unless allowed.
+- Serialize write/edit mutations per canonical or lexical-normalized path.
+- Keep `ToolCapability::MVP_TOOL_CAPABILITIES` order stable; providers see this order.
+- Keep canonical tool names, aliases, schemas, metadata keys stable unless compatibility tests change.
+- Keep loose JSON only at tool protocol edge; deserialize to typed args immediately.
+- Cap each tool result at implementation boundary: file reads, process pipes, grep hits, Exa/code content, browser snapshots, image inspection, and child-agent summaries.
+- On timeout/cancel/truncation, kill shell process tree and report cleanup warnings.
+- Child-agent tool exposure is depth-gated by runtime state; nested runs must keep configured count/output limits.
+- Provider-visible `content` stays bounded/sanitized; local display data carries diffs/previews.
 
 ## ANTI-PATTERNS
-- Do not follow final filesystem links or parent link escapes for writes/edits.
-- Do not allow cwd/root escapes, absolute-path bypasses, or child cwd escape constructs without reviewed coverage.
-- Do not add unbounded output, unlimited grep matches, unlimited tasks, unlimited concurrency, or recursive subagent nesting.
-- Do not leak raw command payloads, credentials, account ids, auth codes, hook full payloads, or unsanitized output through display metadata.
-- Do not casually change tool names, JSON schemas, metadata shapes, or tool ordering; provider compatibility depends on them.
+- Do not bypass `resolve_existing_path`, `resolve_for_write`, or `ensure_inside_with_setting`.
+- Do not canonicalize after write only; containment must happen before disk mutation too.
+- Do not follow final symlink targets for write/edit or permit parent symlink escape races unchecked.
+- Do not add tool outputs without explicit caps in that implementation and schema-facing tests for truncation/summary behavior.
+- Do not ignore `AgentCancellation` in long-running tool paths.
+- Do not add new dispatch names, aliases, schema fields, metadata keys, or ordering casually.
+- Do not route skills/references into arbitrary filesystem reads.
+
