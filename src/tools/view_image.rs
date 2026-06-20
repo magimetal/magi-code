@@ -10,8 +10,10 @@ use crate::{
     login::OPENAI_CODEX_RELOGIN_GUIDANCE,
     output::redact_sensitive_text,
     providers::{
-        ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, OPENAI_CODEX_PROVIDER,
+        ANTHROPIC_PROVIDER, CLAUDE_CODE_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER,
+        ProviderEvent, StreamParser,
         claude_code::{auth::ClaudeCodeAuth, body::CLAUDE_CODE_SYSTEM_PREFIX},
+        codex_account_id_for, codex_sse_headers,
     },
 };
 use anyhow::Context;
@@ -50,6 +52,10 @@ enum VisionProvider {
     OpenAiCompatible {
         base_url: String,
         api_key: Option<String>,
+    },
+    OpenAiCodex {
+        access_token: String,
+        account_id: String,
     },
     OpenAiResponses {
         responses_url: String,
@@ -128,11 +134,19 @@ impl ToolRuntime {
             media_type,
             &base64,
         );
-        let value = http.post_json(request, cancellation)?;
+        let text = http.post_json(request, cancellation)?;
         let response = match &config.provider_kind {
-            VisionProvider::OpenAiCompatible { .. } => parse_openai_compatible_response(&value)?,
-            VisionProvider::OpenAiResponses { .. } => parse_responses_response(&value)?,
+            VisionProvider::OpenAiCompatible { .. } => {
+                let value = serde_json::from_str(&text)?;
+                parse_openai_compatible_response(&value)?
+            }
+            VisionProvider::OpenAiCodex { .. } => parse_codex_sse_response(&text)?,
+            VisionProvider::OpenAiResponses { .. } => {
+                let value = serde_json::from_str(&text)?;
+                parse_responses_response(&value)?
+            }
             VisionProvider::ClaudeCode { .. } | VisionProvider::Anthropic { .. } => {
+                let value = serde_json::from_str(&text)?;
                 parse_anthropic_response(&value)?
             }
         };
@@ -198,15 +212,16 @@ impl ToolRuntime {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
             let credential = resolve_openai_codex_view_image_credential(paths)?;
-            let ProviderCredential::OAuth { access, .. } = credential else {
+            let ProviderCredential::OAuth { access, account_id } = credential else {
                 anyhow::bail!("view_image provider 'openai-codex' requires OAuth auth");
             };
+            let account_id = codex_account_id_for(&access, &account_id)?;
             return Ok(VisionConfig {
                 provider,
                 model,
-                provider_kind: VisionProvider::OpenAiResponses {
-                    responses_url: OPENAI_RESPONSES_URL.to_string(),
-                    api_key: access,
+                provider_kind: VisionProvider::OpenAiCodex {
+                    access_token: access,
+                    account_id,
                 },
             });
         }
@@ -313,6 +328,23 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
     paths: &crate::config::McPaths,
     exchange: impl FnOnce(&str) -> anyhow::Result<crate::login::NormalizedToken>,
 ) -> anyhow::Result<ProviderCredential> {
+    let auth = crate::config::read_auth(paths)?;
+    let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
+        anyhow::bail!("missing OAuth auth for provider 'openai-codex'; run /login openai-codex")
+    };
+    let crate::config::AuthProviderRecord::OAuth {
+        access,
+        refresh: _,
+        expires,
+        account_id,
+    } = record
+    else {
+        anyhow::bail!("view_image provider 'openai-codex' requires OAuth auth")
+    };
+    let near_expiry = expires.is_none_or(|expires| expires <= chrono::Utc::now().timestamp() + 300);
+    if !near_expiry && !access.is_empty() {
+        return Ok(ProviderCredential::OAuth { access, account_id });
+    }
     crate::login::codex_credential_from_store_with_exchange(paths, exchange).map_err(|error| {
         anyhow::anyhow!(
             "view_image provider 'openai-codex' OAuth refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
@@ -358,6 +390,14 @@ fn build_vision_request(
                 }),
             }
         }
+        VisionProvider::OpenAiCodex {
+            access_token,
+            account_id,
+        } => VisionHttpRequest {
+            url: CODEX_RESPONSES_URL.to_string(),
+            headers: codex_sse_headers(access_token, account_id),
+            body: codex_view_image_body(&config.model, system_prompt, prompt, media_type, base64),
+        },
         VisionProvider::OpenAiResponses {
             responses_url,
             api_key,
@@ -423,6 +463,27 @@ fn build_vision_request(
     }
 }
 
+fn codex_view_image_body(
+    model: &str,
+    system_prompt: &str,
+    prompt: &str,
+    media_type: &str,
+    base64: &str,
+) -> Value {
+    json!({
+        "model": model,
+        "store": false,
+        "stream": true,
+        "instructions": system_prompt,
+        "input": [{"role": "user", "content": [
+            {"type": "input_text", "text": prompt},
+            {"type": "input_image", "image_url": format!("data:{media_type};base64,{base64}")}
+        ]}],
+        "text": {"verbosity": "low"},
+        "include": ["reasoning.encrypted_content"],
+    })
+}
+
 fn json_headers() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("accept".to_string(), "application/json".to_string()),
@@ -436,7 +497,7 @@ trait VisionHttpClient {
         &self,
         request: VisionHttpRequest,
         cancellation: &AgentCancellation,
-    ) -> anyhow::Result<Value>;
+    ) -> anyhow::Result<String>;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -447,7 +508,7 @@ impl VisionHttpClient for ReqwestVisionHttpClient {
         &self,
         request: VisionHttpRequest,
         cancellation: &AgentCancellation,
-    ) -> anyhow::Result<Value> {
+    ) -> anyhow::Result<String> {
         post_json(request, cancellation)
     }
 }
@@ -455,7 +516,7 @@ impl VisionHttpClient for ReqwestVisionHttpClient {
 fn post_json(
     request: VisionHttpRequest,
     cancellation: &AgentCancellation,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<String> {
     cancellation.check()?;
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(VISION_CONNECT_TIMEOUT)
@@ -496,7 +557,7 @@ fn post_json(
             redact_sensitive_text(&text)
         );
     }
-    Ok(serde_json::from_str(&text)?)
+    Ok(text)
 }
 
 fn run_cancellable<T, F>(
@@ -649,6 +710,26 @@ fn parse_responses_response(value: &Value) -> anyhow::Result<String> {
     Ok(text.to_string())
 }
 
+fn parse_codex_sse_response(text: &str) -> anyhow::Result<String> {
+    let mut parser = StreamParser::default();
+    let mut output = String::new();
+    for event in parser.push_chunk_outcome(text)?.events {
+        if let ProviderEvent::TextDelta(delta) = event {
+            output.push_str(&delta);
+        }
+    }
+    for event in parser.finish()? {
+        if let ProviderEvent::TextDelta(delta) = event {
+            output.push_str(&delta);
+        }
+    }
+    let output = output.trim();
+    if output.is_empty() {
+        anyhow::bail!("codex vision SSE response contained no output text");
+    }
+    Ok(output.to_string())
+}
+
 fn parse_anthropic_response(value: &Value) -> anyhow::Result<String> {
     let content = value
         .get("content")
@@ -688,6 +769,7 @@ mod tests {
         config::{CustomProviderConfig, ToolSettings, ViewImageToolSettings},
         tools::ToolRuntime,
     };
+    use base64::Engine;
     use std::{
         cell::RefCell,
         collections::BTreeMap,
@@ -702,14 +784,18 @@ mod tests {
     #[derive(Default)]
     struct FakeVisionHttpClient {
         requests: RefCell<Vec<VisionHttpRequest>>,
-        response: RefCell<Value>,
+        response: RefCell<String>,
     }
 
     impl FakeVisionHttpClient {
         fn with_response(response: Value) -> Self {
+            Self::with_text(response.to_string())
+        }
+
+        fn with_text(response: impl Into<String>) -> Self {
             Self {
                 requests: RefCell::new(Vec::new()),
-                response: RefCell::new(response),
+                response: RefCell::new(response.into()),
             }
         }
 
@@ -723,7 +809,7 @@ mod tests {
             &self,
             request: VisionHttpRequest,
             _cancellation: &AgentCancellation,
-        ) -> anyhow::Result<Value> {
+        ) -> anyhow::Result<String> {
             self.requests.borrow_mut().push(request);
             Ok(self.response.borrow().clone())
         }
@@ -780,6 +866,21 @@ mod tests {
         json!({"output":[{"type":"message","content":[{"type":"output_text","text":text}]}]})
     }
 
+    fn codex_sse_response(text: &str) -> String {
+        format!(
+            "data: {{\"type\":\"response.output_text.delta\",\"delta\":{}}}\n\ndata: {{\"type\":\"response.completed\",\"response\":{{}}}}\n\n",
+            serde_json::to_string(text).unwrap()
+        )
+    }
+
+    fn fake_jwt(account_id: &str) -> String {
+        let header = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#);
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"https://api.openai.com/auth.chatgpt_account_id":"{account_id}"}}"#
+        ));
+        format!("{header}.{payload}.")
+    }
+
     #[test]
     fn media_type_maps_supported_extensions_case_insensitive() {
         assert_eq!(
@@ -822,6 +923,30 @@ mod tests {
             "hello world"
         );
         assert!(parse_responses_response(&json!({"output":[]})).is_err());
+        assert_eq!(
+            parse_codex_sse_response(concat!(
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n",
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\" world\"}\n\n",
+                "data: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+            ))
+            .unwrap(),
+            "hello world"
+        );
+        assert!(parse_codex_sse_response("data: {bad}\n\n").is_err());
+        assert!(
+            parse_codex_sse_response(
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("missing provider stream completion")
+        );
+        assert!(
+            parse_codex_sse_response("data: {\"type\":\"response.completed\"}\n\n")
+                .unwrap_err()
+                .to_string()
+                .contains("no output text")
+        );
         assert_eq!(
             parse_anthropic_response(&json!({"content":[{"type":"text","text":"hello"},{"type":"image","x":1},{"type":"text","text":" world"}]})).unwrap(),
             "hello world"
@@ -1289,7 +1414,7 @@ mod tests {
                     crate::config::AuthProviderRecord::OAuth {
                         access: "codex-fresh".to_string(),
                         refresh: Some("codex-refresh".to_string()),
-                        expires: Some(chrono::Utc::now().timestamp() + 3600),
+                        expires: Some(4102444800),
                         account_id: Some("acct_123".to_string()),
                     },
                 )]),
@@ -1351,7 +1476,7 @@ mod tests {
     }
 
     #[test]
-    fn openai_codex_uses_responses_api_with_provider_keyed_oauth() {
+    fn openai_codex_uses_codex_backend_with_provider_keyed_oauth() {
         let _lock = crate::test_support::env::env_lock();
         crate::test_support::env::remove_env_var("MC_API_KEY");
         crate::test_support::env::remove_env_var("OPENAI_API_KEY");
@@ -1365,7 +1490,7 @@ mod tests {
                     crate::config::AuthProviderRecord::OAuth {
                         access: "codex-access".to_string(),
                         refresh: Some("codex-refresh".to_string()),
-                        expires: Some(chrono::Utc::now().timestamp() + 3600),
+                        expires: Some(4102444800),
                         account_id: Some("acct_123".to_string()),
                     },
                 )]),
@@ -1376,20 +1501,102 @@ mod tests {
         let image = write_image(&temp, "image.png", b"abc");
         let mut runtime = runtime(&temp, OPENAI_CODEX_PROVIDER, 1024);
         runtime.view_image_paths = Some(paths);
-        let fake = FakeVisionHttpClient::with_response(responses_response("codex ok"));
+        let fake = FakeVisionHttpClient::with_text(codex_sse_response("codex ok"));
 
         let result = runtime
             .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
             .unwrap();
         let requests = fake.requests.borrow();
+        let request = &requests[0];
+        let body = &request.body;
 
         assert_eq!(result.content, "codex ok");
-        assert_eq!(requests[0].url, OPENAI_RESPONSES_URL);
-        assert_eq!(requests[0].headers["authorization"], "Bearer codex-access");
+        assert_eq!(request.url, CODEX_RESPONSES_URL);
+        assert_ne!(request.url, OPENAI_RESPONSES_URL);
+        assert_eq!(request.headers["authorization"], "Bearer codex-access");
+        assert_eq!(request.headers["chatgpt-account-id"], "acct_123");
+        assert_eq!(request.headers["originator"], "pi");
+        assert_eq!(request.headers["openai-beta"], "responses=experimental");
+        assert_eq!(request.headers["accept"], "text/event-stream");
+        assert_eq!(request.headers["content-type"], "application/json");
+        assert_eq!(body["model"], "vision-model");
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["instructions"], SYSTEM_PROMPT.trim());
+        assert_eq!(body["text"]["verbosity"], "low");
+        assert_eq!(body["include"][0], "reasoning.encrypted_content");
+        assert_eq!(body["input"][0]["role"], "user");
+        assert_eq!(body["input"][0]["content"][0]["type"], "input_text");
+        assert_eq!(body["input"][0]["content"][0]["text"], "describe image");
+        assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
         assert_eq!(
-            requests[0].body["input"][0]["content"][1]["type"],
-            "input_image"
+            body["input"][0]["content"][1]["image_url"],
+            "data:image/png;base64,YWJj"
         );
+        assert!(body.get("tools").is_none());
+        assert!(body.get("tool_choice").is_none());
+        assert!(body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn openai_codex_resolves_account_id_from_jwt_and_rejects_missing_account_before_http() {
+        let _lock = crate::test_support::env::env_lock();
+        crate::test_support::env::remove_env_var("MC_API_KEY");
+        crate::test_support::env::remove_env_var("OPENAI_API_KEY");
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+        crate::config::write_auth(
+            &paths,
+            &crate::config::Auth {
+                providers: BTreeMap::from([(
+                    OPENAI_CODEX_PROVIDER.to_string(),
+                    crate::config::AuthProviderRecord::OAuth {
+                        access: fake_jwt("acct_jwt"),
+                        refresh: Some("codex-refresh".to_string()),
+                        expires: Some(4102444800),
+                        account_id: None,
+                    },
+                )]),
+                ..crate::config::Auth::default()
+            },
+        )
+        .unwrap();
+        let image = write_image(&temp, "image.png", b"abc");
+        let mut runtime = runtime(&temp, OPENAI_CODEX_PROVIDER, 1024);
+        runtime.view_image_paths = Some(paths.clone());
+        let fake = FakeVisionHttpClient::with_text(codex_sse_response("jwt ok"));
+
+        runtime
+            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
+            .unwrap();
+        assert_eq!(
+            fake.requests.borrow()[0].headers["chatgpt-account-id"],
+            "acct_jwt"
+        );
+
+        crate::config::write_auth(
+            &paths,
+            &crate::config::Auth {
+                providers: BTreeMap::from([(
+                    OPENAI_CODEX_PROVIDER.to_string(),
+                    crate::config::AuthProviderRecord::OAuth {
+                        access: "not-a-jwt".to_string(),
+                        refresh: Some("codex-refresh".to_string()),
+                        expires: Some(4102444800),
+                        account_id: None,
+                    },
+                )]),
+                ..crate::config::Auth::default()
+            },
+        )
+        .unwrap();
+        let fake = FakeVisionHttpClient::with_text(codex_sse_response("unused"));
+        let error = runtime
+            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("missing ChatGPT account id"), "{error}");
+        assert_eq!(fake.request_count(), 0);
     }
 
     #[test]

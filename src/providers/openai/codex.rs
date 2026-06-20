@@ -128,7 +128,7 @@ impl<T> OpenAiCodexProvider<T> {
         Self::codex_account_id_for(&self.access_token, &self.account_id)
     }
 
-    fn codex_account_id_for(
+    pub(crate) fn codex_account_id_for(
         access_token: &str,
         account_id: &Option<String>,
     ) -> anyhow::Result<String> {
@@ -137,6 +137,13 @@ impl<T> OpenAiCodexProvider<T> {
             .or_else(|| extract_chatgpt_account_id(access_token).ok())
             .ok_or_else(|| anyhow::anyhow!("missing ChatGPT account id for provider 'openai-codex'; import provider-keyed OAuth auth with accountId or a JWT access token containing https://api.openai.com/auth.chatgpt_account_id"))
     }
+}
+
+pub(crate) fn codex_account_id_for(
+    access_token: &str,
+    account_id: &Option<String>,
+) -> anyhow::Result<String> {
+    OpenAiCodexProvider::<()>::codex_account_id_for(access_token, account_id)
 }
 
 impl<T: HttpTransport + Send + Sync> Provider for OpenAiCodexProvider<T> {

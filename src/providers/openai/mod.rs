@@ -7,8 +7,8 @@ mod headers;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use codex::CodexRefreshedAuth;
 pub use codex::OpenAiCodexProvider;
+pub(crate) use codex::{CodexRefreshedAuth, codex_account_id_for};
 pub use compatible::OpenAiCompatibleProvider;
 
 pub(crate) use bodies::response_instructions;
@@ -18,7 +18,7 @@ pub(crate) use catalog::{
     extract_chatgpt_account_id, parse_codex_model_catalog_response,
     parse_openai_compatible_model_catalog_response,
 };
-pub(crate) use headers::package_user_agent;
+pub(crate) use headers::{codex_sse_headers, package_user_agent};
 
 use crate::{
     agent::cancellation::AgentCancellation,
