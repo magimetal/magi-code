@@ -18,7 +18,8 @@ use std::{
 pub(crate) use crate::tool_display::tool_display_label;
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
-    let out = secret_token_regex().replace_all(text, "<redacted>");
+    let out = data_url_base64_regex().replace_all(text, "data:<redacted>;base64,<redacted>");
+    let out = secret_token_regex().replace_all(&out, "<redacted>");
     let out = bearer_regex().replace_all(&out, "${prefix}<redacted>");
     assignment_regex()
         .replace_all(&out, "${key}${sep}<redacted>")
@@ -93,6 +94,13 @@ pub(crate) fn is_credential_like_key(key: &str) -> bool {
             | "chatgpt_account_id"
     ) || normalized.ends_with("_api_key")
         || normalized.ends_with("_secret")
+}
+
+fn data_url_base64_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"data:[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+;base64,[A-Za-z0-9+/=_-]+").unwrap()
+    })
 }
 
 fn secret_token_regex() -> &'static Regex {
@@ -1145,6 +1153,14 @@ mod tests {
             self.flushes += 1;
             Ok(())
         }
+    }
+
+    #[test]
+    fn redact_sensitive_text_redacts_base64_data_urls() {
+        let text = redact_sensitive_text("before data:image/png;base64,YWJj after");
+        assert_eq!(text, "before data:<redacted>;base64,<redacted> after");
+        assert!(!text.contains("data:image/png;base64"));
+        assert!(!text.contains("YWJj"));
     }
 
     #[test]

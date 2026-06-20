@@ -50,13 +50,13 @@ pub(crate) fn next_activity_namespace() -> String {
     format!("run-{run_id}/")
 }
 
-pub(crate) fn cached_reasoning_support_for_model(
+pub(crate) fn cached_thinking_levels_for_model(
     paths: &crate::config::McPaths,
     provider: &str,
     model: &str,
-) -> bool {
-    crate::model_catalog::cached_model_supports_reasoning_effort(paths, provider, model)
-        .unwrap_or_else(|| crate::thinking::supports_explicit_reasoning(provider, model))
+) -> Vec<crate::thinking::ThinkingLevel> {
+    let cached = crate::model_catalog::cached_model_thinking_levels(paths, provider, model);
+    crate::thinking::available_thinking_levels(provider, model, cached.as_deref())
 }
 
 pub(crate) fn open_url_in_browser(url: &str) -> anyhow::Result<()> {

@@ -1,5 +1,6 @@
 use crate::{
-    persistence::atomic_write, providers::ChatMessage, providers::ProviderConversationItem,
+    hex::lower_hex, persistence::atomic_write, providers::ChatMessage,
+    providers::ProviderConversationItem,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,7 +135,7 @@ impl ContextCache {
 
 fn digest_material(data: &str) -> String {
     let digest = Sha256::digest(data.as_bytes());
-    format!("{digest:x}")
+    lower_hex(digest)
 }
 
 fn validate_cache_key(key: &str) -> anyhow::Result<()> {

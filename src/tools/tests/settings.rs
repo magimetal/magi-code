@@ -4,6 +4,9 @@ use super::*;
 fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     let defaults = ToolSettings::default();
     assert!(defaults.read.absolute_paths);
+    assert!(defaults.view_image.absolute_paths);
+    assert_eq!(defaults.view_image.max_image_bytes, 5 * 1024 * 1024);
+    assert!(defaults.view_image.vision_model.is_none());
     assert!(defaults.edit.absolute_paths);
     assert!(defaults.write.absolute_paths);
     assert!(defaults.ffgrep.absolute_paths);
@@ -19,6 +22,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
 
     let omitted: ToolSettings = serde_json::from_value(json!({
         "read": {},
+        "view_image": {},
         "edit": {},
         "write": {},
         "ffgrep": {},
@@ -32,6 +36,7 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
 
     let false_values: ToolSettings = serde_json::from_value(json!({
         "read": {"absolute_paths": false},
+        "view_image": {"absolute_paths": false, "max_image_bytes": 1234, "vision_model": {"provider":"vision-provider","model":"vision-model"}},
         "edit": {"absolute_paths": false},
         "write": {"absolute_paths": false},
         "ffgrep": {"absolute_paths": false},
@@ -42,6 +47,17 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     }))
     .unwrap();
     assert!(!false_values.read.absolute_paths);
+    assert!(!false_values.view_image.absolute_paths);
+    assert_eq!(false_values.view_image.max_image_bytes, 1234);
+    assert_eq!(
+        false_values
+            .view_image
+            .vision_model
+            .as_ref()
+            .unwrap()
+            .provider,
+        "vision-provider"
+    );
     assert!(!false_values.edit.absolute_paths);
     assert!(!false_values.write.absolute_paths);
     assert!(!false_values.ffgrep.absolute_paths);
@@ -58,6 +74,12 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         .clone_for_cwd_with_subagent_depth(temp.path(), 1)
         .unwrap();
     assert!(!runtime.read_absolute_paths);
+    assert!(!runtime.view_image_absolute_paths);
+    assert_eq!(runtime.view_image_max_image_bytes, 1234);
+    assert_eq!(
+        runtime.view_image_vision_model.as_ref().unwrap().model,
+        "vision-model"
+    );
     assert!(!runtime.edit_absolute_paths);
     assert!(!runtime.write_absolute_paths);
     assert!(!runtime.ffgrep_absolute_paths);

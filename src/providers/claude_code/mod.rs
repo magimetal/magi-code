@@ -1,6 +1,6 @@
 pub(crate) mod auth;
-mod body;
-mod headers;
+pub(crate) mod body;
+pub(crate) mod headers;
 
 #[cfg(test)]
 mod tests;

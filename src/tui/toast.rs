@@ -25,6 +25,10 @@ impl ToastState {
         }
     }
 
+    pub(crate) fn expires_at(&self) -> Instant {
+        self.expires_at
+    }
+
     pub(crate) fn expired(&self, now: Instant) -> bool {
         now >= self.expires_at
     }

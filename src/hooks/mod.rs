@@ -1,5 +1,6 @@
 use crate::{
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings},
+    hex::lower_hex,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         ToolDispatchContext, is_credential_like_key, redact_sensitive_text,
@@ -1441,7 +1442,7 @@ impl HookRuntime {
                 bytes: body_bytes,
                 payload_mode: payload_mode.as_str(),
                 media_type: "application/json",
-                digest_sha256: format!("sha256:{digest:x}"),
+                digest_sha256: format!("sha256:{}", lower_hex(digest)),
             });
             let summary = overflow_summary("moved_to_payload_ref", body_bytes, None);
             let ref_envelope = envelope_value(EnvelopeValueInput {

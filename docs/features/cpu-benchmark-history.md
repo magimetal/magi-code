@@ -62,6 +62,41 @@ Deltas use `iterations/sec` because scenario metric units differ.
 | tui_streaming_simulation | +378% | -31% |
 | tool_timeout_cleanup | +54% | +9% |
 
+## Render pipeline history
+
+`tui_render_pipeline` rows compare scripted Mission Control frame throughput only. Compare same machine, Rust profile, terminal area, backend mode, and scenario mix. Use `target/profiling/issue-48/tui-render-pipeline.json` for per-scenario `render_draw_ms`, `diff_ms`, `diff_cells`, `stdout_bytes`, `terminal_draw_ms`, `controlled_draw_ms`, and `frames_per_sec`; do not treat process flush time as terminal emulator paint time.
+
+### Full 5-second TestBackend baseline
+
+Source: reported full render-pipeline harness run via `python3 scripts/profile_cpu.py --repo . --scenario tui_render_pipeline --min-seconds 5`. Backend mode: `test` (`Ratatui TestBackend`). Run size: 855 iterations, 8170 frames.
+
+| Scenario | FPS | Render ms (p50) | Diff ms (p50) | Diff Cells (p50) | Total Draw ms (p50) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| idle | 4422 | 0.047 | 0.049 | 0 | 0.099 |
+| streaming | 2397 | 0.128 | 0.052 | 170 | 0.180 |
+| heavy_transcript | 1210 | 0.302 | 0.051 | 0 | 0.356 |
+| scroll | 1269 | 0.293 | 0.054 | 882 | 0.354 |
+| modal_open | 1167 | 0.319 | 0.052 | 0 (first frame 1532) | 0.375 |
+| resize 160x50 | 1669 | 0.426 | 0.111 | 7995 | 0.599 |
+
+Key findings:
+
+- Render CPU dominates every scenario: `render_draw_ms` accounts for roughly 71-82% of p50 frame time.
+- Ratatui diff is not the bottleneck: p50 diff stays at 0.049-0.111 ms, including resize with 7995 changed cells.
+- Heaviest steady scenario, `heavy_transcript`, still reaches 1210 FPS on `TestBackend`.
+- Terminal I/O is unmeasured in this baseline: `TestBackend` records 0 for `stdout_bytes`, `write_ms`, and `flush_ms`.
+- Real-world ceiling depends on terminal emulator write/flush/paint behavior, not process-side render alone. Manual real-TTY validation remains a follow-up.
+
+| scenario | run | backend | frames | frames/sec | p50 render ms | p50 diff ms | p50 diff cells | p50 total draw ms | stdout bytes |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tui_render_pipeline | First implementation run | test | 106 | 1752.7 | 0.236 avg | unknown | 122.8 avg | unknown | 0 |
+| idle | Full 5-second baseline | test | included in 8170 | 4422 | 0.047 | 0.049 | 0 | 0.099 | 0 |
+| streaming | Full 5-second baseline | test | included in 8170 | 2397 | 0.128 | 0.052 | 170 | 0.180 | 0 |
+| heavy_transcript | Full 5-second baseline | test | included in 8170 | 1210 | 0.302 | 0.051 | 0 | 0.356 | 0 |
+| scroll | Full 5-second baseline | test | included in 8170 | 1269 | 0.293 | 0.054 | 882 | 0.354 | 0 |
+| modal_open | Full 5-second baseline | test | included in 8170 | 1167 | 0.319 | 0.052 | 0; first frame 1532 | 0.375 | 0 |
+| resize 160x50 | Full 5-second baseline | test | included in 8170 | 1669 | 0.426 | 0.111 | 7995 | 0.599 | 0 |
+
 ## Update rules
 
 1. Run command above on same machine/profile when possible.

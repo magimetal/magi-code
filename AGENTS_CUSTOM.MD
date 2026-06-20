@@ -16,6 +16,15 @@
 - `run_cases_with_agent` emits shared progress output; integration tests that invoke it in multiple test functions should guard those calls with a process-local `Mutex` or run serially to avoid interleaved eval reporter state under Rust's default parallel test execution.
 - Matrix evals live in `evals/magi-code-evals/src/matrix.rs`; default matrix config is `evals/magi-code-evals/matrix.toml`, CLI entry is `magi-code-evals --matrix`, matrix flags are `--matrix-config`, `--matrix-cases`, and `--matrix-report`, and openai-compatible entries with `base_url` display as `foundry/<last-model-segment>` in comparison reports.
 
+## Dependency Migration Notes
+- reqwest 0.13 uses `rustls` feature name instead of `rustls-tls`; blocking form posts need explicit `form` feature while JSON request/response paths need `json`.
+- sha2 0.11 digest output no longer implements `LowerHex`; use crate-local byte-to-hex helper before formatting SHA-256 digests.
+
+## magi-code Harness Command Execution
+- In this worktree, run verification commands from the repository cwd directly. Avoid shelling through `cd /Users/.../worktree-* && ...`; cwd-scope preflight rejects those absolute `cd` targets as unsafe.
+- `cargo test` output can exceed harness capture and trigger a BrokenPipe during test listing. If direct run fails with `io error when listing tests: Broken pipe`, rerun exact `cargo test` with stdout/stderr redirected to `/tmp/...log` and report exit status plus tail.
+- If raw `cargo test` emits enough test-list output to hit a harness broken pipe, rerun same command with output redirected to `/tmp/...log` and inspect tail/summary; `cargo test --quiet` also avoids provider-side output pipe failures.
+
 ## Git / Release Workflow
 - Git operations for commits, changelog, push, and PR creation should follow the `git-commit` skill contract with `--changelog`, `--push`, and `--create-pr` arguments. Do not force push.
 
@@ -60,6 +69,17 @@
 - HDM proved holographic vectors work at k=256 with r=.91 fan effect fit. k=8192 (glyph) gives massive headroom.
 - Cleanup memory is the bottleneck — nearest-neighbor over codebook.
 - MAP binding (elementwise multiply) is O(D), 3-4× faster than HRR convolution.
+
+## Mission Control Render Profiling Harness (2026-06)
+- Full render baseline workflow: `python3 scripts/profile_cpu.py --repo . --scenario tui_render_pipeline --min-seconds 5`.
+- Direct per-scenario tests: `cargo test --release profile_tui_render_pipeline_<scenario> -- --ignored --nocapture`; scenarios are `idle`, `streaming`, `heavy_transcript`, `scroll`, `resize`, `modal`.
+- Backend modes use `PROFILE_TUI_RENDER_BACKEND`: `test` default TestBackend, `crossterm-sink` ANSI/write/flush sink, `crossterm-real` disposable-terminal real stdout path.
+- Baseline docs: `docs/features/cpu-benchmark-history.md#render-pipeline-history`; workflow docs: `docs/features/cpu-hotspot-profiling.md#mission-control-render-pipeline`.
+- TestBackend baseline records process-side render/diff only; stdout/write/flush are 0. Do not claim real-TTY validation unless a real stdout terminal run is explicitly captured.
+
+## magi-code Model Thinking Levels
+- Exact reasoning capability source is `src/thinking.rs::available_thinking_levels(provider, model, catalog_levels)`. Do not reintroduce bool plumbing in runner/TUI/provider bodies.
+- Built-ins: `openai-codex/gpt-5.5` = `default|low|medium|high|xhigh`; `zai/glm-5.2` = `default|high|max`; older `openai-codex` `gpt-5*`/`o*` = `default|low|medium|high`; unsupported = `default` only.
 
 ## The Three Sub-Problems → Hook Mapping
 - Automatic relevance → pre-hook activates HDC graph, injects above-threshold memories

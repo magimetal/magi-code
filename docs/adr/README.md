@@ -110,3 +110,4 @@ Maintain in `docs/adr/README.md`:
 | 0041 | Opt-in Hook Provider Context Injection | Accepted | 2026-06-17 |
 | 0042 | after_assistant and after_reasoning Hook Phases | Accepted | 2026-06-14 |
 | 0043 | Prompt-Guidance Eval Harness Architecture | Accepted | 2026-06-20 |
+| 0044 | View Image Tool Uses Tool-Internal Vision HTTP Requests | Accepted | 2026-06-20 |

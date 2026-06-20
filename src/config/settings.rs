@@ -110,6 +110,8 @@ pub struct ToolSettings {
     #[serde(default)]
     pub read: ReadToolSettings,
     #[serde(default)]
+    pub view_image: ViewImageToolSettings,
+    #[serde(default)]
     pub edit: EditToolSettings,
     #[serde(default)]
     pub write: WriteToolSettings,
@@ -199,6 +201,67 @@ impl Default for BashToolSettings {
 
 fn default_true() -> bool {
     true
+}
+
+pub const DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_VIEW_IMAGE_MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ViewImageToolSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision_model: Option<ViewImageVisionModelSettings>,
+    #[serde(default = "default_true")]
+    pub absolute_paths: bool,
+    #[serde(default = "default_view_image_max_image_bytes")]
+    pub max_image_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ViewImageVisionModelSettings {
+    pub provider: String,
+    pub model: String,
+}
+
+impl Default for ViewImageToolSettings {
+    fn default() -> Self {
+        Self {
+            vision_model: None,
+            absolute_paths: true,
+            max_image_bytes: DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES,
+        }
+    }
+}
+
+pub fn default_view_image_max_image_bytes() -> u64 {
+    DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES
+}
+
+pub fn validate_view_image_identifier(field: &str, value: &str) -> anyhow::Result<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("tools.view_image.vision_model.{field} must not be empty");
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_ascii_control() || ch.is_ascii_whitespace())
+    {
+        anyhow::bail!(
+            "tools.view_image.vision_model.{field} must not contain ASCII whitespace or control characters"
+        );
+    }
+    if crate::config::looks_like_secret_value(trimmed) {
+        anyhow::bail!("tools.view_image.vision_model.{field} must not look like a secret value");
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_view_image_max_image_bytes(value: u64) -> anyhow::Result<u64> {
+    if !(1..=MAX_VIEW_IMAGE_MAX_IMAGE_BYTES).contains(&value) {
+        anyhow::bail!(
+            "tools.view_image.max_image_bytes must be between 1 and {MAX_VIEW_IMAGE_MAX_IMAGE_BYTES}"
+        );
+    }
+    Ok(value)
 }
 
 pub(crate) fn clamp_parallel_subagent_max_depth(max_depth: usize) -> usize {

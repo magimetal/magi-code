@@ -161,7 +161,7 @@ pub struct ProviderRequest {
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
-    explicit_reasoning_supported: bool,
+    send_default_reasoning_summary: bool,
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
     parallel_subagents_tool_enabled: bool,
@@ -230,7 +230,7 @@ impl ProviderRequest {
             self.tool_mode,
         )
         .with_thinking_level(self.thinking_level)
-        .with_explicit_reasoning_support(self.explicit_reasoning_supported)
+        .with_default_reasoning_summary(self.send_default_reasoning_summary)
         .with_parallel_subagents_tool_enabled(self.parallel_subagents_tool_enabled);
         request.stream = self.stream;
         request.semantic_progress_timeout = self.semantic_progress_timeout;
@@ -329,13 +329,13 @@ impl ProviderRequest {
         self
     }
 
-    pub(crate) fn with_explicit_reasoning_support(mut self, supported: bool) -> Self {
-        self.explicit_reasoning_supported = supported;
+    pub(crate) fn with_default_reasoning_summary(mut self, supported: bool) -> Self {
+        self.send_default_reasoning_summary = supported;
         self
     }
 
-    pub(crate) fn explicit_reasoning_supported(&self) -> bool {
-        self.explicit_reasoning_supported
+    pub(crate) fn send_default_reasoning_summary(&self) -> bool {
+        self.send_default_reasoning_summary
     }
 
     pub(crate) fn with_semantic_progress_timeout(mut self, timeout: Duration) -> Self {
@@ -400,7 +400,7 @@ impl ProviderRequest {
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
-            explicit_reasoning_supported: false,
+            send_default_reasoning_summary: false,
             semantic_progress_timeout: None,
             prompt_cache_key: None,
             parallel_subagents_tool_enabled: true,
@@ -564,7 +564,7 @@ mod tests {
         let request = ProviderRequest::new("model", vec![ChatMessage::user("hello")])
             .with_prompt_cache_key("magi-code-session-0123456789abcdef0123456789abcdef")
             .with_thinking_level(crate::thinking::ThinkingLevel::High)
-            .with_explicit_reasoning_support(true)
+            .with_default_reasoning_summary(true)
             .with_semantic_progress_timeout(Duration::from_secs(7));
 
         assert_eq!(
@@ -572,7 +572,7 @@ mod tests {
             Some("magi-code-session-0123456789abcdef0123456789abcdef")
         );
         assert_eq!(request.thinking_level, crate::thinking::ThinkingLevel::High);
-        assert!(request.explicit_reasoning_supported());
+        assert!(request.send_default_reasoning_summary());
         assert_eq!(
             request.semantic_progress_timeout(),
             Some(Duration::from_secs(7))

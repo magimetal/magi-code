@@ -7,7 +7,7 @@ Build a prompt-guidance eval harness that tests whether models emit the expected
 ## Evidence Snapshot
 
 - **Observed:** Root `Cargo.toml` is a single package with one library (`magi_code`) and one binary (`magi-code`); eval harness must not add another production binary target.
-- **Observed:** PRD-0063 exists at `docs/prd/0063-prompt-guidance-eval-harness.md` and is Draft.
+- **Observed:** PRD-0065 exists at `docs/prd/0063-prompt-guidance-eval-harness.md` and is Draft.
 - **Observed:** ADR-0043 exists at `docs/adr/0043-prompt-guidance-eval-harness-architecture.md` and is Accepted.
 - **Observed from verified research:** Prompt assembly lives around `src/agent/prompt.rs:88-114` and `src/agent/prompt.rs:143-203`; TUI `/system-prompt` extraction reference lives at `src/tui/controller/app.rs:812-839`.
 - **Observed from verified research:** Tool definitions come from `src/tools/capability.rs:281-295` via `mvp_tool_definitions_json`, currently test-gated through `src/tools/mod.rs:17-23`.
@@ -488,7 +488,7 @@ Proceed only when mocked matrix run produces per-model and comparison reports, r
 
 ### What
 
-Document how to run the harness, add tools, add models, configure credentials, inspect reports, and maintain safety boundaries. Move PRD-0063 from Draft to Active once implementation starts or just before handoff to coding execution.
+Document how to run the harness, add tools, add models, configure credentials, inspect reports, and maintain safety boundaries. Move PRD-0065 from Draft to Active once implementation starts or just before handoff to coding execution.
 
 ### Where
 
@@ -521,7 +521,7 @@ The new CLI dump surface and separate eval crate are maintainer-facing workflows
 - Docs state credentials are env-only and never committed.
 - Docs state dumped prompts and generated reports are sensitive local artifacts; `.gitignore` excludes default report/fixture output paths.
 - Root README mentions `--dump-prompt` as machine-readable maintainer/debug JSON only.
-- PRD-0063 status and index row are both `Active` when implementation begins.
+- PRD-0065 status and index row are both `Active` when implementation begins.
 
 ### Guardrails
 
@@ -581,4 +581,4 @@ Plan implementation is complete only when docs are updated, PRD status matches i
 
 ## Implementation Readiness
 
-Ready after plan review. PRD-0063 is Draft until implementation starts; ADR-0043 is Accepted. RFC skipped because verified research resolved architecture and tradeoffs before planning.
+Ready after plan review. PRD-0065 is Draft until implementation starts; ADR-0043 is Accepted. RFC skipped because verified research resolved architecture and tradeoffs before planning.

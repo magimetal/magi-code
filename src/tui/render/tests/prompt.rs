@@ -40,10 +40,13 @@ fn render_prompt_shows_provider_model_and_thinking_on_bottom_right_border() {
         provider: "openai-codex".to_string(),
         model: "gpt-5.5".to_string(),
         provider_ready: true,
-        supports_reasoning_effort: true,
+        thinking_levels: crate::thinking::ThinkingLevel::GENERIC_EXPLICIT.to_vec(),
         ..Default::default()
     };
-    state.refresh_thinking_levels(crate::thinking::ThinkingLevel::High);
+    state.refresh_thinking_levels(
+        crate::thinking::ThinkingLevel::High,
+        state.thinking_levels.clone(),
+    );
     let backend = TestBackend::new(100, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();

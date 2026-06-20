@@ -15,7 +15,8 @@ pub(crate) use claude_code::claude_code_messages_body;
 #[cfg(test)]
 pub(crate) use openai::openai_compatible_responses_body;
 pub(crate) use openai::{
-    CodexRefreshedAuth, codex_responses_body, openai_compatible_chat_completions_body,
+    CodexRefreshedAuth, codex_account_id_for, codex_responses_body, codex_sse_headers,
+    openai_compatible_chat_completions_body,
 };
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
 pub(crate) use prompt_dump::{PromptDumpProviderTarget, provider_prompt_dump};
@@ -24,11 +25,10 @@ pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
 };
+pub(crate) use stream::StreamParser;
 pub use stream::{ProviderEvent, ToolCall, Usage};
 pub use transport::{HttpRequest, HttpTransport, ReqwestHttpTransport};
 
-#[cfg(test)]
-pub(crate) use stream::StreamParser;
 #[cfg(test)]
 pub(crate) use transport::dispatch_utf8_bytes;
 
@@ -790,7 +790,7 @@ mod tests {
 
     fn assert_tool_schema_contract(tools: &Value) {
         let tools = tools.as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
         assert_eq!(
             tools
                 .iter()
@@ -798,6 +798,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "read",
+                "view_image",
                 "bash",
                 "browser",
                 "edit",
@@ -830,71 +831,77 @@ mod tests {
             2000
         );
         assert_eq!(tools[0]["parameters"]["x-maxBytes"], 1024 * 1024);
-        assert_eq!(tools[1]["parameters"]["required"], json!(["command"]));
         assert_eq!(
-            tools[1]["parameters"]["properties"]["timeout"]["maximum"],
-            300
+            tools[1]["parameters"]["required"],
+            json!(["path", "prompt"])
         );
-        assert_eq!(tools[1]["parameters"]["x-notSandboxed"], true);
-        assert_eq!(tools[1]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);
-        assert_eq!(tools[1]["parameters"]["x-stderrMaxBytes"], 16 * 1024);
+        assert_eq!(tools[1]["parameters"]["x-maxImageBytes"], 5 * 1024 * 1024);
+        assert_eq!(tools[1]["parameters"]["x-outputMaxBytes"], 64 * 1024);
         assert_eq!(tools[2]["parameters"]["required"], json!(["command"]));
         assert_eq!(
-            tools[2]["parameters"]["properties"]["mode"]["enum"],
+            tools[2]["parameters"]["properties"]["timeout"]["maximum"],
+            300
+        );
+        assert_eq!(tools[2]["parameters"]["x-notSandboxed"], true);
+        assert_eq!(tools[2]["parameters"]["x-stdoutMaxBytes"], 64 * 1024);
+        assert_eq!(tools[2]["parameters"]["x-stderrMaxBytes"], 16 * 1024);
+        assert_eq!(tools[3]["parameters"]["required"], json!(["command"]));
+        assert_eq!(
+            tools[3]["parameters"]["properties"]["mode"]["enum"],
             json!(["headless", "headed", "connect"])
         );
-        assert_eq!(tools[2]["parameters"]["x-timeoutSeconds"], 60);
-        assert_eq!(tools[3]["parameters"]["required"], json!(["path", "edits"]));
+        assert_eq!(tools[3]["parameters"]["x-timeoutSeconds"], 60);
+        assert_eq!(tools[4]["parameters"]["required"], json!(["path", "edits"]));
         assert_eq!(
-            tools[3]["parameters"]["properties"]["edits"]["items"]["required"],
+            tools[4]["parameters"]["properties"]["edits"]["items"]["required"],
             json!(["oldText", "newText"])
         );
         assert_eq!(
-            tools[3]["parameters"]["properties"]["edits"]["maxItems"],
+            tools[4]["parameters"]["properties"]["edits"]["maxItems"],
             64
         );
-        assert_eq!(tools[3]["parameters"]["x-editTextMaxBytes"], 256 * 1024);
+        assert_eq!(tools[4]["parameters"]["x-editTextMaxBytes"], 256 * 1024);
         assert_eq!(
-            tools[4]["parameters"]["required"],
+            tools[5]["parameters"]["required"],
             json!(["path", "content"])
         );
         assert_eq!(
-            tools[4]["parameters"]["properties"]["content"]["maxLength"],
+            tools[5]["parameters"]["properties"]["content"]["maxLength"],
             1024 * 1024
         );
-        assert_eq!(tools[5]["parameters"]["required"], json!(["pattern"]));
+        assert_eq!(tools[6]["parameters"]["required"], json!(["pattern"]));
         assert_eq!(
-            tools[5]["parameters"]["properties"]["context"]["minimum"],
+            tools[6]["parameters"]["properties"]["context"]["minimum"],
             0
         );
-        assert_eq!(tools[6]["parameters"]["required"], json!(["query"]));
-        assert_eq!(tools[6]["parameters"]["x-defaultLimit"], 50);
+        assert_eq!(tools[7]["parameters"]["required"], json!(["query"]));
+        assert_eq!(tools[7]["parameters"]["x-defaultLimit"], 50);
         assert_eq!(
-            tools[6]["parameters"]["properties"]["limit"]["maximum"],
+            tools[7]["parameters"]["properties"]["limit"]["maximum"],
             200
         );
-        assert_eq!(tools[7]["parameters"]["required"], json!(["name"]));
-        assert_eq!(tools[7]["parameters"]["x-maxBytes"], 1024 * 1024);
-        assert_eq!(tools[8]["parameters"]["required"], json!(["tasks"]));
+        assert_eq!(tools[8]["parameters"]["required"], json!(["name"]));
+        assert_eq!(tools[8]["parameters"]["x-maxBytes"], 1024 * 1024);
+        assert_eq!(tools[9]["parameters"]["required"], json!(["tasks"]));
         assert_eq!(
-            tools[8]["parameters"]["properties"]["tasks"]["maxItems"],
+            tools[9]["parameters"]["properties"]["tasks"]["maxItems"],
             10
         );
         assert_eq!(
-            tools[8]["parameters"]["properties"]["concurrency"]["maximum"],
+            tools[9]["parameters"]["properties"]["concurrency"]["maximum"],
             4
         );
         assert_eq!(
-            tools[9]["parameters"]["properties"]["queries"]["maxItems"],
+            tools[10]["parameters"]["properties"]["queries"]["maxItems"],
             5
         );
         assert_eq!(
-            tools[9]["parameters"]["properties"]["numResults"]["maximum"],
+            tools[10]["parameters"]["properties"]["numResults"]["maximum"],
             10
         );
-        assert_eq!(tools[10]["parameters"]["required"], json!(["query"]));
+        assert_eq!(tools[11]["parameters"]["required"], json!(["query"]));
         assert_eq!(
-            tools[10]["parameters"]["properties"]["maxTokens"]["maximum"],
+            tools[11]["parameters"]["properties"]["maxTokens"]["maximum"],
             10_000
         );
     }

@@ -15,6 +15,11 @@ pub struct ToolRuntime {
     pub(super) cwd: PathBuf,
     pub(super) cwd_canonical: PathBuf,
     pub(super) read_absolute_paths: bool,
+    pub(super) view_image_absolute_paths: bool,
+    pub(super) view_image_max_image_bytes: u64,
+    pub(super) view_image_vision_model: Option<crate::config::ViewImageVisionModelSettings>,
+    pub(super) view_image_custom_providers: BTreeMap<String, crate::config::CustomProviderConfig>,
+    pub(super) view_image_paths: Option<crate::config::McPaths>,
     pub(super) edit_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
     pub(super) ffgrep_absolute_paths: bool,
@@ -40,6 +45,23 @@ impl std::fmt::Debug for ToolRuntime {
             .field("cwd", &self.cwd)
             .field("cwd_canonical", &self.cwd_canonical)
             .field("read_absolute_paths", &self.read_absolute_paths)
+            .field("view_image_absolute_paths", &self.view_image_absolute_paths)
+            .field(
+                "view_image_max_image_bytes",
+                &self.view_image_max_image_bytes,
+            )
+            .field(
+                "view_image_vision_model",
+                &self
+                    .view_image_vision_model
+                    .as_ref()
+                    .map(|_| "<configured>"),
+            )
+            .field(
+                "view_image_custom_providers",
+                &self.view_image_custom_providers.keys().collect::<Vec<_>>(),
+            )
+            .field("view_image_has_paths", &self.view_image_paths.is_some())
             .field("edit_absolute_paths", &self.edit_absolute_paths)
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
@@ -83,6 +105,11 @@ impl ToolRuntime {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
             read_absolute_paths: settings.read.absolute_paths,
+            view_image_absolute_paths: settings.view_image.absolute_paths,
+            view_image_max_image_bytes: settings.view_image.max_image_bytes,
+            view_image_vision_model: settings.view_image.vision_model.clone(),
+            view_image_custom_providers: BTreeMap::new(),
+            view_image_paths: None,
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
             ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
@@ -101,6 +128,18 @@ impl ToolRuntime {
             parallel_subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
         })
+    }
+
+    pub fn new_with_full_settings(
+        cwd: impl Into<PathBuf>,
+        paths: crate::config::McPaths,
+        settings: crate::config::Settings,
+    ) -> anyhow::Result<Self> {
+        let custom_providers = settings.custom_providers.clone();
+        let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
+        runtime.view_image_custom_providers = custom_providers;
+        runtime.view_image_paths = Some(paths);
+        Ok(runtime)
     }
 
     pub fn with_skills(mut self, skills: &SkillDiscovery) -> Self {
@@ -132,6 +171,11 @@ impl ToolRuntime {
             cwd: cwd_canonical.clone(),
             cwd_canonical,
             read_absolute_paths: self.read_absolute_paths,
+            view_image_absolute_paths: self.view_image_absolute_paths,
+            view_image_max_image_bytes: self.view_image_max_image_bytes,
+            view_image_vision_model: self.view_image_vision_model.clone(),
+            view_image_custom_providers: self.view_image_custom_providers.clone(),
+            view_image_paths: self.view_image_paths.clone(),
             edit_absolute_paths: self.edit_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
             ffgrep_absolute_paths: self.ffgrep_absolute_paths,

@@ -5,8 +5,8 @@ use super::{
         CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FFFIND_DEFAULT_LIMIT,
         FFFIND_MAX_LIMIT, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
-        WEB_SEARCH_MAX_RESULTS,
+        FILE_WRITE_MAX_BYTES, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS,
+        WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
     },
     contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
     descriptions,
@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCapability {
     Read,
+    ViewImage,
     Bash,
     Edit,
     Write,
@@ -29,8 +30,9 @@ pub enum ToolCapability {
     CodeSearch,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
     ToolCapability::Read,
+    ToolCapability::ViewImage,
     ToolCapability::Bash,
     ToolCapability::Browser,
     ToolCapability::Edit,
@@ -47,6 +49,7 @@ impl ToolCapability {
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::Read => tool_name::READ,
+            Self::ViewImage => tool_name::VIEW_IMAGE,
             Self::Bash => tool_name::BASH,
             Self::Browser => tool_name::BROWSER,
             Self::Edit => tool_name::EDIT,
@@ -97,6 +100,17 @@ impl ToolCapability {
                 "x-maxBytes": FILE_READ_MAX_BYTES,
                 "x-maxLines": FILE_READ_MAX_LINES,
                 "x-maxFiles": FILE_READ_MAX_FILES
+            }),
+            Self::ViewImage => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::PATH): {"type": "string", "minLength": 1},
+                    (arg_key::PROMPT): {"type": "string", "minLength": 1}
+                },
+                "required": [arg_key::PATH, arg_key::PROMPT],
+                "additionalProperties": false,
+                "x-maxImageBytes": crate::config::default_view_image_max_image_bytes(),
+                "x-outputMaxBytes": VIEW_IMAGE_RESPONSE_MAX_BYTES
             }),
             Self::Bash => json!({
                 "type": "object",
@@ -303,6 +317,7 @@ mod tests {
     fn expected_markdown_description(tool: ToolCapability) -> &'static str {
         match tool {
             ToolCapability::Read => include_str!("../../prompts/tools/read.md").trim(),
+            ToolCapability::ViewImage => include_str!("../../prompts/tools/view_image.md").trim(),
             ToolCapability::Bash => include_str!("../../prompts/tools/bash.md").trim(),
             ToolCapability::Browser => include_str!("../../prompts/tools/browser.md").trim(),
             ToolCapability::Edit => include_str!("../../prompts/tools/edit.md").trim(),

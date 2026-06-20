@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-06-20
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0063](../prd/0063-prompt-guidance-eval-harness.md); [Implementation Plan](../plans/prompt-guidance-eval-harness.md); [`src/agent/prompt.rs`](../../src/agent/prompt.rs)
+- **Related:** [PRD-0065](../prd/0065-prompt-guidance-eval-harness.md); [Implementation Plan](../plans/prompt-guidance-eval-harness.md); [`src/agent/prompt.rs`](../../src/agent/prompt.rs)
 - **Supersedes:** None
 
 ## Context
@@ -97,7 +97,7 @@ Initial proof-of-concept cases cover `read`, `bash`, and `web_search`; remaining
 - **eval-core:** Integrate the sync `Agent` trait and `RunArtifacts`/`ToolCall` scoring data model.
 - **Providers:** Implement one-call adapters for Anthropic, Claude Code, OpenAI Codex, and OpenAI-compatible transports using environment-sourced credentials only.
 - **Safety:** Keep magi-code tool execution disabled in eval cases; do not change cwd/root, shell, subagent, auth, EXA production, or provider runtime safety.
-- **Documentation:** Link PRD-0063, this ADR, and `docs/plans/prompt-guidance-eval-harness.md` once the implementation plan is created.
+- **Documentation:** Link PRD-0065, this ADR, and `docs/plans/prompt-guidance-eval-harness.md` once the implementation plan is created.
 
 ## Verification
 
