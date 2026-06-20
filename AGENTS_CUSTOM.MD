@@ -48,6 +48,13 @@
 - Cleanup memory is the bottleneck — nearest-neighbor over codebook.
 - MAP binding (elementwise multiply) is O(D), 3-4× faster than HRR convolution.
 
+## Mission Control Render Profiling Harness (2026-06)
+- Full render baseline workflow: `python3 scripts/profile_cpu.py --repo . --scenario tui_render_pipeline --min-seconds 5`.
+- Direct per-scenario tests: `cargo test --release profile_tui_render_pipeline_<scenario> -- --ignored --nocapture`; scenarios are `idle`, `streaming`, `heavy_transcript`, `scroll`, `resize`, `modal`.
+- Backend modes use `PROFILE_TUI_RENDER_BACKEND`: `test` default TestBackend, `crossterm-sink` ANSI/write/flush sink, `crossterm-real` disposable-terminal real stdout path.
+- Baseline docs: `docs/features/cpu-benchmark-history.md#render-pipeline-history`; workflow docs: `docs/features/cpu-hotspot-profiling.md#mission-control-render-pipeline`.
+- TestBackend baseline records process-side render/diff only; stdout/write/flush are 0. Do not claim real-TTY validation unless a real stdout terminal run is explicitly captured.
+
 ## The Three Sub-Problems → Hook Mapping
 - Automatic relevance → pre-hook activates HDC graph, injects above-threshold memories
 - Automatic capture → post-hook observes action+result, updates graph via VSA binding
