@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-05-15
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0004](../prd/0004-opt-in-mission-control-tui.md); [PRD-0062](../prd/0062-real-time-message-steering-mission-control-tui.md); [Mission Control TUI Implementation Plan](../plans/mission-control-tui-implementation-plan.md); [Visual Output and TUI Roadmap Implementation Plan](../plans/visual-output-tui-roadmap.md)
+- **Related:** [PRD-0004](../prd/0004-opt-in-mission-control-tui.md); [PRD-0062](../prd/0062-real-time-message-steering-mission-control-tui.md); [PRD-0063](../prd/0063-mission-control-immediate-render-speed.md); [Mission Control TUI Implementation Plan](../plans/mission-control-tui-implementation-plan.md); [Visual Output and TUI Roadmap Implementation Plan](../plans/visual-output-tui-roadmap.md)
 - **Supersedes:** None
 
 ## Context
@@ -102,7 +102,7 @@ Recommended status marks are Unicode in TUI (`●`, `✓`, `✗`, `◌`, `⊘`) 
 
 Live bash stdout/stderr is intentionally called out as the next follow-up after the TUI MVP. The MVP activity model should not block that work: `ToolProgress` should be capable of carrying safe redacted output previews/line counts, but actual process-output streaming likely belongs in the bash tool runtime rather than in the renderer.
 
-Related product scope is tracked in [PRD-0004: Opt-in Mission Control TUI](../prd/0004-opt-in-mission-control-tui.md). TUI-only active-run steering scope is tracked in [PRD-0062: Real-Time Message Steering in Mission Control TUI](../prd/0062-real-time-message-steering-mission-control-tui.md).
+Related product scope is tracked in [PRD-0004: Opt-in Mission Control TUI](../prd/0004-opt-in-mission-control-tui.md). TUI-only active-run steering scope is tracked in [PRD-0062: Real-Time Message Steering in Mission Control TUI](../prd/0062-real-time-message-steering-mission-control-tui.md). Immediate render responsiveness scope is tracked in [PRD-0063: Mission Control Immediate Render Speed](../prd/0063-mission-control-immediate-render-speed.md).
 
 ## Status History
 

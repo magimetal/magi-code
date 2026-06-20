@@ -2,13 +2,11 @@ use crate::{
     agent::AgentOutputSink,
     output::{ActivityEvent, ActivityId, ActivitySender, OutputEvent},
     tui::terminal::TerminalGuard,
-    tui::{TuiEvent, TuiSessionConfig},
+    tui::{TerminalInputBridge, TuiEvent, TuiSessionConfig},
 };
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use crossterm::event::{
-    self, Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Style},
@@ -20,7 +18,7 @@ use ratatui_comfy_tabs::{
     tab_border, vertical_label,
 };
 use ratatui_core::widgets::StatefulWidget;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 mod workspace;
 
@@ -31,35 +29,62 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = Tui2App::new(config, receiver);
     let _runtime_bridge = RuntimeBridge::new(sender);
+    let input_events = TerminalInputBridge::spawn();
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))?;
+    let mut dirty = true;
 
     loop {
-        app.drain_events();
-        terminal.draw(|frame| app.draw(frame))?;
-
-        if !event::poll(Duration::from_millis(100))? {
-            continue;
+        if app.drain_events() {
+            dirty = true;
         }
-        match event::read()? {
-            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
-                // Workspace tab handles its own keys first
-                if app.tab_state.selected == 0 && app.workspace.handle_key(key.code) {
-                    continue;
+        if dirty {
+            terminal.draw(|frame| app.draw(frame))?;
+            dirty = false;
+        }
+
+        crossbeam_channel::select! {
+            recv(app.events) -> event => {
+                match event {
+                    Ok(event) => {
+                        app.apply_event(event);
+                        dirty = true;
+                    }
+                    Err(_) => return Ok(()),
                 }
-                match key.code {
-                    KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                    KeyCode::Tab => app
-                        .tab_state
-                        .select_direction_wrapping(TabDirection::Next, 2),
-                    KeyCode::BackTab => app
-                        .tab_state
-                        .select_direction_wrapping(TabDirection::Previous, 2),
+            }
+            recv(input_events.receiver) -> event => {
+                let Ok(event) = event else {
+                    return Ok(());
+                };
+                match event {
+                    Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                        // Workspace tab handles its own keys first
+                        if app.tab_state.selected == 0 && app.workspace.handle_key(key.code) {
+                            dirty = true;
+                            continue;
+                        }
+                        match key.code {
+                            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                            KeyCode::Tab => {
+                                app.tab_state.select_direction_wrapping(TabDirection::Next, 2);
+                                dirty = true;
+                            }
+                            KeyCode::BackTab => {
+                                app.tab_state.select_direction_wrapping(TabDirection::Previous, 2);
+                                dirty = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Event::Mouse(mouse) => {
+                        app.handle_mouse(mouse);
+                        dirty = true;
+                    }
+                    Event::Resize(_, _) => dirty = true,
                     _ => {}
                 }
             }
-            Event::Mouse(mouse) => app.handle_mouse(mouse),
-            _ => {}
         }
     }
 }
@@ -95,23 +120,30 @@ impl Tui2App {
         }
     }
 
-    fn drain_events(&mut self) {
-        for event in self.events.try_iter() {
-            match event {
-                TuiEvent::Output(_)
-                | TuiEvent::Activity(_)
-                | TuiEvent::Error(_)
-                | TuiEvent::Done
-                | TuiEvent::RunCanceled { .. }
-                | TuiEvent::RunFinished
-                | TuiEvent::SessionTitleUpdated { .. }
-                | TuiEvent::ModelCatalog { .. }
-                | TuiEvent::LoginInstructions(_)
-                | TuiEvent::CompactionFinished { .. }
-                | TuiEvent::LoginFinished { .. }
-                | TuiEvent::UpdateCheck(_)
-                | TuiEvent::GitRefresh { .. } => { /* drained; workspace content not built yet */ }
-            }
+    fn drain_events(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(event) = self.events.try_recv() {
+            self.apply_event(event);
+            changed = true;
+        }
+        changed
+    }
+
+    fn apply_event(&mut self, event: TuiEvent) {
+        match event {
+            TuiEvent::Output(_)
+            | TuiEvent::Activity(_)
+            | TuiEvent::Error(_)
+            | TuiEvent::Done
+            | TuiEvent::RunCanceled { .. }
+            | TuiEvent::RunFinished
+            | TuiEvent::SessionTitleUpdated { .. }
+            | TuiEvent::ModelCatalog { .. }
+            | TuiEvent::LoginInstructions(_)
+            | TuiEvent::CompactionFinished { .. }
+            | TuiEvent::LoginFinished { .. }
+            | TuiEvent::UpdateCheck(_)
+            | TuiEvent::GitRefresh { .. } => { /* drained; workspace content not built yet */ }
         }
     }
 

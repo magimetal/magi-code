@@ -128,8 +128,6 @@ pub(crate) enum TuiEvent {
 }
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
-const LOW_LATENCY_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(5);
-const IDLE_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
 pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
@@ -149,9 +147,8 @@ pub(crate) fn rsplit_once_inline_separator(text: &str) -> Option<(&str, &str)> {
 pub(crate) fn normalize_inline_separators(text: &str) -> String {
     text.replace(LEGACY_PADDED_INLINE_SEPARATOR, PADDED_INLINE_SEPARATOR)
 }
+#[cfg(test)]
 const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
-const CANCEL_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
-const ASSISTANT_VISUAL_PACE_CHARS: usize = 32;
 static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
@@ -165,8 +162,9 @@ pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyho
 }
 
 pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
-    // PRD-0005: high-volume assistant/tool preview deltas and startup notices
-    // are allowed to drop under pressure. Critical final events reconcile state.
+    // High-volume previews use bounded drop-on-full backpressure. This protects
+    // provider/tool progress; it is not render throttling because received
+    // visible events render on next available frame.
     match sender.try_send(event) {
         Ok(()) | Err(crossbeam_channel::TrySendError::Full(_)) => {}
         Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
@@ -181,6 +179,7 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
 }
 
 mod controller;
+pub(crate) use controller::TerminalInputBridge;
 use controller::*;
 
 #[cfg(test)]
@@ -551,15 +550,7 @@ mod tests {
             steering: crate::agent::steering::AgentSteering::new(),
             accepts_steering: false,
         });
-        let mut pacer = VisualPacer::default();
-
-        app.submit_with_pacer(
-            "/help".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-            &mut pacer,
-        );
+        app.submit("/help".to_string(), &mut ui_state, &receiver, test_area());
 
         let active = app.git_refresh.active.as_ref().unwrap();
         assert_ne!(active.request_id, first_request_id);
@@ -602,15 +593,7 @@ mod tests {
             accepts_steering: false,
         });
         let mut ui_state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
-
-        app.submit_with_pacer(
-            "/help".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-            &mut pacer,
-        );
+        app.submit("/help".to_string(), &mut ui_state, &receiver, test_area());
 
         assert!(matches!(
             ui_state.git_pane.status,
@@ -1105,37 +1088,29 @@ mod tests {
     }
 
     #[test]
-    fn input_poll_interval_keeps_output_latency_bounded() {
-        assert!(LOW_LATENCY_EVENT_POLL_INTERVAL <= Duration::from_millis(10));
+    fn next_ui_timer_timeout_uses_cursor_blink_due_time() {
+        let state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Prompt,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let last_blink = now - Duration::from_millis(200);
+
+        assert_eq!(
+            next_ui_timer_timeout(&state, last_blink, now),
+            Some(PROMPT_CURSOR_BLINK_INTERVAL - Duration::from_millis(200))
+        );
     }
 
     #[test]
-    fn adaptive_input_poll_interval_uses_idle_timeout_only_for_static_ui() {
-        assert_eq!(
-            event_poll_interval(PollTimeoutContext::default()),
-            IDLE_EVENT_POLL_INTERVAL
-        );
-        assert_eq!(
-            event_poll_interval(PollTimeoutContext {
-                active_run: true,
-                ..Default::default()
-            }),
-            LOW_LATENCY_EVENT_POLL_INTERVAL
-        );
-        assert_eq!(
-            event_poll_interval(PollTimeoutContext {
-                pending_visual_pacer: true,
-                ..Default::default()
-            }),
-            LOW_LATENCY_EVENT_POLL_INTERVAL
-        );
-        assert_eq!(
-            event_poll_interval(PollTimeoutContext {
-                pending_throttled_redraw: true,
-                ..Default::default()
-            }),
-            LOW_LATENCY_EVENT_POLL_INTERVAL
-        );
+    fn next_ui_timer_timeout_is_none_for_static_non_prompt_ui() {
+        let state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Transcript,
+            ..Default::default()
+        };
+        let now = Instant::now();
+
+        assert_eq!(next_ui_timer_timeout(&state, now, now), None);
     }
 
     #[test]
@@ -1163,7 +1138,7 @@ mod tests {
     }
 
     #[test]
-    fn visual_pacer_coalesces_adjacent_same_id_activity_deltas_before_finished() {
+    fn activity_delta_drain_applies_all_queued_events_without_visible_node_gate() {
         let (sender, receiver) = bounded::<TuiEvent>(4);
         let id = crate::output::ActivityId::new("tool-1");
         sender
@@ -1196,17 +1171,16 @@ mod tests {
             .unwrap();
 
         let mut state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
-        let _result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let result = drain_tui_events(&receiver, &mut state);
 
         let node = state.nodes.get(&id).unwrap();
+        assert!(result.changed);
         assert_eq!(node.preview, "ab");
         assert_eq!(node.status, ActivityStatus::Success);
-        assert!(!pacer.has_pending());
     }
 
     #[test]
-    fn visual_pacer_applies_structural_activity_events_without_pacing() {
+    fn activity_structural_events_drain_without_pacing() {
         let (sender, receiver) = bounded::<TuiEvent>(3);
         for index in 0..3 {
             sender
@@ -1221,16 +1195,13 @@ mod tests {
         }
 
         let mut state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
-
-        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let result = drain_tui_events(&receiver, &mut state);
         assert!(result.changed);
         assert_eq!(state.visible_nodes().len(), 3);
-        assert!(!pacer.has_pending());
     }
 
     #[test]
-    fn visual_pacer_preserves_activity_started_then_terminal_order() {
+    fn activity_started_then_terminal_order_is_preserved() {
         let (sender, receiver) = bounded::<TuiEvent>(2);
         let id = crate::output::ActivityId::new("tool-1");
         sender
@@ -1251,65 +1222,48 @@ mod tests {
             .unwrap();
 
         let mut state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
-
-        let _result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let _result = drain_tui_events(&receiver, &mut state);
         assert_eq!(
             state.nodes.get(&id).unwrap().status,
             ActivityStatus::Success
         );
-        assert!(!pacer.has_pending());
     }
 
     #[test]
-    fn visual_pacer_paces_assistant_delta_on_char_boundaries() {
+    fn assistant_delta_drain_applies_full_text_without_visual_pacing() {
         let (sender, receiver) = bounded::<TuiEvent>(1);
-        let text = "😀".repeat(ASSISTANT_VISUAL_PACE_CHARS + 2);
+        let text = "😀".repeat(34);
         sender
             .send(TuiEvent::Output(OutputEvent::AssistantDelta { text }))
             .unwrap();
 
         let mut state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
-        drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        drain_tui_events(&receiver, &mut state);
 
         let streamed = state.transcript[0].trim_start_matches("assistant: ");
-        assert_eq!(streamed.chars().count(), ASSISTANT_VISUAL_PACE_CHARS);
-        assert!(pacer.has_pending());
-
-        drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
-        let streamed = state.transcript[0].trim_start_matches("assistant: ");
-        assert_eq!(streamed.chars().count(), ASSISTANT_VISUAL_PACE_CHARS + 2);
+        assert_eq!(streamed.chars().count(), 34);
     }
 
     #[test]
-    fn visual_pacer_flushes_assistant_before_tool_started() {
+    fn assistant_complete_after_delta_reconciles_without_duplication() {
         let (sender, receiver) = bounded::<TuiEvent>(2);
-        let text = "x".repeat(ASSISTANT_VISUAL_PACE_CHARS + 8);
+        let text = "x".repeat(40);
         sender
             .send(TuiEvent::Output(OutputEvent::AssistantDelta {
                 text: text.clone(),
             }))
             .unwrap();
         sender
-            .send(TuiEvent::Output(OutputEvent::ToolStarted {
-                call: Box::new(crate::providers::ToolCall {
-                    id: "call-1".to_string(),
-                    name: "bash".to_string(),
-                    arguments: serde_json::json!({"command":"echo hi"}),
-                }),
-                label: "bash".to_string(),
+            .send(TuiEvent::Output(OutputEvent::AssistantComplete {
+                text: text.clone(),
             }))
             .unwrap();
 
         let mut state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
-        let result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+        let result = drain_tui_events(&receiver, &mut state);
 
         assert!(result.changed);
-        assert_eq!(state.transcript[0], format!("assistant: {text}"));
-        assert!(state.transcript[1].starts_with("tool: ⟳ bash"));
-        assert!(!pacer.has_pending());
+        assert_eq!(state.transcript, vec![format!("assistant: {text}")]);
     }
 
     #[test]
@@ -1776,23 +1730,18 @@ mod tests {
     }
 
     #[test]
-    fn cancel_active_worker_clears_pending_steering_before_fast_join() {
+    fn cancel_active_worker_clears_pending_steering_for_finished_worker() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(2);
         let mut app = test_app(&temp, sender);
         app.active_run = true;
         let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
         let steering = crate::agent::steering::AgentSteering::default();
         steering.try_enqueue("stale steering".to_string()).unwrap();
         app.steering = steering.clone();
         app.last_steering_pending_count = 1;
         app.worker = Some(WorkerState {
-            handle: thread::spawn(move || {
-                while !worker_cancel.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(1));
-                }
-            }),
+            handle: thread::spawn(|| {}),
             cancel,
             login_manual: None,
             outcome: Arc::new(WorkerOutcomeState::default()),
@@ -1800,6 +1749,9 @@ mod tests {
             steering: steering.clone(),
             accepts_steering: true,
         });
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
         let mut ui_state = state::MissionControlState {
             pending_steering_count: 1,
             ..Default::default()
@@ -1815,7 +1767,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_active_worker_clears_pending_steering_while_still_shutting_down() {
+    fn cancel_active_worker_returns_before_join_grace_while_worker_shuts_down() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(2);
         let mut app = test_app(&temp, sender);
@@ -1845,8 +1797,10 @@ mod tests {
             ..Default::default()
         };
 
+        let started = Instant::now();
         let status = app.cancel_active_worker(&mut ui_state);
 
+        assert!(started.elapsed() < CANCEL_JOIN_GRACE_PERIOD);
         assert!(status.is_some());
         assert_eq!(steering.pending_count(), 0);
         assert_eq!(ui_state.pending_steering_count, 0);
@@ -1858,6 +1812,47 @@ mod tests {
         assert!(app.finish_worker_if_ready(&mut ui_state));
         assert_eq!(steering.pending_count(), 0);
         assert_eq!(ui_state.pending_steering_count, 0);
+    }
+
+    #[test]
+    fn cancel_running_prompt_sets_visible_status_before_worker_reconciliation() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (sender, _receiver) = bounded::<TuiEvent>(2);
+        let mut app = test_app(&temp, sender);
+        app.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        app.worker = Some(WorkerState {
+            handle: thread::spawn(move || {
+                while !worker_cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                thread::sleep(CANCEL_JOIN_GRACE_PERIOD + Duration::from_millis(25));
+            }),
+            cancel,
+            login_manual: None,
+            outcome: Arc::new(WorkerOutcomeState::default()),
+            outcome_reconciled: false,
+            steering: crate::agent::steering::AgentSteering::default(),
+            accepts_steering: true,
+        });
+        let mut ui_state = state::MissionControlState::default();
+        ui_state.start_running_prompt("inspect repo".to_string());
+
+        let started = Instant::now();
+        app.cancel_running_prompt(&mut ui_state);
+
+        assert!(started.elapsed() < CANCEL_JOIN_GRACE_PERIOD);
+        assert_eq!(ui_state.status, "canceling: inspect repo");
+        assert!(matches!(
+            ui_state.running_prompt.as_ref().map(|prompt| prompt.status),
+            Some(state::RunningPromptStatus::Canceling)
+        ));
+        assert!(app.worker.is_some());
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+        assert!(app.finish_worker_if_ready(&mut ui_state));
     }
 
     #[test]
@@ -3248,7 +3243,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_running_worker_joins_if_it_finishes_within_grace_period() {
+    fn cancel_running_worker_reconciles_on_subsequent_ready_check() {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, _receiver) = bounded::<TuiEvent>(2);
         let mut app = test_app(&temp, sender);
@@ -3272,9 +3267,14 @@ mod tests {
         let mut ui_state = state::MissionControlState::default();
         let status = app.cancel_active_worker(&mut ui_state);
 
-        assert!(status.is_none());
+        assert!(status.is_some());
         assert!(cancel.load(Ordering::SeqCst));
         assert!(!app.active_run);
+        assert!(app.worker.is_some());
+        while !app.worker.as_ref().unwrap().handle.is_finished() {
+            thread::yield_now();
+        }
+        assert!(app.finish_worker_if_ready(&mut ui_state));
         assert!(app.worker.is_none());
     }
 
@@ -3581,14 +3581,12 @@ mod tests {
             provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
         let mut ui_state = state::MissionControlState::default();
-        let mut pacer = VisualPacer::default();
 
-        let accepted = app.submit_with_pacer(
+        let accepted = app.submit(
             "!printf hi".to_string(),
             &mut ui_state,
             &receiver,
             test_area(),
-            &mut pacer,
         );
 
         assert!(accepted);

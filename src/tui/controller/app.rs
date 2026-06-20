@@ -132,9 +132,9 @@ impl MissionControlApp {
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
-        let mut pacer = VisualPacer::default();
+        let input_events = TerminalInputBridge::spawn();
         loop {
-            let drain_result = drain_tui_events_with_pacer(&receiver, &mut state, &mut pacer);
+            let drain_result = drain_tui_events(&receiver, &mut state);
             if self.sync_steering_feedback(&mut state, &drain_result) {
                 redraw_intent.request_immediate();
             }
@@ -174,22 +174,49 @@ impl MissionControlApp {
                 })?;
                 redraw_intent.clear();
             }
-            let poll_interval = event_poll_interval(PollTimeoutContext {
-                active_run: self.active_run,
-                worker_active: self.worker.is_some(),
-                model_catalog_loading: self.model_catalog_loading,
-                pending_visual_pacer: pacer.has_pending(),
-                toast_active: state.toast.is_some(),
-                prompt_cursor_blink_due: prompt_cursor_blink_due(&state, last_prompt_cursor_blink),
-                pending_throttled_redraw: redraw_intent.is_throttled(),
-            });
             let input_event = if let Some(event) = pending_input_events.pop_front() {
                 event
             } else {
-                if !crossterm::event::poll(poll_interval)? {
-                    continue;
+                let now = Instant::now();
+                let timeout = next_ui_timer_timeout(&state, last_prompt_cursor_blink, now);
+                crossbeam_channel::select! {
+                    recv(receiver) -> event => {
+                        match event {
+                            Ok(event) => {
+                                let mut drain_result = DrainResult::default();
+                                apply_tui_event_to_state(&mut state, event, &mut drain_result);
+                                drain_result.merge(drain_tui_events(&receiver, &mut state));
+                                if self.sync_steering_feedback(&mut state, &drain_result) {
+                                    redraw_intent.request_immediate();
+                                }
+                                if self.handle_git_refresh_drain(&mut state, &drain_result) {
+                                    redraw_intent.request_immediate();
+                                }
+                                if drain_result.run_finished {
+                                    self.join_completed_worker(&mut state);
+                                    self.active_run = false;
+                                }
+                                if drain_result.changed {
+                                    redraw_intent.request_immediate();
+                                }
+                                if drain_result.model_catalog_finished {
+                                    self.model_catalog_loading = false;
+                                }
+                                continue;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    recv(input_events.receiver) -> event => {
+                        match event {
+                            Ok(event) => event,
+                            Err(_) => break,
+                        }
+                    }
+                    default(timeout.unwrap_or(Duration::MAX)) => {
+                        continue;
+                    }
                 }
-                crossterm::event::read()?
             };
             match input_event {
                 crossterm::event::Event::Key(key) => {
@@ -202,16 +229,12 @@ impl MissionControlApp {
                         &autocomplete_candidates,
                     ) {
                         input::InputAction::Submit(prompt) => {
-                            self.submit_with_pacer(
-                                prompt, &mut state, &receiver, last_area, &mut pacer,
-                            );
+                            self.submit(prompt, &mut state, &receiver, last_area);
                         }
                         input::InputAction::SelectModel(model_id) => {
                             self.select_model(&model_id, &mut state);
                         }
                         input::InputAction::SelectSession(session_id) => {
-                            pacer.flush_pending(&mut state);
-                            pacer.clear();
                             match execute_switch_session_command(
                                 &mut self.state,
                                 &mut state,
@@ -352,8 +375,9 @@ impl MissionControlApp {
                         mouse,
                         last_area,
                         &state,
+                        &input_events.receiver,
                         &mut pending_input_events,
-                    )?;
+                    );
                     let scroll_only = mouse_scroll_batch(mouse, last_area, &state).is_some();
                     let result = if scroll_only {
                         handle_mouse_event_with_scroll_rows(
@@ -688,10 +712,6 @@ impl MissionControlApp {
             ui_state.set_pending_steering_count(0);
             self.last_steering_pending_count = 0;
         }
-        let deadline = Instant::now() + CANCEL_JOIN_GRACE_PERIOD;
-        while !worker.handle.is_finished() && Instant::now() < deadline {
-            thread::sleep(CANCEL_JOIN_POLL_INTERVAL);
-        }
         if worker.handle.is_finished() {
             self.reconcile_worker_outcome(ui_state, &worker);
             let _ = worker.handle.join();
@@ -710,16 +730,14 @@ impl MissionControlApp {
     pub(crate) fn cancel_running_prompt(&mut self, ui_state: &mut state::MissionControlState) {
         let prompt = ui_state.request_running_prompt_cancel().unwrap_or_default();
         let preview = crate::tui::transcript::sanitize_preview(&prompt);
-        if let Some(status) = self.cancel_active_worker(ui_state) {
-            ui_state.status = status;
-        } else if preview.trim().is_empty() {
+        if preview.trim().is_empty() {
             ui_state.status = "prompt cancellation requested".to_string();
         } else {
             ui_state.status = format!("canceling: {preview}");
         }
+        let _ = self.cancel_active_worker(ui_state);
     }
 
-    #[cfg(test)]
     pub(crate) fn submit(
         &mut self,
         prompt: String,
@@ -727,24 +745,12 @@ impl MissionControlApp {
         receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
-        let mut pacer = VisualPacer::default();
-        self.submit_with_pacer(prompt, ui_state, receiver, terminal_area, &mut pacer)
-    }
-
-    pub(crate) fn submit_with_pacer(
-        &mut self,
-        prompt: String,
-        ui_state: &mut state::MissionControlState,
-        receiver: &Receiver<TuiEvent>,
-        terminal_area: ratatui::layout::Rect,
-        pacer: &mut VisualPacer,
-    ) -> bool {
         if self
             .worker
             .as_ref()
             .is_some_and(|worker| worker.handle.is_finished())
         {
-            let drain_result = drain_tui_events_with_pacer(receiver, ui_state, pacer);
+            let drain_result = drain_tui_events(receiver, ui_state);
             self.handle_git_refresh_drain(ui_state, &drain_result);
             if drain_result.run_finished {
                 self.join_completed_worker(ui_state);
@@ -848,9 +854,7 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::New => {
-                pacer.flush_pending(ui_state);
                 let _ = drain_stale_tui_events(receiver);
-                pacer.clear();
                 match execute_new_session_command(&mut self.state, ui_state) {
                     Ok(status) => {
                         ui_state.status = status;
