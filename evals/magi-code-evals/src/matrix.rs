@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -5,7 +6,7 @@ use eval_core::{Agent, EvalError, RunMeta, run_suite_with_meta};
 use serde::Deserialize;
 
 use crate::agent::MagiCodeAgent;
-use crate::cases::load_eval_cases;
+use crate::cases::{MagiCodeEvalCase, load_eval_cases};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct MatrixConfig {
@@ -35,6 +36,7 @@ pub struct MatrixRunnerConfig {
     pub config_path: PathBuf,
     pub cases_root: PathBuf,
     pub report_path: PathBuf,
+    pub results_dir: Option<PathBuf>,
     pub temperature: f32,
 }
 
@@ -48,6 +50,7 @@ impl MatrixRunnerConfig {
             config_path: config_path.into(),
             cases_root: cases_root.into(),
             report_path: report_path.into(),
+            results_dir: None,
             temperature: 0.0,
         }
     }
@@ -104,6 +107,12 @@ pub enum MatrixError {
         path: PathBuf,
         #[source]
         source: std::io::Error,
+    },
+    #[error("duplicate eval case name `{name}` appears in both `{first_tool}` and `{second_tool}`")]
+    DuplicateCaseName {
+        name: String,
+        first_tool: String,
+        second_tool: String,
     },
     #[error("failed to run eval matrix: {0}")]
     Eval(#[from] EvalError),
@@ -176,6 +185,7 @@ where
         .iter()
         .map(|dir| suite_name(dir))
         .collect::<Vec<_>>();
+    let (combined_cases, case_name_to_tool) = load_combined_cases_by_tool(case_dirs)?;
     let mut models = Vec::with_capacity(matrix.models.len());
 
     for model in &matrix.models {
@@ -192,20 +202,26 @@ where
             }
         };
 
-        let mut tool_scores = Vec::with_capacity(case_dirs.len());
-        for dir in case_dirs {
-            let cases = load_eval_cases(dir)?;
-            let meta = RunMeta::new(
-                config.temperature,
-                label.clone(),
-                "system prompt omitted from magi-code-evals matrix report",
-            );
-            let report = run_suite_with_meta(&agent, &cases, meta);
-            tool_scores.push(ToolScore {
-                tool: suite_name(dir),
-                passed: report.passed(),
-                total: report.total(),
-            });
+        let meta = matrix_run_meta(config, &label);
+        let report = run_suite_with_meta(&agent, &combined_cases, meta);
+        let mut tool_scores = tools
+            .iter()
+            .map(|tool| ToolScore {
+                tool: tool.clone(),
+                passed: 0,
+                total: 0,
+            })
+            .collect::<Vec<_>>();
+
+        for outcome in &report.outcomes {
+            if let Some(tool) = case_name_to_tool.get(&outcome.name)
+                && let Some(score) = tool_scores.iter_mut().find(|score| score.tool == *tool)
+            {
+                score.total += 1;
+                if outcome.passed {
+                    score.passed += 1;
+                }
+            }
         }
 
         models.push(ModelScore {
@@ -216,6 +232,42 @@ where
     }
 
     Ok(MatrixReport { models, tools })
+}
+
+fn load_combined_cases_by_tool(
+    case_dirs: &[PathBuf],
+) -> Result<(Vec<MagiCodeEvalCase>, HashMap<String, String>), MatrixError> {
+    let mut combined_cases = Vec::new();
+    let mut case_name_to_tool = HashMap::new();
+
+    for dir in case_dirs {
+        let tool = suite_name(dir);
+        let cases = load_eval_cases(dir)?;
+        for case in cases {
+            if let Some(first_tool) = case_name_to_tool.insert(case.name.clone(), tool.clone()) {
+                return Err(MatrixError::DuplicateCaseName {
+                    name: case.name,
+                    first_tool,
+                    second_tool: tool,
+                });
+            }
+            combined_cases.push(case);
+        }
+    }
+
+    Ok((combined_cases, case_name_to_tool))
+}
+
+fn matrix_run_meta(config: &MatrixRunnerConfig, label: &str) -> RunMeta {
+    let meta = RunMeta::new(
+        config.temperature,
+        label.to_owned(),
+        "system prompt omitted from magi-code-evals matrix report",
+    );
+    match &config.results_dir {
+        Some(results_dir) => meta.persist_to(results_dir, label.to_owned()),
+        None => meta,
+    }
 }
 
 impl std::fmt::Display for MatrixReport {
@@ -333,6 +385,7 @@ fn write_text(path: &Path, contents: &str) -> Result<(), MatrixError> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::sync::Mutex;
 
     use eval_core::{RunArtifacts, ToolCall};
@@ -356,8 +409,8 @@ model = "gpt-5.5"
 
 [[models]]
 provider = "openai-compatible"
-model = "qwen/qwen35b"
-base_url = "http://localhost:8080/v1"
+model = "Qwen/Qwen3.6-35B-A3B-FP8"
+base_url = "https://foundry.teragontechnologies.com/api/v1"
 "#,
         )
         .expect("write config");
@@ -366,10 +419,13 @@ base_url = "http://localhost:8080/v1"
 
         assert_eq!(config.models.len(), 2);
         assert_eq!(config.models[0].report_label(), "openai-codex/gpt-5.5");
-        assert_eq!(config.models[1].report_label(), "foundry/qwen35b");
+        assert_eq!(
+            config.models[1].report_label(),
+            "foundry/Qwen3.6-35B-A3B-FP8"
+        );
         assert_eq!(
             config.models[1].base_url.as_deref(),
-            Some("http://localhost:8080/v1")
+            Some("https://foundry.teragontechnologies.com/api/v1")
         );
     }
 
@@ -393,8 +449,8 @@ base_url = "http://localhost:8080/v1"
                 },
                 MatrixModel {
                     provider: "openai-compatible".to_owned(),
-                    model: "qwen/qwen35b".to_owned(),
-                    base_url: Some("http://localhost:8080/v1".to_owned()),
+                    model: "Qwen/Qwen3.6-35B-A3B-FP8".to_owned(),
+                    base_url: Some("https://foundry.teragontechnologies.com/api/v1".to_owned()),
                 },
             ],
         };
@@ -409,7 +465,7 @@ base_url = "http://localhost:8080/v1"
 
         assert!(text.contains("Model Comparison Report"));
         assert!(text.contains("openai-codex/gpt-5.5"));
-        assert!(text.contains("foundry/qwen35b"));
+        assert!(text.contains("foundry/Qwen3.6-35B-A3B-FP8"));
         assert!(text.contains("read"));
         assert!(text.contains("4/4 (100%)"));
         assert!(text.contains("bash"));
@@ -448,6 +504,115 @@ base_url = "http://localhost:8080/v1"
         assert!(text.contains("missing credentials"));
     }
 
+    #[test]
+    fn combined_matrix_results_dir_writes_one_json_per_successful_model() {
+        let _guard = MATRIX_RUN_LOCK.lock().expect("matrix run lock");
+        let temp = tempdir().expect("tempdir");
+        let case_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cases");
+        let case_dirs = vec![case_root.join("read"), case_root.join("bash")];
+        let results_dir = temp.path().join("results");
+        let mut config = MatrixRunnerConfig::new(
+            temp.path().join("matrix.toml"),
+            &case_root,
+            temp.path().join("comparison.txt"),
+        );
+        config.results_dir = Some(results_dir.clone());
+        let matrix = MatrixConfig {
+            models: vec![
+                MatrixModel {
+                    provider: "openai-codex".to_owned(),
+                    model: "gpt-5.5".to_owned(),
+                    base_url: None,
+                },
+                MatrixModel {
+                    provider: "openai-compatible".to_owned(),
+                    model: "Qwen/Qwen3.6-35B-A3B-FP8".to_owned(),
+                    base_url: Some("https://foundry.teragontechnologies.com/api/v1".to_owned()),
+                },
+                MatrixModel {
+                    provider: "missing".to_owned(),
+                    model: "skipped".to_owned(),
+                    base_url: None,
+                },
+            ],
+        };
+
+        let report = run_matrix_with_agent_factory(&config, &matrix, &case_dirs, |model| {
+            if model.provider == "missing" {
+                return Err(EvalError::agent("missing credentials"));
+            }
+            Ok(SyntheticMatrixAgent {
+                model: model.report_label(),
+            })
+        })
+        .expect("run matrix");
+
+        assert_eq!(report.models.len(), 3);
+        assert_eq!(json_file_count(&results_dir), 2);
+        assert!(results_dir.join("report.html").exists());
+    }
+
+    #[test]
+    fn duplicate_case_names_across_dirs_fail_before_agent_creation() {
+        let temp = tempdir().expect("tempdir");
+        let first = temp.path().join("alpha");
+        let second = temp.path().join("beta");
+        fs::create_dir(&first).expect("create first");
+        fs::create_dir(&second).expect("create second");
+        let case = r#"(
+            name: "duplicate_case",
+            instruction: "Open Cargo.toml",
+            expect: [CalledTool(tool: "read")],
+        )"#;
+        fs::write(first.join("basic.ron"), case).expect("write first case");
+        fs::write(second.join("basic.ron"), case).expect("write second case");
+        let config = MatrixRunnerConfig::new(
+            temp.path().join("matrix.toml"),
+            temp.path(),
+            temp.path().join("comparison.txt"),
+        );
+        let matrix = MatrixConfig {
+            models: vec![MatrixModel {
+                provider: "synthetic".to_owned(),
+                model: "agent".to_owned(),
+                base_url: None,
+            }],
+        };
+
+        let agent_created = Cell::new(false);
+        let error: MatrixError =
+            run_matrix_with_agent_factory(&config, &matrix, &[first, second], |_model| {
+                agent_created.set(true);
+                Err::<SyntheticMatrixAgent, EvalError>(EvalError::agent(
+                    "agent should not be created after duplicate case detection",
+                ))
+            })
+            .expect_err("duplicate case names should fail");
+
+        assert!(!agent_created.get());
+        assert!(matches!(
+            error,
+            MatrixError::DuplicateCaseName {
+                name,
+                first_tool,
+                second_tool
+            } if name == "duplicate_case" && first_tool == "alpha" && second_tool == "beta"
+        ));
+    }
+
+    fn json_file_count(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .expect("read results dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            })
+            .count()
+    }
+
     struct SyntheticMatrixAgent {
         model: String,
     }
@@ -455,11 +620,12 @@ base_url = "http://localhost:8080/v1"
     impl Agent for SyntheticMatrixAgent {
         fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
             let (tool, args) = synthetic_call_for_instruction(instruction);
-            let actual_tool = if self.model == "foundry/qwen35b" && instruction.contains("printf") {
-                "read"
-            } else {
-                tool
-            };
+            let actual_tool =
+                if self.model == "foundry/Qwen3.6-35B-A3B-FP8" && instruction.contains("printf") {
+                    "read"
+                } else {
+                    tool
+                };
             Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new(actual_tool, args)]))
         }
     }
