@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+
+## [0.38.1] - 2026-06-20
+
 ### Added
 
 - Added Mission Control visibility for provider-context injection so hook-supplied context items now appear in the activity tree, transcript replay/history, output events, and configuration docs instead of staying invisible provider-only payloads.
