@@ -131,6 +131,7 @@ See [Installation and updates](docs/features/installation-and-updates.md) for re
 | Sessions, context, cache | [Sessions, context, and cache](docs/features/sessions-context-cache.md) |
 | Instructions, prompt templates, skills, primary agents | [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md) |
 | Built-in tools and boundaries | [Tools and safety model](docs/features/tools-and-safety.md) |
+| MCP stdio tools | [MCP stdio tools](docs/features/mcp-stdio-tools.md) |
 | Provider-visible tool summaries | [Tool output compression](docs/features/tool-output-compression.md) |
 | Tool-call hooks | [Tool-call bash hooks](docs/features/tool-call-hooks.md) |
 | Subagent delegation | [Parallel subagents](docs/features/parallel-subagents.md) |
@@ -144,10 +145,29 @@ Feature docs index: [docs/features/](docs/features/)
 
 - Runtime state defaults to `~/.mc`.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths` plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
+- `~/.mc/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.mc/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, `mcp_servers` stdio tool servers, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
 - `~/.mc/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
+
+Example MCP stdio server settings:
+
+```json
+{
+  "mcp_servers": {
+    "filesystem": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/path/to/server.js"],
+      "env": { "MCP_ROOT": "/tmp/mcp-root" },
+      "enabled": true,
+      "timeout": 30
+    }
+  }
+}
+```
+
+MCP tools are exposed as `mcp__server__tool`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`. Phase 1 is stdio/tools only: no HTTP, OAuth, resources, or prompts. Full details: [MCP stdio tools](docs/features/mcp-stdio-tools.md).
 
 Example `view_image` vision tool settings:
 
@@ -197,6 +217,7 @@ MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
 - Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` isolates API-key env vars from its Claude Code OAuth direct HTTP path to avoid API billing.
 - Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.
+- MCP stdio servers are external local processes. magi-code passes only configured non-secret `mcp_servers.*.env` values plus minimal `PATH`, not the full process environment. Do not put credentials in MCP settings. Use `magi-code mcp list` and `magi-code mcp test <server>` for credential-free diagnostics.
 - Search tools require `EXA_API_KEY` from process environment only; never store it in settings, auth files, sessions, hooks, fixtures, or prompts.
 
 See [Security notes](docs/features/security.md) and [Tools and safety model](docs/features/tools-and-safety.md) for full boundaries.

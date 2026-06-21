@@ -44,6 +44,8 @@ pub struct Settings {
     pub skills: SkillsSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_providers: BTreeMap<String, CustomProviderConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_servers: McpServersSettings,
     #[serde(default, skip_serializing_if = "IntegrationsSettings::is_default")]
     pub integrations: IntegrationsSettings,
     #[serde(default, skip_serializing_if = "TuiSettings::is_default")]
@@ -66,6 +68,7 @@ impl Default for Settings {
             instructions: InstructionsSettings::default(),
             skills: SkillsSettings::default(),
             custom_providers: BTreeMap::new(),
+            mcp_servers: BTreeMap::new(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
             selected_primary_agent: None,
@@ -79,6 +82,98 @@ fn default_file_autocomplete_respects_gitignore() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+pub type McpServersSettings = BTreeMap<String, McpServerConfig>;
+
+pub const DEFAULT_MCP_TIMEOUT_SECONDS: u64 = 30;
+pub const MAX_MCP_TIMEOUT_SECONDS: u64 = 300;
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum McpServerConfig {
+    Stdio(McpStdioServerConfig),
+    // Phase 2: Http(McpHttpServerConfig)
+}
+
+impl std::fmt::Debug for McpServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stdio(config) => f.debug_tuple("Stdio").field(config).finish(),
+        }
+    }
+}
+
+impl McpServerConfig {
+    pub(crate) fn enabled(&self) -> bool {
+        match self {
+            Self::Stdio(config) => config.enabled,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct McpStdioServerConfig {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+}
+
+impl std::fmt::Debug for McpStdioServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpStdioServerConfig")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &format_args!("<{} vars redacted>", self.env.len()))
+            .field("enabled", &self.enabled)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
+pub(crate) fn validate_mcp_servers_settings(servers: &McpServersSettings) -> anyhow::Result<()> {
+    for (name, config) in servers {
+        validate_mcp_server_name(name)?;
+        match config {
+            McpServerConfig::Stdio(stdio) => {
+                if stdio.command.trim().is_empty() {
+                    anyhow::bail!("mcp_servers.{name}.command must not be empty");
+                }
+                if let Some(timeout) = stdio.timeout
+                    && !(1..=MAX_MCP_TIMEOUT_SECONDS).contains(&timeout)
+                {
+                    anyhow::bail!(
+                        "mcp_servers.{name}.timeout must be between 1 and {MAX_MCP_TIMEOUT_SECONDS} seconds"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_mcp_server_name(name: &str) -> anyhow::Result<()> {
+    if name.is_empty() {
+        anyhow::bail!("mcp server name must not be empty");
+    }
+    if name.contains("__") {
+        anyhow::bail!("mcp server name '{name}' must not contain '__'");
+    }
+    if !name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        anyhow::bail!(
+            "mcp server name '{name}' must contain only ASCII letters, digits, '_' or '-'"
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -311,6 +406,8 @@ struct SettingsWire {
     #[serde(default)]
     custom_providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default)]
+    mcp_servers: McpServersSettings,
+    #[serde(default)]
     integrations: IntegrationsSettings,
     #[serde(default)]
     herdr: HerdrSettings,
@@ -349,7 +446,7 @@ impl<'de> Deserialize<'de> for Settings {
             wire.skills.disabled = wire.disabled_skills;
         }
 
-        Ok(Self {
+        let settings = Self {
             selected_model: wire.selected_model,
             no_color: wire.no_color,
             file_autocomplete_respects_gitignore: wire.file_autocomplete_respects_gitignore,
@@ -361,10 +458,13 @@ impl<'de> Deserialize<'de> for Settings {
             instructions: wire.instructions,
             skills: wire.skills,
             custom_providers: wire.custom_providers,
+            mcp_servers: wire.mcp_servers,
             integrations: wire.integrations,
             tui: wire.tui,
             selected_primary_agent: wire.selected_primary_agent,
-        })
+        };
+        validate_mcp_servers_settings(&settings.mcp_servers).map_err(de::Error::custom)?;
+        Ok(settings)
     }
 }
 
@@ -723,7 +823,9 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
     let selected_model = serde_json::to_value(&settings.selected_model)?;
+    validate_mcp_servers_settings(&settings.mcp_servers)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
+    let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
     let hooks = serde_json::to_value(&settings.hooks)?;
@@ -751,6 +853,11 @@ pub fn update_settings_preserving_unknown_top_level_fields(
         object.remove("custom_providers");
     } else {
         object.insert("custom_providers".to_string(), custom);
+    }
+    if settings.mcp_servers.is_empty() {
+        object.remove("mcp_servers");
+    } else {
+        object.insert("mcp_servers".to_string(), mcp_servers);
     }
     if settings.session_titles.is_default() {
         object.remove("session_titles");
@@ -799,10 +906,13 @@ pub fn update_settings_preserving_unknown_top_level_fields(
 }
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
-    read_json_if_exists(&paths.settings_file).map(|settings| settings.unwrap_or_default())
+    let settings: Settings = read_json_if_exists(&paths.settings_file)?.unwrap_or_default();
+    validate_mcp_servers_settings(&settings.mcp_servers)?;
+    Ok(settings)
 }
 
 pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
+    validate_mcp_servers_settings(&settings.mcp_servers)?;
     fs::create_dir_all(&paths.root)?;
     let settings_lock = settings_file_lock(&paths.settings_file)?;
     let _settings_guard = settings_lock
@@ -889,6 +999,7 @@ mod tests {
             "tools",
             "hooks",
             "custom_providers",
+            "mcp_servers",
             "context",
             "tui",
             "skills",
@@ -1239,6 +1350,64 @@ mod tests {
             settings.session_titles.model.as_deref(),
             Some("title-model")
         );
+    }
+
+    #[test]
+    fn mcp_servers_parse_defaults_validate_and_serialize() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}}}"#,
+        )
+        .unwrap();
+        let config = settings.mcp_servers.get("mock").unwrap();
+        match config {
+            McpServerConfig::Stdio(stdio) => {
+                assert_eq!(stdio.command, "node");
+                assert_eq!(stdio.args, vec!["server.js"]);
+                assert!(stdio.env.is_empty());
+                assert!(stdio.enabled);
+                assert_eq!(stdio.timeout, Some(30));
+            }
+        }
+
+        let absent: Settings = serde_json::from_str("{}").unwrap();
+        assert!(absent.mcp_servers.is_empty());
+        let serialized = serde_json::to_value(settings).unwrap();
+        assert_eq!(serialized["mcp_servers"]["mock"]["type"], "stdio");
+    }
+
+    #[test]
+    fn mcp_servers_reject_invalid_names_command_and_timeout() {
+        for raw in [
+            r#"{"mcp_servers":{"bad/name":{"type":"stdio","command":"node"}}}"#,
+            r#"{"mcp_servers":{"bad__name":{"type":"stdio","command":"node"}}}"#,
+            r#"{"mcp_servers":{"mock":{"type":"stdio","command":" "}}}"#,
+            r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":0}}}"#,
+            r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","timeout":301}}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Settings>(raw).is_err(),
+                "accepted {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_servers_preserved_by_settings_update() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"mcp_servers":{"mock":{"type":"stdio","command":"node","args":["server.js"],"env":{},"enabled":true,"timeout":30}},"future_setting":true}"#,
+        )
+        .unwrap();
+
+        set_selected_model(&paths, "provider", "model").unwrap();
+
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["mcp_servers"]["mock"]["command"], "node");
+        assert_eq!(value["future_setting"], true);
     }
 
     #[test]

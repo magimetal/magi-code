@@ -28,19 +28,21 @@ pub use hooks::{
 pub use paths::McPaths;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
-    BashToolSettings, CompactionSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
-    HerdrSettings, InstructionsSettings, IntegrationsSettings, ParallelSubagentsToolSettings,
-    ReadToolSettings, SelectedModelSettings, SessionTitleSettings, Settings, SkillsSettings,
-    ToolOutputCompressionSettings, ToolSettings, TuiSettings, ViewImageToolSettings,
-    ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names, read_settings,
-    remove_custom_provider, selected_primary_agent, set_selected_primary_agent, set_skill_disabled,
-    set_thinking_level, update_settings_preserving_unknown_top_level_fields,
+    BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, EditToolSettings,
+    FffindToolSettings, FfgrepToolSettings, HerdrSettings, InstructionsSettings,
+    IntegrationsSettings, McpServerConfig, McpServersSettings, McpStdioServerConfig,
+    ParallelSubagentsToolSettings, ReadToolSettings, SelectedModelSettings, SessionTitleSettings,
+    Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names,
+    read_settings, remove_custom_provider, selected_primary_agent, set_selected_primary_agent,
+    set_skill_disabled, set_thinking_level, update_settings_preserving_unknown_top_level_fields,
     upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
-    default_view_image_max_image_bytes, ensure_settings_schema_files,
-    validate_view_image_identifier, validate_view_image_max_image_bytes,
+    default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
+    validate_mcp_servers_settings, validate_view_image_identifier,
+    validate_view_image_max_image_bytes,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 
@@ -96,6 +98,7 @@ impl EffectiveConfig {
         settings: Settings,
     ) -> anyhow::Result<Self> {
         validate_custom_provider_settings(&settings)?;
+        validate_mcp_servers_settings(&settings.mcp_servers)?;
         let auth_file = read_auth(&paths)?;
 
         let no_color = resolve_no_color(&settings);
@@ -178,6 +181,7 @@ pub fn load_effective_provider_selection(
 ) -> anyhow::Result<EffectiveConfig> {
     let settings = read_settings(&paths)?;
     validate_custom_provider_settings(&settings)?;
+    validate_mcp_servers_settings(&settings.mcp_servers)?;
     let auth_file = read_auth(&paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
     let api_key = match &auth {

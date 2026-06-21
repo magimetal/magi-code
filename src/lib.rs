@@ -10,6 +10,7 @@ mod hex;
 mod hooks;
 mod instructions;
 mod login;
+mod mcp;
 mod model_catalog;
 mod output;
 mod persistence;

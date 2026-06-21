@@ -1,6 +1,6 @@
 # PRD-0066: MCP Stdio Tools Client Support
 
-- **Status:** Draft
+- **Status:** Completed
 - **Date:** 2026-06-21
 - **Author:** Magi Metal
 - **Related:** [Implementation plan](../plans/mcp-stdio-tools-phase-1.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
@@ -51,19 +51,19 @@ Phase 1 needs a narrow, useful MCP client slice: stdio transport, tools only, sa
 
 ## Acceptance Criteria
 
-- [ ] A user can add an enabled stdio server under `mcp_servers` in `settings.json` and have that server's tools appear alongside built-in tools in provider payloads.
-- [ ] The model can call an MCP tool through the `mcp__<server>__<tool>` name and receive bounded text results through the existing tool-result lifecycle.
-- [ ] A broken MCP server config is reported with a bounded diagnostic and does not prevent the agent session from starting.
-- [ ] `magi-code mcp list` reports configured servers, enabled/disabled or connected/failed status, and tool counts without requiring provider credentials.
-- [ ] `magi-code mcp test <server>` starts only the selected server, runs initialize and `tools/list`, prints useful diagnostics, exits non-zero on selected-server failure, and does not require provider credentials.
-- [ ] Child MCP server processes do not inherit the parent process environment; only explicitly configured environment values plus minimal PATH are passed.
-- [ ] `settings.json` remains non-secret; examples and docs do not imply storing API keys, OAuth tokens, or bearer credentials in MCP config.
-- [ ] MCP tool results are bounded and sanitized before provider visibility, session persistence, logs, hook payloads, or user-visible diagnostics.
-- [ ] Debug output, error messages, diagnostics, and session logs do not include secrets, full inherited environments, raw credential-like values, or unbounded server output.
-- [ ] Process cleanup terminates child process groups on shutdown, timeout, cancellation, and failed startup paths so long-running stdio servers do not leave zombies.
-- [ ] With no MCP servers configured, existing built-in tool definitions and provider request behavior remain unchanged.
-- [ ] Dynamic MCP tool definitions are deterministic and namespaced; built-in tool names cannot collide with MCP tool names.
-- [ ] Full implementation verification passes: `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
+- [x] A user can add an enabled stdio server under `mcp_servers` in `settings.json` and have that server's tools appear alongside built-in tools in provider payloads.
+- [x] The model can call an MCP tool through the `mcp__<server>__<tool>` name and receive bounded text results through the existing tool-result lifecycle.
+- [x] A broken MCP server config is reported with a bounded diagnostic and does not prevent the agent session from starting.
+- [x] `magi-code mcp list` reports configured servers, enabled/disabled or connected/failed status, and tool counts without requiring provider credentials.
+- [x] `magi-code mcp test <server>` starts only the selected server, runs initialize and `tools/list`, prints useful diagnostics, exits non-zero on selected-server failure, and does not require provider credentials.
+- [x] Child MCP server processes do not inherit the parent process environment; only explicitly configured environment values plus minimal PATH are passed.
+- [x] `settings.json` remains non-secret; examples and docs do not imply storing API keys, OAuth tokens, or bearer credentials in MCP config.
+- [x] MCP tool results are bounded and sanitized before provider visibility, session persistence, logs, hook payloads, or user-visible diagnostics.
+- [x] Debug output, error messages, diagnostics, and session logs do not include secrets, full inherited environments, raw credential-like values, or unbounded server output.
+- [x] Process cleanup terminates child process groups on shutdown, timeout, cancellation, and failed startup paths so long-running stdio servers do not leave zombies.
+- [x] With no MCP servers configured, existing built-in tool definitions and provider request behavior remain unchanged.
+- [x] Dynamic MCP tool definitions are deterministic and namespaced; built-in tool names cannot collide with MCP tool names.
+- [x] Full implementation verification passes: `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
 
 ## Technical Surface
 
@@ -87,10 +87,10 @@ Phase 1 needs a narrow, useful MCP client slice: stdio transport, tools only, sa
 
 ## Open Questions
 
-- Which provider-specific JSON Schema keywords need normalization after real MCP servers are tested against OpenAI-compatible and Anthropic payload validation?
-- Should Phase 1 reject provider-unsafe MCP tool schemas strictly at discovery time or degrade individual tools with warnings while keeping the server connected?
-- What exact diagnostic wording should distinguish server startup failure from successful startup with zero valid tools?
+- Follow-up real-server compatibility may refine provider-specific JSON Schema normalization beyond Phase 1 defaults.
+- Future MCP phases may revisit stricter per-tool schema rejection versus degraded individual-tool warnings after broader server testing.
 
 ## Revision History
 
 - 2026-06-21: Draft created for MCP Phase 1 stdio, tools-only client support.
+- 2026-06-21: Marked Completed after Phase 1 implementation and execution-review fixes passed automated verification.

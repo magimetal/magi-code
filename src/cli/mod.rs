@@ -9,7 +9,7 @@ use crate::{
     tui::TuiSessionConfig,
 };
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use std::{
     env,
     io::{self, IsTerminal, Write},
@@ -19,6 +19,7 @@ use std::{
 mod diagnostics;
 mod dump_prompt;
 mod interactive;
+mod mcp;
 mod print;
 
 struct CliOutputSink<'a, W: Write> {
@@ -122,11 +123,36 @@ pub struct CliArgs {
     #[arg(long, value_name = "SESSION_ID", help = "Resume a specific session")]
     pub resume: Option<String>,
 
+    #[command(subcommand)]
+    pub command: Option<CliCommand>,
+
     #[arg(value_name = "PROMPT", trailing_var_arg = true)]
     pub prompt: Vec<String>,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum CliCommand {
+    #[command(about = "Diagnose configured MCP servers")]
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpCommand {
+    #[command(about = "List configured MCP servers and connection status")]
+    List,
+    #[command(about = "Test one configured MCP server")]
+    Test { server: String },
+}
+
 pub fn run(args: CliArgs) -> Result<()> {
+    if let Some(command) = &args.command {
+        validate_subcommand_launch(&args)?;
+        return run_subcommand(command);
+    }
+
     if args.update {
         validate_update_launch(&args)?;
         let mut stdout = io::stdout();
@@ -239,6 +265,74 @@ pub fn run(args: CliArgs) -> Result<()> {
         active_session,
         cwd,
     )
+}
+
+fn run_subcommand(command: &CliCommand) -> Result<()> {
+    match command {
+        CliCommand::Mcp { command } => {
+            let stdout = io::stdout();
+            let stderr = io::stderr();
+            let mut stdout = stdout.lock();
+            let mut stderr = stderr.lock();
+            match command {
+                McpCommand::List => mcp::run_list(&mut stdout, &mut stderr),
+                McpCommand::Test { server } => mcp::run_test(server, &mut stdout, &mut stderr),
+            }
+        }
+    }
+}
+
+fn validate_subcommand_launch(args: &CliArgs) -> Result<()> {
+    if args.update {
+        anyhow::bail!("subcommands cannot be combined with --update; use one mode per invocation");
+    }
+    if args.print {
+        anyhow::bail!("subcommands cannot be combined with --print; use one mode per invocation");
+    }
+    if args.tui || args.tui_experimental {
+        anyhow::bail!(
+            "subcommands cannot be combined with --tui or --tui-experimental; use one mode per invocation"
+        );
+    }
+    if args.dump_prompt {
+        anyhow::bail!(
+            "subcommands cannot be combined with --dump-prompt; use one mode per invocation"
+        );
+    }
+    if args.continue_session {
+        anyhow::bail!(
+            "subcommands cannot be combined with --continue; diagnostics do not attach to sessions"
+        );
+    }
+    if args.resume.is_some() {
+        anyhow::bail!(
+            "subcommands cannot be combined with --resume; diagnostics do not attach to sessions"
+        );
+    }
+    if args.no_session {
+        anyhow::bail!(
+            "subcommands cannot be combined with --no-session; diagnostics never create sessions"
+        );
+    }
+    if args.provider.is_some() {
+        anyhow::bail!(
+            "subcommands cannot be combined with --provider; diagnostics do not use provider auth"
+        );
+    }
+    if args.model.is_some() {
+        anyhow::bail!(
+            "subcommands cannot be combined with --model; diagnostics do not use provider models"
+        );
+    }
+    if args.api_key.is_some() {
+        anyhow::bail!(
+            "subcommands cannot be combined with --api-key; diagnostics do not authenticate"
+        );
+    }
+    if !args.prompt.is_empty() {
+        anyhow::bail!("subcommands do not accept trailing PROMPT arguments");
+    }
+    Ok(())
 }
 
 fn validate_update_launch(args: &CliArgs) -> Result<()> {

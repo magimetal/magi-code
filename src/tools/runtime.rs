@@ -36,6 +36,7 @@ pub struct ToolRuntime {
     pub(super) parallel_subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
+    pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -81,6 +82,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("path_index_count", &self.path_search.index_count())
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
+            .field("has_mcp", &self.mcp.is_some())
             .field("browser_state", &self.browser_state)
             .finish_non_exhaustive()
     }
@@ -127,6 +129,7 @@ impl ToolRuntime {
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
+            mcp: None,
         })
     }
 
@@ -135,8 +138,14 @@ impl ToolRuntime {
         paths: crate::config::McPaths,
         settings: crate::config::Settings,
     ) -> anyhow::Result<Self> {
+        let mcp_servers = settings.mcp_servers.clone();
         let custom_providers = settings.custom_providers.clone();
         let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
+        if !mcp_servers.is_empty() {
+            runtime.mcp = Some(Arc::new(Mutex::new(
+                crate::mcp::manager::McpManager::from_settings(&mcp_servers),
+            )));
+        }
         runtime.view_image_custom_providers = custom_providers;
         runtime.view_image_paths = Some(paths);
         Ok(runtime)
@@ -191,6 +200,7 @@ impl ToolRuntime {
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
             browser_state: Arc::clone(&self.browser_state),
+            mcp: self.mcp.clone(),
         })
     }
 
@@ -210,5 +220,17 @@ impl ToolRuntime {
         &self,
     ) -> &crate::config::ToolOutputCompressionSettings {
         &self.output_compression
+    }
+
+    pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
+        self.mcp
+            .as_ref()
+            .and_then(|manager| {
+                manager
+                    .lock()
+                    .ok()
+                    .map(|manager| manager.provider_tool_definitions())
+            })
+            .unwrap_or_default()
     }
 }
