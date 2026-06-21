@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `cargo deny check bans` failing with 3 unhandled duplicate-version errors (`getrandom`, `hashbrown`, `r-efi`) and ~20 stale unmatched-skip warnings from removed dependencies; rebuilt the `deny.toml` skip list to match the current `Cargo.lock` transitive graph.
+- Fixed a minor TOCTOU gap in auth file reads (`read_json_if_exists`) by replacing the `exists()`-then-`read()` pattern with a `NotFound`-aware `match` and `with_context` error diagnostics matching the settings-file read path.
+- Fixed a test-only clippy lint (`for loop over a single element`) in the view-image unsupported-provider test.
+- Migrated the provider HTTP client cache from `Mutex<Option<Client>>` to `OnceLock<Client>` for idiom consistency with the rest of the codebase.
+
 ## [0.39.0] - 2026-06-21
 
 ### Changed
