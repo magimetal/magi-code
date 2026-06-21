@@ -5,8 +5,12 @@ use super::{
         SkillArgs, ViewImageArgs, WebSearchArgs,
     },
 };
-use crate::output::ToolDispatchContext;
+use crate::{mcp::ContentBlock, output::ToolDispatchContext};
 use serde_json::{Value, json};
+
+pub(crate) const MAX_MCP_TOOL_TEXT_BYTES: usize = 65_536;
+pub(crate) const MAX_MCP_STRUCTURED_JSON_BYTES: usize = 16_384;
+const MCP_TOOL_PREFIX: &str = "mcp__";
 
 impl ToolRuntime {
     // Convenience wrapper for callers that do not have session/activity output context.
@@ -41,6 +45,9 @@ impl ToolRuntime {
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolResult> {
         context.cancellation.check()?;
+        if name.starts_with(MCP_TOOL_PREFIX) {
+            return self.dispatch_mcp(name, arguments, &context);
+        }
         let tool = ToolCapability::from_dispatch_name(name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
         match tool {
@@ -86,5 +93,141 @@ impl ToolRuntime {
                 self.code_search(serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?)
             }
         }
+    }
+
+    fn dispatch_mcp(
+        &self,
+        name: &str,
+        arguments: Value,
+        context: &ToolDispatchContext,
+    ) -> anyhow::Result<ToolResult> {
+        context.cancellation.check()?;
+        let manager = self
+            .mcp
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("MCP tool runtime is not configured"))?
+            .lock()
+            .map_err(|_| anyhow::anyhow!("MCP tool runtime lock poisoned"))?;
+        let result = manager.call_tool_cancellable(name, Some(arguments), &context.cancellation);
+        Ok(match result {
+            Ok(result) => mcp_call_result_to_tool_result(name, result),
+            Err(error) => ToolResult {
+                tool_name: name.to_string(),
+                success: false,
+                content: bounded_text(&error.to_string(), MAX_MCP_TOOL_TEXT_BYTES),
+                metadata: json!({"mcp": true}),
+                display: ToolResultDisplay::default(),
+            },
+        })
+    }
+}
+
+fn mcp_call_result_to_tool_result(name: &str, result: crate::mcp::CallToolResult) -> ToolResult {
+    let content = sanitize_mcp_result_content(&result);
+    ToolResult {
+        tool_name: name.to_string(),
+        success: !result.is_error.unwrap_or(false),
+        content,
+        metadata: json!({"mcp": true, "is_error": result.is_error.unwrap_or(false)}),
+        display: ToolResultDisplay::default(),
+    }
+}
+
+fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
+    let mut output = String::new();
+    for block in &result.content {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        match block {
+            ContentBlock::Text { text } => output.push_str(text),
+            ContentBlock::Image { mime_type, .. } => {
+                output.push_str(&format!("[mcp content block redacted: image {mime_type}]"))
+            }
+            ContentBlock::Audio { mime_type, .. } => {
+                output.push_str(&format!("[mcp content block redacted: audio {mime_type}]"))
+            }
+            ContentBlock::Resource { resource } => {
+                let mime = resource.mime_type.as_deref().unwrap_or("unknown");
+                output.push_str(&format!("[mcp content block redacted: resource {mime}]"));
+            }
+        }
+    }
+    if let Some(structured) = &result.structured_content {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        let structured = structured.to_string();
+        output.push_str("structuredContent: ");
+        output.push_str(&bounded_text(&structured, MAX_MCP_STRUCTURED_JSON_BYTES));
+    }
+    bounded_text(&output, MAX_MCP_TOOL_TEXT_BYTES)
+}
+
+fn bounded_text(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n[truncated: MCP output exceeded {max_bytes} bytes]",
+        &text[..end]
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::protocol::{CallToolResult, ContentBlock};
+
+    #[test]
+    fn mcp_result_sanitizer_bounds_text_and_structured_content() {
+        let result = CallToolResult {
+            content: vec![ContentBlock::Text {
+                text: "x".repeat(MAX_MCP_TOOL_TEXT_BYTES + 100),
+            }],
+            structured_content: Some(
+                json!({"value":"y".repeat(MAX_MCP_STRUCTURED_JSON_BYTES + 100)}),
+            ),
+            is_error: Some(false),
+        };
+
+        let tool_result = mcp_call_result_to_tool_result("mcp__mock__echo", result);
+
+        assert!(tool_result.success);
+        assert!(tool_result.content.len() <= MAX_MCP_TOOL_TEXT_BYTES + 64);
+        assert!(
+            tool_result
+                .content
+                .contains("[truncated: MCP output exceeded")
+        );
+    }
+
+    #[test]
+    fn mcp_result_sanitizer_redacts_non_text_blocks_and_preserves_error_flag() {
+        let result = CallToolResult {
+            content: vec![
+                ContentBlock::Image {
+                    data: "base64".to_string(),
+                    mime_type: "image/png".to_string(),
+                },
+                ContentBlock::Audio {
+                    data: "base64".to_string(),
+                    mime_type: "audio/wav".to_string(),
+                },
+            ],
+            structured_content: None,
+            is_error: Some(true),
+        };
+
+        let tool_result = mcp_call_result_to_tool_result("mcp__mock__echo", result);
+
+        assert!(!tool_result.success);
+        assert!(tool_result.content.contains("image image/png"));
+        assert!(tool_result.content.contains("audio audio/wav"));
+        assert!(!tool_result.content.contains("base64"));
     }
 }

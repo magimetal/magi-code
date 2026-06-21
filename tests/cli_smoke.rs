@@ -304,3 +304,87 @@ fn final_answer_sse() -> String {
         serde_json::json!({"choices": [{"delta": {"content": "SMOKE_DONE"}}]})
     )
 }
+
+#[test]
+fn mcp_diagnostics_list_and_test_use_mock_server_without_provider_auth() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(&mc_home).expect("create mc home");
+    let mock = format!(
+        "{}/tests/fixtures/mcp/mock_stdio_server.sh",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let settings = serde_json::json!({
+        "mcp_servers": {
+            "mock": {
+                "type": "stdio",
+                "command": "sh",
+                "args": [mock],
+                "env": {},
+                "enabled": true,
+                "timeout": 2
+            },
+            "off": {
+                "type": "stdio",
+                "command": "sh",
+                "args": ["unused"],
+                "enabled": false
+            }
+        }
+    });
+    fs::write(
+        mc_home.join("settings.json"),
+        serde_json::to_string_pretty(&settings).expect("settings json"),
+    )
+    .expect("write settings");
+
+    let list = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .args(["mcp", "list"])
+        .output()
+        .expect("run mcp list");
+    assert!(list.status.success(), "status: {}", list.status);
+    let stdout = String::from_utf8(list.stdout).expect("stdout utf8");
+    assert!(
+        stdout.contains("mock (stdio): connected (2 tools)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("off (stdio): disabled"), "{stdout}");
+    assert!(
+        String::from_utf8(list.stderr).unwrap().is_empty(),
+        "stderr should be empty for healthy list"
+    );
+
+    let test = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .args(["mcp", "test", "mock"])
+        .output()
+        .expect("run mcp test");
+    assert!(test.status.success(), "status: {}", test.status);
+    let stdout = String::from_utf8(test.stdout).expect("stdout utf8");
+    assert!(stdout.contains("server: mock-mcp"), "{stdout}");
+    assert!(stdout.contains("- echo: Echo input text"), "{stdout}");
+}
+
+#[test]
+fn mcp_test_nonexistent_fails_cleanly() {
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let mc_home = temp.path().join("mc-home");
+    fs::create_dir_all(&mc_home).expect("create mc home");
+    fs::write(mc_home.join("settings.json"), "{}").expect("write settings");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_magi-code"))
+        .env_clear()
+        .env("MC_HOME", &mc_home)
+        .args(["mcp", "test", "nonexistent"])
+        .output()
+        .expect("run mcp test nonexistent");
+
+    assert!(!output.status.success(), "status should fail");
+    let stderr = String::from_utf8(output.stderr).expect("stderr utf8");
+    assert!(stderr.contains("nonexistent"), "{stderr}");
+}

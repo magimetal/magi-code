@@ -1,0 +1,789 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Settings",
+  "type": "object",
+  "properties": {
+    "compaction": {
+      "$ref": "#/$defs/CompactionSettings"
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ContextBudget"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "custom_providers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/CustomProviderConfig"
+      }
+    },
+    "file_autocomplete_respects_gitignore": {
+      "type": "boolean"
+    },
+    "hooks": {
+      "$ref": "#/$defs/HookSettings"
+    },
+    "instructions": {
+      "$ref": "#/$defs/InstructionsSettings"
+    },
+    "integrations": {
+      "$ref": "#/$defs/IntegrationsSettings"
+    },
+    "mcp_servers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/McpServerConfig"
+      }
+    },
+    "no_color": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "selected_model": {
+      "$ref": "#/$defs/SelectedModelSettings"
+    },
+    "selected_primary_agent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_titles": {
+      "$ref": "#/$defs/SessionTitleSettings"
+    },
+    "skills": {
+      "$ref": "#/$defs/SkillsSettings"
+    },
+    "tools": {
+      "$ref": "#/$defs/ToolSettings"
+    },
+    "tui": {
+      "$ref": "#/$defs/TuiSettings"
+    }
+  },
+  "$defs": {
+    "BashToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        },
+        "shell_expansion": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "CompactionSettings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ContextBudget": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "keep_recent_tokens": {
+          "type": "integer",
+          "format": "uint",
+          "default": 20000,
+          "minimum": 0
+        },
+        "max_tokens": {
+          "type": "integer",
+          "format": "uint",
+          "default": 128000,
+          "minimum": 0
+        },
+        "reserve_tokens": {
+          "type": "integer",
+          "format": "uint",
+          "default": 16384,
+          "minimum": 0
+        }
+      }
+    },
+    "CustomProviderConfig": {
+      "type": "object",
+      "properties": {
+        "api_key_env_var": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "extra_models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "label": {
+          "type": "string"
+        },
+        "models_dev_provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "use_responses_endpoint": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "base_url"
+      ]
+    },
+    "EditToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "FffindToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "FfgrepToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "HerdrSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "HookDefinition": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "exclude_tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failure_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookFailurePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "include_tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookPayloadMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider_context_injection": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "provider_context_max_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "stderr_max_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "stdout_max_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "timeout_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "HookFailurePolicy": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warn",
+        "block",
+        "fail"
+      ]
+    },
+    "HookPayloadMode": {
+      "type": "string",
+      "enum": [
+        "redacted",
+        "full"
+      ]
+    },
+    "HookSettings": {
+      "type": "object",
+      "properties": {
+        "after_assistant": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookDefinition"
+          }
+        },
+        "after_reasoning": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookDefinition"
+          }
+        },
+        "after_tool": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookDefinition"
+          }
+        },
+        "before_tool": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HookDefinition"
+          }
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "failure_policy": {
+          "$ref": "#/$defs/HookFailurePolicy",
+          "default": "warn"
+        },
+        "injected_content": {
+          "$ref": "#/$defs/InjectedContentSettings",
+          "default": {
+            "show_in_activity_tree": false,
+            "show_in_transcript": false,
+            "style": "content"
+          }
+        },
+        "payload": {
+          "$ref": "#/$defs/HookPayloadMode",
+          "default": "redacted"
+        },
+        "provider_context_injection": {
+          "type": "boolean",
+          "default": false
+        },
+        "provider_context_max_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 4096,
+          "minimum": 0
+        },
+        "show_in_tui": {
+          "type": "boolean",
+          "default": false
+        },
+        "stderr_max_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 8192,
+          "minimum": 0
+        },
+        "stdout_max_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 8192,
+          "minimum": 0
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 5,
+          "minimum": 0
+        }
+      }
+    },
+    "InjectedContentSettings": {
+      "type": "object",
+      "properties": {
+        "show_in_activity_tree": {
+          "type": "boolean",
+          "default": false
+        },
+        "show_in_transcript": {
+          "type": "boolean",
+          "default": false
+        },
+        "style": {
+          "$ref": "#/$defs/InjectedContentStyle",
+          "default": "content"
+        }
+      }
+    },
+    "InjectedContentStyle": {
+      "type": "string",
+      "enum": [
+        "content",
+        "metadata"
+      ]
+    },
+    "InstructionsSettings": {
+      "type": "object",
+      "properties": {
+        "additional_markdown_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "IntegrationsSettings": {
+      "type": "object",
+      "properties": {
+        "herdr": {
+          "$ref": "#/$defs/HerdrSettings"
+        }
+      },
+      "additionalProperties": true
+    },
+    "McpHttpServerConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpOAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "McpOAuthConfig": {
+      "type": "object",
+      "properties": {
+        "authorization_server": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "McpServerConfig": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stdio"
+            }
+          },
+          "$ref": "#/$defs/McpStdioServerConfig",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "http"
+            }
+          },
+          "$ref": "#/$defs/McpHttpServerConfig",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "McpStdioServerConfig": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "command": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "ParallelSubagentsToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_depth": {
+          "type": "integer",
+          "format": "uint",
+          "default": 2,
+          "minimum": 0
+        }
+      }
+    },
+    "ReadToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "SelectedModelSettings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking_level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "SessionTitleSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SkillsSettings": {
+      "type": "object",
+      "properties": {
+        "additional_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "ThinkingLevel": {
+      "type": "string",
+      "enum": [
+        "default",
+        "low",
+        "medium",
+        "high",
+        "x_high",
+        "max"
+      ]
+    },
+    "ToolOutputCompressionSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ToolSettings": {
+      "type": "object",
+      "properties": {
+        "bash": {
+          "$ref": "#/$defs/BashToolSettings",
+          "default": {
+            "absolute_paths": true,
+            "shell_expansion": true
+          }
+        },
+        "edit": {
+          "$ref": "#/$defs/EditToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "fffind": {
+          "$ref": "#/$defs/FffindToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "ffgrep": {
+          "$ref": "#/$defs/FfgrepToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "output_compression": {
+          "$ref": "#/$defs/ToolOutputCompressionSettings",
+          "default": {
+            "enabled": false
+          }
+        },
+        "parallel_subagents": {
+          "$ref": "#/$defs/ParallelSubagentsToolSettings",
+          "default": {
+            "absolute_paths": true,
+            "max_depth": 2
+          }
+        },
+        "read": {
+          "$ref": "#/$defs/ReadToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
+        "view_image": {
+          "$ref": "#/$defs/ViewImageToolSettings",
+          "default": {
+            "absolute_paths": true,
+            "max_image_bytes": 5242880
+          }
+        },
+        "write": {
+          "$ref": "#/$defs/WriteToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        }
+      }
+    },
+    "TuiSettings": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "ViewImageToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_image_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 5242880,
+          "minimum": 0
+        },
+        "vision_model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViewImageVisionModelSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ViewImageVisionModelSettings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ]
+    },
+    "WriteToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    }
+  }
+}

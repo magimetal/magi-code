@@ -310,6 +310,22 @@ pub(crate) fn mvp_tool_definitions_json_with_parallel_subagents(
     }
 }
 
+pub(crate) fn tool_definitions_json_with_dynamic(
+    include_parallel_subagents: bool,
+    dynamic_definitions: &[Value],
+) -> Value {
+    if dynamic_definitions.is_empty() {
+        return mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents);
+    }
+    let mut definitions =
+        mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents)
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+    definitions.extend(dynamic_definitions.iter().cloned());
+    Value::Array(definitions)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

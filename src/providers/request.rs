@@ -5,6 +5,7 @@ use crate::{
         DEFAULT_CLAUDE_CODE_MODEL, DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER,
     },
     thinking::ThinkingLevel,
+    tools::tool_definitions_json_with_dynamic,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -165,6 +166,7 @@ pub struct ProviderRequest {
     semantic_progress_timeout: Option<Duration>,
     prompt_cache_key: Option<String>,
     parallel_subagents_tool_enabled: bool,
+    dynamic_tool_definitions: Arc<[Value]>,
 }
 
 impl ProviderRequest {
@@ -231,7 +233,8 @@ impl ProviderRequest {
         )
         .with_thinking_level(self.thinking_level)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_parallel_subagents_tool_enabled(self.parallel_subagents_tool_enabled);
+        .with_parallel_subagents_tool_enabled(self.parallel_subagents_tool_enabled)
+        .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
         request.stream = self.stream;
         request.semantic_progress_timeout = self.semantic_progress_timeout;
         request.prompt_cache_key.clone_from(&self.prompt_cache_key);
@@ -365,6 +368,22 @@ impl ProviderRequest {
         self.parallel_subagents_tool_enabled
     }
 
+    pub(crate) fn with_dynamic_tool_definitions(mut self, definitions: Vec<Value>) -> Self {
+        self.dynamic_tool_definitions = Arc::from(definitions.into_boxed_slice());
+        self
+    }
+
+    pub(crate) fn tool_definitions_json(&self) -> Value {
+        tool_definitions_json_with_dynamic(
+            self.parallel_subagents_tool_enabled,
+            &self.dynamic_tool_definitions,
+        )
+    }
+
+    pub(crate) fn dynamic_tool_definitions(&self) -> &[Value] {
+        &self.dynamic_tool_definitions
+    }
+
     fn from_messages(
         model: impl Into<String>,
         messages: Vec<ChatMessage>,
@@ -404,6 +423,7 @@ impl ProviderRequest {
             semantic_progress_timeout: None,
             prompt_cache_key: None,
             parallel_subagents_tool_enabled: true,
+            dynamic_tool_definitions: Arc::from(Vec::<Value>::new().into_boxed_slice()),
         }
     }
 
@@ -431,6 +451,17 @@ fn provider_tool_result_response_item(result: &ProviderToolResult) -> Value {
 mod tests {
     use super::*;
     use crate::config::{McPaths, ProviderCredential};
+
+    #[test]
+    fn provider_request_empty_dynamic_tools_preserves_static_definitions_byte_for_byte() {
+        let request = ProviderRequest::new("model", vec![ChatMessage::user("hello")])
+            .with_dynamic_tool_definitions(Vec::new());
+
+        assert_eq!(
+            request.tool_definitions_json().to_string(),
+            crate::tools::mvp_tool_definitions_json().to_string()
+        );
+    }
 
     #[test]
     fn provider_request_shared_conversation_iterates_base_before_turn() {
