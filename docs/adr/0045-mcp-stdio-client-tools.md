@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-06-21
 - **Decision Maker:** Magi Metal
-- **Related:** [PRD-0066](../prd/0066-mcp-stdio-tools-client-support.md); [MCP Stdio Tools Phase 1 implementation plan](../plans/mcp-stdio-tools-phase-1.md); [`AGENTS.md`](../../AGENTS.md); [`src/AGENTS.md`](../../src/AGENTS.md); [`src/tools/capability.rs`](../../src/tools/capability.rs); [`src/providers/`](../../src/providers/); [`src/tools/process.rs`](../../src/tools/process.rs)
+- **Related:** [PRD-0066](../prd/0066-mcp-stdio-tools-client-support.md); [PRD-0067](../prd/0067-mcp-streamable-http-client-support.md); [MCP Stdio Tools Phase 1 implementation plan](../plans/mcp-stdio-tools-phase-1.md); [MCP Phase 2 Streamable HTTP implementation plan](../plans/mcp-streamable-http-phase-2.md); [`AGENTS.md`](../../AGENTS.md); [`src/AGENTS.md`](../../src/AGENTS.md); [`src/tools/capability.rs`](../../src/tools/capability.rs); [`src/providers/`](../../src/providers/); [`src/tools/process.rs`](../../src/tools/process.rs)
 - **Supersedes:** None
 
 ## Context
