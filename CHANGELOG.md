@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Tightened provider-visible tool guidance to omit unused optional arguments, prefer specific tools over shell fallbacks, and render built-in tool list entries without redundant markdown bullets.
+- Removed duplicated global behavior directives from the bundled base system prompt so higher-priority instruction layers own those rules.
+
 ## [0.39.0] - 2026-06-21
 
 ### Changed
