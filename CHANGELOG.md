@@ -6,6 +6,23 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added MCP (Model Context Protocol) client support as a from-scratch blocking implementation with no external MCP crate dependency.
+  - Phase 1: stdio transport for local MCP servers using newline-delimited JSON-RPC over child process stdin/stdout.
+  - Phase 2: Streamable HTTP transport for remote MCP servers using `reqwest::blocking`, session management, SSE parsing, background notification streams, and header-based authentication.
+  - Phase 3: OAuth 2.1 authentication with Authorization Code + PKCE (S256), metadata discovery, optional dynamic client registration, token storage with `0600` permissions, proactive refresh, and reactive refresh on authorization failures.
+  - Dynamic MCP tool definitions are discovered at startup and merged into OpenAI Responses, Chat Completions, and Anthropic provider payloads alongside built-in tools.
+  - MCP tools use the `mcp__<server>__<tool>` namespacing convention with a route table for execution.
+  - Multi-server startup is best-effort so one broken MCP server does not prevent a session from starting.
+  - Added CLI diagnostics for `magi-code mcp list`, `magi-code mcp test <server>`, `magi-code mcp login <server>`, and `magi-code mcp logout <server>`.
+  - Added `mcp_servers` settings support for stdio and HTTP servers, including `{env:VAR}` header indirection for secrets.
+  - Hardened MCP security with filtered child-process environments, bounded/sanitized tool results, redacted secret-bearing debug output, protected token files, and cross-process token-store locks.
+
+### Documentation
+
+- Added ADR-0045 for MCP stdio client tools and ADR-0046 for MCP OAuth token authentication.
+- Added PRD-0066, PRD-0067, and PRD-0068 covering MCP implementation phases 1-3.
 
 ## [0.38.1] - 2026-06-20
 
