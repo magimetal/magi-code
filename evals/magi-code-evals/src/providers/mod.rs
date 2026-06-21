@@ -2,6 +2,7 @@ pub mod anthropic;
 pub mod claude_code;
 pub mod openai_codex;
 pub mod openai_compatible;
+pub(crate) mod transcript;
 
 pub use anthropic::{AnthropicConfig, AnthropicProvider};
 pub use claude_code::{ClaudeCodeConfig, ClaudeCodeProvider};

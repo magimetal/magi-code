@@ -570,8 +570,10 @@ mod tests {
         assert!(prompt.contains("/repo/AGENTS.md"));
         assert!(prompt.contains("/shared/one.md"));
         assert!(prompt.contains("- review"));
-        assert!(prompt.contains("- `bash`: Run a non-interactive shell command"));
-        assert!(prompt.contains("- `skill`: Load the full SKILL.md"));
+        assert!(prompt.contains("- `bash`: {"));
+        assert!(prompt.contains("\"tool_name\": \"bash\""));
+        assert!(prompt.contains("- `skill`: {"));
+        assert!(prompt.contains("\"tool_name\": \"skill\""));
     }
 
     #[test]
@@ -649,7 +651,8 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- `read`: Read up to 8 bounded UTF-8 text files"));
+        assert!(prompt.contains("TOOLS\n- `read`: {"));
+        assert!(prompt.contains("\"tool_name\": \"read\""));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
     }
@@ -667,7 +670,8 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- `read`: Read up to 8 bounded UTF-8 text files"));
+        assert!(prompt.contains("TOOLS\n- `read`: {"));
+        assert!(prompt.contains("\"tool_name\": \"read\""));
         assert!(prompt.contains("SKILLS\n- none"));
     }
 

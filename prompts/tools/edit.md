@@ -1,1 +1,27 @@
-Apply up to 64 exact text replacements to one bounded-size UTF-8 file. Ambiguous multiple matches fail by default; set allow_multiple_matches=true to replace every non-overlapping occurrence. Relative paths are resolved under cwd; absolute paths are likely allowed.
+{
+    "tool_name": "edit",
+    "tool_description": "Apply up to 64 exact text replacements to one file. Ambiguous matches fail by default. Relative paths are resolved under cwd. Absolute paths are likely allowed.",
+    "tool_arguments": {
+        "path": {
+            "required": true,
+            "type": "string"
+        },
+        "allow_multiple_matches": {
+            "required": false,
+            "type": "boolean"
+        },
+        "edits": {
+            "required": true,
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "oldText": "string",
+                    "newText": "string"
+                }
+            },
+            "min": 1,
+            "max": 64
+        }
+    }
+}

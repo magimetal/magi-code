@@ -23,6 +23,30 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added ADR-0045 for MCP stdio client tools and ADR-0046 for MCP OAuth token authentication.
 - Added PRD-0066, PRD-0067, and PRD-0068 covering MCP implementation phases 1-3.
+## [0.39.0] - 2026-06-21
+
+### Changed
+
+- Converted bundled built-in tool prompt fragments from markdown/XML blocks to compact JSON objects with `tool_name`, `tool_description`, and `tool_arguments`, preserving runtime-visible names, required arguments, bounds, enums, examples, and nested argument shapes.
+- Tightened the available-tools wrapper to tell models to omit empty/unused arguments and avoid unsupported arguments.
+- Added runtime fact rendering for prompt templates so bundled system prompts can inject operating-system and terminal-environment context.
+- Refined the image-analysis system prompt wording while preserving evidence-only response constraints.
+
+### Fixed
+
+- Fixed eval harness reports missing system prompts, per-case metadata, and raw model transcripts: the single-run and matrix runners now populate `RunMeta` with the provider-effective system prompt and `cases_dir`, and all four provider adapters feed OpenAI-style role-tagged transcript entries (`user`/`assistant` with compact JSON-string tool-call arguments) into `RunArtifacts.transcript` instead of placeholder text and compact summary counts.
+
+## [0.38.2] - 2026-06-21
+
+### Changed
+
+- Rewrote provider-visible tool description prompts for all 12 built-in tools (`read`, `view_image`, `bash`, `browser`, `edit`, `write`, `ffgrep`, `fffind`, `skill`, `parallel_subagents`, `web_search`, `code_search`) into a consistent structured `<Tool>` block format with explicit required/optional parameter lists, bounds, and enums that mirror the runtime schemas in `src/tools/capability.rs`.
+- Tightened the base system prompt: streamlined the directive list, fixed `Assimilate` capitalization, and dropped the unused `{{has_ripgrep}}` placeholder from `USER-SYSTEM`.
+- Reframed the skills, tools, and subagent-identity prompt wrappers to emphasize proactive loading/dispatch and renamed `<Subagent-Identities>` to `<Parallel-Subagent-Identities>` to match the actual tool name.
+
+### Removed
+
+- Removed stale generated `prompts/AGENTS.md` knowledge-base doc from the prompts tree.
 
 ## [0.38.1] - 2026-06-20
 

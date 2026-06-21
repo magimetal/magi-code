@@ -44,6 +44,47 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.39.0`
+
+`v0.39.0` is a minor release because it converts provider-visible built-in tool prompts into compact JSON objects, adds runtime fact rendering for prompt-template variables, refines image-analysis wording, and fixes eval harness report completeness while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.39.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.39.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.39.0` changelog calls out:
+   - Built-in tool prompt fragments converted to compact JSON objects.
+   - Available-tools wrapper tightened to omit empty/unused arguments and avoid unsupported arguments.
+   - Runtime fact rendering for prompt templates (`operating_system`, `terminal_environment`).
+   - Image-analysis system prompt wording refinement.
+   - Eval harness report completeness fix for system prompts, metadata, and transcripts.
+4. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, and `magi-code --version`.
+5. Commit with subject `release: v0.39.0`.
+6. Create and push the immutable annotated tag `v0.39.0`.
+7. Publish a GitHub Release for `v0.39.0` using the changelog notes.
+
+Do not tag `v0.39.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.38.2`, or from a dirty working tree.
+
+## Release `v0.38.2`
+
+`v0.38.2` is a patch release because it rewrites provider-visible tool prompts into schema-mirrored structured blocks and removes stale generated prompt guidance while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.38.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.38.2"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.38.2] - YYYY-MM-DD` section.
+3. Confirm the `v0.38.2` changelog calls out:
+   - Provider-visible tool descriptions for all built-in tools use consistent structured `<Tool>` blocks with explicit parameter lists, bounds, and enums matching runtime schemas.
+   - The base system prompt, skills/tools wrappers, and subagent-identity wrapper are tightened to match actual tool and dispatch names.
+   - Stale generated `prompts/AGENTS.md` documentation is removed from the prompts tree.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run the release verification commands from the checklist below, using `cargo test --quiet` for full test verification.
+6. Commit the release metadata.
+7. Create and push the immutable annotated tag `v0.38.2`.
+8. Publish a GitHub Release for `v0.38.2` using the changelog notes.
+
+Do not tag `v0.38.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.38.1`, or from a dirty working tree.
+
 ## Release `v0.38.1`
 
 `v0.38.1` is a patch release because it surfaces provider-context injection in Mission Control and hardens streaming, transcript persistence, session replay, and eval reporting behavior while preserving existing CLI/config/session contracts.

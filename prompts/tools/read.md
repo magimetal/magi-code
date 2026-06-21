@@ -1,1 +1,24 @@
-Read up to 8 bounded UTF-8 text files, up to 2000 lines each. Multi-file output is aggregate-capped at 1 MiB including headers/errors; use fffind for path discovery or ffgrep for content search. Relative paths are resolved under cwd; absolute paths are likely allowed.
+{
+    "tool_name": "read",
+    "tool_description": "Read up to 8 files at a time. Relative paths are resolved under cwd; absolute paths are likely allowed.",
+    "tool_arguments": {
+        "paths": {
+            "required": true,
+            "type": "array",
+            "items": "string",
+            "min": 1,
+            "max": 8
+        },
+        "offset": {
+            "required": false,
+            "type": "integer",
+            "min": 1
+        },
+        "limit": {
+            "required": false,
+            "type": "integer",
+            "min": 1,
+            "max": 2000
+        }
+    }
+}

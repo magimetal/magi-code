@@ -128,11 +128,13 @@ pub fn run_matrix(config: &MatrixRunnerConfig) -> Result<MatrixReport, MatrixErr
     let matrix = load_matrix_config(&config.config_path)?;
     let case_dirs = discover_case_dirs(&config.cases_root)?;
     let report = run_matrix_with_agent_factory(config, &matrix, &case_dirs, |model| {
-        MagiCodeAgent::for_provider_with_base_url(
+        let agent = MagiCodeAgent::for_provider_with_base_url(
             &model.provider,
             &model.model,
             model.base_url.as_deref(),
-        )
+        )?;
+        let system_prompt = agent.effective_system_prompt().into_owned();
+        Ok((agent, system_prompt))
     })?;
     write_text(&config.report_path, &report.to_string())?;
     Ok(report)
@@ -179,7 +181,7 @@ pub fn run_matrix_with_agent_factory<A, F>(
 ) -> Result<MatrixReport, MatrixError>
 where
     A: Agent,
-    F: FnMut(&MatrixModel) -> Result<A, EvalError>,
+    F: FnMut(&MatrixModel) -> Result<(A, String), EvalError>,
 {
     let tools = case_dirs
         .iter()
@@ -190,7 +192,7 @@ where
 
     for model in &matrix.models {
         let label = model.report_label();
-        let agent = match agent_for(model) {
+        let (agent, system_prompt) = match agent_for(model) {
             Ok(agent) => agent,
             Err(error) => {
                 models.push(ModelScore {
@@ -202,7 +204,7 @@ where
             }
         };
 
-        let meta = matrix_run_meta(config, &label);
+        let meta = matrix_run_meta(config, &label, &system_prompt);
         let report = run_suite_with_meta(&agent, &combined_cases, meta);
         let mut tool_scores = tools
             .iter()
@@ -258,14 +260,12 @@ fn load_combined_cases_by_tool(
     Ok((combined_cases, case_name_to_tool))
 }
 
-fn matrix_run_meta(config: &MatrixRunnerConfig, label: &str) -> RunMeta {
-    let meta = RunMeta::new(
-        config.temperature,
-        label.to_owned(),
-        "system prompt omitted from magi-code-evals matrix report",
-    );
+fn matrix_run_meta(config: &MatrixRunnerConfig, label: &str, system_prompt: &str) -> RunMeta {
+    let meta = RunMeta::new(config.temperature, label.to_owned(), system_prompt);
     match &config.results_dir {
-        Some(results_dir) => meta.persist_to(results_dir, label.to_owned()),
+        Some(results_dir) => meta
+            .persist_to(results_dir, label.to_owned())
+            .cases_dir(config.cases_root.to_string_lossy().into_owned()),
         None => meta,
     }
 }
@@ -392,6 +392,8 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
+    use crate::providers::transcript::provider_transcript;
+
     use super::*;
 
     static MATRIX_RUN_LOCK: Mutex<()> = Mutex::new(());
@@ -456,9 +458,12 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
         };
 
         let report = run_matrix_with_agent_factory(&config, &matrix, &case_dirs, |model| {
-            Ok(SyntheticMatrixAgent {
-                model: model.report_label(),
-            })
+            Ok((
+                SyntheticMatrixAgent {
+                    model: model.report_label(),
+                },
+                "synthetic matrix system prompt".to_owned(),
+            ))
         })
         .expect("run matrix");
         let text = report.to_string();
@@ -495,7 +500,9 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
 
         let report: MatrixReport =
             run_matrix_with_agent_factory(&config, &matrix, &case_dirs, |_model| {
-                Err::<SyntheticMatrixAgent, EvalError>(EvalError::agent("missing credentials"))
+                Err::<(SyntheticMatrixAgent, String), EvalError>(EvalError::agent(
+                    "missing credentials",
+                ))
             })
             .expect("run matrix");
         let text = report.to_string();
@@ -541,15 +548,44 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
             if model.provider == "missing" {
                 return Err(EvalError::agent("missing credentials"));
             }
-            Ok(SyntheticMatrixAgent {
-                model: model.report_label(),
-            })
+            Ok((
+                SyntheticMatrixAgent {
+                    model: model.report_label(),
+                },
+                "synthetic matrix system prompt".to_owned(),
+            ))
         })
         .expect("run matrix");
 
         assert_eq!(report.models.len(), 3);
         assert_eq!(json_file_count(&results_dir), 2);
         assert!(results_dir.join("report.html").exists());
+
+        let record: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(first_json_file(&results_dir)).expect("read persisted json"),
+        )
+        .expect("parse persisted json");
+        assert_eq!(record["system_prompt"], "synthetic matrix system prompt");
+        assert_eq!(
+            record["report"]["system_prompt"],
+            "synthetic matrix system prompt"
+        );
+        assert_ne!(
+            record["system_prompt"],
+            "system prompt omitted from magi-code-evals matrix report"
+        );
+        assert_eq!(
+            record["cases_dir"],
+            config.cases_root.to_string_lossy().as_ref()
+        );
+        assert!(!record["cases_dir"].as_str().unwrap_or_default().is_empty());
+        let transcript = record["report"]["outcomes"][0]["transcript"]
+            .as_array()
+            .expect("case transcript");
+        assert!(transcript.iter().all(|entry| entry.get("role").is_some()));
+        assert_eq!(transcript[0]["role"], "user");
+        assert_eq!(transcript[1]["role"], "assistant");
+        assert!(transcript.iter().all(|entry| entry["role"] != "system"));
     }
 
     #[test]
@@ -583,7 +619,7 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
         let error: MatrixError =
             run_matrix_with_agent_factory(&config, &matrix, &[first, second], |_model| {
                 agent_created.set(true);
-                Err::<SyntheticMatrixAgent, EvalError>(EvalError::agent(
+                Err::<(SyntheticMatrixAgent, String), EvalError>(EvalError::agent(
                     "agent should not be created after duplicate case detection",
                 ))
             })
@@ -598,6 +634,18 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
                 second_tool
             } if name == "duplicate_case" && first_tool == "alpha" && second_tool == "beta"
         ));
+    }
+
+    fn first_json_file(dir: &Path) -> PathBuf {
+        fs::read_dir(dir)
+            .expect("read results dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            })
+            .expect("persisted json file")
     }
 
     fn json_file_count(dir: &Path) -> usize {
@@ -626,7 +674,15 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
                 } else {
                     tool
                 };
-            Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new(actual_tool, args)]))
+            let tool_calls = vec![ToolCall::new(actual_tool, args)];
+            Ok(RunArtifacts::new()
+                .with_tool_calls(tool_calls.clone())
+                .with_transcript(provider_transcript(
+                    instruction,
+                    Some("synthetic matrix response"),
+                    &tool_calls,
+                    json!({"provider": "synthetic", "model": self.model.as_str()}),
+                )))
         }
     }
 
@@ -745,9 +801,12 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
         );
 
         let report = run_matrix_with_agent_factory(&config, &matrix, &case_dirs, |_model| {
-            Ok(SyntheticMatrixAgent {
-                model: "openai-codex/gpt-5.5".to_owned(),
-            })
+            Ok((
+                SyntheticMatrixAgent {
+                    model: "openai-codex/gpt-5.5".to_owned(),
+                },
+                "synthetic matrix system prompt".to_owned(),
+            ))
         })
         .expect("run matrix");
         write_text(&config.report_path, &report.to_string()).expect("write report");

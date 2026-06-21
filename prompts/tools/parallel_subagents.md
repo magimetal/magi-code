@@ -1,1 +1,25 @@
-Run up to 10 isolated first-class subagent tasks in parallel with full functionality. May optionally assign an identity id already listed in the system prompt. Parent context does not need to repeat available identities. Task cwd values may be absolute by default. Results are returned in input order with stable ids g1..gN.
+{
+    "tool_name": "parallel_subagents",
+    "tool_description": "Run isolated, first-class subagent tasks in parallel. Task cwd values may be absolute by default.",
+    "tool_arguments": {
+        "tasks": {
+            "required": true,
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "intent": "string<required>",
+                    "identity": "string-id of subagent",
+                    "context": "string of exact instructions and relevant context for subagent",
+                    "cwd": "string"
+                }
+            }
+        },
+        "concurrency": {
+            "required": false,
+            "type": "integer",
+            "min": 1,
+            "max": 4
+        }
+    }
+}

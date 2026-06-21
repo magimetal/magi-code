@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::error::{EvalHarnessError, Result};
 use crate::fixture::PromptFixture;
+use crate::providers::transcript::provider_transcript;
 
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
@@ -167,24 +168,38 @@ impl OpenAiCodexProvider {
             });
         }
 
-        let artifacts = parse_openai_codex_sse(&response_text)?;
-        let transcript = vec![json!({
-            "provider": "openai-codex",
-            "request": {
-                "url": self.config.base_url,
-                "model": self.config.model,
-                "stream": true,
-                "system_chars": fixture.system_prompt.len(),
-                "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
-                "instruction_chars": instruction.len()
-            },
-            "response": {
-                "tool_call_count": artifacts.tool_calls.len(),
-                "final_text_chars": artifacts.final_text.as_ref().map_or(0, String::len),
-                "tokens": artifacts.tokens
-            }
-        })];
-        Ok(artifacts.with_transcript(transcript))
+        let parsed = parse_stream(&response_text)?;
+        let transcript = provider_transcript(
+            instruction,
+            parsed.final_text.as_deref(),
+            &parsed.tool_calls,
+            json!({
+                "provider": "openai-codex",
+                "request": {
+                    "url": self.config.base_url,
+                    "model": self.config.model,
+                    "stream": true,
+                    "system_chars": fixture.system_prompt.len(),
+                    "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
+                    "instruction_chars": instruction.len()
+                },
+                "response": {
+                    "tool_call_count": parsed.tool_calls.len(),
+                    "final_text_chars": parsed.final_text.as_ref().map_or(0, String::len),
+                    "tokens": parsed.tokens
+                }
+            }),
+        );
+        let mut artifacts = RunArtifacts::new()
+            .with_tool_calls(parsed.tool_calls)
+            .with_transcript(transcript);
+        if let Some(final_text) = parsed.final_text.filter(|text| !text.is_empty()) {
+            artifacts = artifacts.with_final_text(final_text);
+        }
+        if let Some(tokens) = parsed.tokens {
+            artifacts = artifacts.with_tokens(tokens);
+        }
+        Ok(artifacts)
     }
 
     fn request_body(&self, fixture: &PromptFixture, instruction: &str) -> Value {
