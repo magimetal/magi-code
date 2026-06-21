@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::env;
 
 use eval_core::{Agent, EvalError, RunArtifacts};
@@ -5,7 +6,7 @@ use eval_core::{Agent, EvalError, RunArtifacts};
 use crate::fixture::{PromptFixture, PromptFixtureLoader};
 use crate::providers::{
     AnthropicConfig, AnthropicProvider, ClaudeCodeConfig, ClaudeCodeProvider, OpenAiCodexConfig,
-    OpenAiCodexProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider,
+    OpenAiCodexProvider, OpenAiCompatibleConfig, OpenAiCompatibleProvider, claude_code,
 };
 
 #[derive(Debug)]
@@ -173,6 +174,17 @@ impl MagiCodeAgent {
             provider: MagiCodeProvider::OpenAiCompatible(provider),
         }
     }
+
+    pub fn effective_system_prompt(&self) -> Cow<'_, str> {
+        match &self.provider {
+            MagiCodeProvider::ClaudeCode(_) => {
+                Cow::Owned(claude_code::effective_system_prompt(&self.fixture))
+            }
+            MagiCodeProvider::Anthropic(_)
+            | MagiCodeProvider::OpenAiCodex(_)
+            | MagiCodeProvider::OpenAiCompatible(_) => Cow::Borrowed(&self.fixture.system_prompt),
+        }
+    }
 }
 
 impl Agent for MagiCodeAgent {
@@ -186,5 +198,42 @@ impl Agent for MagiCodeAgent {
             }
         }
         .map_err(EvalError::agent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fixture() -> PromptFixture {
+        PromptFixture {
+            system_prompt: "fixture prompt".to_owned(),
+            tool_schemas: json!([]),
+        }
+    }
+
+    #[test]
+    fn effective_system_prompt_adds_claude_code_prefix_only_for_claude_code() {
+        let claude = MagiCodeAgent::claude_code_with_provider(
+            fixture(),
+            ClaudeCodeProvider::new(ClaudeCodeConfig::new("claude-test", "token")),
+        );
+        let anthropic = MagiCodeAgent::anthropic_with_provider(
+            fixture(),
+            AnthropicProvider::new(AnthropicConfig::new("claude-test", "token")),
+        );
+
+        assert_eq!(
+            claude.effective_system_prompt(),
+            claude_code::effective_system_prompt(&fixture())
+        );
+        assert!(
+            claude
+                .effective_system_prompt()
+                .starts_with("You are Claude Code")
+        );
+        assert!(claude.effective_system_prompt().ends_with("fixture prompt"));
+        assert_eq!(anthropic.effective_system_prompt(), "fixture prompt");
     }
 }

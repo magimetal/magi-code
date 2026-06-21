@@ -50,7 +50,8 @@ impl RunnerSummary {
 pub fn run_eval(config: &RunnerConfig) -> Result<RunnerSummary, EvalError> {
     let cases = load_eval_cases(&config.cases_dir)?;
     let agent = agent_for(config)?;
-    run_cases_with_agent(config, &cases, &agent)
+    let system_prompt = agent.effective_system_prompt();
+    run_cases_with_agent_and_prompt(config, &cases, &agent, system_prompt.as_ref())
 }
 
 pub fn run_cases_with_agent(
@@ -58,14 +59,21 @@ pub fn run_cases_with_agent(
     cases: &[MagiCodeEvalCase],
     agent: &impl Agent,
 ) -> Result<RunnerSummary, EvalError> {
+    run_cases_with_agent_and_prompt(config, cases, agent, "synthetic system prompt")
+}
+
+fn run_cases_with_agent_and_prompt(
+    config: &RunnerConfig,
+    cases: &[MagiCodeEvalCase],
+    agent: &impl Agent,
+    system_prompt: &str,
+) -> Result<RunnerSummary, EvalError> {
     let label = format!("{}/{}", config.provider, config.model);
-    let meta = RunMeta::new(
-        config.temperature,
-        label.clone(),
-        "system prompt omitted from magi-code-evals report",
-    );
+    let meta = RunMeta::new(config.temperature, label.clone(), system_prompt);
     let meta = match &config.results_dir {
-        Some(results_dir) => meta.persist_to(results_dir, label),
+        Some(results_dir) => meta
+            .persist_to(results_dir, label)
+            .cases_dir(config.cases_dir.to_string_lossy().into_owned()),
         None => meta,
     };
     let report = run_suite_with_meta(agent, cases, meta);
@@ -102,6 +110,8 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
+    use crate::providers::transcript::provider_transcript;
+
     use super::*;
 
     #[test]
@@ -122,6 +132,29 @@ mod tests {
         assert!(report_path.exists());
         assert_eq!(json_file_count(&results_dir), 1);
         assert!(results_dir.join("report.html").exists());
+
+        let record: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(first_json_file(&results_dir)).expect("read persisted json"),
+        )
+        .expect("parse persisted json");
+        assert_eq!(record["system_prompt"], "synthetic system prompt");
+        assert_eq!(record["report"]["system_prompt"], "synthetic system prompt");
+        assert_ne!(
+            record["system_prompt"],
+            "system prompt omitted from magi-code-evals report"
+        );
+        assert_eq!(
+            record["cases_dir"],
+            config.cases_dir.to_string_lossy().as_ref()
+        );
+        assert!(!record["cases_dir"].as_str().unwrap_or_default().is_empty());
+        let transcript = record["report"]["outcomes"][0]["transcript"]
+            .as_array()
+            .expect("case transcript");
+        assert!(transcript.iter().all(|entry| entry.get("role").is_some()));
+        assert_eq!(transcript[0]["role"], "user");
+        assert_eq!(transcript[1]["role"], "assistant");
+        assert!(transcript.iter().all(|entry| entry["role"] != "system"));
     }
 
     struct SyntheticReadAgent;
@@ -137,8 +170,28 @@ mod tests {
             } else {
                 json!({"paths": ["README.md"]})
             };
-            Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new("read", args)]))
+            let tool_calls = vec![ToolCall::new("read", args)];
+            Ok(RunArtifacts::new()
+                .with_tool_calls(tool_calls.clone())
+                .with_transcript(provider_transcript(
+                    instruction,
+                    Some("synthetic read response"),
+                    &tool_calls,
+                    json!({"provider": "synthetic"}),
+                )))
         }
+    }
+
+    fn first_json_file(dir: &Path) -> PathBuf {
+        fs::read_dir(dir)
+            .expect("read results dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+            })
+            .expect("persisted json file")
     }
 
     fn json_file_count(dir: &Path) -> usize {

@@ -13,6 +13,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added runtime fact rendering for prompt templates so bundled system prompts can inject operating-system and terminal-environment context.
 - Refined the image-analysis system prompt wording while preserving evidence-only response constraints.
 
+### Fixed
+
+- Fixed eval harness reports missing system prompts, per-case metadata, and raw model transcripts: the single-run and matrix runners now populate `RunMeta` with the provider-effective system prompt and `cases_dir`, and all four provider adapters feed OpenAI-style role-tagged transcript entries (`user`/`assistant` with compact JSON-string tool-call arguments) into `RunArtifacts.transcript` instead of placeholder text and compact summary counts.
+
 ## [0.38.2] - 2026-06-21
 
 ### Changed

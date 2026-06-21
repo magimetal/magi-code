@@ -10,11 +10,13 @@ use serde_json::{Value, json};
 use crate::error::{EvalHarnessError, Result};
 use crate::fixture::PromptFixture;
 use crate::providers::anthropic::parse_anthropic_sse;
+use crate::providers::transcript::provider_transcript;
 
 const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const CLAUDE_CODE_BETAS: &str = "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,claude-code-20250219,oauth-2025-04-20";
-const CLAUDE_CODE_SYSTEM_PREFIX: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+pub(crate) const CLAUDE_CODE_SYSTEM_PREFIX: &str =
+    "You are Claude Code, Anthropic's official CLI for Claude.";
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 const ERROR_BODY_LIMIT: usize = 8 * 1024;
 
@@ -181,23 +183,28 @@ impl ClaudeCodeProvider {
         }
 
         let artifacts = parse_anthropic_sse(&response_text)?;
-        let transcript = vec![json!({
-            "provider": "claude-code",
-            "request": {
-                "url": self.config.base_url,
-                "model": self.config.model,
-                "max_tokens": self.config.max_tokens,
-                "stream": true,
-                "system_chars": fixture.system_prompt.len() + CLAUDE_CODE_SYSTEM_PREFIX.len() + 2,
-                "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
-                "instruction_chars": instruction.len()
-            },
-            "response": {
-                "tool_call_count": artifacts.tool_calls.len(),
-                "final_text_chars": artifacts.final_text.as_ref().map_or(0, String::len),
-                "tokens": artifacts.tokens
-            }
-        })];
+        let transcript = provider_transcript(
+            instruction,
+            artifacts.final_text.as_deref(),
+            &artifacts.tool_calls,
+            json!({
+                "provider": "claude-code",
+                "request": {
+                    "url": self.config.base_url,
+                    "model": self.config.model,
+                    "max_tokens": self.config.max_tokens,
+                    "stream": true,
+                    "system_chars": effective_system_prompt(fixture).len(),
+                    "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
+                    "instruction_chars": instruction.len()
+                },
+                "response": {
+                    "tool_call_count": artifacts.tool_calls.len(),
+                    "final_text_chars": artifacts.final_text.as_ref().map_or(0, String::len),
+                    "tokens": artifacts.tokens
+                }
+            }),
+        );
         Ok(artifacts.with_transcript(transcript))
     }
 
@@ -206,11 +213,15 @@ impl ClaudeCodeProvider {
             "model": self.config.model,
             "max_tokens": self.config.max_tokens,
             "stream": true,
-            "system": format!("{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{}", fixture.system_prompt),
+            "system": effective_system_prompt(fixture),
             "messages": [{"role": "user", "content": instruction}],
             "tools": fixture.tool_schemas,
         })
     }
+}
+
+pub(crate) fn effective_system_prompt(fixture: &PromptFixture) -> String {
+    format!("{CLAUDE_CODE_SYSTEM_PREFIX}\n\n{}", fixture.system_prompt)
 }
 
 fn claude_code_credentials_path() -> PathBuf {

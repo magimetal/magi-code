@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::error::{EvalHarnessError, Result};
 use crate::fixture::PromptFixture;
+use crate::providers::transcript::provider_transcript;
 
 const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -84,24 +85,29 @@ impl AnthropicProvider {
             });
         }
 
-        let parsed = parse_anthropic_sse(&response_text)?;
-        let transcript = vec![json!({
-            "provider": "anthropic",
-            "request": {
-                "url": self.config.base_url,
-                "model": self.config.model,
-                "max_tokens": self.config.max_tokens,
-                "stream": true,
-                "system_chars": fixture.system_prompt.len(),
-                "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
-                "instruction_chars": instruction.len()
-            },
-            "response": {
-                "tool_call_count": parsed.tool_calls.len(),
-                "final_text_chars": parsed.final_text.as_ref().map_or(0, String::len),
-                "tokens": parsed.tokens
-            }
-        })];
+        let parsed = parse_stream(&response_text)?;
+        let transcript = provider_transcript(
+            instruction,
+            parsed.final_text.as_deref(),
+            &parsed.tool_calls,
+            json!({
+                "provider": "anthropic",
+                "request": {
+                    "url": self.config.base_url,
+                    "model": self.config.model,
+                    "max_tokens": self.config.max_tokens,
+                    "stream": true,
+                    "system_chars": fixture.system_prompt.len(),
+                    "tool_count": fixture.tool_schemas.as_array().map_or(0, Vec::len),
+                    "instruction_chars": instruction.len()
+                },
+                "response": {
+                    "tool_call_count": parsed.tool_calls.len(),
+                    "final_text_chars": parsed.final_text.as_ref().map_or(0, String::len),
+                    "tokens": parsed.tokens
+                }
+            }),
+        );
 
         let mut artifacts = RunArtifacts::new()
             .with_tool_calls(parsed.tool_calls)
