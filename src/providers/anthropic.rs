@@ -12,7 +12,6 @@ use crate::{
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
         },
     },
-    tools::mvp_tool_definitions_json_with_parallel_subagents,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, collections::HashSet, fmt};
@@ -152,7 +151,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
         body["system"] = json!(system);
     }
     if request.tools_enabled() {
-        body["tools"] = anthropic_tools_json(request.parallel_subagents_tool_enabled());
+        body["tools"] = anthropic_tools_json(request.tool_definitions_json());
     }
     body
 }
@@ -311,8 +310,8 @@ fn text_from_value(value: Option<&Value>) -> String {
     }
 }
 
-fn anthropic_tools_json(include_parallel_subagents: bool) -> Value {
-    let tools = mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents)
+fn anthropic_tools_json(tool_definitions: Value) -> Value {
+    let tools = tool_definitions
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -790,6 +789,22 @@ mod tests {
         assert_eq!(body["tools"][0]["name"], "read");
         assert!(body["tools"][0].get("input_schema").is_some());
         assert!(body["tools"][0].get("parameters").is_none());
+    }
+
+    #[test]
+    fn anthropic_request_appends_dynamic_mcp_tools() {
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_dynamic_tool_definitions(vec![json!({
+                "type":"function",
+                "name":"mcp__mock__echo",
+                "description":"Echo",
+                "parameters":{"type":"object","properties":{"text":{"type":"string"}}}
+            })]);
+        let body = anthropic_messages_body("claude-test", &request);
+        let tool = body["tools"].as_array().unwrap().last().unwrap();
+        assert_eq!(tool["name"], "mcp__mock__echo");
+        assert_eq!(tool["input_schema"]["properties"]["text"]["type"], "string");
+        assert!(tool.get("parameters").is_none());
     }
 
     #[test]

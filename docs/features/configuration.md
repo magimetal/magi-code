@@ -18,7 +18,7 @@ Important paths:
 
 | Path | Purpose |
 | --- | --- |
-| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
+| `~/.mc/settings.json` | Non-secret selected-model, output, compaction, context, TUI autocomplete, Herdr opt-in, tool, MCP stdio/HTTP server, session-title, custom-provider, skill discovery/disabled-skill, and selected-primary-agent settings. Startup adds `$schema: "./state/settings.schema.json"` metadata when safe. |
 | `~/.mc/state/settings.schema.json` | Generated JSON Schema for `settings.json`, produced from Rust settings structs during startup. Non-secret and safe to regenerate. |
 | `~/.mc/auth.json` | Provider-keyed credentials. Keep private; CLI writes use owner-only permissions on Unix. |
 | `~/.mc/AGENTS.md` | User-level instructions. |
@@ -119,6 +119,37 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
       "/Users/example/Dev/shared-instructions/review-checklist.md"
     ]
   },
+  "mcp_servers": {
+    "filesystem": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/path/to/server.js"],
+      "env": { "MCP_ROOT": "/tmp/mcp-root" },
+      "enabled": true,
+      "timeout": 30
+    },
+    "remote_search": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "{env:MCP_REMOTE_SEARCH_TOKEN}",
+        "X-Team": "platform"
+      },
+      "enabled": true,
+      "timeout": 30
+    },
+    "oauth_search": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "oauth": {
+        "client_id": "your-client-id",
+        "scopes": ["read", "tools"],
+        "authorization_server": "https://auth.example.com"
+      },
+      "enabled": true,
+      "timeout": 30
+    }
+  },
   "custom_providers": {
     "local-provider": {
       "label": "Local Provider",
@@ -145,6 +176,7 @@ Notes:
 - `instructions.additional_markdown_paths` is optional and non-secret. Each entry must be an absolute path to a readable UTF-8 `.md` file. Files append after `~/.mc/AGENTS.md` and active-working-directory `AGENTS.md` in configured order, and inherited subagents receive the same content. Invalid relative, non-markdown, missing, directory, unreadable, or non-UTF-8 entries fail locally before any provider request. Do not put API keys, OAuth tokens, bearer headers, account ids, or private auth output in configured instruction files.
 - `skills.additional_paths` is optional and non-secret. Each entry must be an absolute directory path containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children. Relative entries are skipped and reported as skill-discovery diagnostics. Configured roots are discovered after legacy `~/.agents/skills` and `~/.mc/skills`, before active-repository `.agents/skills`; later configured roots override earlier configured roots for same-name skills. Skill discovery does not recurse beyond one grouping folder.
 - `selected_model.thinking_level` is optional and non-secret. Parseable values are `default`, `low`, `medium`, `high`, `xhigh`, and `max`; the active provider/model determines which values are selectable/effective. `openai-codex/gpt-5.5` supports `default|low|medium|high|xhigh`; `zai/glm-5.2` supports `default|high|max`; existing `openai-codex` `gpt-5*` and `o*` models except `gpt-5.5` keep `default|low|medium|high`. Unsupported selected values clamp to `default`, which sends no explicit provider reasoning-effort parameter. Catalog `reasoning.efforts` metadata can provide exact custom-provider lists; legacy boolean reasoning metadata maps only to `default|low|medium|high`. This controls effort only; it does not expose chain-of-thought, hidden reasoning, encrypted reasoning, or raw provider payloads.
+- `mcp_servers` is optional and non-secret. It supports stdio tool servers (`type`, `command`, optional `args`, non-secret `env`, `enabled`, `timeout`) and Streamable HTTP tool servers (`type: "http"`, `url`, optional `headers`, optional `oauth`, `enabled`, `timeout`). HTTP URLs must use HTTPS except `localhost`/loopback HTTP. Sensitive static HTTP headers (`Authorization`, `Proxy-Authorization`, names containing `token`, `secret`, or `api-key`) must use `{env:VAR_NAME}`; non-sensitive headers may use literals. OAuth config supports placeholder/public `client_id`, `scopes`, and optional `authorization_server`; tokens are stored under `$MC_HOME/mcp-tokens/<server>.json` after `magi-code mcp login <server>`, never in settings. OAuth is mutually exclusive with static `Authorization` / `Proxy-Authorization` headers. Header values and OAuth tokens are redacted in output. Server ids and tool names are exposed as `mcp__server__tool`; ids must be provider-safe and cannot contain `__`. Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. Client Credentials, Device Code, legacy SSE, WebSocket, resources, and prompts are not supported. See [MCP stdio and HTTP tools](mcp-stdio-tools.md).
 - `custom_providers.<id>.models_dev_provider` is optional, non-secret `models.dev` provider namespace metadata. Explicit values override provider-id fallback. When omitted, magi-code uses the custom provider id (`custom_providers.<id>`) as the exact `models.dev` namespace; a custom provider id `openai` therefore uses namespace `openai`. Enrichment still requires an exact namespace and exact model id match in `models.dev`; magi-code does not infer namespaces from labels, hosts, model prefixes, or base URLs. If your provider id differs from the desired `models.dev` namespace, set `models_dev_provider` explicitly; for example, provider id `custom-openai` using the OpenAI API root needs `models_dev_provider: "openai"` to use OpenAI metadata. `limit.context`/`limit.input` can update context budget metadata; `limit.output` is stored as output-token metadata and never used as context budget.
 - `custom_providers.<id>.extra_models` is optional, non-secret provider-local model ids appended to discovered `/models` results for catalog validation. Use it when a compatible provider accepts a model before listing it, for example `"extra_models": ["glm-5.2"]` under provider id `zai`. Entries are model ids only, not `provider/model` strings. Overrides augment discovered models, dedupe against live `/models`, participate in catalog cache invalidation, and do not replace the OpenAI-compatible `/models` parser.
 - `custom_providers.<id>.use_responses_endpoint` is optional, non-secret, provider-local endpoint metadata. Omitted or `false` sends runtime requests to `{base_url}/chat/completions`; `true` sends runtime requests to `{base_url}/responses`. Model discovery still uses `{base_url}/models`. `base_url` remains an API root URL such as `/v1`, `/v4`, `/api`, or a bare HTTPS host, not an endpoint URL. `/login custom-provider` does not prompt for this field; edit `settings.json` to opt in. `openai-codex` is separate and unaffected.
@@ -180,6 +212,9 @@ Notes:
 | Custom provider catalog override models | `custom_providers.<id>.extra_models` | None | Optional non-secret provider-local model ids appended to discovered `/models` results for validation; for example `glm-5.2` under `zai`. |
 | Custom provider endpoint mode | `custom_providers.<id>.use_responses_endpoint` | None | Optional non-secret provider-local metadata. Omitted/false uses `{base_url}/chat/completions`; true uses `{base_url}/responses`; no `auth.json` source. |
 | Custom provider key env var | `custom_providers.<id>.api_key_env_var` stores the variable name only. | None | Secret value is read only from the named environment variable at runtime. |
+| MCP stdio server env | `mcp_servers.<id>.env` | None | Optional non-secret child-process environment values. Child receives these plus minimal `PATH` only; never store API keys, OAuth tokens, bearer headers, or provider credentials here. |
+| MCP HTTP header env reference | `mcp_servers.<id>.headers.<name>` stores `{env:VAR_NAME}` only. | None | Secret header value is read only from the named environment variable at runtime. Required for sensitive header names; all header values are redacted in diagnostics. |
+| MCP HTTP OAuth config | `mcp_servers.<id>.oauth.client_id`, `scopes`, `authorization_server` | `$MC_HOME/mcp-tokens/<id>.json` after `magi-code mcp login <id>` | Settings fields are non-secret placeholders/public ids only. Access tokens, refresh tokens, client secrets, auth codes, PKCE verifier/state values, and bearer headers never belong in settings. |
 | `EXA_API_KEY` | None | None | Secret process credential for `web_search` and `code_search`. Never store in `settings.json`, `auth.json`, sessions, hooks, fixtures, or prompts. |
 | Session-title provider/model | `session_titles.provider`, `session_titles.model` | Existing provider-keyed/custom-provider auth only. | Non-secret ids; used only when `session_titles.enabled` is `true`. No fallback to active assistant provider/model. |
 | Compaction provider/model | `compaction.provider`, `compaction.model` | Existing provider-keyed/custom-provider auth or configured provider environment variable only. | Optional non-secret ids for `/compact`; absent settings inherit the active assistant provider/model, while partial or blank overrides fail locally. |
