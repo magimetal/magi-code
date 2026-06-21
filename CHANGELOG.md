@@ -23,6 +23,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added ADR-0045 for MCP stdio client tools and ADR-0046 for MCP OAuth token authentication.
 - Added PRD-0066, PRD-0067, and PRD-0068 covering MCP implementation phases 1-3.
+### Changed
+
+- Tightened provider-visible tool guidance to omit unused optional arguments, prefer specific tools over shell fallbacks, and render built-in tool list entries without redundant markdown bullets.
+- Removed duplicated global behavior directives from the bundled base system prompt so higher-priority instruction layers own those rules.
+
 ## [0.39.0] - 2026-06-21
 
 ### Changed
