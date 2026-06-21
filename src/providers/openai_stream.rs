@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
 
 #[cfg(not(test))]
-pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(test)]
 pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_millis(10);
 

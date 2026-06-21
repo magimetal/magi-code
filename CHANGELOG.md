@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Increased provider stream timeout tolerances: semantic-progress stalls now wait 60s before failing, and provider read-idle stalls now wait 120s without bytes before timing out.
+
 ## [0.39.0] - 2026-06-21
 
 ### Changed

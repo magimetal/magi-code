@@ -13,7 +13,7 @@ use std::{
 };
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+const PROVIDER_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const PROVIDER_STREAM_WALL_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const PROVIDER_ERROR_BODY_MAX_BYTES: usize = 16 * 1024;
 const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn provider_client_uses_connect_and_read_idle_timeouts() {
         provider_client_builder().build().unwrap();
-        assert_eq!(PROVIDER_READ_IDLE_TIMEOUT, Duration::from_secs(90));
+        assert_eq!(PROVIDER_READ_IDLE_TIMEOUT, Duration::from_secs(120));
     }
 
     struct StalledReader;
