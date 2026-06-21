@@ -144,10 +144,38 @@ pub struct McpHttpServerConfig {
     pub url: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<McpOAuthConfig>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
+pub struct McpOAuthConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_server: Option<String>,
+}
+
+impl std::fmt::Debug for McpOAuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpOAuthConfig")
+            .field("client_id", &self.client_id.as_ref().map(|_| "[REDACTED]"))
+            .field("scopes", &self.scopes)
+            .field(
+                "authorization_server",
+                &self
+                    .authorization_server
+                    .as_ref()
+                    .map(|url| sanitize_mcp_http_url_for_display(url)),
+            )
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for McpHttpServerConfig {
@@ -158,6 +186,7 @@ impl std::fmt::Debug for McpHttpServerConfig {
                 "headers",
                 &crate::mcp::headers::redact_headers(&self.headers),
             )
+            .field("oauth", &self.oauth)
             .field("enabled", &self.enabled)
             .field("timeout", &self.timeout)
             .finish()
@@ -208,6 +237,9 @@ fn sanitize_mcp_http_url_for_display(url: &str) -> String {
 fn validate_mcp_http_server(name: &str, config: &McpHttpServerConfig) -> anyhow::Result<()> {
     validate_mcp_http_url(name, &config.url)?;
     validate_mcp_timeout(name, config.timeout)?;
+    if let Some(oauth) = &config.oauth {
+        validate_mcp_oauth_config(name, oauth, &config.headers)?;
+    }
     for (header_name, header_value) in &config.headers {
         validate_mcp_http_header_name(name, header_name)?;
         let env_ref = crate::mcp::headers::parse_env_header_ref(header_value);
@@ -225,19 +257,59 @@ fn validate_mcp_http_server(name: &str, config: &McpHttpServerConfig) -> anyhow:
     Ok(())
 }
 
+fn validate_mcp_oauth_config(
+    name: &str,
+    oauth: &McpOAuthConfig,
+    headers: &BTreeMap<String, String>,
+) -> anyhow::Result<()> {
+    for header_name in headers.keys() {
+        if header_name.eq_ignore_ascii_case("authorization")
+            || header_name.eq_ignore_ascii_case("proxy-authorization")
+        {
+            anyhow::bail!(
+                "mcp_servers.{name}.headers.{header_name} must not be configured when mcp_servers.{name}.oauth is configured"
+            );
+        }
+    }
+    if let Some(client_id) = &oauth.client_id
+        && client_id.trim().is_empty()
+    {
+        anyhow::bail!("mcp_servers.{name}.oauth.client_id must not be empty");
+    }
+    for scope in &oauth.scopes {
+        if scope.trim().is_empty()
+            || scope
+                .bytes()
+                .any(|byte| !byte.is_ascii() || byte.is_ascii_control())
+        {
+            anyhow::bail!(
+                "mcp_servers.{name}.oauth.scopes entries must be non-empty printable ASCII"
+            );
+        }
+    }
+    if let Some(url) = &oauth.authorization_server {
+        validate_mcp_http_url_field(name, "oauth.authorization_server", url)?;
+    }
+    Ok(())
+}
+
 fn validate_mcp_http_url(name: &str, url: &str) -> anyhow::Result<()> {
+    validate_mcp_http_url_field(name, "url", url)
+}
+
+fn validate_mcp_http_url_field(name: &str, field: &str, url: &str) -> anyhow::Result<()> {
     let parsed = reqwest::Url::parse(url)
-        .map_err(|_| anyhow::anyhow!("mcp_servers.{name}.url must be an absolute HTTP URL"))?;
+        .map_err(|_| anyhow::anyhow!("mcp_servers.{name}.{field} must be an absolute HTTP URL"))?;
     if parsed.username() != "" || parsed.password().is_some() {
-        anyhow::bail!("mcp_servers.{name}.url must not contain credentials");
+        anyhow::bail!("mcp_servers.{name}.{field} must not contain credentials");
     }
     match parsed.scheme() {
         "https" => Ok(()),
         "http" if is_loopback_http_host(parsed.host_str()) => Ok(()),
         "http" => anyhow::bail!(
-            "mcp_servers.{name}.url must use https unless host is localhost or loopback"
+            "mcp_servers.{name}.{field} must use https unless host is localhost or loopback"
         ),
-        _ => anyhow::bail!("mcp_servers.{name}.url must use http or https"),
+        _ => anyhow::bail!("mcp_servers.{name}.{field} must use http or https"),
     }
 }
 
@@ -1497,6 +1569,7 @@ mod tests {
                 assert!(http.enabled);
                 assert_eq!(http.timeout, None);
                 assert_eq!(http.headers["Authorization"], "{env:MCP_TOKEN}");
+                assert!(http.oauth.is_none());
                 let debug = format!("{http:?}");
                 assert!(debug.contains("[REDACTED]"), "{debug}");
                 assert!(!debug.contains("platform"), "{debug}");
@@ -1540,12 +1613,74 @@ mod tests {
     }
 
     #[test]
+    fn mcp_http_oauth_config_parses_validates_serializes_and_redacts_debug() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"X-Team":"platform"},"oauth":{"client_id":"public-client","scopes":["search","offline_access"],"authorization_server":"https://auth.example.test"}}}}"#,
+        )
+        .unwrap();
+        let config = settings.mcp_servers.get("remote").unwrap();
+        let McpServerConfig::Http(http) = config else {
+            panic!("expected http config");
+        };
+        let oauth = http.oauth.as_ref().unwrap();
+        assert_eq!(oauth.client_id.as_deref(), Some("public-client"));
+        assert_eq!(oauth.scopes, vec!["search", "offline_access"]);
+        assert_eq!(
+            oauth.authorization_server.as_deref(),
+            Some("https://auth.example.test")
+        );
+        let debug = format!("{oauth:?}");
+        assert!(debug.contains("[REDACTED]"), "{debug}");
+        assert!(!debug.contains("public-client"), "{debug}");
+
+        let serialized = serde_json::to_value(settings).unwrap();
+        assert_eq!(
+            serialized["mcp_servers"]["remote"]["oauth"]["client_id"],
+            "public-client"
+        );
+    }
+
+    #[test]
+    fn mcp_http_oauth_rejects_authorization_headers_and_invalid_fields() {
+        for raw in [
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Authorization":"{env:MCP_TOKEN}"},"oauth":{}}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","headers":{"Proxy-Authorization":"{env:MCP_TOKEN}"},"oauth":{}}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"client_id":" "}}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":[""]}}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"scopes":["bad\u0007scope"]}}}}"#,
+            r#"{"mcp_servers":{"remote":{"type":"http","url":"https://mcp.example.test/mcp","oauth":{"authorization_server":"http://auth.example.test"}}}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Settings>(raw).is_err(),
+                "accepted {raw}"
+            );
+        }
+
+        for raw in [
+            r#"{"mcp_servers":{"local":{"type":"http","url":"http://localhost:8787/mcp","oauth":{"authorization_server":"http://localhost:8788"}}}}"#,
+            r#"{"mcp_servers":{"local":{"type":"http","url":"http://127.0.0.1:8787/mcp","oauth":{"authorization_server":"http://127.0.0.1:8788"}}}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Settings>(raw).is_ok(),
+                "rejected {raw}"
+            );
+        }
+    }
+
+    #[test]
     fn settings_schema_generation_includes_mcp_http_config() {
         let schema = schemars::schema_for!(Settings);
         let schema_text = serde_json::to_string(&schema).unwrap();
         assert!(schema_text.contains("McpHttpServerConfig"), "{schema_text}");
         assert!(schema_text.contains("url"), "{schema_text}");
         assert!(schema_text.contains("headers"), "{schema_text}");
+        assert!(schema_text.contains("McpOAuthConfig"), "{schema_text}");
+        assert!(schema_text.contains("client_id"), "{schema_text}");
+        assert!(schema_text.contains("scopes"), "{schema_text}");
+        assert!(
+            schema_text.contains("authorization_server"),
+            "{schema_text}"
+        );
     }
 
     #[test]

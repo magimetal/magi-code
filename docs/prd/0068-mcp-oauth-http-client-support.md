@@ -1,6 +1,6 @@
 # PRD-0068: MCP OAuth HTTP Client Support
 
-- **Status:** Active
+- **Status:** Completed
 - **Date:** 2026-06-21
 - **Author:** Magi Metal
 - **Related:** [Implementation plan](../plans/mcp-oauth-http-phase-3.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [PRD-0067](0067-mcp-streamable-http-client-support.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md), [ADR-0046](../adr/0046-mcp-oauth-token-authentication.md)
@@ -91,25 +91,25 @@ Phase 3 adds explicit OAuth authentication for remote HTTP MCP servers while pre
 
 ## Acceptance Criteria
 
-- [ ] A user can run `magi-code mcp login <server>` to authenticate with an OAuth-protected HTTP MCP server.
-- [ ] Login uses Authorization Code + PKCE with S256 and validates the OAuth `state` parameter before accepting the callback.
-- [ ] The callback listener binds only to `127.0.0.1` and never `0.0.0.0`.
-- [ ] OAuth protected-resource and authorization-server metadata discovery works for configured OAuth MCP servers.
-- [ ] Optional dynamic client registration works when supported by server metadata and is skipped when `client_id` is configured or already stored.
-- [ ] After login, OAuth-authenticated MCP tools appear and work alongside built-in tools, stdio MCP tools, and static-header HTTP MCP tools.
-- [ ] Access tokens are injected as bearer tokens only for OAuth-configured HTTP MCP requests.
-- [ ] Tokens are stored under `$MC_HOME/mcp-tokens/<server>.json` with `0600` permissions and atomic writes.
-- [ ] Token read/write/refresh paths use a cross-process file lock.
-- [ ] Tokens refresh proactively before expiry when a refresh token is available.
-- [ ] On HTTP 401, magi-code refreshes reactively and retries the failed MCP request exactly once.
-- [ ] `magi-code mcp logout <server>` removes stored local tokens and leaves `settings.json` unchanged.
-- [ ] `magi-code mcp list` shows auth status for OAuth-configured servers.
-- [ ] `magi-code mcp test <server>` works with OAuth-authenticated servers and gives a login-required diagnostic when no usable token exists.
-- [ ] Static `Authorization` and `Proxy-Authorization` headers are rejected when `oauth` is configured.
-- [ ] A non-OAuth-configured HTTP MCP server returning 401 with protected-resource metadata produces a diagnostic suggesting `oauth` config and `magi-code mcp login <server>`.
-- [ ] Tokens, auth codes, PKCE verifier values, client secrets, and bearer header values never appear in Debug output, logs, errors, CLI output, provider payloads, tool results, session JSONL, or documentation examples.
-- [ ] Existing stdio and static-header HTTP MCP support remains backward-compatible.
-- [ ] Full implementation verification passes: `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
+- [x] A user can run `magi-code mcp login <server>` to authenticate with an OAuth-protected HTTP MCP server.
+- [x] Login uses Authorization Code + PKCE with S256 and validates the OAuth `state` parameter before accepting the callback.
+- [x] The callback listener binds only to `127.0.0.1` and never `0.0.0.0`.
+- [x] OAuth protected-resource and authorization-server metadata discovery works for configured OAuth MCP servers.
+- [x] Optional dynamic client registration works when supported by server metadata and is skipped when `client_id` is configured or already stored.
+- [x] After login, OAuth-authenticated MCP tools appear and work alongside built-in tools, stdio MCP tools, and static-header HTTP MCP tools.
+- [x] Access tokens are injected as bearer tokens only for OAuth-configured HTTP MCP requests.
+- [x] Tokens are stored under `$MC_HOME/mcp-tokens/<server>.json` with `0600` permissions and atomic writes.
+- [x] Token read/write/refresh paths use a cross-process file lock.
+- [x] Tokens refresh proactively before expiry when a refresh token is available.
+- [x] On HTTP 401, magi-code refreshes reactively and retries the failed MCP request exactly once.
+- [x] `magi-code mcp logout <server>` removes stored local tokens and leaves `settings.json` unchanged.
+- [x] `magi-code mcp list` shows auth status for OAuth-configured servers.
+- [x] `magi-code mcp test <server>` works with OAuth-authenticated servers and gives a login-required diagnostic when no usable token exists.
+- [x] Static `Authorization` and `Proxy-Authorization` headers are rejected when `oauth` is configured.
+- [x] A non-OAuth-configured HTTP MCP server returning 401 with protected-resource metadata produces a diagnostic suggesting `oauth` config and `magi-code mcp login <server>`.
+- [x] Tokens, auth codes, PKCE verifier values, client secrets, and bearer header values never appear in Debug output, logs, errors, CLI output, provider payloads, tool results, session JSONL, or documentation examples.
+- [x] Existing stdio and static-header HTTP MCP support remains backward-compatible.
+- [x] Full implementation verification passes: `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
 
 ## Technical Surface
 
@@ -161,4 +161,6 @@ Phase 3 adds explicit OAuth authentication for remote HTTP MCP servers while pre
 
 ## Revision History
 
+- 2026-06-21: Completed Phase 3 after OAuth 2.1 login/logout/list/test CLI, metadata discovery, dynamic registration, locked token storage/refresh, redaction, HTTP 401 retry, documentation, and full verification passed.
+- 2026-06-21: Phase 3 Batch 3 completed OAuth diagnostics, loopback OAuth/MCP fixture coverage, and user-facing documentation updates.
 - 2026-06-21: Active PRD created for MCP Phase 3 OAuth 2.1 authentication for remote HTTP MCP servers.

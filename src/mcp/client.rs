@@ -15,7 +15,10 @@ use crate::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::sync::{Arc, Mutex, atomic::AtomicU64};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, atomic::AtomicU64},
+};
 
 pub(crate) struct McpClient {
     connection: McpConnection,
@@ -91,11 +94,24 @@ impl McpClient {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn connect(config: &McpServerConfig) -> McpResult<Self> {
+        Self::connect_named(None, config, None)
+    }
+
+    pub(crate) fn connect_named(
+        server_name: Option<&str>,
+        config: &McpServerConfig,
+        mc_home: Option<&Path>,
+    ) -> McpResult<Self> {
         match config {
             McpServerConfig::Stdio(config) => Self::connect_stdio(config),
             McpServerConfig::Http(config) => Ok(Self {
-                connection: McpConnection::Http(HttpConnection::connect(config)?),
+                connection: McpConnection::Http(HttpConnection::connect_named(
+                    server_name,
+                    config,
+                    mc_home,
+                )?),
                 next_id: AtomicU64::new(1),
                 server_info: Arc::new(Mutex::new(None)),
             }),
@@ -350,6 +366,7 @@ mod tests {
         let config = crate::config::McpHttpServerConfig {
             url: "https://mcp.example.test/mcp".to_string(),
             headers: BTreeMap::new(),
+            oauth: None,
             enabled: true,
             timeout: Some(1),
         };

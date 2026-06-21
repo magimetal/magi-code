@@ -30,7 +30,7 @@ pub(crate) use settings::set_selected_model;
 pub use settings::{
     BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, EditToolSettings,
     FffindToolSettings, FfgrepToolSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, McpHttpServerConfig, McpServerConfig, McpServersSettings,
+    IntegrationsSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings,
     McpStdioServerConfig, ParallelSubagentsToolSettings, ReadToolSettings, SelectedModelSettings,
     SessionTitleSettings, Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings,
     TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,

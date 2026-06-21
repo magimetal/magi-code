@@ -3,6 +3,7 @@ pub(crate) mod headers;
 pub(crate) mod http;
 pub(crate) mod jsonrpc;
 pub(crate) mod manager;
+pub(crate) mod oauth;
 pub(crate) mod protocol;
 pub(crate) mod sse;
 pub(crate) mod stdio;

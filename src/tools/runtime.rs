@@ -143,7 +143,10 @@ impl ToolRuntime {
         let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
         if !mcp_servers.is_empty() {
             runtime.mcp = Some(Arc::new(Mutex::new(
-                crate::mcp::manager::McpManager::from_settings(&mcp_servers),
+                crate::mcp::manager::McpManager::from_settings_with_paths(
+                    &mcp_servers,
+                    Some(&paths.root),
+                ),
             )));
         }
         runtime.view_image_custom_providers = custom_providers;

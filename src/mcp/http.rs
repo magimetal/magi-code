@@ -4,6 +4,7 @@ use crate::{
     mcp::{
         McpError, McpResult,
         jsonrpc::{JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
+        oauth::{TokenProvider, parse_www_authenticate_resource_metadata},
         protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED},
         sse::{DEFAULT_MAX_SSE_EVENT_BYTES, jsonrpc_message_from_event, read_sse_event},
     },
@@ -11,7 +12,7 @@ use crate::{
 use reqwest::{
     StatusCode,
     blocking::{Client, Response},
-    header::{ACCEPT, CONTENT_TYPE, HeaderMap},
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap},
 };
 use serde_json::Value;
 use std::{
@@ -38,7 +39,9 @@ pub(crate) struct HttpConnection {
     client: Client,
     url: String,
     display_url: String,
+    server_name: Option<String>,
     headers: HeaderMap,
+    token_provider: Option<TokenProvider>,
     session_id: Arc<Mutex<Option<String>>>,
     protocol_version: Arc<Mutex<Option<String>>>,
     timeout: Duration,
@@ -53,6 +56,7 @@ impl std::fmt::Debug for HttpConnection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpConnection")
             .field("url", &self.display_url)
+            .field("server_name", &self.server_name)
             .field(
                 "headers",
                 &format_args!("<{} headers redacted>", self.headers.len()),
@@ -63,18 +67,53 @@ impl std::fmt::Debug for HttpConnection {
 }
 
 impl HttpConnection {
+    #[cfg(test)]
     pub(crate) fn connect(config: &McpHttpServerConfig) -> McpResult<Self> {
+        Self::connect_named(None, config, None)
+    }
+
+    pub(crate) fn connect_named(
+        server_name: Option<&str>,
+        config: &McpHttpServerConfig,
+        mc_home: Option<&std::path::Path>,
+    ) -> McpResult<Self> {
         let headers = crate::mcp::headers::resolve_http_headers(&config.headers)?;
+        if config.oauth.is_some() && has_auth_header(&headers) {
+            return Err(McpError::Config(
+                "MCP HTTP OAuth cannot be combined with Authorization or Proxy-Authorization headers"
+                    .to_string(),
+            ));
+        }
         let timeout = Duration::from_secs(config.timeout.unwrap_or(DEFAULT_MCP_TIMEOUT_SECONDS));
         let client = Client::builder()
             .timeout(timeout)
             .build()
             .map_err(sanitize_reqwest_error)?;
+        let token_provider = match &config.oauth {
+            Some(oauth) => {
+                let server_name = server_name.ok_or_else(|| {
+                    McpError::Config("MCP OAuth HTTP connection requires server name".to_string())
+                })?;
+                let mc_home = mc_home.ok_or_else(|| {
+                    McpError::Config("MCP OAuth HTTP connection requires MC_HOME paths".to_string())
+                })?;
+                Some(TokenProvider::new(
+                    mc_home.to_path_buf(),
+                    server_name.to_string(),
+                    config.url.clone(),
+                    oauth.clone(),
+                    client.clone(),
+                ))
+            }
+            None => None,
+        };
         Ok(Self {
             client,
             url: config.url.clone(),
             display_url: sanitize_url(&config.url),
+            server_name: server_name.map(ToString::to_string),
             headers,
+            token_provider,
             session_id: Arc::new(Mutex::new(None)),
             protocol_version: Arc::new(Mutex::new(None)),
             timeout,
@@ -174,13 +213,16 @@ impl HttpConnection {
         expect_response: bool,
         request_id: Option<&RequestId>,
     ) -> McpResult<Option<Value>> {
-        let response = self
-            .request_with_session_headers(self.client.post(&self.url))
-            .header(CONTENT_TYPE, "application/json")
-            .header(ACCEPT, ACCEPT_POST)
-            .json(&body)
-            .send()
-            .map_err(|error| sanitize_reqwest_error_with_timeout(error, self.timeout))?;
+        let mut response = self.send_post_json(body.clone(), false)?;
+        if response.status() == StatusCode::UNAUTHORIZED && self.token_provider.is_some() {
+            response = self.send_post_json(body, true)?;
+            if response.status() == StatusCode::UNAUTHORIZED {
+                return Err(McpError::Config(format!(
+                    "authentication failed after token refresh; run magi-code mcp login {}",
+                    self.server_name.as_deref().unwrap_or("<server>")
+                )));
+            }
+        }
         self.capture_session_id(response.headers());
         match response.status() {
             StatusCode::OK if expect_response => self.handle_ok_response(response, request_id),
@@ -192,9 +234,15 @@ impl HttpConnection {
             // MCP Streamable HTTP permits request responses to arrive asynchronously on GET SSE.
             // Keep waiting on the pending map; a missing async response becomes the normal timeout.
             StatusCode::ACCEPTED | StatusCode::NO_CONTENT => Ok(None),
-            status if status.is_client_error() || status.is_server_error() => Err(
-                http_status_error(status, response, &self.display_url, &self.headers),
-            ),
+            status if status.is_client_error() || status.is_server_error() => {
+                Err(http_status_error(
+                    status,
+                    response,
+                    &self.display_url,
+                    &self.headers,
+                    self.server_name.as_deref(),
+                ))
+            }
             status => Err(McpError::Transport(format!(
                 "MCP HTTP unexpected status {status} from {}",
                 self.display_url
@@ -337,18 +385,38 @@ impl HttpConnection {
         }
     }
 
+    fn send_post_json(&self, body: Value, force_refresh: bool) -> McpResult<Response> {
+        let builder = self
+            .request_with_session_headers(self.client.post(&self.url), force_refresh)?
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, ACCEPT_POST)
+            .json(&body);
+        builder
+            .send()
+            .map_err(|error| sanitize_reqwest_error_with_timeout(error, self.timeout))
+    }
+
     fn request_with_session_headers(
         &self,
         builder: reqwest::blocking::RequestBuilder,
-    ) -> reqwest::blocking::RequestBuilder {
+        force_refresh: bool,
+    ) -> McpResult<reqwest::blocking::RequestBuilder> {
         let mut builder = builder.headers(self.headers.clone());
+        if let Some(provider) = &self.token_provider {
+            let token = if force_refresh {
+                provider.force_refresh_access_token()?
+            } else {
+                provider.access_token()?
+            };
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
         if let Some(session_id) = self.session_id.lock().ok().and_then(|id| id.clone()) {
             builder = builder.header(HEADER_MCP_SESSION_ID, session_id);
         }
         if let Some(protocol_version) = self.protocol_version.lock().ok().and_then(|v| v.clone()) {
             builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, protocol_version);
         }
-        builder
+        Ok(builder)
     }
 
     fn capture_session_id(&self, headers: &HeaderMap) {
@@ -381,6 +449,7 @@ impl HttpConnection {
         let url = self.url.clone();
         let display_url = self.display_url.clone();
         let headers = self.headers.clone();
+        let token_provider = self.token_provider.clone();
         let session_id = Arc::clone(&self.session_id);
         let protocol_version = Arc::clone(&self.protocol_version);
         let pending = Arc::clone(&self.pending);
@@ -392,6 +461,15 @@ impl HttpConnection {
                 .get(&url)
                 .headers(headers.clone())
                 .header(ACCEPT, ACCEPT_GET);
+            if let Some(provider) = &token_provider {
+                match provider.access_token() {
+                    Ok(token) => builder = builder.header(AUTHORIZATION, format!("Bearer {token}")),
+                    Err(error) => {
+                        record_unavailable(&unavailable, error.to_string());
+                        return;
+                    }
+                }
+            }
             if let Some(id) = session_id.lock().ok().and_then(|id| id.clone()) {
                 builder = builder.header(HEADER_MCP_SESSION_ID, id);
             }
@@ -424,7 +502,7 @@ impl HttpConnection {
                 let status = response.status();
                 record_unavailable(
                     &unavailable,
-                    http_status_error(status, response, &display_url, &headers).to_string(),
+                    http_status_error(status, response, &display_url, &headers, None).to_string(),
                 );
                 return;
             }
@@ -511,6 +589,11 @@ impl HttpConnection {
             .headers(self.headers.clone())
             .header(HEADER_MCP_SESSION_ID, session_id)
             .timeout(Duration::from_secs(5));
+        if let Some(provider) = &self.token_provider
+            && let Ok(token) = provider.access_token()
+        {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
         if let Some(protocol_version) = self.protocol_version.lock().ok().and_then(|v| v.clone()) {
             builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, protocol_version);
         }
@@ -522,6 +605,13 @@ impl Drop for HttpConnection {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn has_auth_header(headers: &HeaderMap) -> bool {
+    headers.keys().any(|name| {
+        name.as_str().eq_ignore_ascii_case("authorization")
+            || name.as_str().eq_ignore_ascii_case("proxy-authorization")
+    })
 }
 
 fn dispatch_pending(pending: &PendingMap, id: RequestId, result: McpResult<Value>) {
@@ -552,8 +642,23 @@ fn http_status_error(
     mut response: Response,
     display_url: &str,
     headers: &HeaderMap,
+    server_name: Option<&str>,
 ) -> McpError {
-    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+    if status == StatusCode::UNAUTHORIZED {
+        if let Some(value) = response
+            .headers()
+            .get(reqwest::header::WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            && parse_www_authenticate_resource_metadata(value).is_some()
+        {
+            let server = server_name.unwrap_or("<server>");
+            return McpError::Transport(format!(
+                "server appears to require OAuth; add mcp_servers.{server}.oauth to config and run magi-code mcp login {server}"
+            ));
+        }
+        return McpError::Transport(format!("MCP HTTP status {status} from {display_url}"));
+    }
+    if status == StatusCode::FORBIDDEN {
         return McpError::Transport(format!("MCP HTTP status {status} from {display_url}"));
     }
 
@@ -713,6 +818,9 @@ mod tests {
         Timeout,
         MalformedSse,
         SessionMismatch,
+        OAuthRequireNewToken,
+        OAuth401ThenOk,
+        AuthRequiredMetadata,
     }
 
     #[derive(Default)]
@@ -721,6 +829,9 @@ mod tests {
         protocol_on_list: bool,
         deleted: bool,
         request_ids: Vec<Value>,
+        post_count: usize,
+        authorization_headers: Vec<String>,
+        delete_authorization_headers: Vec<String>,
     }
 
     struct MockServer {
@@ -766,6 +877,7 @@ mod tests {
             McpServerConfig::Http(McpHttpServerConfig {
                 url: self.url.clone(),
                 headers,
+                oauth: None,
                 enabled: true,
                 timeout: Some(1),
             })
@@ -808,6 +920,36 @@ mod tests {
         let head = parts.next().unwrap_or("");
         let body = parts.next().unwrap_or("");
         let request_line = head.lines().next().unwrap_or("");
+        if request_line.starts_with("POST ") {
+            let authorization = head
+                .lines()
+                .find(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+                .unwrap_or("")
+                .to_string();
+            let mut seen = seen.lock().unwrap();
+            seen.post_count += 1;
+            seen.authorization_headers.push(authorization.clone());
+            if matches!(mode, Mode::OAuthRequireNewToken)
+                && !authorization.contains("Bearer new-access-token")
+            {
+                drop(seen);
+                write_response(stream, "401 Unauthorized", "text/plain", "unauthorized");
+                return;
+            }
+            if matches!(mode, Mode::OAuth401ThenOk) {
+                let count = seen.post_count;
+                drop(seen);
+                if count == 1 {
+                    write_response(stream, "401 Unauthorized", "text/plain", "unauthorized");
+                    return;
+                }
+                if !authorization.contains("Bearer new-access-token") {
+                    write_response(stream, "401 Unauthorized", "text/plain", "unauthorized");
+                    return;
+                }
+            }
+        }
+
         if request_line.starts_with("GET ") {
             match mode {
                 Mode::SsePriming => write_response(
@@ -821,7 +963,15 @@ mod tests {
             return;
         }
         if request_line.starts_with("DELETE ") {
-            seen.lock().unwrap().deleted = true;
+            let authorization = head
+                .lines()
+                .find(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+                .unwrap_or("")
+                .to_string();
+            let mut seen = seen.lock().unwrap();
+            seen.deleted = true;
+            seen.delete_authorization_headers.push(authorization);
+            drop(seen);
             write_response(stream, "204 No Content", "text/plain", "");
             return;
         }
@@ -853,6 +1003,18 @@ mod tests {
         }
         if matches!(mode, Mode::Unauthorized) {
             write_response(stream, "401 Unauthorized", "text/html", &"u".repeat(2048));
+            return;
+        }
+        if matches!(mode, Mode::AuthRequiredMetadata) {
+            write_response_with_headers(
+                stream,
+                "401 Unauthorized",
+                "text/plain",
+                "oauth required",
+                &[
+                    "WWW-Authenticate: Bearer resource_metadata=\"http://127.0.0.1/.well-known/oauth-protected-resource\"",
+                ],
+            );
             return;
         }
         let value: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
@@ -1115,6 +1277,31 @@ mod tests {
     }
 
     #[test]
+    fn http_401_with_resource_metadata_suggests_oauth_without_leaking_header() {
+        let server = MockServer::start(Mode::AuthRequiredMetadata);
+        let mut settings = crate::config::McpServersSettings::new();
+        settings.insert(
+            "remote".to_string(),
+            match server.config() {
+                McpServerConfig::Http(config) => McpServerConfig::Http(config),
+                McpServerConfig::Stdio(_) => unreachable!(),
+            },
+        );
+
+        let manager = crate::mcp::manager::McpManager::from_settings(&settings);
+        let Some(crate::mcp::manager::McpServerStatus::Failed { error, .. }) =
+            manager.statuses().get("remote")
+        else {
+            panic!("expected failed MCP status")
+        };
+
+        assert!(error.contains("server appears to require OAuth"), "{error}");
+        assert!(error.contains("mcp_servers.remote.oauth"), "{error}");
+        assert!(error.contains("magi-code mcp login remote"), "{error}");
+        assert!(!error.contains("resource_metadata"), "{error}");
+    }
+
+    #[test]
     fn http_precanceled_request_returns_without_posting() {
         let server = MockServer::start(Mode::NormalJson);
         let client = McpClient::connect(&server.config()).unwrap();
@@ -1137,6 +1324,7 @@ mod tests {
         let config = McpHttpServerConfig {
             url: "http://localhost/mcp?token=url-secret#frag".to_string(),
             headers,
+            oauth: None,
             enabled: true,
             timeout: Some(1),
         };
@@ -1156,6 +1344,7 @@ mod tests {
         let config = McpHttpServerConfig {
             url: format!("{}?token=url-secret#frag", server.url),
             headers,
+            oauth: None,
             enabled: true,
             timeout: Some(1),
         };
@@ -1165,6 +1354,203 @@ mod tests {
         assert!(!error.contains("literal-secret-value"), "{error}");
         assert!(!error.contains("url-secret"), "{error}");
         assert!(!error.contains("token="), "{error}");
+    }
+
+    #[test]
+    fn oauth_runtime_rejects_static_authorization_with_oauth() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let server = MockServer::start(Mode::NormalJson);
+        let mut config = match oauth_config(&server.url) {
+            McpServerConfig::Http(config) => config,
+            McpServerConfig::Stdio(_) => unreachable!(),
+        };
+        config.headers.insert(
+            "Authorization".to_string(),
+            "Bearer static-token".to_string(),
+        );
+
+        let error = HttpConnection::connect_named(Some("remote"), &config, Some(temp.path()))
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("cannot be combined") || error.contains("Authorization"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn oauth_http_injects_authorization_header() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let server = MockServer::start(Mode::OAuthRequireNewToken);
+        write_oauth_token(
+            temp.path(),
+            "remote",
+            &server.url,
+            "new-access-token",
+            None,
+            3600,
+        );
+        let config = oauth_config(&server.url);
+
+        let mut client =
+            McpClient::connect_named(Some("remote"), &config, Some(temp.path())).unwrap();
+        client.initialize().unwrap();
+        client.shutdown();
+
+        let seen = server.seen.lock().unwrap();
+        assert!(
+            seen.authorization_headers
+                .iter()
+                .any(|h| h.contains("Bearer new-access-token"))
+        );
+        assert!(!format!("{:?}", seen.authorization_headers).contains("refresh-token"));
+    }
+
+    #[test]
+    fn oauth_http_injects_authorization_header_on_delete() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let server = MockServer::start(Mode::OAuthRequireNewToken);
+        write_oauth_token(
+            temp.path(),
+            "remote",
+            &server.url,
+            "new-access-token",
+            None,
+            3600,
+        );
+        let config = oauth_config(&server.url);
+
+        let mut client =
+            McpClient::connect_named(Some("remote"), &config, Some(temp.path())).unwrap();
+        client.initialize().unwrap();
+        client.shutdown();
+
+        let seen = server.seen.lock().unwrap();
+        assert!(seen.deleted);
+        assert!(
+            seen.delete_authorization_headers
+                .iter()
+                .any(|h| h.contains("Bearer new-access-token")),
+            "{:?}",
+            seen.delete_authorization_headers
+        );
+    }
+
+    #[test]
+    fn oauth_http_proactively_refreshes_expired_token() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let server = MockServer::start(Mode::OAuthRequireNewToken);
+        let token_endpoint = serve_token_endpoint("new-access-token", None);
+        write_oauth_token(
+            temp.path(),
+            "remote",
+            &server.url,
+            "old-access-token",
+            Some(&token_endpoint),
+            -60,
+        );
+        let config = oauth_config(&server.url);
+
+        let mut client =
+            McpClient::connect_named(Some("remote"), &config, Some(temp.path())).unwrap();
+        client.initialize().unwrap();
+        client.shutdown();
+
+        let stored = crate::mcp::oauth::read_token(temp.path(), "remote")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.access_token, "new-access-token");
+    }
+
+    #[test]
+    fn oauth_http_retries_401_once_after_refresh() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let server = MockServer::start(Mode::OAuth401ThenOk);
+        let token_endpoint = serve_token_endpoint("new-access-token", None);
+        write_oauth_token(
+            temp.path(),
+            "remote",
+            &server.url,
+            "old-access-token",
+            Some(&token_endpoint),
+            3600,
+        );
+        let config = oauth_config(&server.url);
+
+        let mut client =
+            McpClient::connect_named(Some("remote"), &config, Some(temp.path())).unwrap();
+        client.initialize().unwrap();
+        client.shutdown();
+
+        assert!(server.seen.lock().unwrap().post_count >= 2);
+    }
+
+    fn oauth_config(url: &str) -> McpServerConfig {
+        McpServerConfig::Http(McpHttpServerConfig {
+            url: url.to_string(),
+            headers: BTreeMap::new(),
+            oauth: Some(crate::config::McpOAuthConfig {
+                client_id: Some("client-1".to_string()),
+                scopes: Vec::new(),
+                authorization_server: None,
+            }),
+            enabled: true,
+            timeout: Some(2),
+        })
+    }
+
+    fn write_oauth_token(
+        mc_home: &std::path::Path,
+        server_name: &str,
+        server_url: &str,
+        access_token: &str,
+        token_endpoint: Option<&str>,
+        expires_offset_seconds: i64,
+    ) {
+        crate::mcp::oauth::write_token(
+            mc_home,
+            server_name,
+            &crate::mcp::oauth::StoredToken {
+                client_id: "client-1".to_string(),
+                access_token: access_token.to_string(),
+                refresh_token: Some("refresh-token".to_string()),
+                expires_at: Some(chrono::Utc::now().timestamp() + expires_offset_seconds),
+                granted_scopes: Vec::new(),
+                client_secret: None,
+                authorization_server: None,
+                issuer: None,
+                token_endpoint: token_endpoint.map(ToString::to_string),
+                resource: None,
+                server_url: server_url.to_string(),
+                token_received_at: chrono::Utc::now().timestamp(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn serve_token_endpoint(
+        access_token: &'static str,
+        refresh_token: Option<&'static str>,
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]);
+            assert!(request.contains("grant_type=refresh_token"), "{request}");
+            assert!(!request.contains("new-access-token"), "{request}");
+            let refresh = refresh_token
+                .map(|token| format!(",\"refresh_token\":\"{token}\""))
+                .unwrap_or_default();
+            let body = format!(
+                "{{\"access_token\":\"{access_token}\",\"token_type\":\"Bearer\",\"expires_in\":3600{refresh}}}"
+            );
+            write_response(&mut stream, "200 OK", "application/json", &body);
+        });
+        format!("http://{addr}/token")
     }
 
     #[test]

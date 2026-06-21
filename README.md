@@ -172,12 +172,23 @@ Example MCP server settings:
       },
       "enabled": true,
       "timeout": 30
+    },
+    "oauth_search": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "oauth": {
+        "client_id": "your-client-id",
+        "scopes": ["read", "tools"],
+        "authorization_server": "https://auth.example.com"
+      },
+      "enabled": true,
+      "timeout": 30
     }
   }
 }
 ```
 
-MCP tools are exposed as `mcp__server__tool`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`. HTTP MCP requires HTTPS except localhost loopback HTTP, redacts all header values, and requires `{env:VAR}` for sensitive headers. OAuth, legacy SSE, WebSocket, resources, and prompts are not supported. Full details: [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
+MCP tools are exposed as `mcp__server__tool`. Diagnose setup with `magi-code mcp list` or `magi-code mcp test <server>`. Authenticate OAuth HTTP servers with `magi-code mcp login <server>` and remove local tokens with `magi-code mcp logout <server>`. HTTP MCP requires HTTPS except localhost loopback HTTP, redacts all header values, requires `{env:VAR}` for sensitive static headers, and stores MCP OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`, never in `settings.json`. Legacy SSE, WebSocket, resources, and prompts are not supported. Full details: [MCP stdio and HTTP tools](docs/features/mcp-stdio-tools.md).
 
 Example `view_image` vision tool settings:
 
@@ -227,7 +238,7 @@ MC_HOME=.mc-local cargo run --bin magi-code -- --no-session
 - Do not use `--api-key`, `MC_API_KEY`, or `OPENAI_API_KEY` for `openai-codex` OAuth, `anthropic`, or `claude-code`; Anthropic uses `ANTHROPIC_API_KEY` or provider-keyed API-key auth only, and `claude-code` isolates API-key env vars from its Claude Code OAuth direct HTTP path to avoid API billing.
 - Provider credentials are assistant transport credentials only; `magi-code --update` uses Git/GitHub SSH authentication.
 - `bash` / `shell` has guardrails but no OS-level isolation; sandbox hostile repositories separately.
-- MCP stdio servers are external local processes. MCP HTTP servers are remote or localhost endpoints and must use HTTPS except localhost loopback HTTP. Keep `settings.json` non-secret: use `{env:VAR_NAME}` for sensitive HTTP headers, never literal bearer/API keys. magi-code redacts HTTP header values and sanitized URLs in diagnostics. Use `magi-code mcp list` and `magi-code mcp test <server>` for credential-free diagnostics.
+- MCP stdio servers are external local processes. MCP HTTP servers are remote or localhost endpoints and must use HTTPS except localhost loopback HTTP. Keep `settings.json` non-secret: use `{env:VAR_NAME}` for sensitive static HTTP headers, never literal bearer/API keys. For OAuth HTTP MCP, configure `oauth`, run `magi-code mcp login <server>`, and keep tokens in `$MC_HOME/mcp-tokens/<server>.json` with owner-only permissions. magi-code redacts HTTP header values, OAuth tokens, and sanitized URLs in diagnostics. Use `magi-code mcp list` and `magi-code mcp test <server>` for diagnostics.
 - Search tools require `EXA_API_KEY` from process environment only; never store it in settings, auth files, sessions, hooks, fixtures, or prompts.
 
 See [Security notes](docs/features/security.md) and [Tools and safety model](docs/features/tools-and-safety.md) for full boundaries.

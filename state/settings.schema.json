@@ -445,6 +445,16 @@
             "type": "string"
           }
         },
+        "oauth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpOAuthConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "timeout": {
           "type": [
             "integer",
@@ -460,6 +470,29 @@
       "required": [
         "url"
       ]
+    },
+    "McpOAuthConfig": {
+      "type": "object",
+      "properties": {
+        "authorization_server": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "McpServerConfig": {
       "oneOf": [

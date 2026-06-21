@@ -4,7 +4,7 @@ use crate::{
     mcp::{CallToolResult, InitializeResult, McpClient, McpError, McpResult, Tool},
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 pub(crate) const MCP_QUALIFIED_NAME_MAX_BYTES: usize = 64;
 
@@ -34,7 +34,15 @@ pub(crate) enum McpServerStatus {
 }
 
 impl McpManager {
+    #[cfg(test)]
     pub(crate) fn from_settings(mcp_servers: &McpServersSettings) -> Self {
+        Self::from_settings_with_paths(mcp_servers, None)
+    }
+
+    pub(crate) fn from_settings_with_paths(
+        mcp_servers: &McpServersSettings,
+        mc_home: Option<&Path>,
+    ) -> Self {
         let mut manager = Self {
             servers: Vec::new(),
             routes: HashMap::new(),
@@ -48,7 +56,7 @@ impl McpManager {
                 manager.record_failure(server_name, "config", error);
                 continue;
             }
-            match Self::connect_server(config) {
+            match Self::connect_server(server_name, config, mc_home) {
                 Ok((client, init, tools)) => {
                     let server_index = manager.servers.len();
                     let route_result = manager.validate_routes(server_index, server_name, &tools);
@@ -78,13 +86,16 @@ impl McpManager {
     }
 
     fn connect_server(
+        server_name: &str,
         config: &McpServerConfig,
+        mc_home: Option<&Path>,
     ) -> Result<(McpClient, InitializeResult, Vec<Tool>), (&'static str, McpError)> {
         let connect_phase = match config {
             McpServerConfig::Stdio(_) => "spawn",
             McpServerConfig::Http(_) => "connect",
         };
-        let client = McpClient::connect(config).map_err(|error| (connect_phase, error))?;
+        let client = McpClient::connect_named(Some(server_name), config, mc_home)
+            .map_err(|error| (connect_phase, error))?;
         let init = client.initialize().map_err(|error| ("initialize", error))?;
         let tools = client.list_tools().map_err(|error| ("list_tools", error))?;
         Ok((client, init, tools))
@@ -244,6 +255,7 @@ mod tests {
             crate::config::McpServerConfig::Http(crate::config::McpHttpServerConfig {
                 url: "http://user:pass@127.0.0.1:9/mcp?token=url-secret#frag".to_string(),
                 headers,
+                oauth: None,
                 enabled: true,
                 timeout: Some(1),
             }),

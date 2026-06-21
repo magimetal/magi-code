@@ -145,6 +145,10 @@ pub enum McpCommand {
     List,
     #[command(about = "Test one configured MCP server")]
     Test { server: String },
+    #[command(about = "Authenticate one OAuth MCP server")]
+    Login { server: String },
+    #[command(about = "Delete local OAuth token for one MCP server")]
+    Logout { server: String },
 }
 
 pub fn run(args: CliArgs) -> Result<()> {
@@ -277,6 +281,8 @@ fn run_subcommand(command: &CliCommand) -> Result<()> {
             match command {
                 McpCommand::List => mcp::run_list(&mut stdout, &mut stderr),
                 McpCommand::Test { server } => mcp::run_test(server, &mut stdout, &mut stderr),
+                McpCommand::Login { server } => mcp::run_login(server, &mut stdout, &mut stderr),
+                McpCommand::Logout { server } => mcp::run_logout(server, &mut stdout, &mut stderr),
             }
         }
     }
