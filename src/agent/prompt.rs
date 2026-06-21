@@ -570,10 +570,10 @@ mod tests {
         assert!(prompt.contains("/repo/AGENTS.md"));
         assert!(prompt.contains("/shared/one.md"));
         assert!(prompt.contains("- review"));
-        assert!(prompt.contains("- `bash`: <Tool>"));
-        assert!(prompt.contains("### Bash Description:"));
-        assert!(prompt.contains("- `skill`: <Tool>"));
-        assert!(prompt.contains("### Skill Tool Description:"));
+        assert!(prompt.contains("- `bash`: {"));
+        assert!(prompt.contains("\"tool_name\": \"bash\""));
+        assert!(prompt.contains("- `skill`: {"));
+        assert!(prompt.contains("\"tool_name\": \"skill\""));
     }
 
     #[test]
@@ -651,8 +651,8 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- `read`: <Tool>"));
-        assert!(prompt.contains("### Read Description:"));
+        assert!(prompt.contains("TOOLS\n- `read`: {"));
+        assert!(prompt.contains("\"tool_name\": \"read\""));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
     }
@@ -670,8 +670,8 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n- `read`: <Tool>"));
-        assert!(prompt.contains("### Read Description:"));
+        assert!(prompt.contains("TOOLS\n- `read`: {"));
+        assert!(prompt.contains("\"tool_name\": \"read\""));
         assert!(prompt.contains("SKILLS\n- none"));
     }
 

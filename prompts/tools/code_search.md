@@ -1,8 +1,18 @@
-<Tool>
-    ## Tool: `code_search`
-    ### Code Search Description:
-    Search online for recent/updated programming and api documentation, examples, github discussion and code-oriented sources
-    ### Code Search Parameters:
-    - `query`: required, string, min: 1, Max: 512
-    - `maxTokens`: integer, min: 1000, max: 10000
-</Tool>
+{
+    "tool_name": "code_search",
+    "tool_description": "Search online for recent/updated programming and api documentation, examples, github discussion and code-oriented sources",
+    "tool_arguments": {
+        "query": {
+            "required": true,
+            "type": "string",
+            "min": 1,
+            "max": 512
+        },
+        "maxTokens": {
+            "required": false,
+            "type": "integer",
+            "min": 1000,
+            "max": 10000
+        }
+    }
+}
