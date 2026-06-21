@@ -9,6 +9,33 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Increased provider stream timeout tolerances: semantic-progress stalls now wait 60s before failing, and provider read-idle stalls now wait 120s without bytes before timing out.
+### Fixed
+
+- Fixed `cargo deny check bans` failing with 3 unhandled duplicate-version errors (`getrandom`, `hashbrown`, `r-efi`) and ~20 stale unmatched-skip warnings from removed dependencies; rebuilt the `deny.toml` skip list to match the current `Cargo.lock` transitive graph.
+- Fixed a minor TOCTOU gap in auth file reads (`read_json_if_exists`) by replacing the `exists()`-then-`read()` pattern with a `NotFound`-aware `match` and `with_context` error diagnostics matching the settings-file read path.
+- Fixed a test-only clippy lint (`for loop over a single element`) in the view-image unsupported-provider test.
+- Migrated the provider HTTP client cache from `Mutex<Option<Client>>` to `OnceLock<Client>` for idiom consistency with the rest of the codebase.
+### Added
+
+- Added MCP (Model Context Protocol) client support as a from-scratch blocking implementation with no external MCP crate dependency.
+  - Phase 1: stdio transport for local MCP servers using newline-delimited JSON-RPC over child process stdin/stdout.
+  - Phase 2: Streamable HTTP transport for remote MCP servers using `reqwest::blocking`, session management, SSE parsing, background notification streams, and header-based authentication.
+  - Phase 3: OAuth 2.1 authentication with Authorization Code + PKCE (S256), metadata discovery, optional dynamic client registration, token storage with `0600` permissions, proactive refresh, and reactive refresh on authorization failures.
+  - Dynamic MCP tool definitions are discovered at startup and merged into OpenAI Responses, Chat Completions, and Anthropic provider payloads alongside built-in tools.
+  - MCP tools use the `mcp__<server>__<tool>` namespacing convention with a route table for execution.
+  - Multi-server startup is best-effort so one broken MCP server does not prevent a session from starting.
+  - Added CLI diagnostics for `magi-code mcp list`, `magi-code mcp test <server>`, `magi-code mcp login <server>`, and `magi-code mcp logout <server>`.
+  - Added `mcp_servers` settings support for stdio and HTTP servers, including `{env:VAR}` header indirection for secrets.
+  - Hardened MCP security with filtered child-process environments, bounded/sanitized tool results, redacted secret-bearing debug output, protected token files, and cross-process token-store locks.
+
+### Documentation
+
+- Added ADR-0045 for MCP stdio client tools and ADR-0046 for MCP OAuth token authentication.
+- Added PRD-0066, PRD-0067, and PRD-0068 covering MCP implementation phases 1-3.
+### Changed
+
+- Tightened provider-visible tool guidance to omit unused optional arguments, prefer specific tools over shell fallbacks, and render built-in tool list entries without redundant markdown bullets.
+- Removed duplicated global behavior directives from the bundled base system prompt so higher-priority instruction layers own those rules.
 
 ## [0.39.0] - 2026-06-21
 

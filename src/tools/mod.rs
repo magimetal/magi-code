@@ -27,6 +27,7 @@ pub use capability::ToolCapability;
 pub(crate) use capability::mvp_tool_definitions_json;
 pub(crate) use capability::{
     MVP_TOOL_CAPABILITIES, mvp_tool_definitions_json_with_parallel_subagents,
+    tool_definitions_json_with_dynamic,
 };
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;

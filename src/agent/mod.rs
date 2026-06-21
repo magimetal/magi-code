@@ -934,7 +934,12 @@ impl AgentSession {
         let mut request = ProviderRequest::from_conversation(self.model.clone(), conversation)
             .with_thinking_level(self.thinking_level)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
-            .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled);
+            .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled)
+            .with_dynamic_tool_definitions(
+                tools
+                    .map(ToolRuntime::dynamic_provider_tool_definitions)
+                    .unwrap_or_default(),
+            );
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }
@@ -962,7 +967,12 @@ impl AgentSession {
         )
         .with_thinking_level(self.thinking_level)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled);
+        .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled)
+        .with_dynamic_tool_definitions(
+            tools
+                .map(ToolRuntime::dynamic_provider_tool_definitions)
+                .unwrap_or_default(),
+        );
         if let Some(prompt_cache_key) = prompt_cache_key {
             request = request.with_prompt_cache_key(prompt_cache_key);
         }

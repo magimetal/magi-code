@@ -24,7 +24,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
         body["stream_options"] = json!({"include_usage": true});
     }
     if request.tools_enabled() {
-        body["tools"] = chat_completion_tools_json(request.parallel_subagents_tool_enabled());
+        body["tools"] = chat_completion_tools_for_request(request);
         body["tool_choice"] = json!("auto");
     }
     if request.send_default_reasoning_summary()
@@ -53,9 +53,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
     if request.tools_enabled() {
-        body["tools"] = mvp_tool_definitions_json_with_parallel_subagents(
-            request.parallel_subagents_tool_enabled(),
-        );
+        body["tools"] = request.tool_definitions_json();
         body["tool_choice"] = json!("auto");
     }
     if request.send_default_reasoning_summary() {
@@ -185,7 +183,21 @@ pub(crate) fn chat_completion_tools_json(include_parallel_subagents: bool) -> Va
 }
 
 pub(crate) fn build_chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
-    let tools = mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents)
+    chat_completion_tools_from_definitions(mvp_tool_definitions_json_with_parallel_subagents(
+        include_parallel_subagents,
+    ))
+}
+
+fn chat_completion_tools_for_request(request: &ProviderRequest) -> Value {
+    if request.dynamic_tool_definitions().is_empty() {
+        chat_completion_tools_json(request.parallel_subagents_tool_enabled())
+    } else {
+        chat_completion_tools_from_definitions(request.tool_definitions_json())
+    }
+}
+
+fn chat_completion_tools_from_definitions(tool_definitions: Value) -> Value {
+    let tools = tool_definitions
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -278,9 +290,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
     if request.tools_enabled() {
-        body["tools"] = mvp_tool_definitions_json_with_parallel_subagents(
-            request.parallel_subagents_tool_enabled(),
-        );
+        body["tools"] = request.tool_definitions_json();
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(true);
     }
@@ -484,6 +494,33 @@ mod tests {
             openai_compatible_responses_body("gpt-5", &request(ThinkingLevel::Default, true));
         assert_eq!(body["reasoning"]["summary"], json!("auto"));
         assert!(body["reasoning"].get("effort").is_none());
+    }
+
+    #[test]
+    fn provider_bodies_append_dynamic_mcp_tools() {
+        let dynamic = json!({
+            "type":"function",
+            "name":"mcp__mock__echo",
+            "description":"Echo",
+            "parameters":{"type":"object","properties":{"text":{"type":"string"}}}
+        });
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
+            .with_dynamic_tool_definitions(vec![dynamic.clone()]);
+
+        let responses_body = openai_compatible_responses_body("model-a", &request);
+        let response_tools = responses_body["tools"].as_array().unwrap();
+        assert_eq!(response_tools.last().unwrap(), &dynamic);
+
+        let chat_body = openai_compatible_chat_completions_body("model-a", &request);
+        let chat_tool = chat_body["tools"].as_array().unwrap().last().unwrap();
+        assert_eq!(chat_tool["function"]["name"], "mcp__mock__echo");
+        assert_eq!(chat_tool["function"]["parameters"], dynamic["parameters"]);
+
+        let codex_body = codex_responses_body("model-a", &request);
+        assert_eq!(
+            codex_body["tools"].as_array().unwrap().last().unwrap()["name"],
+            "mcp__mock__echo"
+        );
     }
 
     #[test]

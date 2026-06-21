@@ -4,12 +4,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    env, fmt, fs,
+    env, fmt, fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 use super::{CustomProviderConfig, McPaths};
+use anyhow::Context;
 
 const OAUTH_REFRESH_SKEW_SECS: i64 = 300;
 
@@ -445,11 +446,11 @@ fn normalize_auth_lock_path(path: &Path) -> PathBuf {
 }
 
 fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
-    if !path.exists() {
-        return Ok(None);
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
     }
-    let text = fs::read_to_string(path)?;
-    Ok(Some(serde_json::from_str(&text)?))
 }
 
 #[cfg(test)]
