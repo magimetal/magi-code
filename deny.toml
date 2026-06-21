@@ -46,28 +46,11 @@ highlight = "all"
 # `cargo tree -d --target all --locked`. Keep each entry narrow so new duplicates
 # fail CI until reviewed.
 skip = [
-  { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails tiktoken-rs 0.11.0's fancy-regex 0.17 line.
-  { name = "getrandom", version = "=0.2.17" }, # ring/rustls and redox_users still require getrandom 0.2 while uuid/tempfile use 0.4.
-  { name = "thiserror", version = "=1.0.69" }, # redox_users 0.4.6 trails repo and TUI stack thiserror 2.
-  { name = "thiserror-impl", version = "=1.0.69" }, # proc-macro companion for the allowed thiserror 1 line.
-  { name = "windows-sys", version = "=0.48.0" }, # dirs-sys 0.4.1 Windows-only transitive line.
-  { name = "windows-sys", version = "=0.52.0" }, # ring 0.17.14 Windows-only transitive line.
-  { name = "windows-targets", version = "=0.48.5" }, # target crates follow the allowed windows-sys 0.48 line.
-  { name = "windows-targets", version = "=0.52.6" }, # target crates follow the allowed windows-sys 0.52 line.
-  { name = "windows_aarch64_gnullvm", version = "=0.48.5" },
-  { name = "windows_aarch64_gnullvm", version = "=0.52.6" },
-  { name = "windows_aarch64_msvc", version = "=0.48.5" },
-  { name = "windows_aarch64_msvc", version = "=0.52.6" },
-  { name = "windows_i686_gnu", version = "=0.48.5" },
-  { name = "windows_i686_gnu", version = "=0.52.6" },
-  { name = "windows_i686_msvc", version = "=0.48.5" },
-  { name = "windows_i686_msvc", version = "=0.52.6" },
-  { name = "windows_x86_64_gnu", version = "=0.48.5" },
-  { name = "windows_x86_64_gnu", version = "=0.52.6" },
-  { name = "windows_x86_64_gnullvm", version = "=0.48.5" },
-  { name = "windows_x86_64_gnullvm", version = "=0.52.6" },
-  { name = "windows_x86_64_msvc", version = "=0.48.5" },
-  { name = "windows_x86_64_msvc", version = "=0.52.6" },
+  { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails tiktoken-rs 0.12.0's fancy-regex 0.17 line.
+  { name = "getrandom", version = "=0.2.17" }, # redox_users (dirs) still requires getrandom 0.2 while uuid/tempfile use 0.4 and aws-lc-sys build chain uses 0.3.
+  { name = "getrandom", version = "=0.3.4" }, # aws-lc-sys build chain (cmake/cc/jobserver) carries getrandom 0.3 alongside 0.2 and 0.4.
+  { name = "hashbrown", version = "=0.16.1" }, # kasuari (ratatui-core) trails lru/ratatui-core's hashbrown 0.17 line.
+  { name = "r-efi", version = "=5.3.0" }, # getrandom 0.3 carries r-efi 5.3 while getrandom 0.4 carries r-efi 6.0.
   { name = "wit-bindgen", version = "=0.51.0" }, # getrandom 0.4's WASI support carries both wasip2 and wasip3 lines.
 ]
 skip-tree = []

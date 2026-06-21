@@ -1135,15 +1135,14 @@ mod tests {
         let fake = FakeVisionHttpClient::with_response(responses_response("ok"));
         let image = write_image(&temp, "image.png", b"abc");
 
-        for provider in ["unknown"] {
-            let error = runtime(&temp, provider, 1024)
-                .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains(provider), "{error}");
-            assert!(!error.contains("mc-secret"), "{error}");
-            assert!(!error.contains("openai-secret"), "{error}");
-        }
+        let provider = "unknown";
+        let error = runtime(&temp, provider, 1024)
+            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(provider), "{error}");
+        assert!(!error.contains("mc-secret"), "{error}");
+        assert!(!error.contains("openai-secret"), "{error}");
         assert_eq!(fake.request_count(), 0);
 
         let result = runtime(&temp, "openai", 1024)

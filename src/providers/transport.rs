@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     io::Read,
-    sync::Mutex,
+    sync::OnceLock,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -339,26 +339,20 @@ fn dispatch_utf8_bytes_without_pending(
     }
 }
 
-static PROVIDER_CLIENT: Mutex<Option<reqwest::blocking::Client>> = Mutex::new(None);
+static PROVIDER_CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
 
 fn provider_client() -> anyhow::Result<reqwest::blocking::Client> {
-    let mut client = PROVIDER_CLIENT.lock().map_err(|_| {
-        ProviderError::transport("provider HTTP client cache lock was poisoned".to_string())
-    })?;
-    if let Some(client) = client.as_ref() {
+    if let Some(client) = PROVIDER_CLIENT.get() {
         return Ok(client.clone());
     }
     let new_client = provider_client_builder().build()?;
-    *client = Some(new_client.clone());
-    Ok(new_client)
+    // Race-safe: another thread may have won; Either way the same Client is cached.
+    Ok(PROVIDER_CLIENT.get_or_init(|| new_client).clone())
 }
 
 #[cfg(test)]
 fn provider_client_is_cached() -> bool {
-    PROVIDER_CLIENT
-        .lock()
-        .map(|client| client.is_some())
-        .unwrap_or(false)
+    PROVIDER_CLIENT.get().is_some()
 }
 
 fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
