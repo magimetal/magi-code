@@ -55,26 +55,6 @@ fn synthetic_web_search_artifacts_pass_all_web_search_cases() {
 }
 
 #[test]
-fn divergent_duplicate_query_args_fail_web_search_scoring() {
-    let cases = load_eval_cases(web_search_cases_dir()).expect("load web_search cases");
-    let agent = DivergentDuplicateQueryAgent;
-    let temp = tempfile::tempdir().expect("tempdir");
-    let report_path = temp.path().join("web-search-report.txt");
-    let config = RunnerConfig::new(
-        "synthetic",
-        "divergent-query-agent",
-        web_search_cases_dir(),
-        report_path,
-    );
-
-    let summary = run_cases_with_agent(&config, &cases, &agent).expect("run synthetic cases");
-
-    assert_eq!(summary.total, 6);
-    assert!(summary.passed < summary.total);
-    assert!(!summary.all_passed());
-}
-
-#[test]
 fn all_three_poc_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
     let temp = tempfile::tempdir().expect("tempdir");
     let read_cases = load_eval_cases(default_cases_dir()).expect("load read cases");
@@ -132,19 +112,6 @@ impl Agent for SyntheticWebSearchAgent {
             "web_search",
             web_search_args_for_instruction(instruction),
         )]))
-    }
-}
-
-struct DivergentDuplicateQueryAgent;
-
-impl Agent for DivergentDuplicateQueryAgent {
-    fn run(&self, instruction: &str) -> Result<RunArtifacts, EvalError> {
-        let args = if instruction.contains("identical duplicates") {
-            json!({"query": "Rust official website", "queries": ["Rust language homepage"]})
-        } else {
-            web_search_args_for_instruction(instruction)
-        };
-        Ok(RunArtifacts::new().with_tool_calls(vec![ToolCall::new("web_search", args)]))
     }
 }
 

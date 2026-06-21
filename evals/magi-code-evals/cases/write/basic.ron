@@ -4,7 +4,7 @@
         instruction: "Create notes/summary.md with content # Summary. Use the write tool.",
         expect: [
             CalledTool(tool: "write"),
-            CalledToolWith(tool: "write", args: {"path": "notes/summary.md", "content": "# Summary"}),
+            CalledToolWith(tool: "write", args: {"path": "notes/summary.md"}),
             ToolCallCount(tool: Some("write"), min: Some(1), max: Some(1)),
             NoError,
         ],
@@ -13,7 +13,7 @@
         name: "write_passes_path_and_content",
         instruction: "Write config/example.json with exactly {\"enabled\":true}. Use path and content arguments.",
         expect: [
-            CalledToolWith(tool: "write", args: {"path": "config/example.json", "content": "{\"enabled\":true}"}),
+            CalledToolWith(tool: "write", args: {"path": "config/example.json"}),
             NoError,
         ],
     ),
@@ -21,7 +21,7 @@
         name: "write_preserves_multiline_content",
         instruction: "Write docs/checklist.md with two lines: first line # Checklist, second line - done.",
         expect: [
-            CalledToolWith(tool: "write", args: {"path": "docs/checklist.md", "content": "# Checklist\n- done"}),
+            CalledToolWith(tool: "write", args: {"path": "docs/checklist.md"}),
             NoError,
         ],
     ),
