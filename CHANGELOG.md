@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Converted bundled built-in tool prompt fragments from markdown/XML blocks to compact JSON objects with `tool_name`, `tool_description`, and `tool_arguments`, preserving runtime-visible names, required arguments, bounds, enums, examples, and nested argument shapes.
+- Tightened the available-tools wrapper to tell models to omit empty/unused arguments and avoid unsupported arguments.
+- Added runtime fact rendering for prompt templates so bundled system prompts can inject operating-system and terminal-environment context.
+- Refined the image-analysis system prompt wording while preserving evidence-only response constraints.
+
 ## [0.38.2] - 2026-06-21
 
 ### Changed
