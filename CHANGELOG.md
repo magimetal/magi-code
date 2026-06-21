@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Increased provider stream timeout tolerances: semantic-progress stalls now wait 60s before failing, and provider read-idle stalls now wait 120s without bytes before timing out.
 ### Fixed
 
 - Fixed `cargo deny check bans` failing with 3 unhandled duplicate-version errors (`getrandom`, `hashbrown`, `r-efi`) and ~20 stale unmatched-skip warnings from removed dependencies; rebuilt the `deny.toml` skip list to match the current `Cargo.lock` transitive graph.
