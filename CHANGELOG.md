@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Rewrote provider-visible tool description prompts for all 12 built-in tools (`read`, `view_image`, `bash`, `browser`, `edit`, `write`, `ffgrep`, `fffind`, `skill`, `parallel_subagents`, `web_search`, `code_search`) into a consistent structured `<Tool>` block format with explicit required/optional parameter lists, bounds, and enums that mirror the runtime schemas in `src/tools/capability.rs`.
+- Tightened the base system prompt: streamlined the directive list, fixed `Assimilate` capitalization, and dropped the unused `{{has_ripgrep}}` placeholder from `USER-SYSTEM`.
+- Reframed the skills, tools, and subagent-identity prompt wrappers to emphasize proactive loading/dispatch and renamed `<Subagent-Identities>` to `<Parallel-Subagent-Identities>` to match the actual tool name.
+
+### Removed
+
+- Removed stale generated `prompts/AGENTS.md` knowledge-base doc from the prompts tree.
 
 ## [0.38.1] - 2026-06-20
 
