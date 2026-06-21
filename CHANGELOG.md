@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-06-21
+
 ### Changed
 
 - Converted bundled built-in tool prompt fragments from markdown/XML blocks to compact JSON objects with `tool_name`, `tool_description`, and `tool_arguments`, preserving runtime-visible names, required arguments, bounds, enums, examples, and nested argument shapes.
