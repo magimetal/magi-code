@@ -80,7 +80,11 @@ impl McpManager {
     fn connect_server(
         config: &McpServerConfig,
     ) -> Result<(McpClient, InitializeResult, Vec<Tool>), (&'static str, McpError)> {
-        let client = McpClient::connect(config).map_err(|error| ("spawn", error))?;
+        let connect_phase = match config {
+            McpServerConfig::Stdio(_) => "spawn",
+            McpServerConfig::Http(_) => "connect",
+        };
+        let client = McpClient::connect(config).map_err(|error| (connect_phase, error))?;
         let init = client.initialize().map_err(|error| ("initialize", error))?;
         let tools = client.list_tools().map_err(|error| ("list_tools", error))?;
         Ok((client, init, tools))
@@ -229,6 +233,31 @@ fn bounded_error(mut error: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manager_failed_http_status_does_not_leak_url_credentials_or_headers() {
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("X-Team".to_string(), "literal-secret-value".to_string());
+        let mut settings = crate::config::McpServersSettings::new();
+        settings.insert(
+            "remote".to_string(),
+            crate::config::McpServerConfig::Http(crate::config::McpHttpServerConfig {
+                url: "http://user:pass@127.0.0.1:9/mcp?token=url-secret#frag".to_string(),
+                headers,
+                enabled: true,
+                timeout: Some(1),
+            }),
+        );
+
+        let manager = McpManager::from_settings(&settings);
+        let Some(McpServerStatus::Failed { error, .. }) = manager.statuses().get("remote") else {
+            panic!("expected failed status")
+        };
+        assert!(!error.contains("literal-secret-value"), "{error}");
+        assert!(!error.contains("user:pass"), "{error}");
+        assert!(!error.contains("url-secret"), "{error}");
+        assert!(!error.contains("token="), "{error}");
+    }
 
     #[test]
     fn qualified_names_are_prefixed() {

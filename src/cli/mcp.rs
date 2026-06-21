@@ -20,7 +20,8 @@ pub(crate) fn run_list(stdout: &mut impl Write, stderr: &mut impl Write) -> Resu
     let manager = McpManager::from_settings(&settings.mcp_servers);
     for (name, config) in &settings.mcp_servers {
         let server_type = match config {
-            McpServerConfig::Stdio(_) => "stdio",
+            McpServerConfig::Stdio(_) => "stdio".to_string(),
+            McpServerConfig::Http(http) => format!("http {}", sanitized_url(&http.url)),
         };
         if !config.enabled() {
             writeln!(stdout, "  {name} ({server_type}): disabled")?;
@@ -62,6 +63,9 @@ pub(crate) fn run_test(
     }
 
     writeln!(stdout, "Testing MCP server: {server}")?;
+    if let McpServerConfig::Http(http) = config {
+        writeln!(stdout, "  endpoint: {}", sanitized_url(&http.url))?;
+    }
     let mut client = connect_selected(server, &settings.mcp_servers, stderr)?;
     let init = client.initialize().map_err(|error| {
         let _ = writeln!(stderr, "mcp {server}: initialize failed: {error}");
@@ -98,14 +102,69 @@ fn connect_selected(
         .get(server)
         .expect("server presence validated before connect");
     McpClient::connect(config).map_err(|error| {
-        let _ = writeln!(stderr, "mcp {server}: spawn failed: {error}");
+        let phase = match config {
+            McpServerConfig::Stdio(_) => "spawn",
+            McpServerConfig::Http(_) => "connect",
+        };
+        let _ = writeln!(stderr, "mcp {server}: {phase} failed: {error}");
         anyhow::anyhow!(error)
     })
+}
+
+fn sanitized_url(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(parsed) => {
+            let host = parsed.host_str().unwrap_or("<unknown>");
+            let port = parsed
+                .port()
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            format!("{}://{}{}{}", parsed.scheme(), host, port, parsed.path())
+        }
+        Err(_) => "<invalid-url>".to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_list_output_redacts_header_values_and_url_query() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let _lock = crate::test_support::env::env_lock();
+        crate::test_support::env::set_env_var("MC_HOME", temp.path());
+        std::fs::write(
+            temp.path().join("settings.json"),
+            r#"{
+              "mcp_servers": {
+                "remote": {
+                  "type": "http",
+                  "url": "http://127.0.0.1:9/mcp?token=url-secret#frag",
+                  "headers": { "X-Team": "literal-secret-value" },
+                  "enabled": true,
+                  "timeout": 1
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        run_list(&mut stdout, &mut stderr).unwrap();
+
+        let output = format!(
+            "{}{}",
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap()
+        );
+        assert!(output.contains("http http://127.0.0.1:9/mcp"), "{output}");
+        assert!(!output.contains("literal-secret-value"), "{output}");
+        assert!(!output.contains("url-secret"), "{output}");
+        assert!(!output.contains("token="), "{output}");
+        crate::test_support::env::remove_env_var("MC_HOME");
+    }
 
     #[test]
     fn list_with_empty_settings_is_human_readable() {

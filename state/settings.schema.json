@@ -432,6 +432,35 @@
       },
       "additionalProperties": true
     },
+    "McpHttpServerConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
     "McpServerConfig": {
       "oneOf": [
         {
@@ -443,6 +472,19 @@
             }
           },
           "$ref": "#/$defs/McpStdioServerConfig",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "http"
+            }
+          },
+          "$ref": "#/$defs/McpHttpServerConfig",
           "required": [
             "type"
           ]

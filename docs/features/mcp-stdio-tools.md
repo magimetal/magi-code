@@ -1,14 +1,21 @@
-# MCP stdio tools
+# MCP stdio and HTTP tools
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
 ## Purpose
 
-Configure local Model Context Protocol (MCP) stdio servers so their tools appear beside built-in magi-code tools, then diagnose server startup without provider credentials.
+Configure Model Context Protocol (MCP) tool servers so their tools appear beside built-in magi-code tools, then diagnose setup without provider credentials.
+
+Supported transports:
+
+- `stdio`: local child process MCP servers.
+- `http`: MCP Streamable HTTP endpoints using POST/GET/DELETE.
 
 ## Settings
 
-MCP servers live in non-secret `~/.mc/settings.json` under `mcp_servers`:
+MCP servers live in non-secret `~/.mc/settings.json` under `mcp_servers`.
+
+Stdio server:
 
 ```json
 {
@@ -17,11 +24,35 @@ MCP servers live in non-secret `~/.mc/settings.json` under `mcp_servers`:
       "type": "stdio",
       "command": "node",
       "args": ["/path/to/server.js"],
-      "env": {
-        "MCP_ROOT": "/tmp/mcp-root"
+      "env": { "MCP_ROOT": "/tmp/mcp-root" },
+      "enabled": true,
+      "timeout": 30
+    }
+  }
+}
+```
+
+HTTP server:
+
+```json
+{
+  "mcp_servers": {
+    "remote_search": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "{env:MCP_REMOTE_SEARCH_TOKEN}",
+        "X-Team": "platform"
       },
       "enabled": true,
       "timeout": 30
+    },
+    "local_dev": {
+      "type": "http",
+      "url": "http://localhost:8787/mcp",
+      "headers": {},
+      "enabled": true,
+      "timeout": 15
     }
   }
 }
@@ -31,14 +62,24 @@ Fields:
 
 | Field | Behavior |
 | --- | --- |
-| `type` | Phase 1 supports only `stdio`. |
-| `command` | Required executable. Passed directly; no shell expansion. |
-| `args` | Optional argv list. Passed exactly. |
-| `env` | Optional non-secret environment map for the child process. |
+| `type` | `stdio` or `http`. |
+| `command` / `args` / `env` | Stdio only. Command is spawned directly; `env` is a non-secret child-process map. |
+| `url` | HTTP only. Must be `https://...`, except `http://localhost`, `http://127.0.0.1`, or `http://[::1]` for local development. URL credentials are rejected. |
+| `headers` | HTTP only. Static headers. Sensitive headers must use `{env:VAR_NAME}`. |
 | `enabled` | Optional; defaults to `true`. Disabled servers are skipped. |
 | `timeout` | Optional seconds per request; defaults to `30`, max `300`. |
 
 Server ids must use ASCII letters, digits, `_`, or `-`, and cannot contain `__`.
+
+## HTTP security rules
+
+- `settings.json` is non-secret. Do not put bearer tokens, API keys, OAuth tokens, or passwords in it.
+- Sensitive HTTP headers must use `{env:VAR_NAME}`. Sensitive names are `Authorization`, `Proxy-Authorization`, and any header name containing `token`, `secret`, or `api-key` case-insensitively.
+- Non-sensitive headers may use literal values, for example `"X-Team": "platform"`.
+- All HTTP header values are redacted in debug output, errors, manager status, CLI diagnostics, sessions, and provider-visible paths.
+- Diagnostics display sanitized URLs only: scheme, host, port, and path. Query strings, fragments, and URL credentials are not printed.
+- HTTP error bodies are bounded before display.
+- Provider auth variables are never copied into MCP HTTP headers automatically.
 
 ## Tool names
 
@@ -58,32 +99,37 @@ Diagnostics read `MC_HOME` and `settings.json`, do not attach/create sessions, a
 magi-code mcp list
 ```
 
-Prints configured servers, type, enabled/disabled state, and connection result. Enabled servers are started long enough to run initialize and `tools/list`; failures are reported with phase diagnostics on stderr. The command exits `0` if the list command itself ran, even when individual servers fail.
+Prints configured servers, type, enabled/disabled state, and connection result. Enabled servers are started long enough to run initialize and `tools/list`; failures are reported with phase diagnostics on stderr. HTTP servers are shown as `http <sanitized-url>`. The command exits `0` if the list command itself ran, even when individual servers fail.
 
 ```sh
-magi-code mcp test filesystem
+magi-code mcp test remote_search
 ```
 
-Starts only the selected server, runs initialize and `tools/list`, prints server name/version/protocol plus discovered tool names/descriptions, then shuts down. It exits non-zero for missing, disabled, spawn, initialize, or list failures.
+Starts only the selected server, runs initialize and `tools/list`, prints server name/version/protocol plus discovered tool names/descriptions, then shuts down. For HTTP servers, shutdown sends best-effort session `DELETE` when the server issued an MCP session id. It exits non-zero for missing, disabled, spawn/connect, initialize, or list failures.
 
-## Security and limits
+## Supported MCP surface
 
-- `settings.json` is non-secret. Do not store API keys, OAuth tokens, bearer headers, or private credentials in `mcp_servers.*.env`.
-- MCP child processes do not inherit the full magi-code environment. magi-code passes configured `env` plus minimal `PATH` only.
-- Commands are spawned directly, never through a shell.
-- Diagnostics do not print configured env values or raw JSON-RPC request/response bodies.
-- MCP tool output is bounded before provider visibility. Text is truncated at caps; image/audio/resource content blocks are redacted placeholders.
-- One failed MCP server does not prevent normal agent startup; connected servers still contribute tools.
+Supported now:
 
-## Phase 1 limitations
+- `stdio` transport.
+- Streamable HTTP transport with POST JSON-RPC, optional GET SSE notifications, and DELETE session termination.
+- `initialize`, `notifications/initialized`, `tools/list`, and `tools/call`.
+- HTTP `Mcp-Session-Id` tracking and `MCP-Protocol-Version` headers after initialize.
+- SSE parsing for Streamable HTTP responses.
 
-Supported now: stdio transport and MCP tools (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`).
+Not supported yet:
 
-Not supported in Phase 1: HTTP transport, OAuth, resources, prompts, sampling, elicitation, live `tools/list_changed` refresh, and magi-code-as-MCP-server mode.
+- OAuth 2.1 / dynamic client registration.
+- Legacy pre-2025-03-26 SSE transport.
+- WebSocket transport.
+- MCP resources, prompts, sampling, elicitation.
+- Live `tools/list_changed` route refresh.
+- magi-code-as-MCP-server mode.
 
 ## Related docs
 
 - [PRD-0066: MCP Stdio Tools Client Support](../prd/0066-mcp-stdio-tools-client-support.md)
+- [PRD-0067: MCP Streamable HTTP Client Support](../prd/0067-mcp-streamable-http-client-support.md)
 - [ADR-0045: MCP Stdio Client Tools](../adr/0045-mcp-stdio-client-tools.md)
 - [Configuration](configuration.md)
 - [Tools and safety model](tools-and-safety.md)

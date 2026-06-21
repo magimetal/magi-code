@@ -1,116 +1,111 @@
 use crate::{
-    config::{DEFAULT_MCP_TIMEOUT_SECONDS, McpServerConfig, McpStdioServerConfig},
+    agent::cancellation::AgentCancellation,
+    config::{McpServerConfig, McpStdioServerConfig},
     mcp::{
         McpError, McpResult,
-        jsonrpc::{ErrorData, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
+        http::HttpConnection,
+        jsonrpc::RequestId,
         protocol::{
             CallToolParams, CallToolResult, InitializeRequestParams, InitializeResult,
             ListToolsParams, ListToolsResult, METHOD_INITIALIZE, METHOD_INITIALIZED,
             METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, Tool,
         },
-        stdio::{McpStdioTransport, read_message},
+        stdio::StdioConnection,
     },
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, SyncSender},
-    },
-    thread::{self, JoinHandle},
-    time::Duration,
-};
-
-type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<McpResult<Value>>>>>;
+use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
 pub(crate) struct McpClient {
-    transport: McpStdioTransport,
-    pending: PendingMap,
-    reader_thread: Option<JoinHandle<()>>,
+    connection: McpConnection,
     next_id: AtomicU64,
-    timeout: Duration,
     server_info: Arc<Mutex<Option<crate::mcp::protocol::Implementation>>>,
-    closed: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for McpClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpClient")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for McpConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stdio(_) => f.debug_tuple("Stdio").field(&"<stdio connection>").finish(),
+            Self::Http(connection) => f.debug_tuple("Http").field(connection).finish(),
+        }
+    }
+}
+
+enum McpConnection {
+    Stdio(StdioConnection),
+    Http(HttpConnection),
+}
+
+impl McpConnection {
+    fn send_request(
+        &self,
+        id: RequestId,
+        method: &str,
+        params: Option<Value>,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<Value> {
+        match self {
+            Self::Stdio(connection) => connection.send_request(id, method, params, cancellation),
+            Self::Http(connection) => connection.send_request(id, method, params, cancellation),
+        }
+    }
+
+    fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
+        match self {
+            Self::Stdio(connection) => connection.send_notification(method, params),
+            Self::Http(connection) => connection.send_notification(method, params),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        match self {
+            Self::Stdio(connection) => connection.shutdown(),
+            Self::Http(connection) => connection.shutdown(),
+        }
+    }
+
+    #[cfg(test)]
+    fn is_process_running(&self) -> bool {
+        match self {
+            Self::Stdio(connection) => connection.is_process_running(),
+            Self::Http(_) => false,
+        }
+    }
 }
 
 impl McpClient {
     pub(crate) fn connect_stdio(config: &McpStdioServerConfig) -> McpResult<Self> {
-        let mut transport = McpStdioTransport::spawn(config)?;
-        let reader = transport.take_stdout()?;
-        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
-        let reader_pending = Arc::clone(&pending);
-        let closed = Arc::new(AtomicBool::new(false));
-        let reader_closed = Arc::clone(&closed);
-        let reader_thread = thread::spawn(move || {
-            let mut reader = reader;
-            loop {
-                let value = match read_message(&mut reader) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        reader_closed.store(true, Ordering::SeqCst);
-                        fail_pending(
-                            &reader_pending,
-                            McpError::Transport(format!(
-                                "MCP server stdout closed or unreadable: {error}"
-                            )),
-                        );
-                        break;
-                    }
-                };
-                let message = match serde_json::from_value::<JsonRpcMessage>(value) {
-                    Ok(message) => message,
-                    Err(error) => {
-                        reader_closed.store(true, Ordering::SeqCst);
-                        fail_pending(
-                            &reader_pending,
-                            McpError::Transport(format!("MCP malformed JSON-RPC message: {error}")),
-                        );
-                        break;
-                    }
-                };
-                match message {
-                    JsonRpcMessage::Response(response) => {
-                        if let Ok(mut pending) = reader_pending.lock()
-                            && let Some(sender) = pending.remove(&response.id)
-                        {
-                            let _ = sender.send(Ok(response.result));
-                        }
-                    }
-                    JsonRpcMessage::Error(error) => {
-                        if let Some(id) = error.id
-                            && let Ok(mut pending) = reader_pending.lock()
-                            && let Some(sender) = pending.remove(&id)
-                        {
-                            let ErrorData { code, message, .. } = error.error;
-                            let _ = sender.send(Err(McpError::Protocol { code, message }));
-                        }
-                    }
-                    JsonRpcMessage::Notification(_) | JsonRpcMessage::Request(_) => {}
-                }
-            }
-        });
         Ok(Self {
-            transport,
-            pending,
-            reader_thread: Some(reader_thread),
+            connection: McpConnection::Stdio(StdioConnection::connect(config)?),
             next_id: AtomicU64::new(1),
-            timeout: Duration::from_secs(config.timeout.unwrap_or(DEFAULT_MCP_TIMEOUT_SECONDS)),
             server_info: Arc::new(Mutex::new(None)),
-            closed,
         })
     }
 
     pub(crate) fn connect(config: &McpServerConfig) -> McpResult<Self> {
         match config {
             McpServerConfig::Stdio(config) => Self::connect_stdio(config),
+            McpServerConfig::Http(config) => Ok(Self {
+                connection: McpConnection::Http(HttpConnection::connect(config)?),
+                next_id: AtomicU64::new(1),
+                server_info: Arc::new(Mutex::new(None)),
+            }),
         }
     }
 
     fn next_id(&self) -> RequestId {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let id = self
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         RequestId::Number(i64::try_from(id).unwrap_or(i64::MAX))
     }
 
@@ -118,67 +113,16 @@ impl McpClient {
         &self,
         method: &str,
         params: Option<Value>,
-        cancellation: Option<&crate::agent::cancellation::AgentCancellation>,
+        cancellation: Option<&AgentCancellation>,
     ) -> McpResult<Value> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(McpError::Transport("MCP server is closed".to_string()));
-        }
         let id = self.next_id();
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending
-            .lock()
-            .map_err(|_| McpError::Transport("pending request map poisoned".to_string()))?
-            .insert(id.clone(), sender);
-        let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
-            .map_err(McpError::transport)?;
-        if let Err(error) = McpStdioTransport::write_message_to(&self.transport.writer(), &message)
-        {
-            let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-            return Err(error);
-        }
-        let started = std::time::Instant::now();
-        loop {
-            if let Some(cancellation) = cancellation
-                && let Err(error) = cancellation.check()
-            {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.close_after_inflight_failure();
-                return Err(McpError::Transport(error.to_string()));
-            }
-            let remaining = self.timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.close_after_inflight_failure();
-                return Err(McpError::Timeout {
-                    seconds: self.timeout.as_secs(),
-                });
-            }
-            match receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
-                Ok(result) => return result,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                    self.close_after_inflight_failure();
-                    return Err(McpError::Transport(
-                        "MCP reader thread disconnected before response".to_string(),
-                    ));
-                }
-            }
-        }
-    }
-
-    fn close_after_inflight_failure(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.transport.terminate();
-        fail_pending(
-            &self.pending,
-            McpError::Transport("MCP server closed after in-flight request failure".to_string()),
-        );
+        self.connection
+            .send_request(id, method, params, cancellation)
     }
 
     #[cfg(test)]
     fn is_process_running(&self) -> bool {
-        self.transport.is_running()
+        self.connection.is_process_running()
     }
 
     pub(crate) fn send_request(&self, method: &str, params: Option<Value>) -> McpResult<Value> {
@@ -189,15 +133,13 @@ impl McpClient {
         &self,
         method: &str,
         params: Option<Value>,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
+        cancellation: &AgentCancellation,
     ) -> McpResult<Value> {
         self.send_request_inner(method, params, Some(cancellation))
     }
 
     pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
-        let message = serde_json::to_value(JsonRpcNotification::new(method, params))
-            .map_err(McpError::transport)?;
-        McpStdioTransport::write_message_to(&self.transport.writer(), &message)
+        self.connection.send_notification(method, params)
     }
 
     pub(crate) fn initialize(&self) -> McpResult<InitializeResult> {
@@ -248,7 +190,7 @@ impl McpClient {
         &self,
         name: &str,
         arguments: Option<Value>,
-        cancellation: &crate::agent::cancellation::AgentCancellation,
+        cancellation: &AgentCancellation,
     ) -> McpResult<CallToolResult> {
         let params = serde_json::to_value(CallToolParams {
             name: name.to_string(),
@@ -259,10 +201,7 @@ impl McpClient {
     }
 
     pub(crate) fn shutdown(&mut self) {
-        self.transport.shutdown();
-        if let Some(handle) = self.reader_thread.take() {
-            let _ = handle.join();
-        }
+        self.connection.shutdown();
     }
 }
 
@@ -276,19 +215,12 @@ fn decode<T: DeserializeOwned>(value: Value) -> McpResult<T> {
     serde_json::from_value(value).map_err(McpError::transport)
 }
 
-fn fail_pending(pending: &PendingMap, error: McpError) {
-    if let Ok(mut pending) = pending.lock() {
-        for (_, sender) in pending.drain() {
-            let _ = sender.send(Err(error.clone()));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::{Arc, atomic::AtomicBool};
+    use std::thread;
     use std::time::{Duration, Instant};
 
     fn mock_config(mode: &str, timeout: u64) -> McpStdioServerConfig {
@@ -360,7 +292,7 @@ mod tests {
             let cancel_flag = Arc::clone(&cancel_flag);
             thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(150));
-                cancel_flag.store(true, Ordering::SeqCst);
+                cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
             })
         };
 
@@ -411,5 +343,17 @@ mod tests {
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, "echo");
         client.shutdown();
+    }
+
+    #[test]
+    fn http_connection_variant_connects_without_process() {
+        let config = crate::config::McpHttpServerConfig {
+            url: "https://mcp.example.test/mcp".to_string(),
+            headers: BTreeMap::new(),
+            enabled: true,
+            timeout: Some(1),
+        };
+        let client = McpClient::connect(&McpServerConfig::Http(config)).unwrap();
+        assert!(!client.is_process_running());
     }
 }

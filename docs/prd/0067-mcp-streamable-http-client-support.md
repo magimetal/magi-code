@@ -1,6 +1,6 @@
 # PRD-0067: MCP Streamable HTTP Client Support
 
-- **Status:** Active
+- **Status:** Completed
 - **Date:** 2026-06-21
 - **Author:** Magi Metal
 - **Related:** [Implementation plan](../plans/mcp-streamable-http-phase-2.md), [PRD-0066](0066-mcp-stdio-tools-client-support.md), [ADR-0045](../adr/0045-mcp-stdio-client-tools.md)
@@ -78,25 +78,25 @@ Phase 2 needs a narrow remote MCP slice: Streamable HTTP transport, tools-only c
 
 ## Acceptance Criteria
 
-- [ ] A user can configure an enabled HTTP MCP server in `settings.json` and have that server's tools appear alongside built-in and stdio MCP tools in provider payloads.
-- [ ] The model can call an HTTP MCP tool through the existing namespaced MCP tool flow and receive bounded text results.
-- [ ] HTTP session lifecycle works: initialize captures session id, subsequent list/call requests include the session id and protocol version header, and shutdown sends best-effort DELETE when a session exists.
-- [ ] SSE-streamed POST responses are parsed correctly and resolved to the matching JSON-RPC request id.
-- [ ] Background GET SSE stream starts after initialize when supported, handles priming/server notification events, and shuts down without panics or blocking process exit.
-- [ ] Unsupported or failed GET SSE notification streams degrade without breaking initialize, list tools, or call tools over POST.
-- [ ] HTTPS URLs are accepted; non-localhost HTTP URLs and non-HTTP schemes are rejected.
-- [ ] Localhost loopback HTTP URLs are accepted for local development.
-- [ ] URL credentials are rejected during config validation.
-- [ ] Header secrets using `{env:VAR}` are resolved at runtime and never appear in Debug output, logs, errors, diagnostics, CLI output, session JSONL, or provider-visible content.
-- [ ] Sensitive header names require `{env:VAR}` indirection; literal sensitive header values are rejected.
-- [ ] Non-sensitive literal headers are accepted but still redacted in all output.
-- [ ] HTTP error response bodies are capped and sanitized before diagnostics or logs.
-- [ ] `magi-code mcp list` reports HTTP servers with type, enabled/disabled or connected/failed status, and tool counts without exposing URLs with query/fragment or header values.
-- [ ] `magi-code mcp test <server>` works for HTTP servers, runs initialize and `tools/list`, prints redacted diagnostics, exits non-zero for selected-server failure, and sends DELETE on shutdown when applicable.
-- [ ] A broken HTTP server config is reported with bounded diagnostics but does not prevent the agent session from starting.
-- [ ] Existing stdio MCP support remains backward-compatible with no behavior change when only stdio servers are configured.
-- [ ] Transport refactor keeps `McpClient` manager-facing behavior transport-agnostic and isolates stdio and HTTP connection internals.
-- [ ] Full implementation verification passes: `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
+- [x] A user can configure an enabled HTTP MCP server in `settings.json` and have that server's tools appear alongside built-in and stdio MCP tools in provider payloads.
+- [x] The model can call an HTTP MCP tool through the existing namespaced MCP tool flow and receive bounded text results.
+- [x] HTTP session lifecycle works: initialize captures session id, subsequent list/call requests include the session id and protocol version header, and shutdown sends best-effort DELETE when a session exists.
+- [x] SSE-streamed POST responses are parsed correctly and resolved to the matching JSON-RPC request id.
+- [x] Background GET SSE stream starts after initialize when supported, handles priming/server notification events, and shuts down without panics or blocking process exit.
+- [x] Unsupported or failed GET SSE notification streams degrade without breaking initialize, list tools, or call tools over POST.
+- [x] HTTPS URLs are accepted; non-localhost HTTP URLs and non-HTTP schemes are rejected.
+- [x] Localhost loopback HTTP URLs are accepted for local development.
+- [x] URL credentials are rejected during config validation.
+- [x] Header secrets using `{env:VAR}` are resolved at runtime and never appear in Debug output, logs, errors, diagnostics, CLI output, session JSONL, or provider-visible content.
+- [x] Sensitive header names require `{env:VAR}` indirection; literal sensitive header values are rejected.
+- [x] Non-sensitive literal headers are accepted but still redacted in all output.
+- [x] HTTP error response bodies are capped and sanitized before diagnostics or logs.
+- [x] `magi-code mcp list` reports HTTP servers with type, enabled/disabled or connected/failed status, and tool counts without exposing URLs with query/fragment or header values.
+- [x] `magi-code mcp test <server>` works for HTTP servers, runs initialize and `tools/list`, prints redacted diagnostics, exits non-zero for selected-server failure, and sends DELETE on shutdown when applicable.
+- [x] A broken HTTP server config is reported with bounded diagnostics but does not prevent the agent session from starting.
+- [x] Existing stdio MCP support remains backward-compatible with no behavior change when only stdio servers are configured.
+- [x] Transport refactor keeps `McpClient` manager-facing behavior transport-agnostic and isolates stdio and HTTP connection internals.
+- [x] Full implementation verification passes: `cargo fmt --check`, `cargo check`, `cargo clippy -- -D warnings`, and `cargo test`.
 
 ## Technical Surface
 
@@ -141,4 +141,5 @@ Phase 2 needs a narrow remote MCP slice: Streamable HTTP transport, tools-only c
 
 ## Revision History
 
+- 2026-06-21: Marked Completed after Phase 2 implementation landed; acceptance criteria satisfied with 1833 tests passing.
 - 2026-06-21: Active PRD created for MCP Phase 2 Streamable HTTP client support.

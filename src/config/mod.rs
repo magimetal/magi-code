@@ -30,13 +30,13 @@ pub(crate) use settings::set_selected_model;
 pub use settings::{
     BashToolSettings, CompactionSettings, DEFAULT_MCP_TIMEOUT_SECONDS, EditToolSettings,
     FffindToolSettings, FfgrepToolSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    ParallelSubagentsToolSettings, ReadToolSettings, SelectedModelSettings, SessionTitleSettings,
-    Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings, TuiSettings,
-    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings, disabled_skill_names,
-    read_settings, remove_custom_provider, selected_primary_agent, set_selected_primary_agent,
-    set_skill_disabled, set_thinking_level, update_settings_preserving_unknown_top_level_fields,
-    upsert_custom_provider, write_settings,
+    IntegrationsSettings, McpHttpServerConfig, McpServerConfig, McpServersSettings,
+    McpStdioServerConfig, ParallelSubagentsToolSettings, ReadToolSettings, SelectedModelSettings,
+    SessionTitleSettings, Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings,
+    TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
+    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
