@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.38.2] - 2026-06-21
+
 ### Changed
 
 - Rewrote provider-visible tool description prompts for all 12 built-in tools (`read`, `view_image`, `bash`, `browser`, `edit`, `write`, `ffgrep`, `fffind`, `skill`, `parallel_subagents`, `web_search`, `code_search`) into a consistent structured `<Tool>` block format with explicit required/optional parameter lists, bounds, and enums that mirror the runtime schemas in `src/tools/capability.rs`.
