@@ -2108,10 +2108,13 @@ mod tests {
         let modal = ui_state.modals.system_prompt_modal.as_ref().unwrap();
         assert!(!modal.content.trim().is_empty());
         assert!(modal.content.contains("<Available-Tools>"));
-        assert!(modal.content.contains("<Subagent-Identities>"));
+        assert!(modal.content.contains("<Parallel-Subagent-Identities>"));
         assert!(modal.content.contains("- `reviewer` — Code review"));
         let tools_index = modal.content.find("<Available-Tools>").unwrap();
-        let subagents_index = modal.content.find("<Subagent-Identities>").unwrap();
+        let subagents_index = modal
+            .content
+            .find("<Parallel-Subagent-Identities>")
+            .unwrap();
         let skills_index = modal.content.find("<Available-Skills>").unwrap();
         let instructions_index = modal
             .content
