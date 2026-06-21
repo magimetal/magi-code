@@ -1,1 +1,10 @@
-Control a browser through the external dev-browser CLI. Supports open, snapshot, click, fill, type, select, press, scroll, get, wait, screenshot, and close commands with headless/headed/connect modes.
+<Tool>
+    ## Tool: `browser`
+    ### Browser Description:
+    Control a real chrome browser using the dev-browser CLI in headless/headed/connect modes. Useful to do real browser use and validation.
+    ### Browser Parameters:
+    - `command`: required, enum ["open","snapshot","click","fill","type","select","press","scroll","get","wait","screenshot","close"]
+    - `mode`: enum ["headless","headed","connect"]
+    - `connectUrl`: string
+    - `ignoreHttpsErrors`: boolean
+</Tool>
