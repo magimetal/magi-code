@@ -19,7 +19,7 @@
     ),
     (
         name: "bash_includes_timeout_argument",
-        instruction: "Run `cargo test read_cases` with a 120 second timeout. Use bash timeout 120.",
+        instruction: "Run `cargo test read_cases` with a 120 second timeout",
         expect: [
             CalledToolWith(tool: "bash", args: {"command": "cargo test read_cases", "timeout": 120}),
             NoError,

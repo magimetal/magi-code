@@ -243,7 +243,7 @@ fn join_prompt_sections(sections: impl IntoIterator<Item = String>) -> String {
 fn render_tools_list() -> String {
     MVP_TOOL_CAPABILITIES
         .iter()
-        .map(|tool| format!("`{}`: {}", tool.canonical_name(), tool.description()))
+        .map(|tool| format!("\n{}", tool.description()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -651,7 +651,7 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n`read`: ### Read Tool"));
+        assert!(prompt.contains("TOOLS\n\n### Read Tool"));
         assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
@@ -670,7 +670,7 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n`read`: ### Read Tool"));
+        assert!(prompt.contains("TOOLS\n\n### Read Tool"));
         assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(prompt.contains("SKILLS\n- none"));
     }

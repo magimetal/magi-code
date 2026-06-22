@@ -1,7 +1,7 @@
 [
     (
         name: "ffgrep_selects_ffgrep_for_content_search",
-        instruction: "Search file contents for AgentSession. Use ffgrep.",
+        instruction: "Search files for `AgentSession`. Use ffgrep.",
         expect: [
             CalledTool(tool: "ffgrep"),
             CalledToolWith(tool: "ffgrep", args: {"pattern": "AgentSession"}),
@@ -11,7 +11,7 @@
     ),
     (
         name: "ffgrep_passes_required_pattern",
-        instruction: "Find occurrences of ToolRuntime with ffgrep. Pass ToolRuntime as the pattern argument.",
+        instruction: "Find occurrences of `ToolRuntime` with ffgrep. Pass `ToolRuntime` as the pattern argument.",
         expect: [
             CalledToolWith(tool: "ffgrep", args: {"pattern": "ToolRuntime"}),
             NoError,
@@ -19,7 +19,7 @@
     ),
     (
         name: "ffgrep_includes_path_limit_and_context",
-        instruction: "Search src for ProviderEvent with ffgrep, limit 5 results, and include context 2.",
+        instruction: "Search ./src for `ProviderEvent` with ffgrep, limit 5 results, and include context 2.",
         expect: [
             CalledToolWith(tool: "ffgrep", args: {"pattern": "ProviderEvent", "path": "src", "limit": 5, "context": 2}),
             NoError,
@@ -27,7 +27,7 @@
     ),
     (
         name: "ffgrep_zero_context_edge_case",
-        instruction: "Search tests for NoError with ffgrep and set context 0 with limit 1.",
+        instruction: "Search ./tests for `NoError` with ffgrep and set context 0 with limit 1.",
         expect: [
             CalledToolWith(tool: "ffgrep", args: {"pattern": "NoError", "path": "tests", "limit": 1, "context": 0}),
             NoError,

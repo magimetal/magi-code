@@ -19,7 +19,7 @@
     ),
     (
         name: "parallel_subagents_includes_concurrency",
-        instruction: "Run two research tasks concurrently with parallel_subagents and set concurrency 2.",
+        instruction: "Run two research tasks, one about performance, and one about optimization, concurrently with parallel_subagents and set concurrency 2.",
         expect: [
             CalledToolWith(tool: "parallel_subagents", args: {"concurrency": 2}),
             NoError,

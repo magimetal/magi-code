@@ -1,7 +1,7 @@
 [
     (
         name: "browser_selects_browser_for_page_open",
-        instruction: "Open https://example.com in a real browser automation session. Use the browser tool.",
+        instruction: "Open https://example.com in a real browser. Use the browser tool.",
         expect: [
             CalledTool(tool: "browser"),
             CalledToolWith(tool: "browser", args: {"command": "open https://example.com"}),

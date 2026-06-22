@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.39.6] - 2026-06-22
+
+### Changed
+
+- Simplified provider-visible built-in tool list rendering so each entry uses the tool description directly instead of duplicating canonical tool names.
+- Tightened prompt-guidance eval cases to remove wording that biased tool selection while preserving expected argument coverage.
+
 ## [0.39.5] - 2026-06-22
 
 ### Changed
