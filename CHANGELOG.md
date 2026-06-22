@@ -6,9 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.39.5] - 2026-06-22
+
 ### Changed
 
 - Increased provider stream timeout tolerances: semantic-progress stalls now wait 60s before failing, and provider read-idle stalls now wait 120s without bytes before timing out.
+- Tightened provider-visible tool guidance to omit unused optional arguments, prefer specific tools over shell fallbacks, and render built-in tool list entries without redundant markdown bullets.
+- Removed duplicated global behavior directives from the bundled base system prompt so higher-priority instruction layers own those rules.
+
 ### Fixed
 
 - Fixed Codex session replay after switching from Chat Completions-style providers/models by stripping replayed assistant `tool_calls` from Codex Responses `input` while preserving structured `function_call` / `function_call_output` replay items.
@@ -16,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed a minor TOCTOU gap in auth file reads (`read_json_if_exists`) by replacing the `exists()`-then-`read()` pattern with a `NotFound`-aware `match` and `with_context` error diagnostics matching the settings-file read path.
 - Fixed a test-only clippy lint (`for loop over a single element`) in the view-image unsupported-provider test.
 - Migrated the provider HTTP client cache from `Mutex<Option<Client>>` to `OnceLock<Client>` for idiom consistency with the rest of the codebase.
+
 ### Added
 
 - Added MCP (Model Context Protocol) client support as a from-scratch blocking implementation with no external MCP crate dependency.
@@ -33,10 +39,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added ADR-0045 for MCP stdio client tools and ADR-0046 for MCP OAuth token authentication.
 - Added PRD-0066, PRD-0067, and PRD-0068 covering MCP implementation phases 1-3.
-### Changed
-
-- Tightened provider-visible tool guidance to omit unused optional arguments, prefer specific tools over shell fallbacks, and render built-in tool list entries without redundant markdown bullets.
-- Removed duplicated global behavior directives from the bundled base system prompt so higher-priority instruction layers own those rules.
 
 ## [0.39.0] - 2026-06-21
 

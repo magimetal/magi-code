@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.39.5`
+
+`v0.39.5` ships MCP stdio/HTTP/OAuth tool support, provider stream/replay reliability fixes, supply-chain policy cleanup, and prompt guidance tightening. Version was requested as `0.39.5`; release contents include user-visible MCP capability, so release notes call that out explicitly while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.39.5`:
+
+1. Confirm `Cargo.toml` has `version = "0.39.5"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.5] - YYYY-MM-DD` section.
+3. Confirm the `v0.39.5` changelog calls out:
+   - MCP client support for stdio and Streamable HTTP servers.
+   - MCP OAuth 2.1 authentication with PKCE, token storage, refresh, and logout.
+   - Dynamic MCP tool discovery and namespaced `mcp__<server>__<tool>` execution.
+   - MCP diagnostics (`mcp list`, `mcp test`, `mcp login`, `mcp logout`) and secure settings/token handling.
+   - Provider stream timeout, Codex replay, cargo-deny, auth-read, test, and HTTP-client-cache fixes.
+   - Provider-visible prompt guidance cleanup.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.39.5`.
+7. Create and push the immutable annotated tag `v0.39.5`.
+8. Publish a GitHub Release for `v0.39.5` using the changelog notes.
+
+Do not tag `v0.39.5` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report `0.39.0`, or from a dirty working tree.
+
 ## Release `v0.39.0`
 
 `v0.39.0` is a minor release because it converts provider-visible built-in tool prompts into compact JSON objects, adds runtime fact rendering for prompt-template variables, refines image-analysis wording, and fixes eval harness report completeness while preserving existing CLI/config/session behavior.
