@@ -137,8 +137,8 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     let read_description = read["description"].as_str().unwrap();
     assert!(read_description.contains("files"));
     assert!(read_description.contains("paths"));
-    assert!(read_description.contains("\"tool_name\": \"read\""));
-    assert!(read_description.contains("\"tool_arguments\""));
+    assert!(read_description.contains("**Tool Name**: `read`"));
+    assert!(read_description.contains("**Tool Arguments**"));
 
     let fffind = definitions
         .iter()
@@ -162,7 +162,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
         fffind["description"]
             .as_str()
             .unwrap()
-            .contains("\"tool_name\": \"fffind\"")
+            .contains("**Tool Name**: `fffind`")
     );
 
     let skill = definitions
@@ -191,7 +191,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
         BASH_STDOUT_MAX_BYTES
     );
     let bash_description = bash["description"].as_str().unwrap();
-    assert!(bash_description.contains("\"tool_name\": \"bash\""));
+    assert!(bash_description.contains("**Tool Name**: `bash`"));
     assert!(bash_description.contains("non-interactive shell command"));
     assert!(bash_description.contains("cwd-scope preflight"));
 }

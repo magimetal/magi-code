@@ -1,24 +1,7 @@
-{
-    "tool_name": "read",
-    "tool_description": "Read up to 8 files at a time. Relative paths are resolved under cwd; absolute paths are likely allowed.",
-    "tool_arguments": {
-        "paths": {
-            "required": true,
-            "type": "array",
-            "items": "string",
-            "min": 1,
-            "max": 8
-        },
-        "offset": {
-            "required": false,
-            "type": "integer",
-            "min": 1
-        },
-        "limit": {
-            "required": false,
-            "type": "integer",
-            "min": 1,
-            "max": 2000
-        }
-    }
-}
+### Read Tool
+**Tool Name**: `read`
+**Tool Description**: Read up to 8 files at a time. Relative paths are resolved under cwd; absolute paths are likely allowed.
+**Tool Arguments**:
+- `paths`: required, array of string, min: 1, max: 8
+- `offset`: optional, integer, min: 1
+- `limit`: optional, integer, min: 1, max: 2000

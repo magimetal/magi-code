@@ -45,7 +45,11 @@ pub(super) fn run_dump_prompt<W: Write>(
 /// machine and is irrelevant to tool-selection eval cases.
 fn strip_eval_context_sections(prompt: &str) -> String {
     let mut result = prompt.to_string();
-    for tag in ["Parallel-Subagent-Identities", "Available-Skills", "Additional-Context-Files"] {
+    for tag in [
+        "Parallel-Subagent-Identities",
+        "Available-Skills",
+        "Additional-Context-Files",
+    ] {
         result = strip_xml_block(&result, tag);
     }
     result
@@ -102,11 +106,7 @@ mod tests {
                 .unwrap()
                 .contains("You are")
         );
-        let system_prompt = object
-            .get("system_prompt")
-            .unwrap()
-            .as_str()
-            .unwrap();
+        let system_prompt = object.get("system_prompt").unwrap().as_str().unwrap();
         assert!(!system_prompt.contains("<Parallel-Subagent-Identities>"));
         assert!(!system_prompt.contains("<Available-Skills>"));
         assert!(!system_prompt.contains("<Additional-Context-Files>"));

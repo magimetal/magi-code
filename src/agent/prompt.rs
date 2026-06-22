@@ -570,10 +570,10 @@ mod tests {
         assert!(prompt.contains("/repo/AGENTS.md"));
         assert!(prompt.contains("/shared/one.md"));
         assert!(prompt.contains("- review"));
-        assert!(prompt.contains("`bash`: {"));
-        assert!(prompt.contains("\"tool_name\": \"bash\""));
-        assert!(prompt.contains("`skill`: {"));
-        assert!(prompt.contains("\"tool_name\": \"skill\""));
+        assert!(prompt.contains("### Bash Tool"));
+        assert!(prompt.contains("**Tool Name**: `bash`"));
+        assert!(prompt.contains("### Skill Tool"));
+        assert!(prompt.contains("**Tool Name**: `skill`"));
     }
 
     #[test]
@@ -651,8 +651,8 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("USER SYSTEM"));
-        assert!(prompt.contains("TOOLS\n`read`: {"));
-        assert!(prompt.contains("\"tool_name\": \"read\""));
+        assert!(prompt.contains("TOOLS\n`read`: ### Read Tool"));
+        assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(prompt.contains("USER SKILLS\n- none"));
         assert!(!prompt.contains("\nSYSTEM\n"));
     }
@@ -670,8 +670,8 @@ mod tests {
         .unwrap();
 
         assert!(prompt.contains("SYSTEM"));
-        assert!(prompt.contains("TOOLS\n`read`: {"));
-        assert!(prompt.contains("\"tool_name\": \"read\""));
+        assert!(prompt.contains("TOOLS\n`read`: ### Read Tool"));
+        assert!(prompt.contains("**Tool Name**: `read`"));
         assert!(prompt.contains("SKILLS\n- none"));
     }
 
@@ -686,13 +686,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(
-            prompt.contains(&format!(
-                "`bash`: {}",
-                crate::tools::ToolCapability::Bash.description()
-            )),
-            "{prompt}"
-        );
+        assert!(prompt.contains("**Tool Name**: `bash`"), "{prompt}");
         assert!(!prompt.contains("bash/shell"), "{prompt}");
     }
 
@@ -749,18 +743,14 @@ mod tests {
         let tools = render_tools_list();
         for capability in crate::tools::MVP_TOOL_CAPABILITIES {
             assert!(
-                tools.contains(&format!(
-                    "`{}`: {}",
-                    capability.canonical_name(),
-                    capability.description()
-                )),
+                tools.contains(&format!("**Tool Name**: `{}`", capability.canonical_name())),
                 "{tools}"
             );
         }
-        assert!(tools.contains("`read`:"), "{tools}");
+        assert!(tools.contains("**Tool Name**: `read`"), "{tools}");
         assert!(tools.contains("paths"), "{tools}");
         assert!(tools.contains("ffgrep"), "{tools}");
-        assert!(tools.contains("`bash`:"), "{tools}");
+        assert!(tools.contains("**Tool Name**: `bash`"), "{tools}");
         assert!(tools.contains("cwd-scope preflight"), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");
     }

@@ -1,26 +1,8 @@
-{
-    "tool_name": "ffgrep",
-    "tool_description": "Best for searching file contents for text or code. Relative paths are resolved under cwd. Absolute paths are likely allowed",
-    "tool_arguments": {
-        "pattern": {
-            "required": true,
-            "type": "string",
-            "example": "TODO|FIXME"
-        },
-        "path": {
-            "required": false,
-            "type": "string",
-            "example": "src/tests"
-        },
-        "limit": {
-            "required": false,
-            "type": "integer",
-            "min": 1
-        },
-        "context": {
-            "required": false,
-            "type": "integer",
-            "min": 0
-        }
-    }
-}
+### Ffgrep Tool
+**Tool Name**: `ffgrep`
+**Tool Description**: Best for searching file contents for text or code. Relative paths are resolved under cwd. Absolute paths are likely allowed
+**Tool Arguments**:
+- `pattern`: required, string, example: `TODO|FIXME`
+- `path`: optional, string, example: `src/tests`
+- `limit`: optional, integer, min: 1
+- `context`: optional, integer, min: 0

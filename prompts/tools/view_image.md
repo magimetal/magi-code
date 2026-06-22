@@ -1,16 +1,6 @@
-{
-    "tool_name": "view_image",
-    "tool_description": "Inspect one local image and return a text answer about the image",
-    "tool_arguments": {
-        "path": {
-            "required": true,
-            "type": "string",
-            "extensions": ["png", "jpg", "jpeg", "gif", "webp"]
-        },
-        "prompt": {
-            "required": true,
-            "type": "string",
-            "description": "exact and detailed prompt describing exactly what details to inspect"
-        }
-    }
-}
+### View Image Tool
+**Tool Name**: `view_image`
+**Tool Description**: Inspect one local image and return a text answer about the image
+**Tool Arguments**:
+- `path`: required, string, extensions: `png`, `jpg`, `jpeg`, `gif`, `webp`, must be absolute path
+- `prompt`: required, string, exact and detailed prompt describing exactly what details to inspect
