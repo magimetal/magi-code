@@ -5,3 +5,4 @@
 - Stream delta ordering: `OutputEvent::AssistantDelta` sink acceptance must happen before mutating `AgentRunOutput`, `AgentTurnState`, or assistant chunk batch. Sink rejection means internal/session state must not advance for that delta.
 - Harness note: use `cargo test --quiet` for full-suite verification in magi-code; plain `cargo test` can hit bounded-output broken pipe while listing many tests even when suite itself is healthy.
 - Prompt edit note: generated root `AGENTS.md` asks to read `prompts/AGENTS.md` before prompt edits, but that file is currently absent; use root guidance plus existing prompt file patterns.
+- Codex session replay compatibility: Chat Completions assistant replay items may contain `tool_calls`; Codex `/backend-api/codex/responses` rejects `input[n].tool_calls`, so `sanitize_codex_replayed_response_item` strips that field while preserving replayed `function_call` / `function_call_output` items.

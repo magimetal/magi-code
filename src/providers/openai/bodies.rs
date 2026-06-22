@@ -391,11 +391,14 @@ fn append_conversation_item_as_custom_response_input(
 
 fn sanitize_codex_replayed_response_item(item: &Value) -> Value {
     let mut item = item.clone();
+    let content_is_null = item.get("content") == Some(&Value::Null);
     if item.get("role").is_some()
-        && item.get("content") == Some(&Value::Null)
         && let Value::Object(fields) = &mut item
     {
-        fields.insert("content".to_string(), json!(" "));
+        if content_is_null {
+            fields.insert("content".to_string(), json!(" "));
+        }
+        fields.remove("tool_calls");
     }
     item
 }

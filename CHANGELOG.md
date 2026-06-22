@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Increased provider stream timeout tolerances: semantic-progress stalls now wait 60s before failing, and provider read-idle stalls now wait 120s without bytes before timing out.
 ### Fixed
 
+- Fixed Codex session replay after switching from Chat Completions-style providers/models by stripping replayed assistant `tool_calls` from Codex Responses `input` while preserving structured `function_call` / `function_call_output` replay items.
 - Fixed `cargo deny check bans` failing with 3 unhandled duplicate-version errors (`getrandom`, `hashbrown`, `r-efi`) and ~20 stale unmatched-skip warnings from removed dependencies; rebuilt the `deny.toml` skip list to match the current `Cargo.lock` transitive graph.
 - Fixed a minor TOCTOU gap in auth file reads (`read_json_if_exists`) by replacing the `exists()`-then-`read()` pattern with a `NotFound`-aware `match` and `with_context` error diagnostics matching the settings-file read path.
 - Fixed a test-only clippy lint (`for loop over a single element`) in the view-image unsupported-provider test.

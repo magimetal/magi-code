@@ -538,7 +538,7 @@ fn codex_responses_body_keeps_replayed_response_item_metadata() {
 }
 
 #[test]
-fn codex_responses_body_replaces_null_content_on_replayed_chat_tool_call_items() {
+fn codex_responses_body_strips_chat_tool_calls_from_replayed_response_items() {
     let request = ProviderRequest::from_conversation(
         "gpt-5",
         vec![
@@ -575,7 +575,7 @@ fn codex_responses_body_replaces_null_content_on_replayed_chat_tool_call_items()
 
     assert_eq!(input[1]["role"], "assistant");
     assert_eq!(input[1]["content"], " ");
-    assert_eq!(input[1]["tool_calls"][0]["id"], "call_chat_prior");
+    assert!(input[1].get("tool_calls").is_none());
     assert_eq!(input[2]["type"], "function_call");
     assert_eq!(input[2]["call_id"], "call_codex");
     assert_eq!(input[2]["arguments"], "{\"path\":\"a.txt\"}");
@@ -585,6 +585,10 @@ fn codex_responses_body_replaces_null_content_on_replayed_chat_tool_call_items()
         input
             .iter()
             .all(|item| item.get("content") != Some(&Value::Null))
+    );
+    assert!(
+        input.iter().all(|item| item.get("tool_calls").is_none()),
+        "codex responses input must not contain chat-completions tool_calls: {input:?}"
     );
 }
 
