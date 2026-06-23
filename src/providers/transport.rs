@@ -20,7 +20,7 @@ const PROVIDER_ERROR_BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROVIDER_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const PROVIDER_WORKER_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
@@ -28,7 +28,43 @@ pub struct HttpRequest {
     pub body: Value,
 }
 
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let headers = self
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name,
+                    if is_sensitive_header_name(name) {
+                        "<redacted>"
+                    } else {
+                        value.as_str()
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        formatter
+            .debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .field("body", &self.body)
+            .finish()
+    }
+}
+
+fn is_sensitive_header_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "authorization" | "x-api-key" | "api-key" | "anthropic-api-key"
+    ) || name.contains("token")
+        || name.contains("key")
+}
+
 pub trait HttpTransport {
+    #[allow(dead_code)]
     fn stream_json(
         &self,
         request: HttpRequest,
@@ -38,11 +74,9 @@ pub trait HttpTransport {
     fn stream_json_cancellable(
         &self,
         request: HttpRequest,
-        _cancellation: &AgentCancellation,
+        cancellation: &AgentCancellation,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json(request, on_chunk)
-    }
+    ) -> anyhow::Result<()>;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,16 +98,23 @@ impl HttpTransport for ReqwestHttpTransport {
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let HttpRequest {
-            url, headers, body, ..
+            method,
+            url,
+            headers,
+            body,
         } = request;
+        let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|error| {
+            ProviderError::transport(format!("invalid provider HTTP method '{method}': {error}"))
+        })?;
         let client = provider_client()?;
-        let mut builder = client.post(&url);
+        let mut builder = client.request(method, &url);
         for (name, value) in &headers {
             builder = builder.header(name, value);
         }
         let response = send_provider_request_with_header_timeout(
             builder,
             body,
+            &url,
             PROVIDER_READ_IDLE_TIMEOUT,
             cancellation,
         )?;
@@ -99,15 +140,20 @@ impl HttpTransport for ReqwestHttpTransport {
 fn send_provider_request_with_header_timeout(
     builder: reqwest::blocking::RequestBuilder,
     body: Value,
+    url: &str,
     idle_timeout: Duration,
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<reqwest::blocking::Response> {
+    let endpoint = sanitize_provider_error_url(url);
     run_provider_header_wait_with_idle_timeout(
         move || {
-            builder
-                .json(&body)
-                .send()
-                .map_err(|error| ProviderError::transport(error.to_string()).into())
+            builder.json(&body).send().map_err(|error| {
+                let error = error.without_url();
+                ProviderError::transport(format!(
+                    "provider request send failed for {endpoint}: {error}"
+                ))
+                .into()
+            })
         },
         idle_timeout,
         cancellation,
@@ -165,7 +211,7 @@ where
     }
 }
 
-fn join_provider_worker_with_timeout(handle: thread::JoinHandle<()>, timeout: Duration) {
+pub(crate) fn join_provider_worker_with_timeout(handle: thread::JoinHandle<()>, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     loop {
         if handle.is_finished() {
@@ -341,7 +387,7 @@ fn dispatch_utf8_bytes_without_pending(
 
 static PROVIDER_CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
 
-fn provider_client() -> anyhow::Result<reqwest::blocking::Client> {
+pub(crate) fn provider_client() -> anyhow::Result<reqwest::blocking::Client> {
     if let Some(client) = PROVIDER_CLIENT.get() {
         return Ok(client.clone());
     }
@@ -355,7 +401,7 @@ fn provider_client_is_cached() -> bool {
     PROVIDER_CLIENT.get().is_some()
 }
 
-fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
+pub(crate) fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
         // Blocking reqwest does not expose a per-read timeout. Keep the local
@@ -401,42 +447,69 @@ where
     R: Read + Send + 'static,
 {
     let (sender, receiver) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
-    thread::spawn(move || {
-        let mut buffer = [0_u8; 8192];
-        loop {
-            let message = match reader.read(&mut buffer) {
-                Ok(0) => Ok(Vec::new()),
-                Ok(read) => Ok(buffer[..read].to_vec()),
-                Err(error) => Err(error),
-            };
-            let done = matches!(&message, Ok(bytes) if bytes.is_empty()) || message.is_err();
-            if sender.send(message).is_err() || done {
-                break;
+    let worker = thread::Builder::new()
+        .name("provider-error-body-reader".to_string())
+        .spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            loop {
+                let message = match reader.read(&mut buffer) {
+                    Ok(0) => Ok(Vec::new()),
+                    Ok(read) => Ok(buffer[..read].to_vec()),
+                    Err(error) => Err(error),
+                };
+                let done = matches!(&message, Ok(bytes) if bytes.is_empty()) || message.is_err();
+                if sender.send(message).is_err() || done {
+                    break;
+                }
             }
-        }
-    });
+        })
+        .map_err(|error| ProviderError::transport(error.to_string()))?;
 
+    let mut worker = Some(worker);
     let mut body = Vec::with_capacity(max_bytes.min(8192));
     loop {
         match receiver.recv_timeout(idle_timeout) {
-            Ok(Ok(bytes)) if bytes.is_empty() => return Ok((body, false)),
+            Ok(Ok(bytes)) if bytes.is_empty() => {
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
+                return Ok((body, false));
+            }
             Ok(Ok(bytes)) => {
                 let remaining = max_bytes.saturating_sub(body.len());
                 if bytes.len() > remaining {
                     body.extend_from_slice(&bytes[..remaining]);
+                    if let Some(worker) = worker.take() {
+                        join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                    }
                     return Ok((body, true));
                 }
                 body.extend_from_slice(&bytes);
             }
-            Ok(Err(error)) => return Err(ProviderError::transport(error.to_string()).into()),
+            Ok(Err(error)) => {
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
+                return Err(ProviderError::transport(error.to_string()).into());
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                drop(receiver);
+                if let Some(worker) = worker.take() {
+                    // ponytail: blocking Read cannot be interrupted; bound-join then detach until reqwest wall timeout or reader return.
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
                 return Err(ProviderError::transport(format!(
                     "provider error body read idle timeout after {}s",
                     idle_timeout.as_secs()
                 ))
                 .into());
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((body, false)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Some(worker) = worker.take() {
+                    join_provider_worker_with_timeout(worker, PROVIDER_WORKER_SHUTDOWN_TIMEOUT);
+                }
+                return Ok((body, false));
+            }
         }
     }
 }
@@ -470,10 +543,11 @@ pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        PROVIDER_READ_IDLE_TIMEOUT, provider_client, provider_client_builder,
-        provider_client_is_cached, read_bounded_redacted_response_body_with_limit,
-        redact_response_body, run_provider_header_wait_with_idle_timeout,
-        sanitize_provider_error_url, stream_reader_with_idle_timeout,
+        HttpRequest, HttpTransport, PROVIDER_READ_IDLE_TIMEOUT, provider_client,
+        provider_client_builder, provider_client_is_cached,
+        read_bounded_redacted_response_body_with_limit, redact_response_body,
+        run_provider_header_wait_with_idle_timeout, sanitize_provider_error_url,
+        stream_reader_with_idle_timeout,
     };
     use crate::agent::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
     use std::{
@@ -499,6 +573,88 @@ mod tests {
         assert_eq!(PROVIDER_READ_IDLE_TIMEOUT, Duration::from_secs(120));
     }
 
+    #[test]
+    fn http_request_debug_redacts_auth_sensitive_header_values() {
+        let request = HttpRequest {
+            method: "POST".to_string(),
+            url: "https://provider.test/v1".to_string(),
+            headers: std::collections::BTreeMap::from([
+                (
+                    "Authorization".to_string(),
+                    "Bearer fake-token-FAKE".to_string(),
+                ),
+                ("X-Api-Key".to_string(), "sk-test-FAKE".to_string()),
+                (
+                    "custom-token-header".to_string(),
+                    "token-secret-FAKE".to_string(),
+                ),
+                ("accept".to_string(), "application/json".to_string()),
+            ]),
+            body: serde_json::Value::Null,
+        };
+
+        let debug = format!("{request:?}");
+
+        assert!(debug.contains("Authorization"));
+        assert!(debug.contains("X-Api-Key"));
+        assert!(debug.contains("custom-token-header"));
+        assert!(debug.contains("application/json"));
+        assert!(!debug.contains("Bearer fake-token-FAKE"));
+        assert!(!debug.contains("sk-test-FAKE"));
+        assert!(!debug.contains("token-secret-FAKE"));
+    }
+
+    #[test]
+    fn reqwest_transport_rejects_invalid_http_method() {
+        let request = HttpRequest {
+            method: "bad method".to_string(),
+            url: "https://provider.test/v1".to_string(),
+            headers: std::collections::BTreeMap::new(),
+            body: serde_json::Value::Null,
+        };
+
+        let error = super::ReqwestHttpTransport
+            .stream_json(request, &mut |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("invalid provider HTTP method"), "{error}");
+    }
+
+    #[test]
+    fn reqwest_transport_honors_http_request_method() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/v1/models",
+            listener.local_addr().unwrap().port()
+        );
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_bytes = [0_u8; 1024];
+            let read = stream.read(&mut request_bytes).unwrap();
+            let request = String::from_utf8_lossy(&request_bytes[..read]).to_string();
+            let response = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+            request
+        });
+        let request = HttpRequest {
+            method: "GET".to_string(),
+            url,
+            headers: std::collections::BTreeMap::new(),
+            body: serde_json::Value::Null,
+        };
+
+        super::ReqwestHttpTransport
+            .stream_json_cancellable(request, &AgentCancellation::default(), &mut |_| Ok(()))
+            .unwrap();
+        let raw_request = server.join().unwrap();
+
+        assert!(
+            raw_request.starts_with("GET /v1/models HTTP/1.1"),
+            "{raw_request}"
+        );
+    }
+
     struct StalledReader;
 
     impl Read for StalledReader {
@@ -506,6 +662,59 @@ mod tests {
             std::thread::sleep(Duration::from_secs(5));
             Ok(0)
         }
+    }
+
+    #[test]
+    fn reqwest_transport_send_error_sanitizes_credential_url() {
+        let secret = "sk-test-FAKE";
+        let request = HttpRequest {
+            method: "POST".to_string(),
+            url: format!("http://user:password@127.0.0.1:9/v1/responses?api_key={secret}#frag"),
+            headers: std::collections::BTreeMap::new(),
+            body: serde_json::Value::Null,
+        };
+
+        let error = super::ReqwestHttpTransport
+            .stream_json_cancellable(request, &AgentCancellation::default(), &mut |_| Ok(()))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("provider request send failed"), "{error}");
+        assert!(error.contains("http://127.0.0.1:9/v1/responses"), "{error}");
+        assert!(!error.contains(secret), "{error}");
+        assert!(!error.contains("user"), "{error}");
+        assert!(!error.contains("password"), "{error}");
+        assert!(!error.contains("api_key"), "{error}");
+        assert!(!error.contains("frag"), "{error}");
+    }
+
+    #[test]
+    fn provider_error_body_timeout_returns_placeholder_promptly() {
+        let started = Instant::now();
+
+        let body = read_bounded_redacted_response_body_with_limit(
+            StalledReader,
+            1024,
+            Duration::from_millis(100),
+        );
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            body.contains("<failed to read provider error body"),
+            "{body}"
+        );
+        assert!(body.contains("idle timeout"), "{body}");
+    }
+
+    #[test]
+    fn provider_error_body_normal_read_still_returns_text() {
+        let body = read_bounded_redacted_response_body_with_limit(
+            std::io::Cursor::new(b"plain failure body".to_vec()),
+            1024,
+            Duration::from_secs(1),
+        );
+
+        assert_eq!(body, "plain failure body");
     }
 
     #[test]

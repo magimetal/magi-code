@@ -1209,7 +1209,7 @@ impl AgentSession {
             &self.provider_id,
             &self.model,
             &self.system_prompt,
-            request.conversation_items(),
+            request.conversation_items().as_ref(),
         );
         let key = ContextCache::key_for_material(&input_material, &[]);
         let (status, error) = match cache.read(&key) {

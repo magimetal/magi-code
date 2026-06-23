@@ -5,7 +5,10 @@ use crate::{
         error::{ProviderError, retryable_provider_error},
     },
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
 
 const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
 
@@ -63,7 +66,7 @@ pub(super) fn stream_with_transport_parser<T: HttpTransport, P: ProviderStreamPa
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
-    _parser: P,
+    parser: P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     stream_with_transport_attempt_result_with_parser::<T, P>(
@@ -71,6 +74,7 @@ pub(super) fn stream_with_transport_parser<T: HttpTransport, P: ProviderStreamPa
         http_request,
         cancellation,
         semantic_progress_timeout,
+        parser,
         on_event,
     )
     .map_err(|attempt_error| attempt_error.error)
@@ -88,6 +92,7 @@ pub(super) fn stream_with_transport_attempt_result<T: HttpTransport>(
         http_request,
         cancellation,
         semantic_progress_timeout,
+        crate::providers::stream::StreamParser::default(),
         on_event,
     )
 }
@@ -100,9 +105,11 @@ fn stream_with_transport_attempt_result_with_parser<
     http_request: HttpRequest,
     cancellation: &AgentCancellation,
     semantic_progress_timeout: Duration,
+    parser: P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
+    let mut first_attempt_parser = Some(parser);
     for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
         if let Err(error) = cancellation.check() {
             return Err(StreamAttemptError {
@@ -110,7 +117,7 @@ fn stream_with_transport_attempt_result_with_parser<
                 made_semantic_progress: false,
             });
         }
-        let mut parser = P::default();
+        let mut parser = first_attempt_parser.take().unwrap_or_default();
         match stream_attempt(
             transport,
             http_request.clone(),
@@ -262,17 +269,18 @@ pub(super) fn sleep_cancellable(
     }
 }
 
-#[cfg(not(test))]
-fn provider_retry_backoff(attempt: usize) -> Duration {
-    match attempt {
-        1 => Duration::from_millis(250),
-        _ => Duration::from_millis(750),
-    }
-}
+static RETRY_JITTER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(test)]
-fn provider_retry_backoff(_attempt: usize) -> Duration {
-    Duration::from_millis(100)
+fn provider_retry_backoff(attempt: usize) -> Duration {
+    let base_ms: u64 = match attempt {
+        1 => 250,
+        _ => 750,
+    };
+    let bound_ms = base_ms / 5;
+    let span = bound_ms.saturating_mul(2).saturating_add(1);
+    let offset =
+        (RETRY_JITTER_COUNTER.fetch_add(1, Ordering::Relaxed) % span) as i64 - bound_ms as i64;
+    Duration::from_millis((base_ms as i64 + offset).max(1) as u64)
 }
 
 #[cfg(test)]
@@ -280,7 +288,13 @@ mod tests {
     use super::*;
     use crate::providers::stream::StreamParseOutcome;
     use serde_json::Value;
-    use std::collections::BTreeMap;
+    use std::{
+        collections::BTreeMap,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
 
     #[derive(Default)]
     struct ProgressParser;
@@ -303,9 +317,20 @@ mod tests {
     impl HttpTransport for ErrorAfterChunkTransport {
         fn stream_json(
             &self,
-            _request: HttpRequest,
+            request: HttpRequest,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
+            // ponytail: test transport delegates cancellable path; cancellation ceiling is before scripted chunk.
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
             on_chunk("data")?;
             Err(ProviderError::transport("connection reset").into())
         }
@@ -316,9 +341,20 @@ mod tests {
     impl HttpTransport for HttpStatusAfterChunkTransport {
         fn stream_json(
             &self,
-            _request: HttpRequest,
+            request: HttpRequest,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
+            // ponytail: test transport delegates cancellable path; cancellation ceiling is before scripted chunk.
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
             on_chunk("data")?;
             Err(ProviderError::http_status(
                 401,
@@ -337,10 +373,70 @@ mod tests {
     impl HttpTransport for ImmediateErrorTransport {
         fn stream_json(
             &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            // ponytail: test transport delegates cancellable path; cancellation ceiling is before scripted error.
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
             _request: HttpRequest,
+            cancellation: &AgentCancellation,
             _on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
+            cancellation.check()?;
             anyhow::bail!("connection reset")
+        }
+    }
+
+    struct SingleChunkTransport;
+
+    impl HttpTransport for SingleChunkTransport {
+        fn stream_json(
+            &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
+            on_chunk("data")
+        }
+    }
+
+    #[derive(Clone)]
+    struct RecordingParser {
+        used: Arc<AtomicBool>,
+    }
+
+    impl Default for RecordingParser {
+        fn default() -> Self {
+            Self {
+                used: Arc::new(AtomicBool::new(false)),
+            }
+        }
+    }
+
+    impl ProviderStreamParser for RecordingParser {
+        fn push_chunk_outcome(&mut self, _chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+            self.used.store(true, Ordering::SeqCst);
+            Ok(StreamParseOutcome {
+                events: vec![ProviderEvent::Done],
+                semantic_progress: true,
+            })
+        }
+
+        fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+            Ok(Vec::new())
         }
     }
 
@@ -350,6 +446,45 @@ mod tests {
             url: "https://provider.test/v1/chat/completions".to_string(),
             headers: BTreeMap::new(),
             body: Value::Null,
+        }
+    }
+
+    #[test]
+    fn supplied_parser_is_used_for_first_attempt() {
+        let parser = RecordingParser::default();
+        let used = Arc::clone(&parser.used);
+        let mut events = Vec::new();
+
+        stream_with_transport_parser(
+            &SingleChunkTransport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            parser,
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert!(used.load(Ordering::SeqCst));
+        assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn retry_backoff_stays_within_bounded_jitter_range() {
+        for _ in 0..128 {
+            let first = provider_retry_backoff(1);
+            assert!(
+                (Duration::from_millis(200)..=Duration::from_millis(300)).contains(&first),
+                "{first:?}"
+            );
+            let later = provider_retry_backoff(2);
+            assert!(
+                (Duration::from_millis(600)..=Duration::from_millis(900)).contains(&later),
+                "{later:?}"
+            );
         }
     }
 
@@ -364,6 +499,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            ProgressParser,
             &mut |event| {
                 events.push(event);
                 Ok(())
@@ -395,6 +531,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            ProgressParser,
             &mut |_| Ok(()),
         )
         .unwrap_err();
@@ -420,6 +557,7 @@ mod tests {
             request(),
             &AgentCancellation::default(),
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            ProgressParser,
             &mut |_| Ok(()),
         )
         .unwrap_err();

@@ -1,10 +1,10 @@
-use crate::providers::error::ProviderError;
+use crate::providers::{
+    error::ProviderError,
+    sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet, btree_map::Entry},
-};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
@@ -900,34 +900,6 @@ fn response_status(value: &Value) -> Option<&str> {
         })
 }
 
-fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
-    ["\r\n\r\n", "\n\r\n", "\r\n\n", "\n\n"]
-        .into_iter()
-        .filter_map(|boundary| buffer.find(boundary).map(|index| (index, boundary.len())))
-        .min_by_key(|(index, _)| *index)
-}
-
-fn sse_data(raw_event: &str) -> Option<Cow<'_, str>> {
-    let mut lines = raw_event.lines().filter_map(|line| {
-        line.strip_prefix("data:")
-            .map(|payload| Cow::Borrowed(payload.strip_prefix(' ').unwrap_or(payload)))
-    });
-    let first = lines.next()?;
-    let Some(second) = lines.next() else {
-        return Some(first);
-    };
-
-    let mut data = String::with_capacity(first.len() + 1 + second.len());
-    data.push_str(&first);
-    data.push('\n');
-    data.push_str(&second);
-    for line in lines {
-        data.push('\n');
-        data.push_str(&line);
-    }
-    Some(Cow::Owned(data))
-}
-
 fn response_item_key(item: &Value) -> Option<String> {
     item.get("id")
         .and_then(Value::as_str)
@@ -993,15 +965,6 @@ fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
             diagnostic_snippet(text)
         )
     })
-}
-
-fn diagnostic_snippet(text: &str) -> String {
-    let redacted = crate::output::redact_sensitive_text(text);
-    let mut snippet = redacted.chars().take(200).collect::<String>();
-    if redacted.chars().count() > 200 {
-        snippet.push_str("...");
-    }
-    snippet.replace('\n', "\\n")
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
