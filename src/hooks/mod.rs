@@ -83,7 +83,7 @@ impl HookPhase {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HookFailureCategory {
     Exit,
     Timeout,
@@ -179,7 +179,7 @@ impl HookLifecycleRecord {
 
     fn failed(mut self, diagnostic: &HookDiagnostic, elapsed_ms: Option<u128>) -> Self {
         self.status = HookLifecycleStatus::Failed;
-        self.category = Some(diagnostic.category.clone());
+        self.category = Some(diagnostic.category);
         self.policy = diagnostic.policy;
         self.elapsed_ms = elapsed_ms;
         self.message = Some(bounded_lifecycle_message(&diagnostic.sanitized_message()));
@@ -1005,7 +1005,7 @@ impl HookRuntime {
             phase,
             tool_name: call.name.clone(),
             label: label.clone(),
-            category: category.clone(),
+            category,
             policy,
             target_ran,
             message: format!(
@@ -1782,6 +1782,7 @@ fn normalize_affected_path(
     if raw_path.trim().is_empty() || raw_path.chars().count() > MAX_AFFECTED_PATH_CHARS {
         return None;
     }
+    // Runtime cwd is canonical; tests/external callers may pass non-canonical cwd directly.
     let cwd = cwd.canonicalize().ok()?;
     let user_path = Path::new(raw_path);
     let is_absolute = user_path.is_absolute();
@@ -1820,12 +1821,6 @@ fn normalize_write_affected_path(
     allow_absolute_paths: bool,
 ) -> Option<String> {
     let allow_absolute = is_absolute && allow_absolute_paths;
-    if fs::symlink_metadata(candidate)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return None;
-    }
     if let Ok(canonical) = candidate.canonicalize() {
         if !allow_absolute && !canonical.starts_with(cwd) {
             return None;
