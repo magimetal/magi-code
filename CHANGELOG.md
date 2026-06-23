@@ -6,9 +6,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Fixed
-
-- Fixed `skill` tool calls with empty or whitespace-only `reference` values to load the default `SKILL.md` instead of failing validation.
+## [0.39.7] - 2026-06-22
 
 ### Documentation
 
