@@ -233,6 +233,31 @@ struct InitialConversation {
     session_read_diagnostics: Vec<SessionReadDiagnostic>,
 }
 
+struct PreparedInitialRun<'run> {
+    provider_prompt: String,
+    initial_conversation: InitialConversation,
+    base_conversation: Arc<[ProviderConversationItem]>,
+    prompt_cache_key: Option<String>,
+    initial_request: ProviderRequest,
+    initial_context_projection: Option<ContextTokenCount>,
+    request_projection_cache: RequestTokenProjectionCache,
+    session_persistence: SessionPersistence<'run>,
+}
+
+struct PrintTurnState<'run> {
+    base_conversation: Arc<[ProviderConversationItem]>,
+    prompt_cache_key: Option<String>,
+    session_persistence: SessionPersistence<'run>,
+    assistant_chunk_batch: AssistantChunkBatch<'run>,
+    turn_state: AgentTurnState,
+    output: AgentRunOutput,
+    request_projection_cache: RequestTokenProjectionCache,
+    request_sequence: u64,
+    hook_context: HookContextMetadata,
+    herdr_turn: HerdrTurnReporter,
+    title_guard: TitleGenerationGuard,
+}
+
 fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
     matches!(
         invocation_mode,
@@ -248,23 +273,30 @@ fn prompt_cache_key_for_session_id(session_id: &str) -> String {
         .collect()
 }
 
+fn join_title_if_finished(title_handle: &mut Option<std::thread::JoinHandle<()>>) -> bool {
+    if title_handle
+        .as_ref()
+        .is_some_and(std::thread::JoinHandle::is_finished)
+    {
+        let _ = title_handle.take().expect("checked title handle").join();
+        true
+    } else {
+        false
+    }
+}
+
 fn finish_title_generation_for_mode(
     title_handle: &mut Option<std::thread::JoinHandle<()>>,
     invocation_mode: InvocationMode,
 ) {
     match invocation_mode {
         InvocationMode::Print => {
-            if let Some(handle) = title_handle.take() {
-                let _ = handle.join();
+            if !join_title_if_finished(title_handle) {
+                let _ = title_handle.take();
             }
         }
         InvocationMode::Shell | InvocationMode::MissionControl | InvocationMode::Subagent => {
-            if title_handle
-                .as_ref()
-                .is_some_and(|handle| handle.is_finished())
-            {
-                let _ = title_handle.take().expect("checked title handle").join();
-            }
+            join_title_if_finished(title_handle);
         }
     }
 }
@@ -625,10 +657,106 @@ impl AgentSession {
         mut run: AgentRunRequest<'_, '_>,
         steering: Option<AgentSteering>,
     ) -> anyhow::Result<AgentRunOutput> {
-        let steering = steering;
-        let cancellation = run.cancellation;
+        let cancellation = run.cancellation.clone();
         cancellation.check()?;
-        let effective_prompt = if should_expand_prompt_context(run.invocation_mode) {
+
+        let mut prepared = self.prepare_initial_run(&run)?;
+        self.record_initial_user_input_and_cache(&mut prepared, &mut run)?;
+        let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
+        self.emit_initial_user_prompt_and_replay_diagnostics(&mut run, &prepared)?;
+
+        let mut state = self.start_print_turn_state(prepared, &run, title_guard);
+        loop {
+            cancellation.check()?;
+            let (request, request_sequence, request_input_tokens) =
+                self.build_turn_request_and_emit_context_usage(&mut state, &mut run)?;
+
+            let stream_result = self.collect_provider_turn(
+                provider,
+                request,
+                &mut state,
+                &mut run,
+                &cancellation,
+                request_sequence,
+                request_input_tokens,
+            )?;
+            self.run_reasoning_message_hooks(
+                &stream_result.reasoning_summaries,
+                &mut state,
+                &mut run,
+                &cancellation,
+            )?;
+
+            if stream_result.tool_calls.is_empty() {
+                self.complete_assistant_turn_without_tools(
+                    &mut state,
+                    &mut run,
+                    steering.as_ref(),
+                    &cancellation,
+                )?;
+                break;
+            }
+
+            self.run_tool_turn_and_maybe_emit_assistant_complete(
+                stream_result.tool_calls,
+                &mut state,
+                &mut run,
+                &cancellation,
+            )?;
+            cancellation.check()?;
+            inject_steering_update_at_tool_boundary(
+                steering.as_ref(),
+                &mut state.turn_state,
+                &state.session_persistence,
+                &mut run.output_sink,
+            )?;
+        }
+        state.title_guard.finish();
+        Ok(state.output)
+    }
+
+    fn prepare_initial_run<'run, 'sink>(
+        &self,
+        run: &AgentRunRequest<'run, 'sink>,
+    ) -> anyhow::Result<PreparedInitialRun<'run>> {
+        let effective_prompt = self.effective_prompt_for_run(run);
+        let provider_prompt = effective_prompt
+            .as_deref()
+            .unwrap_or(run.prompt)
+            .to_string();
+        let initial_conversation =
+            self.build_initial_conversation(&provider_prompt, run.session)?;
+        let base_conversation =
+            Arc::<[ProviderConversationItem]>::from(initial_conversation.conversation.clone());
+        let prompt_cache_key = run
+            .session
+            .map(|session| prompt_cache_key_for_session_id(session.id()));
+        let initial_request = self.request_from_conversation(
+            initial_conversation.conversation.clone(),
+            None,
+            prompt_cache_key.as_deref(),
+            run.tools,
+        );
+        let request_projection_cache =
+            RequestTokenProjectionCache::new(&self.provider_id, &self.model, &base_conversation);
+        let initial_context_projection = (self.context_budget.enabled
+            || self.context_cache_dir.is_some())
+        .then(|| self.ensure_request_context_fits(request_projection_cache.initial_projection()))
+        .transpose()?;
+        Ok(PreparedInitialRun {
+            provider_prompt,
+            initial_conversation,
+            base_conversation,
+            prompt_cache_key,
+            initial_request,
+            initial_context_projection,
+            request_projection_cache,
+            session_persistence: SessionPersistence::new(run.session, run.cwd),
+        })
+    }
+
+    fn effective_prompt_for_run(&self, run: &AgentRunRequest<'_, '_>) -> Option<String> {
+        should_expand_prompt_context(run.invocation_mode).then(|| {
             run.tools.and_then(|tools| {
                 crate::agent::prompt_injections::expand_prompt_with_context_injections(
                     run.prompt,
@@ -640,47 +768,42 @@ impl AgentSession {
                     },
                 )
             })
-        } else {
-            None
-        };
-        let provider_prompt = effective_prompt.as_deref().unwrap_or(run.prompt);
-        let initial_conversation = self.build_initial_conversation(provider_prompt, run.session)?;
-        let base_conversation =
-            Arc::<[ProviderConversationItem]>::from(initial_conversation.conversation);
-        let prompt_cache_key = run
-            .session
-            .map(|session| prompt_cache_key_for_session_id(session.id()));
-        let initial_request = self.request_from_conversation(
-            base_conversation.iter().cloned().collect(),
-            None,
-            prompt_cache_key.as_deref(),
-            run.tools,
-        );
-        let mut request_projection_cache =
-            RequestTokenProjectionCache::new(&self.provider_id, &self.model, &base_conversation);
-        let initial_context_projection = (self.context_budget.enabled
-            || self.context_cache_dir.is_some())
-        .then(|| self.ensure_request_context_fits(request_projection_cache.initial_projection()))
-        .transpose()?;
-        let mut session_persistence = SessionPersistence::new(run.session, run.cwd);
-        if let Some(initial_context_projection) = initial_context_projection
+        })?
+    }
+
+    fn record_initial_user_input_and_cache(
+        &self,
+        prepared: &mut PreparedInitialRun<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<()> {
+        if let Some(initial_context_projection) = prepared.initial_context_projection
             && let Err(error) = self.record_context_cache(
-                &initial_request,
+                &prepared.initial_request,
                 initial_context_projection.tokens,
                 run.session,
                 run.cwd,
             )
         {
-            session_persistence.warn_once(&mut run.output_sink, &error)?;
+            prepared
+                .session_persistence
+                .warn_once(&mut run.output_sink, &error)?;
         }
-        session_persistence
+        prepared
+            .session_persistence
             .record_required(
                 SessionEventKind::UserInput,
-                json!({"text": provider_prompt}),
+                json!({"text": prepared.provider_prompt}),
             )
             .map_err(|error| {
                 anyhow::anyhow!("failed to persist user input before provider run: {error}")
-            })?;
+            })
+    }
+
+    fn start_title_generation_guard(
+        &self,
+        run: &mut AgentRunRequest<'_, '_>,
+        cancellation: AgentCancellation,
+    ) -> TitleGenerationGuard {
         let mut title_handle = None;
         if let (Some(session), Some(mut job)) = (run.session, run.session_title_job.take())
             && let Ok(metadata) =
@@ -693,8 +816,14 @@ impl AgentSession {
             }
             title_handle = Some(crate::sessions::titles::spawn_background(job));
         }
-        let mut title_guard =
-            TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation.clone());
+        TitleGenerationGuard::new(title_handle, run.invocation_mode, cancellation)
+    }
+
+    fn emit_initial_user_prompt_and_replay_diagnostics(
+        &self,
+        run: &mut AgentRunRequest<'_, '_>,
+        prepared: &PreparedInitialRun<'_>,
+    ) -> anyhow::Result<()> {
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::UserPrompt {
                 text: run.prompt.to_string(),
@@ -702,16 +831,12 @@ impl AgentSession {
         }
         emit_replay_diagnostics(
             &mut run.output_sink,
-            &initial_conversation.session_read_diagnostics,
-        )?;
+            &prepared.initial_conversation.session_read_diagnostics,
+        )
+    }
 
-        let mut herdr_turn = HerdrTurnReporter::start(
-            (!matches!(run.invocation_mode, InvocationMode::Subagent))
-                .then(|| run.herdr_reporter.clone())
-                .flatten(),
-        );
-        let mut output = AgentRunOutput::default();
-        let hook_context = HookContextMetadata {
+    fn build_hook_context(&self, run: &AgentRunRequest<'_, '_>) -> HookContextMetadata {
+        HookContextMetadata {
             session_id: run.session.map(|session| session.id().to_string()),
             session_path: run.session.map(|session| session.path().to_path_buf()),
             provider_id: Some(self.provider_id.clone()),
@@ -721,183 +846,250 @@ impl AgentSession {
             turn_id: None,
             message_id: None,
             subagent: matches!(run.invocation_mode, InvocationMode::Subagent),
-        };
-        // Performance-sensitive: batch assistant_chunk persistence; only replace with proven faster behavior-preserving code.
-        let mut assistant_chunk_batch = AssistantChunkBatch::new(run.session, run.cwd);
-        let mut turn_state = AgentTurnState::default();
-        let mut request_sequence = 0_u64;
-        loop {
-            cancellation.check()?;
-            let request = self.request_from_shared_conversation(
-                Arc::clone(&base_conversation),
-                turn_state.request_items_slice(),
-                run.semantic_progress_timeout,
-                prompt_cache_key.as_deref(),
-                run.tools,
-            );
-            let context_projection = self.ensure_request_context_fits(
-                request_projection_cache.project_turn_items(turn_state.request_items_slice()),
-            )?;
-            let current_request_sequence = request_sequence;
-            request_sequence = request_sequence.saturating_add(1);
-            if let Some(sink) = run.output_sink.as_deref_mut() {
-                sink.output_event(OutputEvent::ContextUsage {
-                    current_tokens: context_projection.tokens,
-                    max_tokens: self.context_budget.max_tokens,
-                    reasoning_tokens: None,
-                    source: context_projection.source,
-                    request_sequence: current_request_sequence,
-                })?;
-            }
-            let stream_result = collect_provider_events(
-                provider,
-                request,
-                ProviderEventCollector {
-                    cancellation: &cancellation,
-                    output_sink: &mut run.output_sink,
-                    output: &mut output,
-                    turn_state: &mut turn_state,
-                    assistant_chunk_batch: &mut assistant_chunk_batch,
-                    session_persistence: &mut session_persistence,
-                    context_budget_max_tokens: self.context_budget.max_tokens,
-                    provider_id: &self.provider_id,
-                    model: &self.model,
-                    request_sequence: current_request_sequence,
-                    request_input_tokens: context_projection.tokens,
-                },
-            )?;
-            let ProviderStreamResult {
-                tool_calls,
-                reasoning_summaries,
-            } = stream_result;
+        }
+    }
 
-            for reasoning_text in &reasoning_summaries {
-                let message_id = format!("reasoning-turn-{}", turn_state.iteration());
-                let hook_outcome = run_message_phase_hooks(
-                    run.hooks,
-                    HookPhase::AfterReasoning,
-                    &message_id,
-                    reasoning_text,
-                    &hook_context
-                        .for_tool_call(format!("turn-{}", turn_state.iteration()), &message_id),
-                    &cancellation,
-                    &mut session_persistence,
-                    &mut run.output_sink,
-                )?;
-                for item in &hook_outcome.context_items {
-                    record_provider_context_item(
-                        &mut session_persistence,
-                        &mut run.output_sink,
-                        item,
-                    )?;
-                }
-                turn_state.append_provider_context_items(hook_outcome.context_items);
-                if let Some(diagnostic) = hook_outcome.failure {
-                    return Err(HookPolicyError::new(diagnostic).into());
-                }
-                cancellation.check()?;
-            }
+    fn start_print_turn_state<'run>(
+        &self,
+        prepared: PreparedInitialRun<'run>,
+        run: &AgentRunRequest<'run, '_>,
+        title_guard: TitleGenerationGuard,
+    ) -> PrintTurnState<'run> {
+        PrintTurnState {
+            base_conversation: prepared.base_conversation,
+            prompt_cache_key: prepared.prompt_cache_key,
+            session_persistence: prepared.session_persistence,
+            assistant_chunk_batch: AssistantChunkBatch::new(run.session, run.cwd),
+            turn_state: AgentTurnState::default(),
+            output: AgentRunOutput::default(),
+            request_projection_cache: prepared.request_projection_cache,
+            request_sequence: 0,
+            hook_context: self.build_hook_context(run),
+            herdr_turn: HerdrTurnReporter::start(
+                (!matches!(run.invocation_mode, InvocationMode::Subagent))
+                    .then(|| run.herdr_reporter.clone())
+                    .flatten(),
+            ),
+            title_guard,
+        }
+    }
 
-            if tool_calls.is_empty() {
-                cancellation.check()?;
-                if let Err(error) = assistant_chunk_batch.flush() {
-                    session_persistence.warn_once(&mut run.output_sink, &error)?;
-                }
-                if let Some(sink) = run.output_sink.as_deref_mut() {
-                    sink.output_event(OutputEvent::AssistantComplete {
-                        text: turn_state.assistant_segment().to_string(),
-                    })?;
-                }
-                if !output.text.is_empty() && output.text.trim().is_empty() {
-                    output.text.clear();
-                } else {
-                    session_persistence.try_record(
-                        SessionEventKind::AssistantOutput,
-                        json!({"text": output.text, "usage": output.usage}),
-                        &mut run.output_sink,
-                    )?;
-                }
-                if !output.text.is_empty() {
-                    let assistant_message_id = format!("assistant-turn-{}", turn_state.iteration());
-                    let hook_outcome = run_message_phase_hooks(
-                        run.hooks,
-                        HookPhase::AfterAssistant,
-                        &assistant_message_id,
-                        &output.text,
-                        &hook_context.for_tool_call(
-                            format!("turn-{}", turn_state.iteration()),
-                            &assistant_message_id,
-                        ),
-                        &cancellation,
-                        &mut session_persistence,
-                        &mut run.output_sink,
-                    )?;
-                    for item in &hook_outcome.context_items {
-                        record_provider_context_item(
-                            &mut session_persistence,
-                            &mut run.output_sink,
-                            item,
-                        )?;
-                    }
-                    turn_state.append_provider_context_items(hook_outcome.context_items);
-                    if let Some(diagnostic) = hook_outcome.failure {
-                        return Err(HookPolicyError::new(diagnostic).into());
-                    }
-                    cancellation.check()?;
-                }
-                if let Some(steering) = steering.as_ref()
-                    && steering.pending_count() > 0
-                    && steering.clear() > 0
-                    && let Some(sink) = run.output_sink.as_deref_mut()
-                {
-                    sink.output_event(OutputEvent::Diagnostic {
-                        level: "info".to_string(),
-                        message: "Steering not injected; no continuation boundary".to_string(),
-                    })?;
-                }
-                herdr_turn.done();
-                break;
-            }
-
-            let tool_turn_assistant_complete = if !turn_state.assistant_segment().trim().is_empty()
-            {
-                turn_state.prepare_tool_turn();
-                if let Err(error) = assistant_chunk_batch.flush() {
-                    session_persistence.warn_once(&mut run.output_sink, &error)?;
-                }
-                Some(turn_state.assistant_segment().to_string())
-            } else {
-                None
-            };
-
-            run_tool_lifecycle(ToolLifecycleRun {
-                tool_calls,
-                tools: run.tools,
-                hooks: run.hooks,
-                herdr_reporter: herdr_turn.reporter(),
-                output_sink: &mut run.output_sink,
-                cancellation: &cancellation,
-                turn_state: &mut turn_state,
-                output: &mut output,
-                session_persistence: &mut session_persistence,
-                hook_context: hook_context.clone(),
+    fn build_turn_request_and_emit_context_usage(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<(ProviderRequest, u64, usize)> {
+        let request = self.request_from_shared_conversation(
+            Arc::clone(&state.base_conversation),
+            state.turn_state.request_items_slice(),
+            run.semantic_progress_timeout,
+            state.prompt_cache_key.as_deref(),
+            run.tools,
+        );
+        let context_projection = self.ensure_request_context_fits(
+            state
+                .request_projection_cache
+                .project_turn_items(state.turn_state.request_items_slice()),
+        )?;
+        let current_request_sequence = state.request_sequence;
+        state.request_sequence = state.request_sequence.saturating_add(1);
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::ContextUsage {
+                current_tokens: context_projection.tokens,
+                max_tokens: self.context_budget.max_tokens,
+                reasoning_tokens: None,
+                source: context_projection.source,
+                request_sequence: current_request_sequence,
             })?;
-            if let Some(text) = tool_turn_assistant_complete
-                && let Some(sink) = run.output_sink.as_deref_mut()
-            {
-                sink.output_event(OutputEvent::AssistantComplete { text })?;
+        }
+        Ok((request, current_request_sequence, context_projection.tokens))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_provider_turn<P: Provider + ?Sized>(
+        &self,
+        provider: &P,
+        request: ProviderRequest,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        cancellation: &AgentCancellation,
+        request_sequence: u64,
+        request_input_tokens: usize,
+    ) -> anyhow::Result<ProviderStreamResult> {
+        collect_provider_events(
+            provider,
+            request,
+            ProviderEventCollector {
+                cancellation,
+                output_sink: &mut run.output_sink,
+                output: &mut state.output,
+                turn_state: &mut state.turn_state,
+                assistant_chunk_batch: &mut state.assistant_chunk_batch,
+                session_persistence: &mut state.session_persistence,
+                context_budget_max_tokens: self.context_budget.max_tokens,
+                provider_id: &self.provider_id,
+                model: &self.model,
+                request_sequence,
+                request_input_tokens,
+            },
+        )
+    }
+
+    fn run_reasoning_message_hooks(
+        &self,
+        reasoning_summaries: &[String],
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<()> {
+        for reasoning_text in reasoning_summaries {
+            let message_id = format!("reasoning-turn-{}", state.turn_state.iteration());
+            let hook_outcome = run_message_phase_hooks(
+                run.hooks,
+                HookPhase::AfterReasoning,
+                &message_id,
+                reasoning_text,
+                &state.hook_context.for_tool_call(
+                    format!("turn-{}", state.turn_state.iteration()),
+                    &message_id,
+                ),
+                cancellation,
+                &mut state.session_persistence,
+                &mut run.output_sink,
+            )?;
+            for item in &hook_outcome.context_items {
+                record_provider_context_item(
+                    &mut state.session_persistence,
+                    &mut run.output_sink,
+                    item,
+                )?;
             }
-            turn_state.finish_tool_iteration();
+            state
+                .turn_state
+                .append_provider_context_items(hook_outcome.context_items);
+            if let Some(diagnostic) = hook_outcome.failure {
+                return Err(HookPolicyError::new(diagnostic).into());
+            }
             cancellation.check()?;
-            inject_steering_update_at_tool_boundary(
-                steering.as_ref(),
-                &mut turn_state,
-                &session_persistence,
+        }
+        Ok(())
+    }
+
+    fn complete_assistant_turn_without_tools(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+        steering: Option<&AgentSteering>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<()> {
+        cancellation.check()?;
+        if let Err(error) = state.assistant_chunk_batch.flush() {
+            state
+                .session_persistence
+                .warn_once(&mut run.output_sink, &error)?;
+        }
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::AssistantComplete {
+                text: state.turn_state.assistant_segment().to_string(),
+            })?;
+        }
+        if !state.output.text.is_empty() && state.output.text.trim().is_empty() {
+            state.output.text.clear();
+        } else {
+            state.session_persistence.try_record(
+                SessionEventKind::AssistantOutput,
+                json!({"text": state.output.text, "usage": state.output.usage}),
                 &mut run.output_sink,
             )?;
         }
-        title_guard.finish();
-        Ok(output)
+        if !state.output.text.is_empty() {
+            let assistant_message_id = format!("assistant-turn-{}", state.turn_state.iteration());
+            let hook_outcome = run_message_phase_hooks(
+                run.hooks,
+                HookPhase::AfterAssistant,
+                &assistant_message_id,
+                &state.output.text,
+                &state.hook_context.for_tool_call(
+                    format!("turn-{}", state.turn_state.iteration()),
+                    &assistant_message_id,
+                ),
+                cancellation,
+                &mut state.session_persistence,
+                &mut run.output_sink,
+            )?;
+            for item in &hook_outcome.context_items {
+                record_provider_context_item(
+                    &mut state.session_persistence,
+                    &mut run.output_sink,
+                    item,
+                )?;
+            }
+            state
+                .turn_state
+                .append_provider_context_items(hook_outcome.context_items);
+            if let Some(diagnostic) = hook_outcome.failure {
+                return Err(HookPolicyError::new(diagnostic).into());
+            }
+            cancellation.check()?;
+        }
+        if let Some(steering) = steering
+            && steering.pending_count() > 0
+            && steering.clear() > 0
+            && let Some(sink) = run.output_sink.as_deref_mut()
+        {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "info".to_string(),
+                message: "Steering not injected; no continuation boundary".to_string(),
+            })?;
+        }
+        state.herdr_turn.done();
+        Ok(())
+    }
+
+    fn prepare_tool_turn_assistant_complete(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &mut AgentRunRequest<'_, '_>,
+    ) -> anyhow::Result<Option<String>> {
+        if state.turn_state.assistant_segment().trim().is_empty() {
+            return Ok(None);
+        }
+        state.turn_state.prepare_tool_turn();
+        if let Err(error) = state.assistant_chunk_batch.flush() {
+            state
+                .session_persistence
+                .warn_once(&mut run.output_sink, &error)?;
+        }
+        Ok(Some(state.turn_state.assistant_segment().to_string()))
+    }
+
+    fn run_tool_turn_and_maybe_emit_assistant_complete<'run, 'sink>(
+        &self,
+        tool_calls: Vec<ToolCall>,
+        state: &mut PrintTurnState<'run>,
+        run: &mut AgentRunRequest<'run, 'sink>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<()> {
+        let tool_turn_assistant_complete = self.prepare_tool_turn_assistant_complete(state, run)?;
+        run_tool_lifecycle(ToolLifecycleRun {
+            tool_calls,
+            tools: run.tools,
+            hooks: run.hooks,
+            herdr_reporter: state.herdr_turn.reporter(),
+            output_sink: &mut run.output_sink,
+            cancellation,
+            turn_state: &mut state.turn_state,
+            output: &mut state.output,
+            session_persistence: &mut state.session_persistence,
+            hook_context: state.hook_context.clone(),
+        })?;
+        if let Some(text) = tool_turn_assistant_complete
+            && let Some(sink) = run.output_sink.as_deref_mut()
+        {
+            sink.output_event(OutputEvent::AssistantComplete { text })?;
+        }
+        state.turn_state.finish_tool_iteration();
+        Ok(())
     }
 
     fn build_initial_conversation(
