@@ -560,7 +560,7 @@ pub(super) fn run_message_phase_hooks(
     })
 }
 
-pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
+pub(super) struct ToolLifecycleRun<'a, 'sink, 'session, 'run> {
     pub(super) tool_calls: Vec<ToolCall>,
     pub(super) tools: Option<&'run ToolRuntime>,
     pub(super) hooks: Option<&'run HookRuntime>,
@@ -569,11 +569,11 @@ pub(super) struct ToolLifecycleRun<'a, 'sink, 'run> {
     pub(super) cancellation: &'a AgentCancellation,
     pub(super) turn_state: &'a mut AgentTurnState,
     pub(super) output: &'a mut AgentRunOutput,
-    pub(super) session_persistence: &'a mut SessionPersistence<'run>,
+    pub(super) session_persistence: &'a mut SessionPersistence<'session>,
     pub(super) hook_context: HookContextMetadata,
 }
 
-pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_>) -> anyhow::Result<()> {
+pub(super) fn run_tool_lifecycle(run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
     for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
