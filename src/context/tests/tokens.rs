@@ -92,3 +92,168 @@ fn context_tokenizer_counts_request_item_variants_without_panic() {
     );
     assert!(text_projection.tokens > 0);
 }
+
+#[test]
+fn token_estimators_traverse_all_conversation_item_variants() {
+    let items = branch_complete_token_fixture();
+    let request = ProviderRequest::from_conversation("gpt-5.5", items.clone());
+
+    let fallback = project_provider_request_input_tokens("local-ai", &request);
+    let tokenizer =
+        project_provider_request_input_tokens(crate::providers::OPENAI_CODEX_PROVIDER, &request);
+
+    assert_eq!(fallback.source, ContextUsageSource::FallbackEstimate);
+    assert_eq!(fallback.tokens, manual_old_fallback_tokens(&items));
+    assert_eq!(
+        fallback.tokens,
+        estimate_provider_request_input_tokens(&request)
+    );
+    assert_eq!(tokenizer.source, ContextUsageSource::TokenizerEstimate);
+    assert!(tokenizer.tokens > 0);
+}
+
+fn branch_complete_token_fixture() -> Vec<ProviderConversationItem> {
+    vec![
+        ProviderConversationItem::Message(ChatMessage::user("message content")),
+        ProviderConversationItem::ToolResult(ProviderToolResult {
+            call_id: "call_tool".to_string(),
+            tool_name: "read".to_string(),
+            success: true,
+            output: "tool output".to_string(),
+        }),
+        ProviderConversationItem::LegacyReplayNote {
+            event_type: "legacy_note".to_string(),
+            content: "legacy content".to_string(),
+        },
+        ProviderConversationItem::ResponseItem(json!({
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "bash",
+            "arguments": {"cmd": "echo hi", "flags": ["-n"]}
+        })),
+        ProviderConversationItem::ResponseItem(json!({
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": {"text": "done", "code": 0}
+        })),
+        ProviderConversationItem::ResponseItem(json!({
+            "type": "reasoning",
+            "summary": [{"text": "summary"}],
+            "content": "reasoning content"
+        })),
+        ProviderConversationItem::ResponseItem(json!({
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "hello"}],
+            "tool_calls": [{"id": "call_2", "name": "read"}],
+            "tool_call_id": "call_2"
+        })),
+        ProviderConversationItem::ResponseItem(json!({
+            "opaque": {"nested": [true, null, 7]}
+        })),
+    ]
+}
+
+fn manual_old_fallback_tokens(items: &[ProviderConversationItem]) -> usize {
+    items
+        .iter()
+        .map(|item| match item {
+            ProviderConversationItem::Message(message) => {
+                estimate_text_tokens(&message.content) + 4
+            }
+            ProviderConversationItem::ResponseItem(value) => manual_response_item_tokens(value) + 4,
+            ProviderConversationItem::ToolResult(result) => {
+                estimate_text_tokens(&result.call_id)
+                    + estimate_text_tokens(&result.tool_name)
+                    + estimate_text_tokens(&result.output)
+                    + 4
+            }
+            ProviderConversationItem::LegacyReplayNote {
+                event_type,
+                content,
+            } => estimate_text_tokens(event_type) + estimate_text_tokens(content) + 4,
+        })
+        .sum()
+}
+
+fn manual_json_value_tokens(value: &Value) -> usize {
+    match value {
+        Value::String(text) => estimate_text_tokens(text),
+        Value::Array(items) => items
+            .iter()
+            .map(manual_json_value_tokens)
+            .sum::<usize>()
+            .max(1),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| estimate_text_tokens(key) + manual_json_value_tokens(value))
+            .sum::<usize>()
+            .max(1),
+        Value::Null => 1,
+        other => estimate_text_tokens(&other.to_string()),
+    }
+}
+
+fn manual_response_item_tokens(item: &Value) -> usize {
+    match item.get("type").and_then(Value::as_str) {
+        Some("function_call") => {
+            estimate_text_tokens("function_call")
+                + item
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .map(estimate_text_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(estimate_text_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("arguments")
+                    .map(manual_json_value_tokens)
+                    .unwrap_or(0)
+        }
+        Some("function_call_output") => {
+            estimate_text_tokens("function_call_output")
+                + item
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .map(estimate_text_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("output")
+                    .map(manual_json_value_tokens)
+                    .unwrap_or(0)
+        }
+        Some("reasoning") => {
+            estimate_text_tokens("reasoning")
+                + item
+                    .get("summary")
+                    .map(manual_json_value_tokens)
+                    .unwrap_or(0)
+                + item
+                    .get("content")
+                    .map(manual_json_value_tokens)
+                    .unwrap_or(0)
+        }
+        _ => {
+            if let Some(role) = item.get("role").and_then(Value::as_str) {
+                estimate_text_tokens(role)
+                    + item
+                        .get("content")
+                        .map(manual_json_value_tokens)
+                        .unwrap_or(0)
+                    + item
+                        .get("tool_calls")
+                        .map(manual_json_value_tokens)
+                        .unwrap_or(0)
+                    + item
+                        .get("tool_call_id")
+                        .and_then(Value::as_str)
+                        .map(estimate_text_tokens)
+                        .unwrap_or(0)
+            } else {
+                estimate_text_tokens(&item.to_string())
+            }
+        }
+    }
+}

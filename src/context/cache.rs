@@ -1,9 +1,9 @@
+use super::canonical_json;
 use crate::{
-    hex::lower_hex, persistence::atomic_write, providers::ChatMessage,
+    hash::stable_hash, hex::lower_hex, persistence::atomic_write, providers::ChatMessage,
     providers::ProviderConversationItem,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -211,17 +211,4 @@ fn push_material_field(data: &mut String, key: &str, value: &str) {
     data.push(':');
     data.push_str(value);
     data.push('\n');
-}
-
-fn canonical_json(value: &Value) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
-}
-
-fn stable_hash(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf29ce484222325_u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
 }
