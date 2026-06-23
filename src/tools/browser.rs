@@ -81,8 +81,16 @@ impl TempScriptDir {
     fn create(script: &str) -> anyhow::Result<Self> {
         let dir = std::env::temp_dir().join(format!("magi-code-browser-{}", Uuid::new_v4()));
         fs::create_dir(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        }
         let script_path = dir.join("output.js");
-        fs::write(&script_path, script)?;
+        if let Err(error) = fs::write(&script_path, script) {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(error.into());
+        }
         Ok(Self {
             dir,
             script: script_path,
@@ -128,6 +136,10 @@ impl ToolRuntime {
         let built = build_command(&parsed, &browser_name)?;
         cancellation.check()?;
         let temp = TempScriptDir::create(&built.script)?;
+        let _operation_lock = self
+            .browser_operation_lock
+            .lock()
+            .expect("browser operation mutex poisoned");
         let mut result = self.run_dev_browser(
             dev_browser_bin,
             &browser_name,
@@ -440,20 +452,23 @@ fn build_dev_browser_args(
     args
 }
 
-fn tokenize_command(input: &str) -> Vec<String> {
+fn tokenize_command(input: &str) -> anyhow::Result<Vec<String>> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut escaped = false;
+    let mut token_started = false;
 
     for character in input.trim().chars() {
         if escaped {
             current.push(character);
             escaped = false;
+            token_started = true;
             continue;
         }
         if character == '\\' && quote != Some('\'') {
             escaped = true;
+            token_started = true;
             continue;
         }
         if let Some(active_quote) = quote {
@@ -462,31 +477,38 @@ fn tokenize_command(input: &str) -> Vec<String> {
             } else {
                 current.push(character);
             }
+            token_started = true;
             continue;
         }
         if character == '"' || character == '\'' {
             quote = Some(character);
+            token_started = true;
             continue;
         }
         if character.is_whitespace() {
-            if !current.is_empty() {
+            if token_started {
                 tokens.push(std::mem::take(&mut current));
+                token_started = false;
             }
             continue;
         }
         current.push(character);
+        token_started = true;
     }
     if escaped {
         current.push('\\');
     }
-    if !current.is_empty() {
+    if quote.is_some() {
+        anyhow::bail!("unmatched quote in browser command argument");
+    }
+    if token_started {
         tokens.push(current);
     }
-    tokens
+    Ok(tokens)
 }
 
 fn parse_command(command: &str) -> anyhow::Result<ParsedBrowserCommand> {
-    let tokens = tokenize_command(command);
+    let tokens = tokenize_command(command)?;
     let Some((action, args)) = tokens.split_first() else {
         anyhow::bail!("Browser command cannot be empty");
     };
@@ -627,6 +649,7 @@ fn build_scroll_script(args: &[String]) -> anyhow::Result<String> {
     }
     let pixels = args.get(1).map_or(Ok(500_u64), |value| {
         parse_positive_integer(value, "Scroll pixels must be a positive integer")
+            .map(|pixels| pixels.min(i32::MAX as u64))
     })?;
     Ok(format!(
         "const page = await browser.getPage({page});\nconst position = await page.evaluate(({{ direction, pixels }}) => {{\n  let x = 0;\n  let y = 0;\n\n  if (direction === \"down\") y = pixels;\n  if (direction === \"up\") y = -pixels;\n  if (direction === \"right\") x = pixels;\n  if (direction === \"left\") x = -pixels;\n\n  window.scrollBy(x, y);\n  return {{ x: window.scrollX, y: window.scrollY }};\n}}, {{ direction: {direction}, pixels: {pixels} }});\nconsole.log(JSON.stringify(position, null, 2));",
@@ -676,7 +699,8 @@ fn build_get_script(args: &[String]) -> anyhow::Result<String> {
 fn build_wait_script(args: &[String]) -> anyhow::Result<String> {
     expect_arg_count(args, &[1], "Usage: wait <@ref|ms>")?;
     if args[0].chars().all(|character| character.is_ascii_digit()) {
-        let ms = parse_positive_integer(&args[0], "Wait milliseconds must be a positive integer")?;
+        let ms = parse_positive_integer(&args[0], "Wait milliseconds must be a positive integer")?
+            .min(BROWSER_TIMEOUT_SECS * 1000);
         return Ok(format!(
             "const page = await browser.getPage({page});\nawait page.waitForTimeout({ms});\nconsole.log({message});",
             page = json_string(PAGE_NAME),
@@ -800,14 +824,38 @@ mod tests {
         let defaulted = defaulted.validate().unwrap();
         assert_eq!(defaulted.mode, None);
 
+        let connect_with_url: BrowserArgs = serde_json::from_value(
+            json!({"command":"snapshot", "mode":"connect", "connectUrl":"http://localhost:9222"}),
+        )
+        .unwrap();
+        assert!(connect_with_url.validate().is_ok());
+
         let connect_without_mode: BrowserArgs = serde_json::from_value(
             json!({"command":"snapshot", "connectUrl":"http://localhost:9222"}),
         )
         .unwrap();
         assert!(connect_without_mode.validate().is_err());
 
+        let connect_without_url: BrowserArgs =
+            serde_json::from_value(json!({"command":"snapshot", "mode":"connect"})).unwrap();
+        assert_eq!(
+            connect_without_url.validate().unwrap_err().to_string(),
+            "connectUrl is required when mode is 'connect'"
+        );
+
+        for connect_url in ["--flag", "http:///path", "ftp://localhost:21"] {
+            let invalid: BrowserArgs = serde_json::from_value(
+                json!({"command":"snapshot", "mode":"connect", "connectUrl":connect_url}),
+            )
+            .unwrap();
+            assert_eq!(
+                invalid.validate().unwrap_err().to_string(),
+                "connectUrl must be an http(s) or ws(s) URL with a host"
+            );
+        }
+
         let ignore_with_connect: BrowserArgs = serde_json::from_value(
-            json!({"command":"snapshot", "mode":"connect", "ignoreHttpsErrors":true}),
+            json!({"command":"snapshot", "mode":"connect", "connectUrl":"ws://localhost:9222", "ignoreHttpsErrors":true}),
         )
         .unwrap();
         assert!(ignore_with_connect.validate().is_err());
@@ -860,10 +908,22 @@ mod tests {
         let typed = parse_command("type e12 'single quoted'").unwrap();
         let built = build_command(&typed, "magi-code-browser-test").unwrap();
         assert!(built.script.contains("single quoted"));
+
+        let empty = parse_command("fill @e12 \"\"").unwrap();
+        assert_eq!(empty.args, vec!["@e12".to_string(), String::new()]);
+        let built = build_command(&empty, "magi-code-browser-test").unwrap();
+        assert!(built.script.contains("fill(\"\")"));
     }
 
     #[test]
     fn parser_rejects_malformed_commands() {
+        assert_eq!(
+            parse_command("fill @e12 \"unterminated")
+                .unwrap_err()
+                .to_string(),
+            "unmatched quote in browser command argument"
+        );
+
         for command in [
             "snapshot foo",
             "close now",
@@ -895,6 +955,35 @@ mod tests {
         let parsed = parse_command("fill @e1 \"a\\\"; throw new Error()\"").unwrap();
         let built = build_command(&parsed, "magi-code-browser-test").unwrap();
         assert!(built.script.contains(r#""a\"; throw new Error()""#));
+    }
+
+    #[test]
+    fn generated_scripts_clamp_numeric_args() {
+        let wait = parse_command("wait 999999999999").unwrap();
+        let built = build_command(&wait, "magi-code-browser-test").unwrap();
+        let max_wait_ms = BROWSER_TIMEOUT_SECS * 1000;
+        assert!(
+            built
+                .script
+                .contains(&format!("waitForTimeout({max_wait_ms})"))
+        );
+        assert!(built.script.contains(&format!("Waited {max_wait_ms}ms")));
+
+        let scroll = parse_command("scroll down 999999999999").unwrap();
+        let built = build_command(&scroll, "magi-code-browser-test").unwrap();
+        assert!(built.script.contains(&format!("pixels: {}", i32::MAX)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn temp_script_dir_uses_restrictive_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempScriptDir::create("console.log('ok');").unwrap();
+        let mode = fs::metadata(&temp.dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        assert!(temp.script_path().exists());
+        assert!(temp.cleanup().is_none());
     }
 
     #[cfg(unix)]
@@ -1091,7 +1180,7 @@ mod tests {
         let order = fs::read_to_string(log).unwrap();
         assert_eq!(
             order.lines().collect::<Vec<_>>(),
-            vec!["start", "start", "end", "end"]
+            vec!["start", "end", "start", "end"]
         );
     }
 

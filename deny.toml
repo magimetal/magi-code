@@ -25,7 +25,16 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.8
-exceptions = []
+exceptions = [
+  { crate = "ratatui-comfy-tabs@0.5.10", allow = ["LicenseRef-SA-PS-DA"] }, # Crate embeds LICENSE.md: Source-Available/Protected-Source — Distribution Allowed, non-SPDX.
+]
+
+[[licenses.clarify]]
+crate = "ratatui-comfy-tabs@0.5.10"
+expression = "LicenseRef-SA-PS-DA"
+license-files = [
+  { path = "LICENSE.md", hash = 0x1268f3e7 },
+]
 
 [licenses.private]
 # magi-code is marked publish=false and uses a custom owner-retained license;

@@ -17,12 +17,24 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed Git porcelain parser using line-based format; now uses NUL-delimited `-z` records for correctness with exotic filenames and renames.
 - Fixed Git timeout cleanup silently ignoring process-group kill failures.
 - Fixed TUI leaving terminal in raw/alt-screen mode on panic; panic hook now restores terminal state.
+- Hardened `src/tools` audit findings across `view_image`, `browser`, and Exa search tools: bounded image/Exa reads, image magic-byte validation, custom Responses routing, cancellation checks, serialized browser subprocess operations, stricter browser argument parsing, secure temp script directories, response caps, and HTTP client reuse.
+- Clarified dependency/CI audit outcomes with ratatui-comfy-tabs license allowance, documented accepted AWS-LC/rustls build-chain risk, and eval-crate CI verification.
+- Fixed skill discovery audit findings: CRLF line endings no longer silently strip frontmatter metadata, same-root duplicate skill names now emit a diagnostic instead of silently overwriting, missing home directory no longer falls back to CWD-relative legacy skills, skill file size validation now reads from the same file handle to close a TOCTOU gap, and shallow discovery no longer issues redundant `exists()` syscalls.
+- Fixed `parallel_subagents` reliability and safety edge cases: parent cancellation and worker setup failures now cancel and drain child workers before returning, provider-visible subagent output serializes display paths lossily instead of hiding serialization failures, profile discovery rejects symlinked roots, and truncation respects tiny character limits.
+- Fixed shell cwd-scope preflight hardening for newline-separated commands and embedded option/assignment path escapes.
+- Fixed interactive OpenAI Codex login cleanup so non-success worker paths cancel, close manual input, and join before returning.
 
 ### Changed
 
 - Documented fire-and-forget contract for ephemeral helper threads (git refresh, model catalog, browser opener, update check).
 - Cached help text with `LazyLock` to avoid rebuilding on every mouse wheel event.
 - Added `--locked` to CI Cargo commands for reproducible builds.
+- Changed skill frontmatter storage from `serde_json::Value` to plain `String` to match actual parser behavior, and stripped full skill bodies from stable TUI session config (metadata-only) to reduce resident memory in long-running sessions.
+- Refactored shell auth and compaction helpers into focused modules while preserving public shell APIs.
+
+### Documentation
+
+- Added tools audit remediation plan documenting verified finding coverage and intentional exclusions.
 
 ## [0.39.8] - 2026-06-23
 

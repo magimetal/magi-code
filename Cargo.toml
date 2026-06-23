@@ -31,6 +31,9 @@ dirs = "6.0"
 serde = { version = "1.0", features = ["derive"] }
 schemars = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# reqwest 0.13's `rustls` feature selects aws-lc-rs. `rustls-no-provider`
+# avoids that native chain, but requires installing a rustls CryptoProvider before
+# any Client construction; keep built-in provider to avoid runtime TLS panics.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "rustls"] }
 regex = "1.10"
 sha2 = "0.11"

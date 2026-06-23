@@ -86,12 +86,14 @@ impl ToolRuntime {
                     .map(|runner| runner(arguments, context))
                     .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured"))
             }
-            ToolCapability::WebSearch => {
-                self.web_search(serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?)
-            }
-            ToolCapability::CodeSearch => {
-                self.code_search(serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?)
-            }
+            ToolCapability::WebSearch => self.web_search(
+                serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
+            ToolCapability::CodeSearch => self.code_search(
+                serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
         }
     }
 
