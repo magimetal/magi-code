@@ -164,17 +164,42 @@ impl BrowserArgs {
         if let Some(connect_url) = self.connect_url.take() {
             let connect_url = connect_url.trim().to_string();
             if !connect_url.is_empty() {
+                validate_browser_connect_url(&connect_url)?;
                 self.connect_url = Some(connect_url);
             }
         }
         if self.connect_url.is_some() && self.mode != Some(BrowserModeArg::Connect) {
             anyhow::bail!("connectUrl requires mode \"connect\"");
         }
+        if self.mode == Some(BrowserModeArg::Connect) && self.connect_url.is_none() {
+            anyhow::bail!("connectUrl is required when mode is 'connect'");
+        }
         if self.mode == Some(BrowserModeArg::Connect) && self.ignore_https_errors.is_some() {
             anyhow::bail!("ignoreHttpsErrors cannot be used with mode \"connect\"");
         }
         Ok(self)
     }
+}
+
+fn validate_browser_connect_url(url: &str) -> anyhow::Result<()> {
+    if url.starts_with('-') {
+        anyhow::bail!("connectUrl must be an http(s) or ws(s) URL with a host");
+    }
+    if url.contains("://") {
+        let after_scheme = url.split_once("://").unwrap().1;
+        if after_scheme.starts_with('/') || after_scheme.starts_with('?') || after_scheme.is_empty()
+        {
+            anyhow::bail!("connectUrl must be an http(s) or ws(s) URL with a host");
+        }
+    }
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| anyhow::anyhow!("connectUrl must be an http(s) or ws(s) URL with a host"))?;
+    if !matches!(parsed.scheme(), "http" | "https" | "ws" | "wss")
+        || parsed.host_str().map(|h| h.is_empty()).unwrap_or(true)
+    {
+        anyhow::bail!("connectUrl must be an http(s) or ws(s) URL with a host");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]

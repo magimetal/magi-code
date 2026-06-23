@@ -22,9 +22,9 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
+    io::{BufReader, Read},
     path::Path,
-    sync::mpsc,
+    sync::{OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -52,6 +52,7 @@ enum VisionProvider {
     OpenAiCompatible {
         base_url: String,
         api_key: Option<String>,
+        use_responses_endpoint: bool,
     },
     OpenAiCodex {
         access_token: String,
@@ -104,28 +105,10 @@ impl ToolRuntime {
             &args.path,
             ExistingPathPolicy::view_image(self.view_image_absolute_paths),
         )?;
-        let media_type = media_type_for_path(&path)?;
-        let metadata = fs::metadata(&path)
-            .with_context(|| format!("failed to read image metadata for '{}'", path.display()))?;
-        if !metadata.is_file() {
-            anyhow::bail!("view_image path '{}' is not a regular file", path.display());
-        }
-        if metadata.len() > max_image_bytes {
-            anyhow::bail!(
-                "image '{}' is {} bytes, exceeding tools.view_image.max_image_bytes={max_image_bytes}",
-                path.display(),
-                metadata.len()
-            );
-        }
-        let bytes = fs::read(&path)
-            .with_context(|| format!("failed to read image '{}'", path.display()))?;
-        if bytes.len() as u64 > max_image_bytes {
-            anyhow::bail!(
-                "image '{}' is {} bytes after read, exceeding tools.view_image.max_image_bytes={max_image_bytes}",
-                path.display(),
-                bytes.len()
-            );
-        }
+        let image_format = image_format_for_path(&path)?;
+        let media_type = image_format.media_type();
+        let bytes = read_bounded_image_bytes(&path, max_image_bytes)?;
+        validate_image_magic_bytes_for_path(&path, &bytes, image_format)?;
         let base64 = STANDARD.encode(&bytes);
         let request = build_vision_request(
             &config,
@@ -136,9 +119,16 @@ impl ToolRuntime {
         );
         let text = http.post_json(request, cancellation)?;
         let response = match &config.provider_kind {
-            VisionProvider::OpenAiCompatible { .. } => {
+            VisionProvider::OpenAiCompatible {
+                use_responses_endpoint,
+                ..
+            } => {
                 let value = serde_json::from_str(&text)?;
-                parse_openai_compatible_response(&value)?
+                if *use_responses_endpoint {
+                    parse_responses_response(&value)?
+                } else {
+                    parse_openai_compatible_response(&value)?
+                }
             }
             VisionProvider::OpenAiCodex { .. } => parse_codex_sse_response(&text)?,
             VisionProvider::OpenAiResponses { .. } => {
@@ -279,6 +269,7 @@ impl ToolRuntime {
             provider_kind: VisionProvider::OpenAiCompatible {
                 base_url: custom.base_url.trim_end_matches('/').to_string(),
                 api_key,
+                use_responses_endpoint: custom.use_responses_endpoint,
             },
         })
     }
@@ -369,10 +360,27 @@ fn build_vision_request(
     base64: &str,
 ) -> VisionHttpRequest {
     match &config.provider_kind {
-        VisionProvider::OpenAiCompatible { base_url, api_key } => {
+        VisionProvider::OpenAiCompatible {
+            base_url,
+            api_key,
+            use_responses_endpoint,
+        } => {
             let mut headers = json_headers();
             if let Some(api_key) = api_key {
                 headers.insert("authorization".to_string(), format!("Bearer {api_key}"));
+            }
+            if *use_responses_endpoint {
+                return VisionHttpRequest {
+                    url: format!("{base_url}/responses"),
+                    headers,
+                    body: responses_view_image_body(
+                        &config.model,
+                        system_prompt,
+                        prompt,
+                        media_type,
+                        base64,
+                    ),
+                };
             }
             VisionHttpRequest {
                 url: format!("{base_url}/chat/completions"),
@@ -407,15 +415,13 @@ fn build_vision_request(
             VisionHttpRequest {
                 url: responses_url.clone(),
                 headers,
-                body: json!({
-                    "model": config.model,
-                    "stream": false,
-                    "instructions": system_prompt,
-                    "input": [{"role": "user", "content": [
-                        {"type": "input_text", "text": prompt},
-                        {"type": "input_image", "image_url": format!("data:{media_type};base64,{base64}")}
-                    ]}]
-                }),
+                body: responses_view_image_body(
+                    &config.model,
+                    system_prompt,
+                    prompt,
+                    media_type,
+                    base64,
+                ),
             }
         }
         VisionProvider::ClaudeCode { auth } => {
@@ -484,6 +490,24 @@ fn codex_view_image_body(
     })
 }
 
+fn responses_view_image_body(
+    model: &str,
+    system_prompt: &str,
+    prompt: &str,
+    media_type: &str,
+    base64: &str,
+) -> Value {
+    json!({
+        "model": model,
+        "stream": false,
+        "instructions": system_prompt,
+        "input": [{"role": "user", "content": [
+            {"type": "input_text", "text": prompt},
+            {"type": "input_image", "image_url": format!("data:{media_type};base64,{base64}")}
+        ]}]
+    })
+}
+
 fn json_headers() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("accept".to_string(), "application/json".to_string()),
@@ -518,10 +542,7 @@ fn post_json(
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<String> {
     cancellation.check()?;
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(VISION_CONNECT_TIMEOUT)
-        .timeout(VISION_HTTP_IDLE_TIMEOUT)
-        .build()?;
+    let client = vision_http_client()?;
     let mut builder = client.post(&request.url);
     for (name, value) in request.headers {
         builder = builder.header(name, value);
@@ -558,6 +579,20 @@ fn post_json(
         );
     }
     Ok(text)
+}
+
+fn vision_http_client() -> anyhow::Result<&'static reqwest::blocking::Client> {
+    static CLIENT: OnceLock<anyhow::Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .connect_timeout(VISION_CONNECT_TIMEOUT)
+                .timeout(VISION_HTTP_IDLE_TIMEOUT)
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!(error.clone()))
 }
 
 fn run_cancellable<T, F>(
@@ -663,6 +698,95 @@ fn sanitize_url(url: &str) -> String {
     parsed.to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl ImageFormat {
+    fn media_type(&self) -> &'static str {
+        match self {
+            ImageFormat::Png => "image/png",
+            ImageFormat::Jpeg => "image/jpeg",
+            ImageFormat::Gif => "image/gif",
+            ImageFormat::Webp => "image/webp",
+        }
+    }
+}
+
+fn image_format_for_path(path: &Path) -> anyhow::Result<ImageFormat> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => Ok(ImageFormat::Png),
+        "jpg" | "jpeg" => Ok(ImageFormat::Jpeg),
+        "gif" => Ok(ImageFormat::Gif),
+        "webp" => Ok(ImageFormat::Webp),
+        _ => anyhow::bail!("unsupported image type; expected png, jpg, jpeg, gif, or webp"),
+    }
+}
+
+fn read_bounded_image_bytes(path: &Path, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
+    let file = fs::File::open(path)
+        .with_context(|| format!("failed to open image file '{}'", path.display()))?;
+    let metadata = file
+        .metadata()
+        .with_context(|| format!("failed to read image metadata for '{}'", path.display()))?;
+    if !metadata.is_file() {
+        anyhow::bail!("image path must be a regular file: {}", path.display());
+    }
+    let read_limit = max_bytes.saturating_add(1);
+    if metadata.len() > read_limit {
+        anyhow::bail!(
+            "image file is {} bytes, exceeding configured maximum of {} bytes",
+            metadata.len(),
+            max_bytes
+        );
+    }
+
+    let mut reader = BufReader::new(file).take(read_limit);
+    let mut bytes = Vec::new();
+    reader
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("failed to read image file '{}'", path.display()))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
+        anyhow::bail!(
+            "image file is {} bytes, exceeding configured maximum of {} bytes",
+            bytes.len(),
+            max_bytes
+        );
+    }
+    Ok(bytes)
+}
+
+fn validate_image_magic_bytes_for_path(
+    path: &Path,
+    bytes: &[u8],
+    expected: ImageFormat,
+) -> anyhow::Result<()> {
+    let matches = match expected {
+        ImageFormat::Png => bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+        ImageFormat::Jpeg => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        ImageFormat::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        ImageFormat::Webp => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+    };
+    if !matches {
+        anyhow::bail!(
+            "file extension '{}' does not match file content (expected {} image data)",
+            path.extension().and_then(|e| e.to_str()).unwrap_or("?"),
+            expected.media_type()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn media_type_for_path(path: &Path) -> anyhow::Result<&'static str> {
     let extension = path
         .extension()
@@ -752,12 +876,14 @@ fn truncate_utf8_response(text: &str) -> (String, bool) {
     if text.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES {
         return (text.to_string(), false);
     }
-    let mut end = VIEW_IMAGE_RESPONSE_MAX_BYTES;
+    const MARKER: &str = "\n\n[view_image response truncated at 65536 bytes]";
+    let cap = VIEW_IMAGE_RESPONSE_MAX_BYTES.saturating_sub(MARKER.len());
+    let mut end = cap;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
     let mut truncated = text[..end].to_string();
-    truncated.push_str("\n\n[view_image response truncated at 65536 bytes]");
+    truncated.push_str(MARKER);
     (truncated, true)
 }
 
@@ -780,6 +906,8 @@ mod tests {
         sync::{Arc, Mutex, mpsc},
         time::{Duration, Instant},
     };
+
+    const PNG_BYTES: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     #[derive(Default)]
     struct FakeVisionHttpClient {
@@ -831,17 +959,30 @@ mod tests {
             },
         )
         .unwrap();
-        runtime.view_image_custom_providers = BTreeMap::from([(
-            "local-vision".to_string(),
-            CustomProviderConfig {
-                label: "Local Vision".to_string(),
-                base_url: "http://localhost:11434/v1".to_string(),
-                api_key_env_var: None,
-                models_dev_provider: None,
-                use_responses_endpoint: false,
-                extra_models: Vec::new(),
-            },
-        )]);
+        runtime.view_image_custom_providers = BTreeMap::from([
+            (
+                "local-vision".to_string(),
+                CustomProviderConfig {
+                    label: "Local Vision".to_string(),
+                    base_url: "http://localhost:11434/v1".to_string(),
+                    api_key_env_var: None,
+                    models_dev_provider: None,
+                    use_responses_endpoint: false,
+                    extra_models: Vec::new(),
+                },
+            ),
+            (
+                "local-responses".to_string(),
+                CustomProviderConfig {
+                    label: "Local Responses".to_string(),
+                    base_url: "http://localhost:11434/v1".to_string(),
+                    api_key_env_var: None,
+                    models_dev_provider: None,
+                    use_responses_endpoint: true,
+                    extra_models: Vec::new(),
+                },
+            ),
+        ]);
         runtime
     }
 
@@ -904,6 +1045,48 @@ mod tests {
             "image/webp"
         );
         assert!(media_type_for_path(Path::new("a.txt")).is_err());
+    }
+
+    #[test]
+    fn read_bounded_image_bytes_rejects_oversized_file() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("big.png");
+        let mut content = PNG_BYTES.to_vec();
+        content.extend(std::iter::repeat_n(0u8, 100));
+        std::fs::write(&path, &content).unwrap();
+        let result = read_bounded_image_bytes(&path, 10);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("exceeding"));
+    }
+
+    #[test]
+    fn magic_bytes_reject_non_image_with_image_extension() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("fake.png");
+        std::fs::write(&path, b"this is not a PNG file").unwrap();
+        let format = image_format_for_path(&path).unwrap();
+        let bytes = read_bounded_image_bytes(&path, 1024 * 1024).unwrap();
+        let result = validate_image_magic_bytes_for_path(&path, &bytes, format);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("does not match"));
+    }
+
+    #[test]
+    fn magic_bytes_accept_valid_png_signature() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("valid.png");
+        std::fs::write(&path, PNG_BYTES).unwrap();
+        let format = image_format_for_path(&path).unwrap();
+        let bytes = read_bounded_image_bytes(&path, 1024 * 1024).unwrap();
+        assert!(validate_image_magic_bytes_for_path(&path, &bytes, format).is_ok());
+    }
+
+    #[test]
+    fn truncated_output_respects_max_bytes_including_marker() {
+        let long = "x".repeat(VIEW_IMAGE_RESPONSE_MAX_BYTES + 1000);
+        let (result, truncated) = truncate_utf8_response(&long);
+        assert!(truncated);
+        assert!(result.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES);
     }
 
     #[test]
@@ -1042,7 +1225,7 @@ mod tests {
     #[test]
     fn fake_http_openai_request_contains_required_body_and_result_excludes_request() {
         let temp = tempfile::TempDir::new().unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let runtime = runtime(&temp, "local-vision", 1024);
         let fake = FakeVisionHttpClient::with_response(openai_response("visible answer"));
 
@@ -1055,7 +1238,7 @@ mod tests {
 
         assert_eq!(body["messages"][0]["content"], SYSTEM_PROMPT.trim());
         assert!(body_text.contains("describe image"));
-        assert!(body_text.contains("data:image/png;base64,YWJj"));
+        assert!(body_text.contains("data:image/png;base64,iVBORw0KGgo="));
         assert_eq!(body["stream"], false);
         assert_eq!(body["model"], "vision-model");
         let surfaces = format!(
@@ -1065,8 +1248,28 @@ mod tests {
             serde_json::to_string(&result).unwrap()
         );
         assert!(!surfaces.contains("data:image"), "{surfaces}");
-        assert!(!surfaces.contains("YWJj"), "{surfaces}");
+        assert!(!surfaces.contains("iVBORw0KGgo="), "{surfaces}");
         assert!(!surfaces.contains("messages"), "{surfaces}");
+    }
+
+    #[test]
+    fn custom_provider_with_use_responses_endpoint_hits_responses_url() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let image = write_image(&temp, "image.png", PNG_BYTES);
+        let runtime = runtime(&temp, "local-responses", 1024);
+        let fake = FakeVisionHttpClient::with_response(responses_response("responses ok"));
+
+        let result = runtime
+            .view_image_with_http(view_args(&image), &AgentCancellation::default(), &fake)
+            .unwrap();
+        let requests = fake.requests.borrow();
+
+        assert_eq!(result.content, "responses ok");
+        assert_eq!(requests[0].url, "http://localhost:11434/v1/responses");
+        assert_eq!(
+            requests[0].body["input"][0]["content"][1]["type"],
+            "input_image"
+        );
     }
 
     #[test]
@@ -1133,7 +1336,7 @@ mod tests {
         crate::test_support::env::set_env_var("OPENAI_API_KEY", "openai-secret");
         let temp = tempfile::TempDir::new().unwrap();
         let fake = FakeVisionHttpClient::with_response(responses_response("ok"));
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
 
         let provider = "unknown";
         let error = runtime(&temp, provider, 1024)
@@ -1258,7 +1461,7 @@ mod tests {
             },
         )
         .unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let mut runtime = runtime(&temp, CLAUDE_CODE_PROVIDER, 1024);
         runtime.view_image_paths = Some(paths);
         let fake = FakeVisionHttpClient::with_response(
@@ -1497,7 +1700,7 @@ mod tests {
             },
         )
         .unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let mut runtime = runtime(&temp, OPENAI_CODEX_PROVIDER, 1024);
         runtime.view_image_paths = Some(paths);
         let fake = FakeVisionHttpClient::with_text(codex_sse_response("codex ok"));
@@ -1530,7 +1733,7 @@ mod tests {
         assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
         assert_eq!(
             body["input"][0]["content"][1]["image_url"],
-            "data:image/png;base64,YWJj"
+            "data:image/png;base64,iVBORw0KGgo="
         );
         assert!(body.get("tools").is_none());
         assert!(body.get("tool_choice").is_none());
@@ -1560,7 +1763,7 @@ mod tests {
             },
         )
         .unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let mut runtime = runtime(&temp, OPENAI_CODEX_PROVIDER, 1024);
         runtime.view_image_paths = Some(paths.clone());
         let fake = FakeVisionHttpClient::with_text(codex_sse_response("jwt ok"));
@@ -1601,7 +1804,7 @@ mod tests {
     #[test]
     fn successful_provider_echoed_data_url_is_redacted_from_all_result_surfaces() {
         let temp = tempfile::TempDir::new().unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let runtime = runtime(&temp, "local-vision", 1024);
         let echoed = "provider echoed data:image/png;base64,YWJj in success response";
         let fake = FakeVisionHttpClient::with_response(openai_response(echoed));
@@ -1637,7 +1840,7 @@ mod tests {
     #[test]
     fn serialized_result_display_and_hook_like_payloads_do_not_contain_image_bytes() {
         let temp = tempfile::TempDir::new().unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let runtime = runtime(&temp, "local-vision", 1024);
         let fake = FakeVisionHttpClient::with_response(openai_response("answer"));
         let result = runtime
@@ -1646,7 +1849,7 @@ mod tests {
         let hook_like_payload = json!({"tool":"view_image","result":result});
         let text = hook_like_payload.to_string();
         assert!(!text.contains("data:image"), "{text}");
-        assert!(!text.contains("YWJj"), "{text}");
+        assert!(!text.contains("iVBORw0KGgo="), "{text}");
         assert!(!text.contains("messages"), "{text}");
     }
 
@@ -1726,7 +1929,7 @@ mod tests {
     #[test]
     fn response_cap_sets_truncated_metadata() {
         let temp = tempfile::TempDir::new().unwrap();
-        let image = write_image(&temp, "image.png", b"abc");
+        let image = write_image(&temp, "image.png", PNG_BYTES);
         let runtime = runtime(&temp, "local-vision", 1024);
         let fake = FakeVisionHttpClient::with_response(openai_response(&"a".repeat(70 * 1024)));
 
@@ -1735,7 +1938,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.metadata[meta::TRUNCATED], true);
-        assert!(result.content.len() > VIEW_IMAGE_RESPONSE_MAX_BYTES);
+        assert!(result.content.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES);
         assert!(
             result
                 .content

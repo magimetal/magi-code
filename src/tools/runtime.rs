@@ -36,6 +36,7 @@ pub struct ToolRuntime {
     pub(super) parallel_subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
+    pub(super) browser_operation_lock: Arc<Mutex<()>>,
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
 }
 
@@ -129,6 +130,7 @@ impl ToolRuntime {
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
+            browser_operation_lock: Arc::new(Mutex::new(())),
             mcp: None,
         })
     }
@@ -203,6 +205,7 @@ impl ToolRuntime {
             skills: Arc::clone(&self.skills),
             parallel_subagents: None,
             browser_state: Arc::clone(&self.browser_state),
+            browser_operation_lock: Arc::clone(&self.browser_operation_lock),
             mcp: self.mcp.clone(),
         })
     }
