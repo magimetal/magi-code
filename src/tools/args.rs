@@ -265,16 +265,19 @@ pub(crate) struct SkillArgs {
 }
 
 impl SkillArgs {
-    pub(crate) fn validate(self) -> anyhow::Result<Self> {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
         if self.name.trim().is_empty() {
             anyhow::bail!("skill name must not be empty");
         }
-        if let Some(reference) = self.reference.as_deref() {
-            if reference.trim().is_empty() {
-                anyhow::bail!("reference must not be empty");
-            }
-            if PathBuf::from(reference).is_absolute() {
-                anyhow::bail!("reference path must be relative to the selected skill directory");
+        if let Some(reference) = self.reference.take() {
+            let reference = reference.trim().to_string();
+            if !reference.is_empty() {
+                if PathBuf::from(&reference).is_absolute() {
+                    anyhow::bail!(
+                        "reference path must be relative to the selected skill directory"
+                    );
+                }
+                self.reference = Some(reference);
             }
         }
         Ok(self)

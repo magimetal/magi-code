@@ -268,13 +268,18 @@ mod tests {
     }
 
     #[test]
-    fn skill_rejects_empty_reference_and_unknown_fields() {
+    fn skill_empty_reference_defaults_to_skill_markdown_and_unknown_fields_fail() {
         let temp = TempDir::new().unwrap();
-        let runtime = runtime_with_skill(&temp, "test", "# Skill\n");
+        let content = "# Skill\n";
+        let runtime = runtime_with_skill(&temp, "test", content);
 
-        let empty = runtime.dispatch("skill", json!({"name":"test", "reference":"  "}));
-        assert!(!empty.success);
-        assert!(empty.content.contains("reference must not be empty"));
+        for reference in ["", "  "] {
+            let result = runtime.dispatch("skill", json!({"name":"test", "reference": reference}));
+            assert!(result.success, "{}", result.content);
+            assert_eq!(result.content, content);
+            assert_eq!(result.metadata["kind"], "skill");
+            assert_eq!(result.metadata["reference"], serde_json::Value::Null);
+        }
 
         let extra = runtime.dispatch("skill", json!({"name":"test", "unexpected": true}));
         assert!(!extra.success);

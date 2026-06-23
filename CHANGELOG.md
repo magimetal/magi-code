@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `skill` tool calls with empty or whitespace-only `reference` values to load the default `SKILL.md` instead of failing validation.
+
 ### Documentation
 
 - Updated eval harness docs for stripped `--dump-prompt` context, JSON/HTML result output, Foundry matrix credentials, relaxed expectation design rules, and current tool-case coverage semantics.
