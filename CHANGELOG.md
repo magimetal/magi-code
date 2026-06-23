@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-06-23
+
+### Fixed
+
+- Fixed diffusiongemma/vLLM inline Hermes-style tool calls emitted as assistant text (`<|tool_call>call:...<tool_call|>`) by parsing them into normal tool-call events, including split chunks, unquoted argument keys, and Gemma quote tokens.
+- Fixed diffusiongemma/vLLM malformed argument chunks where valid tool arguments are followed by trailing empty `{}` deltas, and normalized extra-quoted string values such as `"\\\"smoke_test.log\\\""` before tool execution.
+
 ## [0.40.0] - 2026-06-23
 
 ### Fixed
