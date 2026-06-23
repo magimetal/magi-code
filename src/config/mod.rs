@@ -5,7 +5,6 @@ mod paths;
 mod settings;
 
 use crate::thinking::ThinkingLevel;
-use custom_provider_config::validate_custom_provider_settings;
 use std::{collections::BTreeMap, env, fmt};
 
 pub use auth::{
@@ -41,8 +40,7 @@ pub use settings::{
 pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_parallel_subagent_max_depth,
     default_view_image_max_image_bytes, ensure_settings_schema_files, validate_mcp_server_name,
-    validate_mcp_servers_settings, validate_view_image_identifier,
-    validate_view_image_max_image_bytes,
+    validate_settings, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
 pub(crate) use settings::{disabled_skill_names_from_settings, load_config_with_settings};
 
@@ -97,8 +95,7 @@ impl EffectiveConfig {
         cli: CliConfigOverrides,
         settings: Settings,
     ) -> anyhow::Result<Self> {
-        validate_custom_provider_settings(&settings)?;
-        validate_mcp_servers_settings(&settings.mcp_servers)?;
+        validate_settings(&settings)?;
         let auth_file = read_auth(&paths)?;
 
         let no_color = resolve_no_color(&settings);
@@ -175,14 +172,13 @@ impl EffectiveConfig {
 }
 
 pub fn load_effective_provider_selection(
-    paths: McPaths,
+    paths: &McPaths,
     provider: &str,
     model: &str,
 ) -> anyhow::Result<EffectiveConfig> {
-    let settings = read_settings(&paths)?;
-    validate_custom_provider_settings(&settings)?;
-    validate_mcp_servers_settings(&settings.mcp_servers)?;
-    let auth_file = read_auth(&paths)?;
+    let settings = read_settings(paths)?;
+    validate_settings(&settings)?;
+    let auth_file = read_auth(paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
     let api_key = match &auth {
         Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
@@ -197,7 +193,7 @@ pub fn load_effective_provider_selection(
         thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
         api_key,
         auth,
-        paths,
+        paths: paths.clone(),
     })
 }
 
@@ -267,16 +263,12 @@ pub fn custom_provider(
     provider: &str,
 ) -> anyhow::Result<Option<CustomProviderConfig>> {
     let settings = read_settings(paths)?;
-    validate_custom_provider_settings(&settings)?;
+    validate_settings(&settings)?;
     Ok(settings.custom_providers.get(provider).cloned())
 }
 
 pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
-    let provider = config.provider_id();
-    if provider == crate::providers::OPENAI_CODEX_PROVIDER {
-        return Ok(remove_provider_auth(&config.paths, provider)?.auth);
-    }
-    Ok(remove_provider_auth(&config.paths, provider)?.auth)
+    Ok(remove_provider_auth(&config.paths, config.provider_id())?.auth)
 }
 
 pub fn load_context_budget(
@@ -503,7 +495,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let config =
-            load_effective_provider_selection(paths, &title.provider, &title.model).unwrap();
+            load_effective_provider_selection(&paths, &title.provider, &title.model).unwrap();
 
         assert_eq!(config.provider.as_deref(), Some("title-provider"));
         assert_eq!(config.model.as_deref(), Some("title-model"));
@@ -632,7 +624,7 @@ mod tests {
         fs::create_dir_all(&paths.root).unwrap();
         fs::write(
             &paths.settings_file,
-            r#"{"future_setting":true,"hooks":{"enabled":false,"show_in_tui":true,"before_tool":[{"label":"audit","command":"printf ok"}]}}"#,
+            r#"{"future_setting":true,"hooks":{"enabled":false,"show_in_tui":true,"future":{"keep":true},"before_tool":[{"label":"audit","command":"printf ok"}]}}"#,
         )
         .unwrap();
 
@@ -643,7 +635,30 @@ mod tests {
         assert_eq!(value["hooks"]["enabled"], false);
         assert_eq!(value["hooks"]["show_in_tui"], true);
         assert_eq!(value["hooks"]["before_tool"][0]["label"], "audit");
+        assert_eq!(value["hooks"]["future"]["keep"], true);
         assert_eq!(value["selected_primary_agent"], "tars_1");
+    }
+
+    #[test]
+    fn hook_settings_update_known_fields_override_unknown_merge_source() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"hooks":{"enabled":false,"future":{"keep":true}}}"#,
+        )
+        .unwrap();
+
+        update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.hooks.enabled = true;
+        })
+        .unwrap();
+
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
+        assert_eq!(value["hooks"]["enabled"], true);
+        assert_eq!(value["hooks"]["future"]["keep"], true);
     }
 
     #[test]
@@ -871,6 +886,32 @@ mod tests {
         assert!(derive_custom_provider_id("openai codex").is_err());
         assert!(validate_custom_provider_id("anthropic").is_err());
         assert!(validate_custom_provider_id("claude-code").is_err());
+    }
+
+    #[test]
+    fn custom_provider_label_rejects_secret_like_values() {
+        assert!(
+            make_custom_provider_config("sk-secret-looking", "http://localhost:8080/v1", "")
+                .is_err()
+        );
+        assert!(make_custom_provider_config("Local Llama", "http://localhost:8080/v1", "").is_ok());
+
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"custom_providers":{"local":{"label":"sk-secret-looking","base_url":"http://localhost:8080/v1"}}}"#,
+        )
+        .unwrap();
+        write_auth_fixture(&paths.auth_file, "{}");
+
+        let error = EffectiveConfig::load(paths, CliConfigOverrides::default())
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("label"), "{error}");
+        assert!(!error.contains("sk-secret-looking"), "{error}");
     }
 
     #[test]
@@ -1105,15 +1146,9 @@ mod tests {
             r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":[" "]}}}"#,
             r#"{"custom_providers":{"local":{"label":"Local","base_url":"https://provider.test/v1","extra_models":["bad model"]}}}"#,
         ] {
-            let temp = TempDir::new().unwrap();
-            let settings: Settings = serde_json::from_str(raw).unwrap();
-            let error = EffectiveConfig::from_loaded_settings(
-                McPaths::from_root(temp.path().join("mc")),
-                CliConfigOverrides::default(),
-                settings,
-            )
-            .unwrap_err()
-            .to_string();
+            let error = serde_json::from_str::<Settings>(raw)
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("extra_models"), "{error}");
             assert!(!error.contains("bad model"), "{error}");
         }
@@ -1603,7 +1638,7 @@ mod tests {
         )
         .unwrap();
 
-        let config = load_effective_provider_selection(paths, "openai", "gpt-test").unwrap();
+        let config = load_effective_provider_selection(&paths, "openai", "gpt-test").unwrap();
 
         assert!(!config.file_autocomplete_respects_gitignore);
     }

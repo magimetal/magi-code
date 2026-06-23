@@ -66,7 +66,7 @@ pub(crate) fn spawn_background(job: SessionTitleJob) -> thread::JoinHandle<()> {
 fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTitleUpdate>> {
     job.cancellation.check()?;
     let config = load_effective_provider_selection(
-        job.paths.clone(),
+        &job.paths,
         job.config.provider.as_str(),
         job.config.model.as_str(),
     )?;

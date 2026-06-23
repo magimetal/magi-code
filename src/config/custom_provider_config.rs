@@ -69,7 +69,23 @@ fn validate_custom_provider_label(label: &str) -> anyhow::Result<()> {
     if label.is_empty() || label.len() > 100 {
         anyhow::bail!("custom provider label must be non-empty and at most 100 characters");
     }
+    if looks_like_secret_label(label) {
+        anyhow::bail!("custom provider label must not look like a secret value");
+    }
     Ok(())
+}
+
+fn looks_like_secret_label(value: &str) -> bool {
+    let value = value.trim();
+    value.starts_with("sk-")
+        || value.starts_with("Bearer ")
+        || value.contains('=')
+        || (value.len() >= 48
+            && value
+                .chars()
+                .filter(|ch| ch.is_ascii_alphanumeric())
+                .count()
+                >= 40)
 }
 
 pub fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstructionSourceKind {
     User,
     Repository,
@@ -25,26 +25,38 @@ pub struct InstructionFile {
 /// This intentionally does not scan arbitrary ancestors and does not load
 /// `CLAUDE.md`. In repositories where a VCS root is unavailable, callers should
 /// pass the active cwd as the project root until explicit root detection exists.
-pub fn discover_agents(
+fn discover_agents(
     user_agents: &Path,
     project_root: &Path,
 ) -> anyhow::Result<Vec<InstructionFile>> {
     let mut files = Vec::new();
-    if user_agents.exists() {
-        files.push(InstructionFile {
+    match fs::read_to_string(user_agents) {
+        Ok(content) => files.push(InstructionFile {
             kind: InstructionSourceKind::User,
             path: user_agents.to_path_buf(),
-            content: fs::read_to_string(user_agents)?,
-        });
+            content,
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!("failed to read instruction file: {}", user_agents.display())
+            });
+        }
     }
 
     let repo_agents = project_root.join("AGENTS.md");
-    if repo_agents.exists() {
-        files.push(InstructionFile {
+    match fs::read_to_string(&repo_agents) {
+        Ok(content) => files.push(InstructionFile {
             kind: InstructionSourceKind::Repository,
-            path: repo_agents.clone(),
-            content: fs::read_to_string(repo_agents)?,
-        });
+            path: repo_agents,
+            content,
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!("failed to read instruction file: {}", repo_agents.display())
+            });
+        }
     }
 
     Ok(files)
@@ -67,7 +79,10 @@ fn load_configured_markdown(index: usize, path: &Path) -> anyhow::Result<Instruc
     if !path.is_absolute() {
         anyhow::bail!("{key} error: path must be absolute: {}", path.display());
     }
-    if path.extension() != Some(std::ffi::OsStr::new("md")) {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    {
         anyhow::bail!("{key} error: expected .md file: {}", path.display());
     }
     let content = fs::read_to_string(path).with_context(|| {

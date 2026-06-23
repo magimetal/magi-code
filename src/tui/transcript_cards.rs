@@ -1,4 +1,5 @@
 use crate::{
+    hash::stable_hash,
     output::{ActivityId, ActivityStatus, redact_sensitive_text},
     rendering::{DisplayLine, DisplayRole, RenderInputKind, plain_projection, render},
     tui::{
@@ -177,15 +178,6 @@ fn transcript_card_content_marker(
     if let Some(link) = state.transcript_activity_links.get(&entry_index) {
         hash = hash_combine(hash, stable_hash(link.activity_id.as_str().as_bytes()));
         hash = hash_combine(hash, stable_hash(link.tool_name.as_bytes()));
-    }
-    hash
-}
-
-fn stable_hash(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
 }

@@ -1,6 +1,6 @@
 use crate::{
     config::custom_provider_config::validate_custom_provider_settings,
-    persistence::{CrossProcessFileLock, atomic_write},
+    persistence::{CrossProcessFileLock, atomic_write, in_process_file_lock},
     subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH},
     thinking::ThinkingLevel,
 };
@@ -8,10 +8,9 @@ use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 use super::{
@@ -191,6 +190,12 @@ impl std::fmt::Debug for McpHttpServerConfig {
             .field("timeout", &self.timeout)
             .finish()
     }
+}
+
+pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
+    validate_custom_provider_settings(settings)?;
+    validate_mcp_servers_settings(&settings.mcp_servers)?;
+    Ok(())
 }
 
 pub(crate) fn validate_mcp_servers_settings(servers: &McpServersSettings) -> anyhow::Result<()> {
@@ -640,7 +645,7 @@ impl<'de> Deserialize<'de> for Settings {
             tui: wire.tui,
             selected_primary_agent: wire.selected_primary_agent,
         };
-        validate_mcp_servers_settings(&settings.mcp_servers).map_err(de::Error::custom)?;
+        validate_settings(&settings).map_err(de::Error::custom)?;
         Ok(settings)
     }
 }
@@ -875,7 +880,7 @@ pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()
         Ok(settings) => settings,
         Err(_) => return Ok(()),
     };
-    if validate_custom_provider_settings(&settings).is_err() {
+    if validate_settings(&settings).is_err() {
         return Ok(());
     }
     if insert_default_schema_ref_if_absent(&mut raw) {
@@ -999,13 +1004,14 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     }
     let mut settings: Settings = serde_json::from_value(raw.clone())?;
     mutate(&mut settings);
+    validate_settings(&settings)?;
     let selected_model = serde_json::to_value(&settings.selected_model)?;
-    validate_mcp_servers_settings(&settings.mcp_servers)?;
     let custom = serde_json::to_value(&settings.custom_providers)?;
     let mcp_servers = serde_json::to_value(&settings.mcp_servers)?;
     let session_titles = serde_json::to_value(&settings.session_titles)?;
     let compaction = serde_json::to_value(&settings.compaction)?;
-    let hooks = serde_json::to_value(&settings.hooks)?;
+    let hooks = hooks_value_preserving_unknowns(&raw, &settings.hooks)?;
+    let preserve_default_hooks = settings.hooks.is_default() && hooks_has_unknown_fields(&raw);
     let instructions = serde_json::to_value(&settings.instructions)?;
     let skills = serde_json::to_value(&settings.skills)?;
     let integrations = serde_json::to_value(&settings.integrations)?;
@@ -1046,7 +1052,7 @@ pub fn update_settings_preserving_unknown_top_level_fields(
     } else {
         object.insert("compaction".to_string(), compaction);
     }
-    if settings.hooks.is_default() {
+    if settings.hooks.is_default() && !preserve_default_hooks {
         object.remove("hooks");
     } else {
         object.insert("hooks".to_string(), hooks);
@@ -1084,12 +1090,12 @@ pub fn update_settings_preserving_unknown_top_level_fields(
 
 pub fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
     let settings: Settings = read_json_if_exists(&paths.settings_file)?.unwrap_or_default();
-    validate_mcp_servers_settings(&settings.mcp_servers)?;
+    validate_settings(&settings)?;
     Ok(settings)
 }
 
 pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
-    validate_mcp_servers_settings(&settings.mcp_servers)?;
+    validate_settings(settings)?;
     fs::create_dir_all(&paths.root)?;
     let settings_lock = settings_file_lock(&paths.settings_file)?;
     let _settings_guard = settings_lock
@@ -1103,6 +1109,49 @@ pub fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()
         serde_json::to_string_pretty(&raw)?.as_bytes(),
     )?;
     Ok(())
+}
+
+fn hooks_value_preserving_unknowns(
+    raw: &serde_json::Value,
+    hooks: &HookSettings,
+) -> anyhow::Result<serde_json::Value> {
+    let mut hooks_value = serde_json::to_value(hooks)?;
+    let Some(original) = raw.get("hooks").and_then(serde_json::Value::as_object) else {
+        return Ok(hooks_value);
+    };
+    let Some(next) = hooks_value.as_object_mut() else {
+        return Ok(hooks_value);
+    };
+    for (key, value) in original {
+        next.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    Ok(hooks_value)
+}
+
+fn hooks_has_unknown_fields(raw: &serde_json::Value) -> bool {
+    const KNOWN_HOOK_KEYS: &[&str] = &[
+        "enabled",
+        "show_in_tui",
+        "payload",
+        "timeout_seconds",
+        "stdout_max_bytes",
+        "stderr_max_bytes",
+        "failure_policy",
+        "provider_context_injection",
+        "provider_context_max_bytes",
+        "injected_content",
+        "before_tool",
+        "after_tool",
+        "after_assistant",
+        "after_reasoning",
+    ];
+    raw.get("hooks")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|hooks| {
+            hooks
+                .keys()
+                .any(|key| !KNOWN_HOOK_KEYS.contains(&key.as_str()))
+        })
 }
 
 fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
@@ -1121,33 +1170,8 @@ fn read_settings_text_or_empty(path: &Path) -> anyhow::Result<String> {
     }
 }
 
-static SETTINGS_FILE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
-
-fn settings_file_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
-    let key = normalize_settings_lock_path(path);
-    let registry = SETTINGS_FILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut locks = registry
-        .lock()
-        .map_err(|_| anyhow::anyhow!("settings lock registry was poisoned"))?;
-    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
-        return Ok(lock);
-    }
-    locks.retain(|_, lock| lock.strong_count() > 0);
-    let lock = Arc::new(Mutex::new(()));
-    locks.insert(key, Arc::downgrade(&lock));
-    Ok(lock)
-}
-
-fn normalize_settings_lock_path(path: &Path) -> PathBuf {
-    if let Ok(canonical) = path.canonicalize() {
-        return canonical;
-    }
-    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
-        && let Ok(parent) = parent.canonicalize()
-    {
-        return parent.join(file_name);
-    }
-    path.to_path_buf()
+fn settings_file_lock(path: &Path) -> anyhow::Result<std::sync::Arc<std::sync::Mutex<()>>> {
+    in_process_file_lock(path, "settings")
 }
 
 #[cfg(test)]
@@ -1287,6 +1311,86 @@ mod tests {
         assert_eq!(value["future_setting"], true);
         assert_eq!(value["selected_model"]["provider"], "new-provider");
         assert_eq!(value["selected_model"]["model"], "new-model");
+    }
+
+    #[test]
+    fn settings_update_rejects_invalid_custom_provider_mutation_without_write() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"future_setting":true,"custom_providers":{"local":{"label":"Local","base_url":"http://localhost:8080/v1"}}}"#,
+        )
+        .unwrap();
+        let before = fs::read_to_string(&paths.settings_file).unwrap();
+
+        let error = update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.custom_providers.get_mut("local").unwrap().base_url =
+                "https://user:password@example.test/v1".to_string();
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("userinfo"), "{error}");
+        assert!(!error.contains("password"), "{error}");
+        assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), before);
+    }
+
+    #[test]
+    fn write_settings_rejects_invalid_custom_provider_settings() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let settings = Settings {
+            custom_providers: BTreeMap::from([(
+                "local".to_string(),
+                CustomProviderConfig {
+                    label: "Local".to_string(),
+                    base_url: "https://user:password@example.test/v1".to_string(),
+                    api_key_env_var: None,
+                    models_dev_provider: None,
+                    use_responses_endpoint: false,
+                    extra_models: Vec::new(),
+                },
+            )]),
+            ..Settings::default()
+        };
+
+        let error = write_settings(&paths, &settings).unwrap_err().to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("userinfo"), "{error}");
+        assert!(!error.contains("password"), "{error}");
+        assert!(!paths.settings_file.exists());
+    }
+
+    #[test]
+    fn upsert_custom_provider_rejects_invalid_config_without_write() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        write_settings(&paths, &Settings::default()).unwrap();
+        let before = fs::read_to_string(&paths.settings_file).unwrap();
+
+        let error = upsert_custom_provider(
+            &paths,
+            "local",
+            CustomProviderConfig {
+                label: "Local".to_string(),
+                base_url: "https://user:password@example.test/v1".to_string(),
+                api_key_env_var: None,
+                models_dev_provider: None,
+                use_responses_endpoint: false,
+                extra_models: Vec::new(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("custom provider 'local'"), "{error}");
+        assert!(error.contains("userinfo"), "{error}");
+        assert!(!error.contains("password"), "{error}");
+        assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), before);
     }
 
     #[test]
@@ -1473,6 +1577,59 @@ mod tests {
                 "legacy key survived: {legacy_key}"
             );
         }
+    }
+
+    #[test]
+    fn hook_settings_preserve_unknown_fields_on_settings_update() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"hooks":{"future":{"keep":true}}}"#,
+        )
+        .unwrap();
+
+        set_selected_model(&paths, "provider", "model").unwrap();
+
+        let value = read_settings_value(&paths);
+        assert_eq!(value["hooks"]["future"]["keep"], true);
+        assert_eq!(value["selected_model"]["provider"], "provider");
+        assert_eq!(value["selected_model"]["model"], "model");
+    }
+
+    #[test]
+    fn hook_settings_default_without_unknown_fields_is_omitted_on_settings_update() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{}"#).unwrap();
+
+        set_selected_model(&paths, "provider", "model").unwrap();
+
+        let value = read_settings_value(&paths);
+        assert!(value.get("hooks").is_none());
+    }
+
+    #[test]
+    fn hook_settings_known_fields_override_old_raw_values_on_settings_update() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"hooks":{"enabled":false,"future":{"keep":true}}}"#,
+        )
+        .unwrap();
+
+        update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+            settings.hooks.enabled = true;
+        })
+        .unwrap();
+
+        let value = read_settings_value(&paths);
+        assert_eq!(value["hooks"]["enabled"], true);
+        assert_eq!(value["hooks"]["future"]["keep"], true);
     }
 
     #[test]
