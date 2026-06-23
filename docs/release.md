@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.39.10`
+
+`v0.39.10` is a patch release because it ships a Windows self-update fix while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.39.10`:
+
+1. Confirm `Cargo.toml` has `version = "0.39.10"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.10] - YYYY-MM-DD` section.
+3. Confirm the `v0.39.10` changelog calls out:
+   - Windows `--update` detached cargo spawn fix.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.39.10`.
+7. Create and push the immutable annotated tag `v0.39.10`.
+8. Publish a GitHub Release for `v0.39.10` using the changelog notes.
+
+Do not tag `v0.39.10` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.39.9`
 
 `v0.39.9` is a patch release because it ships reliability, security, and audit-remediation fixes across TUI state, session replay, Git parsing, provider/scheduler worker cleanup, tool safety hardening, skill discovery, `parallel_subagents`, shell preflight, and interactive login cleanup, while preserving existing CLI/config/session behavior.

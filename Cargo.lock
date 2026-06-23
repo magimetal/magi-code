@@ -1511,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "magi-code"
-version = "0.39.9"
+version = "0.39.10"
 dependencies = [
  "anyhow",
  "base64",
