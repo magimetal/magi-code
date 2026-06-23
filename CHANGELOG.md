@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-06-23
+
+### Fixed
+
+- Fixed qwen and other vLLM-served OpenAI-compatible chat-completions models silently dropping tool calls: tool-call IDs with non-`call_` prefixes (e.g. `chatcmpl-tool-*`) are now correctly promoted to call identifiers instead of being discarded.
+- Fixed inline `<think>...</think>` reasoning tags leaking into visible assistant text for qwen/vLLM models: reasoning content before the closing `</think>` marker is now routed to the reasoning summary instead of user-visible output.
+
 ## [0.39.10] - 2026-06-23
 
 ### Fixed

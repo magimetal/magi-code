@@ -53,7 +53,7 @@ Requirements: Rust 1.88.0+ with Cargo, provider network access, and credentials 
 Install latest stable release tag:
 
 ```sh
-cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.39.10 --locked magi-code
+cargo install --git ssh://git@github.com/magimetal/magi-code.git --tag v0.40.0 --locked magi-code
 ```
 
 Run from target repository:

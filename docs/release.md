@@ -44,6 +44,25 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.40.0`
+
+`v0.40.0` is a minor release because it restores tool-call execution for qwen and other vLLM-served OpenAI-compatible chat-completions models, a user-visible capability change.
+
+Before tagging `v0.40.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.40.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.40.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.40.0` changelog calls out:
+   - qwen/vLLM tool-call ID promotion fix.
+   - inline `<think>` reasoning tag stripping.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.40.0`.
+7. Create and push the immutable annotated tag `v0.40.0`.
+8. Publish a GitHub Release for `v0.40.0` using the changelog notes.
+
+Do not tag `v0.40.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.39.10`
 
 `v0.39.10` is a patch release because it ships a Windows self-update fix while preserving existing CLI/config/session behavior.
