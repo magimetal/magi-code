@@ -54,4 +54,14 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn context_diff_changed_lines_classify_as_changed() {
+        let lines = render_diff("! old line\n! new line");
+        let roles: Vec<_> = lines.iter().map(|line| line.spans[0].role).collect();
+        assert_eq!(
+            roles,
+            vec![DisplayRole::DiffChanged, DisplayRole::DiffChanged]
+        );
+    }
 }

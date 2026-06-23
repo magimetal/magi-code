@@ -244,6 +244,7 @@ pub fn run(args: CliArgs) -> Result<()> {
             active_session,
             cwd,
         };
+        crate::rendering::highlight::prewarm();
         return if args.tui_experimental {
             crate::tui2::run_tui(tui_config)
         } else {

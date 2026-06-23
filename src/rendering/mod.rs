@@ -65,6 +65,10 @@ impl DisplayLine {
     pub(crate) fn plain_text(&self) -> String {
         self.spans.iter().map(|span| span.text.as_str()).collect()
     }
+
+    pub(crate) fn is_blank(&self) -> bool {
+        self.spans.iter().all(|span| span.text.is_empty())
+    }
 }
 
 impl DisplaySpan {
@@ -108,6 +112,12 @@ mod tests {
     fn plain_projection_round_trips_visible_text() {
         let lines = render("a\nb", RenderInputKind::Plain);
         assert_eq!(plain_projection(&lines), "a\nb");
+    }
+
+    #[test]
+    fn is_blank_detects_empty_and_nonempty() {
+        assert!(DisplayLine::plain("").is_blank());
+        assert!(!DisplayLine::plain("text").is_blank());
     }
 
     #[test]
