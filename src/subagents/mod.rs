@@ -27,6 +27,7 @@ use crate::{
 };
 use activity::emit_activity;
 use scheduler::{SchedulerWaitConfig, SubagentScheduler};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
@@ -36,12 +37,22 @@ pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) 
     {
         Ok(mut output) => {
             worker::truncate_parallel_subagents_output(&mut output);
-            ToolResult {
-                tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
-                success: output.summary.failed == 0,
-                content: serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string()),
-                metadata: json!({(meta::SUMMARY): output.summary}),
-                display: ToolResultDisplay::default(),
+            let serializable_output = SerializableParallelSubagentsOutput::from(&output);
+            match serde_json::to_string_pretty(&serializable_output) {
+                Ok(content) => ToolResult {
+                    tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
+                    success: output.summary.failed == 0,
+                    content,
+                    metadata: json!({(meta::SUMMARY): output.summary}),
+                    display: ToolResultDisplay::default(),
+                },
+                Err(error) => ToolResult {
+                    tool_name: tool_name::PARALLEL_SUBAGENTS.to_string(),
+                    success: false,
+                    content: format!("parallel_subagents output serialization failed: {error}"),
+                    metadata: json!({}),
+                    display: ToolResultDisplay::default(),
+                },
             }
         }
         Err(error) => ToolResult {
@@ -51,6 +62,70 @@ pub fn dispatch_parallel_subagents(arguments: Value, config: SubagentRunConfig) 
             metadata: json!({}),
             display: ToolResultDisplay::default(),
         },
+    }
+}
+
+#[derive(Serialize)]
+struct SerializableParallelSubagentsOutput<'a> {
+    summary: &'a ParallelSubagentsSummary,
+    results: Vec<SerializableSubagentTaskResult<'a>>,
+}
+
+#[derive(Serialize)]
+struct SerializableSubagentTaskResult<'a> {
+    id: &'a str,
+    status: &'a SubagentStatus,
+    intent: &'a str,
+    agent: &'a Option<String>,
+    identity: &'a Option<String>,
+    cwd: String,
+    session_id: &'a Option<String>,
+    session_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_tokens: Option<u64>,
+    changed_files: Vec<String>,
+    output: &'a str,
+    output_truncated: bool,
+    error: &'a Option<String>,
+}
+
+impl<'a> From<&'a ParallelSubagentsOutput> for SerializableParallelSubagentsOutput<'a> {
+    fn from(output: &'a ParallelSubagentsOutput) -> Self {
+        Self {
+            summary: &output.summary,
+            results: output
+                .results
+                .iter()
+                .map(SerializableSubagentTaskResult::from)
+                .collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a SubagentTaskResult> for SerializableSubagentTaskResult<'a> {
+    fn from(result: &'a SubagentTaskResult) -> Self {
+        Self {
+            id: &result.id,
+            status: &result.status,
+            intent: &result.intent,
+            agent: &result.agent,
+            identity: &result.identity,
+            cwd: result.cwd.to_string_lossy().into_owned(),
+            session_id: &result.session_id,
+            session_path: result
+                .session_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            total_tokens: result.total_tokens,
+            changed_files: result
+                .changed_files
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            output: &result.output,
+            output_truncated: result.output_truncated,
+            error: &result.error,
+        }
     }
 }
 

@@ -227,7 +227,7 @@ impl SubagentScheduler {
 
         while remaining > 0 {
             if self.config.cancellation.is_canceled() {
-                self.cancel_unfinished_tasks();
+                self.cancel_and_drain_workers(&mut workers, &receiver, &mut results);
                 self.config.cancellation.check()?;
             }
             match receiver.recv_timeout(self.wait.poll_interval) {
@@ -235,7 +235,13 @@ impl SubagentScheduler {
                     if let Err(error) = self.apply_worker_event(event, &mut results, &mut remaining)
                         && worker_error.is_none()
                     {
+                        if self.config.cancellation.is_canceled() {
+                            self.cancel_and_drain_workers(&mut workers, &receiver, &mut results);
+                            self.config.cancellation.check()?;
+                        }
+                        self.cancel_and_drain_workers(&mut workers, &receiver, &mut results);
                         worker_error = Some(error);
+                        break;
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -309,6 +315,16 @@ impl SubagentScheduler {
         }
         join_finished_workers(workers);
         workers.is_empty()
+    }
+
+    fn cancel_and_drain_workers(
+        &mut self,
+        workers: &mut Vec<thread::JoinHandle<()>>,
+        receiver: &mpsc::Receiver<WorkerEvent>,
+        results: &mut [Option<SubagentTaskResult>],
+    ) -> bool {
+        self.cancel_unfinished_tasks();
+        self.wait_for_worker_shutdown(workers, receiver, results)
     }
 
     fn run_worker(
@@ -497,6 +513,27 @@ impl SubagentScheduler {
             .lock()
             .map_err(|_| anyhow::anyhow!("subagent queue mutex poisoned"))
             .map(|mut queue| queue.next())
+    }
+
+    #[cfg(test)]
+    pub(super) fn apply_worker_failure_for_test(&mut self, error: String) -> (String, Vec<bool>) {
+        let mut results = vec![None; self.states.len()];
+        let mut remaining = self.states.len();
+        let error = self
+            .apply_worker_event(
+                WorkerEvent::WorkerFailed(error),
+                &mut results,
+                &mut remaining,
+            )
+            .unwrap_err()
+            .to_string();
+        self.cancel_unfinished_tasks();
+        let cancellations = self
+            .states
+            .iter()
+            .map(|state| state.prepared.cancellation.is_canceled())
+            .collect();
+        (error, cancellations)
     }
 
     #[cfg(test)]

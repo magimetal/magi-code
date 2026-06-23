@@ -14,6 +14,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Added tools audit remediation plan documenting verified finding coverage and intentional exclusions.
+- Fixed skill discovery audit findings: CRLF line endings no longer silently strip frontmatter metadata, same-root duplicate skill names now emit a diagnostic instead of silently overwriting, missing home directory no longer falls back to CWD-relative legacy skills, skill file size validation now reads from the same file handle to close a TOCTOU gap, and shallow discovery no longer issues redundant `exists()` syscalls.
+
+### Changed
+
+- Changed skill frontmatter storage from `serde_json::Value` to plain `String` to match actual parser behavior, and stripped full skill bodies from stable TUI session config (metadata-only) to reduce resident memory in long-running sessions.
+- Fixed `parallel_subagents` reliability and safety edge cases: parent cancellation and worker setup failures now cancel and drain child workers before returning, provider-visible subagent output serializes display paths lossily instead of hiding serialization failures, profile discovery rejects symlinked roots, and truncation respects tiny character limits.
+- Fixed shell cwd-scope preflight hardening for newline-separated commands and embedded option/assignment path escapes.
+- Fixed interactive OpenAI Codex login cleanup so non-success worker paths cancel, close manual input, and join before returning.
+- Refactored shell auth and compaction helpers into focused modules while preserving public shell APIs.
 
 ## [0.39.8] - 2026-06-23
 

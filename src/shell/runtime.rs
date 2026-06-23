@@ -139,21 +139,51 @@ pub(crate) fn preflight_bash_cwd_scope(
 }
 
 fn has_parent_directory_component(word: &str) -> bool {
-    let word = cwd_scope_path_candidate(word);
-    let normalized = word.replace('\\', "/");
-    normalized == ".."
-        || normalized.starts_with("../")
-        || normalized.contains("/../")
-        || normalized.ends_with("/..")
+    cwd_scope_path_candidate_matches(word, |candidate| {
+        let normalized = candidate.replace('\\', "/");
+        normalized == ".."
+            || normalized.starts_with("../")
+            || normalized.contains("/../")
+            || normalized.ends_with("/..")
+    })
 }
 
 fn is_absolute_or_drive_qualified_path(word: &str) -> bool {
-    let word = cwd_scope_path_candidate(word);
-    word.starts_with('/') || word.starts_with('\\') || has_windows_drive_prefix(word)
+    cwd_scope_path_candidate_matches(word, |candidate| {
+        candidate.starts_with('/')
+            || candidate.starts_with('\\')
+            || has_windows_drive_prefix(candidate)
+    })
 }
 
-fn cwd_scope_path_candidate(word: &str) -> &str {
+fn cwd_scope_path_candidate_matches(word: &str, mut matches: impl FnMut(&str) -> bool) -> bool {
+    let word = trim_path_candidate(word);
+    if matches(word) {
+        return true;
+    }
+    if let Some((_, value)) = word.split_once('=')
+        && matches(trim_path_candidate(value))
+    {
+        return true;
+    }
+    if let Some(value) = compact_option_path_candidate(word)
+        && matches(trim_path_candidate(value))
+    {
+        return true;
+    }
+    false
+}
+
+fn trim_path_candidate(word: &str) -> &str {
     word.trim_matches(['\'', '"'])
+}
+
+fn compact_option_path_candidate(word: &str) -> Option<&str> {
+    if word.starts_with("--") || !word.starts_with('-') {
+        return None;
+    }
+    let value = word.get(2..)?;
+    (!value.is_empty()).then_some(value)
 }
 
 fn has_windows_drive_prefix(word: &str) -> bool {
@@ -161,13 +191,11 @@ fn has_windows_drive_prefix(word: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-fn shell_like_tokens(command: &str) -> Vec<String> {
+fn shell_like_tokens(command: &str) -> impl Iterator<Item = &str> {
     command
-        .split([';', '|', '&', '<', '>', '(', ')', '`'])
+        .split([';', '|', '&', '<', '>', '(', ')', '`', '\n', '\r'])
         .map(|token| token.trim_matches(['\'', '"', ',', ' ', '\t']))
         .filter(|token| !token.is_empty())
-        .map(ToString::to_string)
-        .collect()
 }
 
 #[cfg(test)]
@@ -278,6 +306,41 @@ mod tests {
     fn cwd_scope_preflight_allows_plain_windows_relative_path() {
         assert!(!has_parent_directory_component("foo\\bar\\baz.txt"));
         assert!(!is_absolute_or_drive_qualified_path("foo\\bar\\baz.txt"));
+    }
+
+    #[test]
+    fn bash_cwd_scope_preflight_rejects_newline_cd_separator() {
+        let error = preflight_bash_cwd_scope("echo ok\ncd subdir", true, true)
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("unsafe cd target"), "{error}");
+    }
+
+    #[test]
+    fn bash_cwd_scope_preflight_rejects_embedded_option_and_assignment_paths() {
+        let absolute = preflight_bash_cwd_scope("tool --config=/tmp/x", false, true)
+            .unwrap_err()
+            .to_string();
+        assert!(absolute.contains("tools.bash.absolute_paths"), "{absolute}");
+
+        let assignment = preflight_bash_cwd_scope("OUT=../x echo ok", true, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            assignment.contains("parent-directory path component"),
+            "{assignment}"
+        );
+
+        let compact_option = preflight_bash_cwd_scope("git -C../repo status", true, true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            compact_option.contains("parent-directory path component"),
+            "{compact_option}"
+        );
+
+        assert!(is_absolute_or_drive_qualified_path("C:\\path"));
     }
 
     #[test]

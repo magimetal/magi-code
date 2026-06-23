@@ -66,9 +66,36 @@ pub fn validate_subagent_identity_id(id: &str) -> anyhow::Result<String> {
 
 pub fn discover_subagent_profiles(root: &Path) -> SubagentProfileDiscovery {
     let mut discovery = SubagentProfileDiscovery::default();
+    let metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return discovery,
+        Err(error) => {
+            discovery.diagnostics.push(SubagentProfileDiagnostic {
+                id: None,
+                path: Some(root.to_path_buf()),
+                message: format!("could not inspect subagent profiles directory: {error}"),
+            });
+            return discovery;
+        }
+    };
+    if metadata.file_type().is_symlink() {
+        discovery.diagnostics.push(SubagentProfileDiagnostic {
+            id: None,
+            path: Some(root.to_path_buf()),
+            message: "subagent profiles root directory must not be a symlink".to_string(),
+        });
+        return discovery;
+    }
+    if !metadata.is_dir() {
+        discovery.diagnostics.push(SubagentProfileDiagnostic {
+            id: None,
+            path: Some(root.to_path_buf()),
+            message: "subagent profiles root must be a directory".to_string(),
+        });
+        return discovery;
+    }
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return discovery,
         Err(error) => {
             discovery.diagnostics.push(SubagentProfileDiagnostic {
                 id: None,

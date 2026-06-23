@@ -10,7 +10,7 @@ use super::{
         SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, SUBAGENT_RESULT_ERROR_CHAR_LIMIT,
         SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT, SUBAGENT_TRUNCATION_MARKER,
         changed_files_from_tool_results, child_agent_for_task, failed_result, subagent_prompt,
-        truncate_parallel_subagents_output,
+        truncate_parallel_subagents_output, truncate_string_field,
     },
 };
 use crate::{
@@ -565,6 +565,26 @@ fn run_parallel_subagents_caps_large_child_output_in_result() {
 }
 
 #[test]
+fn truncate_string_field_caps_tiny_limits() {
+    for limit in 0..=3 {
+        let mut value = "abcdef".to_string();
+        assert!(truncate_string_field(&mut value, limit));
+        assert!(
+            value.chars().count() <= limit,
+            "limit={limit} value={value:?}"
+        );
+    }
+
+    let mut value = "abcdef".to_string();
+    assert!(truncate_string_field(&mut value, 1));
+    assert_eq!(value, "\n");
+
+    let mut empty_limit = "abcdef".to_string();
+    assert!(truncate_string_field(&mut empty_limit, 0));
+    assert!(empty_limit.is_empty());
+}
+
+#[test]
 fn child_agent_inherits_configured_markdown_before_identity_prompt() {
     let temp = tempfile::TempDir::new().unwrap();
     let instructions = vec![
@@ -616,6 +636,24 @@ struct NestedSubagentsProvider {
 struct ChildCancelingProvider {
     cancel: Arc<AtomicBool>,
     requests: Mutex<Vec<ProviderRequest>>,
+}
+
+struct DrainOnCancellationProvider {
+    entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+    observed_child_cancellation: AtomicBool,
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl DrainOnCancellationProvider {
+    fn new(entered: std::sync::mpsc::Sender<()>, release: std::sync::mpsc::Receiver<()>) -> Self {
+        Self {
+            entered: Mutex::new(Some(entered)),
+            release: Mutex::new(release),
+            observed_child_cancellation: AtomicBool::new(false),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 struct StallingAfterToolResultProvider {
@@ -707,6 +745,40 @@ impl Provider for ChildCancelingProvider {
         on_event(ProviderEvent::TextDelta("before cancel".to_string()))?;
         self.cancel.store(true, Ordering::SeqCst);
         on_event(ProviderEvent::TextDelta("after cancel".to_string()))?;
+        on_event(ProviderEvent::Done)?;
+        Ok(())
+    }
+}
+
+impl Provider for DrainOnCancellationProvider {
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.stream_cancellable(request, &AgentCancellation::default(), on_event)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: ProviderRequest,
+        cancellation: &AgentCancellation,
+        on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.requests.lock().unwrap().push(request);
+        if let Some(entered) = self.entered.lock().unwrap().take() {
+            let _ = entered.send(());
+        }
+        while !cancellation.is_canceled() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.observed_child_cancellation
+            .store(true, Ordering::SeqCst);
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap();
         on_event(ProviderEvent::Done)?;
         Ok(())
     }
@@ -1063,6 +1135,88 @@ fn parent_cancellation_reaches_child_agent_run() {
 
     assert!(crate::agent::cancellation::is_run_canceled(&error));
     assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn parent_cancellation_drains_worker_before_returning() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let parent_cancel = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.cancellation = AgentCancellation::new(Arc::clone(&parent_cancel));
+    let returned = Arc::new(AtomicBool::new(false));
+    let returned_in_thread = Arc::clone(&returned);
+
+    let handle = thread::spawn(move || {
+        let error = run_parallel_subagents(
+            ParallelSubagentsArgs {
+                concurrency: Some(1),
+                tasks: vec![SubagentTask {
+                    intent: "wait for cancellation".into(),
+                    agent: None,
+                    identity: None,
+                    context: None,
+                    cwd: None,
+                }],
+            },
+            cfg,
+        )
+        .unwrap_err();
+        returned_in_thread.store(true, Ordering::SeqCst);
+        error
+    });
+
+    entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    parent_cancel.store(true, Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while !provider.observed_child_cancellation.load(Ordering::SeqCst)
+        && std::time::Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(provider.observed_child_cancellation.load(Ordering::SeqCst));
+    assert!(!returned.load(Ordering::SeqCst));
+    release_tx.send(()).unwrap();
+
+    let error = handle.join().unwrap();
+    assert!(crate::agent::cancellation::is_run_canceled(&error));
+    assert!(returned.load(Ordering::SeqCst));
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn worker_failure_cancels_unfinished_siblings_without_changing_child_failures() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let mut scheduler = SubagentScheduler::new(
+        vec![
+            SubagentTask {
+                intent: "one".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            },
+            SubagentTask {
+                intent: "two".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            },
+        ],
+        2,
+        config(Arc::new(CountingProvider::new("never")), temp.path()),
+        ActivityId::new("subagents"),
+    )
+    .unwrap();
+
+    let (error, cancellations) =
+        scheduler.apply_worker_failure_for_test("worker setup failed".to_string());
+
+    assert!(error.contains("worker setup failed"), "{error}");
+    assert_eq!(cancellations, vec![true, true]);
 }
 
 #[test]
@@ -1641,6 +1795,45 @@ fn failed_subagent_emits_one_failed_task_finish() {
     assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, status: ActivityStatus::Running, .. } if id.as_str() == "subagents/g1")));
 }
 
+#[cfg(unix)]
+#[test]
+fn discover_subagent_profiles_rejects_symlinked_root() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let real = temp.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::write(
+        real.join("frontend.md"),
+        "---\nname: Frontend\ndescription: UI work\n---\nPrompt body\n",
+    )
+    .unwrap();
+    let linked = temp.path().join("linked");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+
+    let discovery = profiles::discover_subagent_profiles(&linked);
+
+    assert!(discovery.profiles.is_empty(), "{:?}", discovery.profiles);
+    assert_eq!(discovery.diagnostics.len(), 1);
+    assert!(
+        discovery.diagnostics[0].message.contains("symlink"),
+        "{}",
+        discovery.diagnostics[0].message
+    );
+}
+
+#[test]
+fn discover_subagent_profiles_missing_root_is_empty() {
+    let temp = tempfile::TempDir::new().unwrap();
+
+    let discovery = profiles::discover_subagent_profiles(&temp.path().join("missing"));
+
+    assert!(discovery.profiles.is_empty());
+    assert!(
+        discovery.diagnostics.is_empty(),
+        "{:?}",
+        discovery.diagnostics
+    );
+}
+
 #[test]
 fn parent_identity_metadata_can_be_appended_without_exposing_bodies_or_mutating_base() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -1766,6 +1959,58 @@ fn dispatch_truncates_large_result_fields_without_changing_json_schema() {
             .as_str()
             .unwrap()
             .contains(SUBAGENT_TRUNCATION_MARKER.trim_start())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn parallel_subagents_output_serializes_non_utf8_paths_lossily() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let non_utf8 = PathBuf::from(OsString::from_vec(b"bad-\xFF-path".to_vec()));
+    let output = ParallelSubagentsOutput {
+        summary: ParallelSubagentsSummary {
+            total: 1,
+            completed: 1,
+            failed: 0,
+            total_tokens: None,
+        },
+        results: vec![SubagentTaskResult {
+            id: "g1".to_string(),
+            status: SubagentStatus::Completed,
+            intent: "non utf8 paths".to_string(),
+            agent: None,
+            identity: None,
+            cwd: non_utf8.clone(),
+            session_id: Some("session".to_string()),
+            session_path: Some(non_utf8.clone()),
+            total_tokens: None,
+            changed_files: vec![non_utf8],
+            output: "done".to_string(),
+            output_truncated: false,
+            error: None,
+        }],
+    };
+
+    let json =
+        serde_json::to_string_pretty(&SerializableParallelSubagentsOutput::from(&output)).unwrap();
+    let value: Value = serde_json::from_str(&json).unwrap();
+
+    assert_ne!(json, "{}");
+    assert_eq!(value["summary"]["total"], 1);
+    assert!(value["results"][0]["cwd"].as_str().unwrap().contains('�'));
+    assert!(
+        value["results"][0]["session_path"]
+            .as_str()
+            .unwrap()
+            .contains('�')
+    );
+    assert!(
+        value["results"][0]["changed_files"][0]
+            .as_str()
+            .unwrap()
+            .contains('�')
     );
 }
 
