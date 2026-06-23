@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.39.9] - 2026-06-23
+
 ### Fixed
 
 - Fixed activity tree stale parent/root topology when a duplicate `Started` event changes an existing node's parent.

@@ -44,6 +44,36 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.39.9`
+
+`v0.39.9` is a patch release because it ships reliability, security, and audit-remediation fixes across TUI state, session replay, Git parsing, provider/scheduler worker cleanup, tool safety hardening, skill discovery, `parallel_subagents`, shell preflight, and interactive login cleanup, while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.39.9`:
+
+1. Confirm `Cargo.toml` has `version = "0.39.9"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.9] - YYYY-MM-DD` section.
+3. Confirm the `v0.39.9` changelog calls out:
+   - Activity tree stale parent/root topology fix.
+   - Session history malformed `tool_result` warning, and session switch critical-event drain survival.
+   - Provider worker thread join on TUI exit, bounded-channel worker-completion latency, and worker mutex poisoning reconciliation.
+   - Git porcelain `-z` parser correctness and Git timeout process-group kill cleanup.
+   - TUI terminal state restoration on panic.
+   - `src/tools` audit hardening across `view_image`, `browser`, and Exa search tools.
+   - Dependency/CI audit outcomes documentation (ratatui-comfy-tabs license, AWS-LC/rustls accepted risk, eval-crate CI).
+   - Skill discovery audit fixes (CRLF, duplicate names, missing home dir, TOCTOU, redundant syscalls).
+   - `parallel_subagents` reliability/safety fixes (cancellation drain, lossy serialization, symlinked roots, truncation limits).
+   - Shell cwd-scope preflight hardening.
+   - Interactive OpenAI Codex login worker cleanup.
+   - Fire-and-forget helper-thread contract documentation, help text `LazyLock` caching, `--locked` CI, skill frontmatter storage/metadata-only TUI config, and shell auth/compaction module refactor.
+   - Tools audit remediation plan documentation.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.39.9`.
+7. Create and push the immutable annotated tag `v0.39.9`.
+8. Publish a GitHub Release for `v0.39.9` using the changelog notes.
+
+Do not tag `v0.39.9` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.39.8`
 
 `v0.39.8` is a patch release because it ships reliability, security, rendering, MCP, and documentation hardening while preserving existing CLI/config/session behavior.
