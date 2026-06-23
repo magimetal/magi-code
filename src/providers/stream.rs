@@ -57,6 +57,8 @@ pub(crate) struct StreamParser {
     emitted_done: bool,
     unsafe_chat_tool_call_completion: bool,
     next_tool_call_sequence: u64,
+    content_buffer: String,
+    thinking_complete: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -199,11 +201,24 @@ impl StreamParser {
             "response.function_call_arguments.delta"
                 | "response.reasoning_summary_text.delta"
                 | "response.reasoning_summary_text.done"
-        ) && let Some(delta) = self.text_delta_from_event(&value, item_type)
-        {
-            self.emitted_text_delta = true;
-            semantic_progress = true;
-            events.push(ProviderEvent::TextDelta(delta.to_string()));
+        ) {
+            if let Some(delta) = self.chat_content_delta_from_event(&value) {
+                let (reasoning_delta, text_delta) = self.process_chat_content_delta(delta);
+                if let Some(reasoning_delta) = reasoning_delta {
+                    self.reasoning_summary_text.push_str(&reasoning_delta);
+                    semantic_progress = true;
+                    events.push(ProviderEvent::ReasoningSummaryDelta(reasoning_delta));
+                }
+                if let Some(text_delta) = text_delta {
+                    self.emitted_text_delta = true;
+                    semantic_progress = true;
+                    events.push(ProviderEvent::TextDelta(text_delta));
+                }
+            } else if let Some(delta) = self.text_delta_from_event(&value, item_type) {
+                self.emitted_text_delta = true;
+                semantic_progress = true;
+                events.push(ProviderEvent::TextDelta(delta.to_string()));
+            }
         }
         let response_items = self.parse_response_items(&value, item_type);
         for item in response_items {
@@ -215,6 +230,7 @@ impl StreamParser {
         let (tool_calls, tool_call_progress) = self.parse_tool_calls(&value)?;
         semantic_progress |= tool_call_progress;
         if matches!(chat_finish_reason, Some("tool_calls" | "stop")) {
+            self.flush_pending_chat_content(&mut events);
             self.emit_completed_chat_tool_calls(&mut events)?;
         }
         events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
@@ -226,6 +242,7 @@ impl StreamParser {
             }
         }
         if is_terminal_completion {
+            self.flush_pending_chat_content(&mut events);
             self.saw_terminal_completion = true;
             semantic_progress = true;
             events.extend(self.done_event(false)?);
@@ -239,6 +256,7 @@ impl StreamParser {
 
     fn done_event(&mut self, complete_chat_tool_calls: bool) -> anyhow::Result<Vec<ProviderEvent>> {
         let mut events = Vec::new();
+        self.flush_pending_chat_content(&mut events);
         if complete_chat_tool_calls && !self.unsafe_chat_tool_call_completion {
             self.emit_completed_chat_tool_calls(&mut events)?;
         }
@@ -311,13 +329,18 @@ impl StreamParser {
         events
     }
 
+    fn chat_content_delta_from_event<'a>(&self, value: &'a Value) -> Option<&'a str> {
+        value
+            .pointer("/choices/0/delta/content")
+            .or_else(|| value.pointer("/choices/0/message/content"))
+            .and_then(Value::as_str)
+    }
+
     fn text_delta_from_event<'a>(&self, value: &'a Value, item_type: &str) -> Option<&'a str> {
         value
             .pointer("/delta")
             .or_else(|| value.pointer("/response/output_text/delta"))
             .or_else(|| value.pointer("/delta/text"))
-            .or_else(|| value.pointer("/choices/0/delta/content"))
-            .or_else(|| value.pointer("/choices/0/message/content"))
             .and_then(Value::as_str)
             .or_else(|| {
                 if self.emitted_text_delta || is_final_text_event(item_type) {
@@ -326,6 +349,44 @@ impl StreamParser {
                     value.pointer("/text").and_then(Value::as_str)
                 }
             })
+    }
+
+    // qwen/vLLM embeds reasoning as inline text ending with </think> (no opening <think> tag).
+    // Buffer chat content until </think> or terminal flush: there is no safe threshold to
+    // distinguish reasoning from normal text without the closing marker. Reasoning length is
+    // unbounded (verified >6KB in live capture), so any byte threshold either breaks long
+    // reasoning or adds latency. Non-thinking models accept buffering until stream end.
+    fn process_chat_content_delta(&mut self, delta: &str) -> (Option<String>, Option<String>) {
+        if self.thinking_complete {
+            return (None, (!delta.is_empty()).then(|| delta.to_string()));
+        }
+
+        self.content_buffer.push_str(delta);
+
+        if let Some(close_index) = self.content_buffer.find("</think>") {
+            let reasoning = self.content_buffer[..close_index].to_string();
+            let visible_start = close_index + "</think>".len();
+            let visible = self.content_buffer[visible_start..].to_string();
+            self.content_buffer.clear();
+            self.thinking_complete = true;
+            return (
+                (!reasoning.is_empty()).then_some(reasoning),
+                (!visible.is_empty()).then_some(visible),
+            );
+        }
+
+        (None, None)
+    }
+
+    fn flush_pending_chat_content(&mut self, events: &mut Vec<ProviderEvent>) {
+        if self.content_buffer.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.content_buffer);
+        // ponytail: if </think> never arrived within threshold, treat buffered content as visible text.
+        self.thinking_complete = true;
+        self.emitted_text_delta = true;
+        events.push(ProviderEvent::TextDelta(text));
     }
 
     fn parse_response_items(&mut self, value: &Value, item_type: &str) -> Vec<Value> {
@@ -713,7 +774,10 @@ impl StreamParser {
                     semantic_progress = true;
                 }
             }
-            if pending.call_id.is_none() && key.starts_with("call_") {
+            if pending.call_id.is_none()
+                && ((source == ToolCallSource::ChatCompletions && item_id.is_some())
+                    || key.starts_with("call_"))
+            {
                 pending.call_id = Some(key.to_string());
                 semantic_progress = true;
             }
@@ -1697,6 +1761,107 @@ mod tests {
             !events
                 .iter()
                 .any(|event| matches!(event, ProviderEvent::TextDelta(_)))
+        );
+    }
+
+    #[test]
+    fn chat_completion_tool_call_with_vllm_id_prefix_emits_call() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-b5bc025ebe71fde9","type":"function","function":{"name":"read","arguments":""}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-b5bc025ebe71fde9","type":"function","function":{"name":null,"arguments":"{\"path\": \"/tmp/test.txt\"}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"tool_calls"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "chatcmpl-tool-b5bc025ebe71fde9");
+        assert_eq!(calls[0].name, "read");
+        assert_eq!(calls[0].arguments, json!({"path":"/tmp/test.txt"}));
+    }
+
+    #[test]
+    fn chat_completion_inline_think_tags_routed_to_reasoning_summary() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"reason"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"ing"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"</thi"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"nk>visible answer"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::ReasoningSummaryDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "reasoning"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::TextDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "visible answer"
+        );
+        assert!(!events.iter().any(|event| match event {
+            ProviderEvent::TextDelta(text) => text.contains("<think>") || text.contains("</think>"),
+            _ => false,
+        }));
+    }
+
+    #[test]
+    fn chat_completion_content_without_think_tags_passes_through_unchanged() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"hello "}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"world"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::TextDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "hello world"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::ReasoningSummaryDelta(_)))
         );
     }
 
