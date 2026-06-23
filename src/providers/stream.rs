@@ -59,6 +59,7 @@ pub(crate) struct StreamParser {
     next_tool_call_sequence: u64,
     content_buffer: String,
     thinking_complete: bool,
+    gemma_inline_tool_call_counter: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -129,7 +130,7 @@ impl StreamParser {
         }
         for (key, pending) in &self.tool_calls {
             if !pending.emitted && !pending.arguments_text.trim().is_empty() {
-                serde_json::from_str::<Value>(&pending.arguments_text).map_err(|error| {
+                parse_arguments_text(&pending.arguments_text).map_err(|error| {
                     anyhow::anyhow!(
                         "provider SSE stream ended with incomplete tool call arguments for {key}: {error}: {}",
                         diagnostic_snippet(&pending.arguments_text)
@@ -383,10 +384,73 @@ impl StreamParser {
             return;
         }
         let text = std::mem::take(&mut self.content_buffer);
-        // ponytail: if </think> never arrived within threshold, treat buffered content as visible text.
+        // ponytail: if </think> never arrived, treat buffered content as visible text.
         self.thinking_complete = true;
-        self.emitted_text_delta = true;
-        events.push(ProviderEvent::TextDelta(text));
+
+        // Gemma 4 / vLLM diffusion models sometimes emit tool calls inline in content
+        // using the Hermes-style format: <|tool_call>call:NAME{ARGS}<tool_call|>
+        // where <|"|> is an escaped double quote. Parse these before emitting as text.
+        if let Some(tool_calls) = self.parse_gemma_inline_tool_calls(&text) {
+            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
+                &tool_calls,
+            )));
+            events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
+        } else {
+            self.emitted_text_delta = true;
+            events.push(ProviderEvent::TextDelta(text));
+        }
+    }
+
+    // Gemma 4 / diffusiongemma on vLLM emits tool calls inline in content:
+    //   <|tool_call>call:NAME{key:<|"|>value<|"|>}<tool_call|>
+    // The <|"|> is an escaped double quote from the tokenizer. Returns None if
+    // content does not contain the Gemma inline tool-call marker.
+    fn parse_gemma_inline_tool_calls(&mut self, text: &str) -> Option<Vec<ToolCall>> {
+        if !text.contains("<|tool_call>") {
+            return None;
+        }
+        let mut calls = Vec::new();
+        let mut remaining = text.trim_start();
+        while !remaining.is_empty() {
+            let after_start = remaining.strip_prefix("<|tool_call>")?;
+            let end = after_start.find("<tool_call|>")?;
+            let body = &after_start[..end];
+            let call = self.parse_gemma_single_tool_call(body)?;
+            calls.push(call);
+            remaining = after_start[end + "<tool_call|>".len()..].trim_start();
+        }
+        if calls.is_empty() { None } else { Some(calls) }
+    }
+
+    fn parse_gemma_single_tool_call(&mut self, body: &str) -> Option<ToolCall> {
+        // Body format: call:NAME{ARGS} where ARGS uses unquoted keys: {query:"value"}
+        // and quotes are escaped as <|"|> by the tokenizer.
+        let body = body.strip_prefix("call:")?;
+        let brace_start = body.find('{')?;
+        let name = body[..brace_start].trim();
+        if name.is_empty() {
+            return None;
+        }
+        let args_raw = &body[brace_start..];
+        let args_end = args_raw.rfind('}')?;
+        let args_with_braces = &args_raw[..=args_end];
+        // Unescape Gemma's <|"|> token sequences and normalize duplicated quote
+        // delimiters from patterns like <|"|>"value"<|"|>.
+        let unescaped = normalize_gemma_inline_argument_text(args_with_braces);
+        // Gemma format uses unquoted JSON keys ({query:"value"}); fix up for serde_json.
+        let arguments = serde_json::from_str::<Value>(&unescaped)
+            .or_else(|_| {
+                let fixed = fix_unquoted_json_keys(&unescaped);
+                serde_json::from_str::<Value>(&fixed)
+            })
+            .map(normalize_extra_quoted_tool_arguments)
+            .ok()?;
+        self.gemma_inline_tool_call_counter += 1;
+        Some(ToolCall {
+            id: format!("gemma_inline_{}", self.gemma_inline_tool_call_counter),
+            name: name.to_string(),
+            arguments,
+        })
     }
 
     fn parse_response_items(&mut self, value: &Value, item_type: &str) -> Vec<Value> {
@@ -1023,12 +1087,113 @@ fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
     if text.trim().is_empty() {
         return Ok(Value::Object(Default::default()));
     }
-    serde_json::from_str::<Value>(text).map_err(|error| {
-        anyhow::anyhow!(
-            "malformed non-empty provider tool call arguments: {error}: {}",
-            diagnostic_snippet(text)
-        )
-    })
+    parse_arguments_json_value(text)
+        .map(normalize_extra_quoted_tool_arguments)
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "malformed non-empty provider tool call arguments: {error}: {}",
+                diagnostic_snippet(text)
+            )
+        })
+}
+
+fn parse_arguments_json_value(text: &str) -> serde_json::Result<Value> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(value) => Ok(value),
+        Err(strict_error) => {
+            let mut stream = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+            let value = match stream.next() {
+                Some(Ok(value)) => value,
+                Some(Err(error)) => return Err(error),
+                None => return Err(strict_error),
+            };
+            let trailing = text[stream.byte_offset()..].trim();
+            if trailing.is_empty() || trailing_is_empty_json_objects(trailing) {
+                Ok(value)
+            } else {
+                Err(strict_error)
+            }
+        }
+    }
+}
+
+fn trailing_is_empty_json_objects(mut text: &str) -> bool {
+    loop {
+        text = text.trim_start();
+        if text.is_empty() {
+            return true;
+        }
+        let Some(rest) = text.strip_prefix("{}") else {
+            return false;
+        };
+        text = rest;
+    }
+}
+
+fn normalize_extra_quoted_tool_arguments(value: Value) -> Value {
+    match value {
+        Value::String(text) => serde_json::from_str::<String>(&text)
+            .map(Value::String)
+            .unwrap_or(Value::String(text)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(normalize_extra_quoted_tool_arguments)
+                .collect(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key, normalize_extra_quoted_tool_arguments(value)))
+                .collect(),
+        ),
+        value => value,
+    }
+}
+
+fn normalize_gemma_inline_argument_text(text: &str) -> String {
+    text.replace("<|\"|>", "\"")
+        .replace(":\"\"", ":\"")
+        .replace("[\"\"", "[\"")
+        .replace("\"\"]", "\"]")
+        .replace("\"\"}", "\"}")
+        .replace("\"\",", "\",")
+}
+
+// ponytail: Gemma 4 emits unquoted JSON keys ({query:"value"}). This regex-free fix
+// quotes bare keys so serde_json can parse them. Ceiling: string values containing
+// bare-word patterns could misparse; upgrade to a real tokenizer if that occurs.
+fn fix_unquoted_json_keys(json: &str) -> String {
+    // Insert quotes around bare keys: {query: → {"query": and ,key: → ,"key":
+    let mut result = String::with_capacity(json.len() + 32);
+    let chars: Vec<char> = json.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        // Detect key position: after { or , (allowing whitespace)
+        if (c == '{' || c == ',') && i + 1 < chars.len() {
+            result.push(c);
+            i += 1;
+            // Skip whitespace
+            while i < chars.len() && chars[i].is_whitespace() {
+                result.push(chars[i]);
+                i += 1;
+            }
+            // If next char starts a bare key (letter or underscore) and isn't already a quote
+            if i < chars.len() && chars[i] != '"' && (chars[i].is_alphabetic() || chars[i] == '_') {
+                result.push('"');
+                while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                    result.push(chars[i]);
+                    i += 1;
+                }
+                result.push('"');
+            }
+        } else {
+            result.push(c);
+            i += 1;
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1862,6 +2027,219 @@ mod tests {
             !events
                 .iter()
                 .any(|event| matches!(event, ProviderEvent::ReasoningSummaryDelta(_)))
+        );
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_parsed_from_content_delta() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:fffind{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "fffind");
+        assert_eq!(calls[0].arguments, json!({"query": "smoke_test"}));
+        assert!(calls[0].id.starts_with("gemma_inline_"));
+        assert!(!events.iter().any(|event| match event {
+            ProviderEvent::TextDelta(text) => text.contains("<|tool_call>"),
+            _ => false,
+        }));
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_multi_param_parsed() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:bash{command:<|\"|>ls -la<|\"|>,cwd:<|\"|>/tmp<|\"|>}<tool_call|>"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "bash");
+        assert_eq!(
+            calls[0].arguments,
+            json!({"command": "ls -la", "cwd": "/tmp"})
+        );
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_split_across_chunks() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"call:fffind{query:<|\"|>test<|\"|>"}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"}<tool_call|>"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "fffind");
+        assert_eq!(calls[0].arguments, json!({"query": "test"}));
+    }
+
+    #[test]
+    fn normal_text_without_gemma_markers_passes_through() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"Here is my answer: 42"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        assert_eq!(
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::TextDelta(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>(),
+            "Here is my answer: 42"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::ToolCall(_)))
+        );
+    }
+
+    #[test]
+    fn gemma_inline_tool_call_with_double_quoted_array_value_parsed() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:read{paths:[<|\"|>\"smoke_test.log\"<|\"|>]}<tool_call|>"}}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "read");
+        assert_eq!(calls[0].arguments, json!({"paths": ["smoke_test.log"]}));
+    }
+
+    #[test]
+    fn structured_tool_call_extra_quoted_values_are_unwrapped() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-extra-quotes","type":"function","function":{"name":"write","arguments":"{\"path\":\"\\\"smoke_test.log\\\"\",\"content\":\"\\\"status: active\\\"\"}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"tool_calls"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "write");
+        assert_eq!(
+            calls[0].arguments,
+            json!({"path": "smoke_test.log", "content": "status: active"})
+        );
+    }
+
+    #[test]
+    fn structured_tool_call_ignores_trailing_empty_object_argument_chunk() {
+        let mut parser = StreamParser::default();
+        let events = parser
+            .push_chunk(concat!(
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-trailing-empty","type":"function","function":{"name":"ffgrep","arguments":"{\"query\": \"\\\"rust reqwest blocking example\\\"\"}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-trailing-empty","type":"function","function":{"name":null,"arguments":"{}"}}]}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"finish_reason":"tool_calls"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n"
+            ))
+            .unwrap();
+
+        let calls = events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ToolCall(call) => Some(call),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "ffgrep");
+        assert_eq!(
+            calls[0].arguments,
+            json!({"query": "rust reqwest blocking example"})
+        );
+    }
+
+    #[test]
+    fn normal_text_with_quoted_gemma_marker_does_not_execute_tool() {
+        let mut parser = StreamParser::default();
+        let text =
+            r#"The model format is <|tool_call>call:fffind{query:<|\"|>test<|\"|>}<tool_call|>."#;
+        let event = format!(
+            r#"data: {{"choices":[{{"delta":{{"content":{}}}}}]}}"#,
+            json!(text)
+        );
+        let events = parser
+            .push_chunk(&format!("{event}\n\ndata: [DONE]\n\n"))
+            .unwrap();
+
+        assert!(events.iter().any(
+            |event| matches!(event, ProviderEvent::TextDelta(text) if text.contains("<|tool_call>"))
+        ));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::ToolCall(_)))
         );
     }
 
