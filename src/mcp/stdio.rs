@@ -279,9 +279,6 @@ impl McpStdioTransport {
     }
 
     pub(crate) fn terminate(&self) {
-        if let Ok(mut writer) = self.stdin.lock() {
-            let _ = writer.flush();
-        }
         if let Ok(mut child) = self.child.lock() {
             let _ = terminate_child_tree_and_wait(&mut child);
         }
@@ -354,7 +351,10 @@ fn read_one_frame(reader: &mut impl BufRead, bytes: &mut Vec<u8>) -> McpResult<u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::{
+        io::Cursor,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn read_message_skips_empty_and_accepts_crlf() {
@@ -372,5 +372,48 @@ mod tests {
         let mut reader = Cursor::new(data);
         let error = read_message(&mut reader).unwrap_err().to_string();
         assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[test]
+    fn terminate_and_shutdown_do_not_wait_for_writer_lock() {
+        let mut config = McpStdioServerConfig {
+            command: "sh".to_string(),
+            args: vec!["-c".to_string(), "sleep 30".to_string()],
+            env: std::collections::BTreeMap::new(),
+            enabled: true,
+            timeout: Some(1),
+        };
+        if let Some(path) = env::var_os("PATH") {
+            config
+                .env
+                .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+        }
+        let transport = McpStdioTransport::spawn(&config).unwrap();
+        let writer = transport.writer();
+        let _guard = writer.lock().unwrap();
+
+        let started = Instant::now();
+        transport.terminate();
+
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "elapsed: {:?}",
+            started.elapsed()
+        );
+        assert!(!transport.is_running());
+
+        let mut transport = McpStdioTransport::spawn(&config).unwrap();
+        let writer = transport.writer();
+        let _guard = writer.lock().unwrap();
+
+        let started = Instant::now();
+        transport.shutdown();
+
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "elapsed: {:?}",
+            started.elapsed()
+        );
+        assert!(!transport.is_running());
     }
 }
