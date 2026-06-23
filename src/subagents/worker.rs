@@ -423,8 +423,17 @@ pub(super) fn truncate_string_field(value: &mut String, char_limit: usize) -> bo
     if char_count <= char_limit {
         return false;
     }
+    if char_limit == 0 {
+        value.clear();
+        return true;
+    }
     let marker = format!("{SUBAGENT_TRUNCATION_MARKER}{char_count} limit={char_limit}]");
-    let keep = char_limit.saturating_sub(marker.chars().count());
+    let marker_len = marker.chars().count();
+    if marker_len >= char_limit {
+        *value = marker.chars().take(char_limit).collect();
+        return true;
+    }
+    let keep = char_limit - marker_len;
     let mut truncated = value.chars().take(keep).collect::<String>();
     truncated.push_str(&marker);
     *value = truncated;
