@@ -234,10 +234,11 @@ pub fn run(args: CliArgs) -> Result<()> {
     }
 
     if args.tui || args.tui_experimental {
+        let discovered_skills_for_tui = discovered_skills.metadata_only();
         let tui_config = TuiSessionConfig {
             config,
             instructions,
-            discovered_skills,
+            discovered_skills: discovered_skills_for_tui,
             skills,
             commands,
             manager,

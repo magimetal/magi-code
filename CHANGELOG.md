@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed skill discovery audit findings: CRLF line endings no longer silently strip frontmatter metadata, same-root duplicate skill names now emit a diagnostic instead of silently overwriting, missing home directory no longer falls back to CWD-relative legacy skills, skill file size validation now reads from the same file handle to close a TOCTOU gap, and shallow discovery no longer issues redundant `exists()` syscalls.
+
+### Changed
+
+- Changed skill frontmatter storage from `serde_json::Value` to plain `String` to match actual parser behavior, and stripped full skill bodies from stable TUI session config (metadata-only) to reduce resident memory in long-running sessions.
+
 ## [0.39.8] - 2026-06-23
 
 ### Added
