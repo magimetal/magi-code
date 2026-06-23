@@ -219,6 +219,8 @@ fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
         )
     } else if instruction.contains("Rust 2024 edition guide") {
         ("web_search", json!({"query": "Rust 2024 edition guide"}))
+    } else if instruction.contains("Open https://example.com in a real browser") {
+        ("browser", json!({"command": "open https://example.com"}))
     } else if instruction.contains("browser command snapshot") {
         ("browser", json!({"command": "snapshot"}))
     } else if instruction.contains("mode headed") {

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Updated eval harness docs for stripped `--dump-prompt` context, JSON/HTML result output, Foundry matrix credentials, relaxed expectation design rules, and current tool-case coverage semantics.
+
 ## [0.39.6] - 2026-06-22
 
 ### Changed

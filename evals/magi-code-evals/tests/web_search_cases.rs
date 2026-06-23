@@ -130,7 +130,10 @@ impl Agent for PocAgent {
             ("read", json!({"paths": ["Cargo.toml"]}))
         } else if instruction.contains("README.md") && instruction.contains("Read") {
             ("read", json!({"paths": ["README.md"]}))
-        } else if instruction.contains("bash") || instruction.contains("shell") {
+        } else if instruction.contains("cargo test read_cases")
+            || instruction.contains("bash")
+            || instruction.contains("shell")
+        {
             ("bash", bash_args_for_instruction(instruction))
         } else {
             ("web_search", web_search_args_for_instruction(instruction))

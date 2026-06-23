@@ -113,7 +113,7 @@ Maintainer/debug prompt fixture dump:
 magi-code --dump-prompt --provider anthropic
 ```
 
-`--dump-prompt` prints machine-readable JSON with provider-ready runtime system prompt and tool schemas, then exits without authentication. Eval harness docs live in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
+`--dump-prompt` prints machine-readable JSON with provider-ready eval system prompt and tool schemas, then exits without authentication. Dump mode strips installed skills, subagent identities, and AGENTS/instruction context so prompt-guidance evals stay focused on built-in tool guidance. Eval harness docs live in [evals/magi-code-evals/README.md](evals/magi-code-evals/README.md).
 
 User customization files live under `~/.mc` (`AGENTS.md`, `settings.json`, configured absolute markdown instruction files, `prompts/`, `skills/`, `primary-agents/`, `subagents/`). Full configuration and customization rules live in [Configuration](docs/features/configuration.md) and [Instructions, prompts, skills, and primary agents](docs/features/instructions-prompts-skills-and-agents.md).
 

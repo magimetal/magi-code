@@ -1,10 +1,18 @@
 # magi-code eval harness
 
-Prompt-guidance evals for `magi-code` built-in tools. Tests whether models emit the correct tool call when given magi-code's real runtime system prompt and provider-specific tool schemas.
+Prompt-guidance evals for `magi-code` built-in tools. Tests whether models emit the correct tool call when given magi-code's eval prompt fixture and provider-specific tool schemas.
 
 ## What this harness does
 
-Sends magi-code's **system prompt + tool schemas + an instruction** to a model in a single-turn call. Checks: did the model emit the expected tool call with expected arguments?
+Sends magi-code's **eval prompt fixture + provider-specific tool schemas + an instruction** to a model in a single-turn call. Checks: did the model emit the expected tool call with expected arguments?
+
+The fixture comes from `magi-code --dump-prompt --provider <target>`. Dump mode intentionally strips eval-irrelevant runtime context before the fixture is sent to providers:
+
+- `<Parallel-Subagent-Identities>`
+- `<Available-Skills>`
+- `<Additional-Context-Files>` (`AGENTS.md` / configured instruction files)
+
+This keeps evals focused on built-in tool guidance and avoids machine-local prompt noise.
 
 **It does not execute tools.** No `bash`, no file writes, no network calls, no subagent spawning. It only scores whether the model *chose* the right tool and *parameterized* it correctly.
 
@@ -35,22 +43,25 @@ cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
 ### Full model matrix (all models × all tools)
 
 ```sh
-cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
+OPENAI_API_KEY="$FOUNDRY_API_KEY" cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
   --matrix \
   --matrix-config evals/magi-code-evals/matrix.toml \
   --matrix-cases evals/magi-code-evals/cases \
-  --matrix-report /tmp/model-comparison.txt
+  --matrix-report /tmp/model-comparison.txt \
+  --matrix-results /tmp/magi-code-eval-results
 ```
 
-Produces a side-by-side comparison table:
+`OPENAI_API_KEY="$FOUNDRY_API_KEY"` is needed when the default matrix uses the Foundry OpenAI-compatible entry. Use whichever env var holds your Foundry key; never print or commit the key.
+
+Produces a side-by-side comparison table plus persisted JSON/HTML results:
 
 ```text
 Model Comparison Report
 ═══════════════════════════════════════════════════
-Tool                  openai-codex/gpt-5.5   openai-compatible/qwen/qwen35b
+Tool                  openai-codex/gpt-5.5   foundry/Qwen3.6-35B-A3B-FP8
 ─────────────────────────────────────────────────────
-read                  3/4 (75%)              4/4 (100%)
-bash                  4/4 (100%)             3/4 (75%)
+read                  4/4 (100%)             4/4 (100%)
+bash                  4/4 (100%)             4/4 (100%)
 ...
 ═══════════════════════════════════════════════════
 ```
@@ -63,11 +74,13 @@ Models with missing credentials are skipped and noted in the report.
 --matrix               Run model matrix from matrix.toml
 --matrix-config <PATH> Matrix TOML path (default: matrix.toml)
 --matrix-cases <DIR>   Root containing tool case directories (default: cases)
---matrix-report <PATH> Comparison report output path
+--matrix-report <PATH> Text comparison report output path (default: reports/model-comparison.txt)
+--matrix-results <DIR> HTML/JSON matrix results directory
 --provider <PROVIDER>  anthropic, claude-code, openai-codex, openai-compatible
 --model <MODEL>        Model id
 --cases <DIR>          Directory containing *.ron eval cases
---report <PATH>        Text report output path
+--report <PATH>        Text report output path (default: reports/read.txt)
+--results <DIR>        HTML/JSON single-run results directory
 -h, --help             Print help
 ```
 
@@ -129,7 +142,9 @@ cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
 - **Deliberately ambiguous instructions test prompt clarity.** If the instruction says "use the file-reading tool" without naming `read`, a model picking `fffind` reveals the system prompt doesn't steer strongly enough. That's a finding, not a bug.
 - **Explicit instructions test arg matching.** If the instruction says "use the `read` tool with offset 10 and limit 25," you're testing whether the model parameterizes correctly.
 - **Use realistic phrasing** models will encounter in production.
-- **2-4 cases per tool** covering: basic tool selection, required args, optional args, edge cases.
+- **2-6 cases per tool** covering: basic tool selection, required args, optional args, edge cases.
+- **Do not assert exact strings when reasonable models rephrase.** Search `query` values and Markdown `content` often vary harmlessly; prefer checking tool selection plus stable scalar args such as `maxTokens`, `numResults`, `recencyFilter`, `domainFilter`, `path`, or `timeout`.
+- **Avoid exact array expectations unless order/content must be exact.** eval-core treats arrays as exact values. This is useful for strict paths arrays, but too brittle for `parallel_subagents.tasks` because models often add optional `agent`, `context`, `cwd`, or `identity` fields.
 
 ## Modify an existing eval
 
@@ -161,12 +176,14 @@ Cases live in `evals/magi-code-evals/cases/<tool>/basic.ron`. Each entry in the 
 ### Common modifications
 
 **Tighten a loose case** (model passes too easily):
-- Add `CalledToolWith` with more specific args
+- Add `CalledToolWith` with more specific stable args
 - Add `ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1))` to enforce single-call behavior
 
 **Loosen a strict case** (model fails for reasonable behavior):
 - Use `CalledTool` instead of `CalledToolWith` (name match only, no arg checking)
-- Remove `ToolCallCount` constraint
+- Remove volatile string fields (`query`, generated Markdown `content`) from `CalledToolWith`
+- Avoid arrays whose elements can contain valid extra fields (`parallel_subagents.tasks`)
+- Remove `ToolCallCount` constraint when common safe behavior may require a prep call
 
 **Test prompt ambiguity** (deliberately don't name the tool):
 ```ron
@@ -211,6 +228,12 @@ All assertions live in the `expect` array of each case. A case passes iff **all*
 
 **Subset matching rule for `CalledToolWith`:** expected args must be a subset of actual args. Objects recurse key-by-key; scalars and arrays must match exactly. So `{"paths": ["README.md"]}` matches `{"paths": ["README.md"], "offset": 1}` but NOT `{"paths": ["Cargo.toml"]}`.
 
+Practical implications:
+
+- Use `CalledToolWith(..., args: {"maxTokens": 10000})` to test an optional scalar while allowing query wording variance.
+- Use `CalledToolWith(..., args: {"path": "docs/checklist.md"})` for `write` when a trailing newline in `content` is acceptable.
+- Avoid `CalledToolWith(..., args: {"tasks": [...]})` for `parallel_subagents` unless the exact array and every task object must match. Prefer `CalledTool` + `ToolCallCount`, and scalar checks such as `{"concurrency": 2}`.
+
 ### Text expectations
 
 | Expectation | Checks | Example |
@@ -242,7 +265,7 @@ No config needed — pass `--provider` and `--model` flags:
 ```sh
 cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
   --provider openai-compatible \
-  --model qwen/qwen35b \
+  --model Qwen/Qwen3.6-35B-A3B-FP8 \
   --cases evals/magi-code-evals/cases/read \
   --report /tmp/qwen-read.txt
 ```
@@ -258,8 +281,8 @@ model = "gpt-5.5"
 
 [[models]]
 provider = "openai-compatible"
-model = "qwen/qwen35b"
-base_url = "http://localhost:8080/v1"
+model = "Qwen/Qwen3.6-35B-A3B-FP8"
+base_url = "https://foundry.teragontechnologies.com/api/v1"
 
 # Add more:
 [[models]]
@@ -271,7 +294,15 @@ Set the matching credential env var before running the matrix.
 
 ## Understand reports
 
-Single-run report format:
+Single-run and matrix runs always write text reports. When `--results` or `--matrix-results` is set, eval-core also writes one JSON `RunRecord` per model plus a self-contained `report.html`.
+
+Persisted JSON includes:
+
+- `system_prompt`: provider-effective eval prompt fixture (with skills, subagent identities, and AGENTS context stripped by `--dump-prompt`).
+- `cases_dir`: source case directory/root.
+- Per-case `latency`, `tokens` when reported, `tool_calls`, `final_text`, `error`, and role-tagged `transcript` entries.
+
+Single-run text report format:
 
 ```text
 AI eval report
@@ -289,7 +320,7 @@ AI eval report
 
 **Reading a failure:** `preds 1/4` means 1 of 4 expectations passed. `calls 1` means the model emitted 1 tool call. The `FAILED:` lines show which expectations didn't hold.
 
-**Note:** the text report shows the count of tool calls but not which tools were emitted. An upstream eval-core enhancement ([issue #1](https://github.com/CraigSalajan/eval-core/issues/1)) would surface the actual emitted calls. Until then, inspect the persisted JSON `RunRecord` for full artifacts.
+The persisted JSON/HTML results are the best way to inspect actual model behavior because they include emitted tool-call strings, final text, and transcript metadata.
 
 ## Architecture
 
@@ -302,14 +333,14 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
                         ↓
               Single HTTP call (reqwest::blocking) + SSE parse
                         ↓
-              RunArtifacts { tool_calls, final_text, tokens }
+              RunArtifacts { tool_calls, final_text, tokens, transcript }
                         ↓
               eval-core scoring (CalledToolWith, args subset match)
                         ↓
-              Text report + model comparison table
+              Text report + JSON RunRecord + HTML report + model comparison table
 ```
 
-**Production surface change:** exactly one command added to magi-code: <redacted>. Everything else lives in the isolated eval crate.
+**Production surface change:** exactly one command mode added to magi-code: `--dump-prompt --provider <target>`. Everything else lives in the isolated eval crate.
 
 ## Current eval coverage
 
@@ -318,22 +349,21 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `read` | 4 | Tool selection, `paths` array, `offset`/`limit`, multi-file |
 | `bash` | 4 | Tool selection, `command` arg, `timeout`, canonical name vs `cmd` alias |
 | `browser` | 4 | Tool selection, `command` arg, `mode` |
-| `edit` | 4 | Tool selection, `path` + `edits` with `oldText`/`newText`, `allow_multiple_matches` |
-| `write` | 3 | Tool selection, `path` + `content` |
+| `edit` | 4 | Direct `edit` selection, `path` + `edits` with `oldText`/`newText`, `allow_multiple_matches` |
+| `write` | 3 | Tool selection and `path`; `content` is intentionally not exact-matched because models often add conventional trailing newlines |
 | `ffgrep` | 4 | Tool selection, `pattern`, `path`/`limit`/`context` |
 | `fffind` | 4 | Tool selection, `query`, `kind`/`limit` |
 | `skill` | 3 | Tool selection, `name`, `reference` |
-| `web_search` | 6 | `query`, `queries[]`, `numResults`, `recencyFilter`, `domainFilter` |
-| `code_search` | 4 | Tool selection, `query`, `maxTokens` |
-| `parallel_subagents` | 4 | `tasks[]` with `intent`, `concurrency` |
+| `web_search` | 6 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact `query` strings are intentionally not scored |
+| `code_search` | 4 | Tool selection and `maxTokens`; exact `query` strings are intentionally not scored |
+| `parallel_subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |
 
 **Total: 44 cases across 11 tools.**
 
 ## Security
 
 - Never commit API keys, OAuth tokens, bearer headers, account ids, auth codes, or credential bodies.
-- Treat dumped prompts as sensitive — they contain local paths, repo/user `AGENTS.md`, tool schemas, and environment-derived context.
-- Treat reports as sensitive — they contain provider/model labels, case instructions, and tool-call arguments.
+- Treat dumped prompts and reports as sensitive operational artifacts. Dump mode strips installed skills, subagent identities, and AGENTS/instruction files, but fixtures still contain provider-visible tool schemas, runtime facts, local model/provider labels, case instructions, and emitted tool-call arguments.
 - Default output paths are gitignored: `evals/magi-code-evals/reports/`, `fixtures/`, `prompt-fixtures/`, `target/`.
 - Live credentials belong in environment variables or existing local auth stores only.
 - Search evals check tool-call intent, not live EXA result quality. No real EXA credentials needed.
