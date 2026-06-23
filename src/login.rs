@@ -374,11 +374,11 @@ pub(crate) fn login_openai_codex_with_controls(
         &cancel,
         manual_rx.as_ref(),
     )?;
-    if cancel.load(Ordering::SeqCst) {
+    if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
     }
     let token = exchange_code(&attempt, &code)?;
-    if cancel.load(Ordering::SeqCst) {
+    if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
     }
     persist_token(paths, token)?;
@@ -501,7 +501,7 @@ fn capture_loopback_or_manual_code(
     };
     let deadline = Instant::now() + timeout;
     loop {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::Relaxed) {
             anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
         }
         if let Some(rx) = manual_rx {
