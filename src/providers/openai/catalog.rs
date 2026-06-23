@@ -3,11 +3,16 @@ use crate::{
     model_catalog::ModelCatalogEntry,
     providers::{
         HttpRequest,
-        transport::{read_bounded_redacted_response_body, sanitize_provider_error_url},
+        transport::{
+            join_provider_worker_with_timeout, provider_client,
+            read_bounded_redacted_response_body, sanitize_provider_error_url,
+        },
     },
 };
 use serde_json::Value;
-use std::{io::Read, sync::mpsc, time::Duration};
+use std::{io::Read, sync::mpsc, thread, time::Duration};
+
+const MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 
 pub(crate) const MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -19,20 +24,35 @@ pub(crate) fn fetch_model_catalog_response_text_cancellable(
     cancellation.check()?;
     let provider_id = provider_id.to_string();
     let (sender, receiver) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let _ = sender.send(fetch_model_catalog_response_text_blocking(
-            request,
-            &provider_id,
-        ));
-    });
+    let worker = thread::Builder::new()
+        .name("model-catalog-fetch".to_string())
+        .spawn(move || {
+            let _ = sender.send(fetch_model_catalog_response_text_blocking(
+                request,
+                &provider_id,
+            ));
+        })
+        .map_err(|error| anyhow::anyhow!("model discovery worker spawn failed: {error}"))?;
 
     const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
     loop {
-        cancellation.check()?;
+        if cancellation.is_canceled() {
+            drop(receiver);
+            // ponytail: blocking catalog HTTP cannot be interrupted; bound-join then detach until reqwest timeout.
+            join_provider_worker_with_timeout(worker, MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT);
+            return match cancellation.check() {
+                Ok(()) => anyhow::bail!("model discovery canceled"),
+                Err(error) => Err(error),
+            };
+        }
         match receiver.recv_timeout(CANCEL_POLL_INTERVAL) {
-            Ok(result) => return result,
+            Ok(result) => {
+                join_provider_worker_with_timeout(worker, MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT);
+                return result;
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
+                join_provider_worker_with_timeout(worker, MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT);
                 cancellation.check()?;
                 anyhow::bail!("model discovery worker disconnected")
             }
@@ -44,18 +64,24 @@ fn fetch_model_catalog_response_text_blocking(
     request: HttpRequest,
     provider_id: &str,
 ) -> anyhow::Result<String> {
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
-    let mut builder = client.get(&request.url);
+    let client = provider_client()?;
+    let method = reqwest::Method::from_bytes(request.method.as_bytes()).map_err(|error| {
+        anyhow::anyhow!(
+            "{provider_id} model discovery invalid HTTP method '{}': {error}",
+            request.method
+        )
+    })?;
+    let endpoint = sanitize_provider_error_url(&request.url);
+    let mut builder = client.request(method, &request.url);
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }
-    let response = builder.send()?;
+    let response = builder.send().map_err(|error| {
+        let error = error.without_url();
+        anyhow::anyhow!("{provider_id} model discovery request failed for {endpoint}: {error}")
+    })?;
     if !response.status().is_success() {
         let status = response.status();
-        let endpoint = sanitize_provider_error_url(&request.url);
         let body = read_bounded_redacted_response_body(response);
         anyhow::bail!(
             "{provider_id} model discovery failed for {endpoint} with status {status}: {body}"

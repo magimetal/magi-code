@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -145,11 +145,11 @@ impl ProviderConversation {
         }
     }
 
-    fn as_slice(&self) -> &[ProviderConversationItem] {
+    fn to_cow(&self) -> Cow<'_, [ProviderConversationItem]> {
         match self {
-            Self::Owned(items) => items.as_slice(),
-            Self::Shared { .. } => {
-                panic!("shared provider conversations do not have a contiguous slice")
+            Self::Owned(items) => Cow::Borrowed(items.as_slice()),
+            Self::Shared { base, turn } => {
+                Cow::Owned(base.iter().chain(turn.iter()).cloned().collect())
             }
         }
     }
@@ -214,8 +214,8 @@ impl ProviderRequest {
         )
     }
 
-    pub fn conversation_items(&self) -> &[ProviderConversationItem] {
-        self.conversation_items.as_slice()
+    pub fn conversation_items(&self) -> Cow<'_, [ProviderConversationItem]> {
+        self.conversation_items.to_cow()
     }
 
     pub(crate) fn conversation_items_iter(
@@ -503,6 +503,35 @@ mod tests {
         assert_eq!(request.messages().len(), 2);
         assert_eq!(request.response_items().len(), 2);
         assert_eq!(request.tool_results().len(), 1);
+
+        let returned = request.conversation_items();
+        assert_eq!(
+            returned.as_ref(),
+            [base.as_ref(), turn.as_slice()].concat().as_slice()
+        );
+    }
+
+    #[test]
+    fn provider_request_shared_conversation_items_returns_ordered_cow_without_panic() {
+        let base = std::sync::Arc::<[ProviderConversationItem]>::from(vec![
+            ProviderConversationItem::Message(ChatMessage::system("sys")),
+            ProviderConversationItem::Message(ChatMessage::user("prompt")),
+        ]);
+        let turn = vec![ProviderConversationItem::ToolResult(ProviderToolResult {
+            call_id: "call_1".to_string(),
+            tool_name: "read".to_string(),
+            success: true,
+            output: "ok".to_string(),
+        })];
+
+        let request =
+            ProviderRequest::from_shared_conversation("model", std::sync::Arc::clone(&base), &turn);
+        let items = request.conversation_items();
+
+        assert_eq!(
+            items.as_ref(),
+            [base.as_ref(), turn.as_slice()].concat().as_slice()
+        );
     }
 
     #[test]
@@ -525,7 +554,7 @@ mod tests {
             ProviderConversationItem::Message(ChatMessage::user("new")),
         ];
         let request = ProviderRequest::from_conversation("model", items.clone());
-        assert_eq!(request.conversation_items(), items.as_slice());
+        assert_eq!(request.conversation_items().as_ref(), items.as_slice());
         assert_eq!(request.messages().len(), 3);
         assert_eq!(request.response_items().len(), 2);
         assert_eq!(request.tool_results().len(), 1);

@@ -11,6 +11,7 @@ use crate::{
         openai_stream::{
             PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT, stream_with_transport_parser,
         },
+        sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
     },
 };
 use serde_json::{Value, json};
@@ -631,36 +632,6 @@ fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
     })
 }
 
-fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
-    ["\r\n\r\n", "\n\r\n", "\r\n\n", "\n\n"]
-        .into_iter()
-        .filter_map(|boundary| buffer.find(boundary).map(|index| (index, boundary.len())))
-        .min_by_key(|(index, _)| *index)
-}
-
-fn sse_data(raw_event: &str) -> Option<String> {
-    let mut lines = raw_event.lines().filter_map(|line| {
-        line.strip_prefix("data:")
-            .map(|data| data.strip_prefix(' ').unwrap_or(data))
-    });
-    let first = lines.next()?;
-    let mut data = first.to_string();
-    for line in lines {
-        data.push('\n');
-        data.push_str(line);
-    }
-    Some(data)
-}
-
-fn diagnostic_snippet(text: &str) -> String {
-    let redacted = crate::output::redact_sensitive_text(text);
-    let mut snippet = redacted.chars().take(200).collect::<String>();
-    if redacted.chars().count() > 200 {
-        snippet.push_str("...");
-    }
-    snippet.replace('\n', "\\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,13 +667,25 @@ mod tests {
     impl HttpTransport for ScriptedTransport {
         fn stream_json(
             &self,
-            _request: HttpRequest,
+            request: HttpRequest,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
+            // ponytail: test transport delegates cancellable path; cancellation ceiling is chunk-boundary polling.
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
             *self.attempts.lock().unwrap() += 1;
             match self.steps.lock().unwrap().pop_front().unwrap() {
                 ScriptStep::Chunks(chunks) => {
                     for chunk in chunks {
+                        cancellation.check()?;
                         on_chunk(chunk)?;
                     }
                     Ok(())
@@ -728,10 +711,21 @@ mod tests {
     impl HttpTransport for CapturingTransport {
         fn stream_json(
             &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            // ponytail: test transport delegates cancellable path; cancellation ceiling is chunk-boundary polling.
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
             _request: HttpRequest,
+            cancellation: &AgentCancellation,
             on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
         ) -> anyhow::Result<()> {
             for chunk in &self.chunks {
+                cancellation.check()?;
                 on_chunk(chunk)?;
             }
             Ok(())

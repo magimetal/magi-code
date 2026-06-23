@@ -19,6 +19,13 @@ use auth::ClaudeCodeAuth;
 pub(crate) use body::claude_code_messages_body;
 use std::{fmt, sync::Mutex};
 
+fn lock_auth(
+    auth: &Mutex<ClaudeCodeAuth>,
+) -> anyhow::Result<std::sync::MutexGuard<'_, ClaudeCodeAuth>> {
+    auth.lock()
+        .map_err(|_| anyhow::anyhow!("claude-code auth lock was poisoned"))
+}
+
 pub struct ClaudeCodeProvider<T> {
     model: String,
     auth: Mutex<ClaudeCodeAuth>,
@@ -49,10 +56,7 @@ impl<T> ClaudeCodeProvider<T> {
         &self,
         request: &ProviderRequest,
     ) -> anyhow::Result<HttpRequest> {
-        let auth = self
-            .auth
-            .lock()
-            .map_err(|_| anyhow::anyhow!("claude-code auth lock was poisoned"))?;
+        let auth = lock_auth(&self.auth)?;
         Ok(HttpRequest {
             method: "POST".to_string(),
             url: body::messages_url(),
@@ -78,12 +82,16 @@ impl<T: HttpTransport + Send + Sync> Provider for ClaudeCodeProvider<T> {
         on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         cancellation.check()?;
-        {
-            let mut auth = self
-                .auth
-                .lock()
-                .map_err(|_| anyhow::anyhow!("claude-code auth lock was poisoned"))?;
-            auth.refresh_if_needed(cancellation)?;
+        let refresh = {
+            let auth = lock_auth(&self.auth)?;
+            auth.refresh_snapshot_if_needed()
+        };
+        if let Some(refresh) = refresh {
+            let refreshed = refresh.refresh(cancellation)?;
+            {
+                let mut auth = lock_auth(&self.auth)?;
+                auth.commit_refreshed_snapshot_if_current(&refresh, refreshed)?;
+            }
         }
         cancellation.check()?;
         let semantic_progress_timeout = request

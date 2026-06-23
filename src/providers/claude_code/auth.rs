@@ -4,6 +4,7 @@ use crate::{
     persistence::{CrossProcessFileLock, atomic_write_with_permissions},
 };
 use chrono::Utc;
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::process::{self as proc_mod, Output, Stdio};
@@ -85,14 +86,34 @@ impl ClaudeCodeAuth {
         }
     }
 
+    pub(crate) fn refresh_snapshot_if_needed(&self) -> Option<ClaudeOAuthRefreshSnapshot> {
+        let Self::OAuth(oauth) = self else {
+            return None;
+        };
+        oauth.refresh_snapshot_if_needed()
+    }
+
+    pub(crate) fn commit_refreshed_snapshot_if_current(
+        &mut self,
+        snapshot: &ClaudeOAuthRefreshSnapshot,
+        refreshed: RefreshedClaudeToken,
+    ) -> anyhow::Result<Option<ClaudeOAuthCredential>> {
+        let Self::OAuth(oauth) = self else {
+            return Ok(None);
+        };
+        oauth.commit_refreshed_snapshot_if_current(snapshot, refreshed)
+    }
+
     pub(crate) fn refresh_if_needed(
         &mut self,
         cancellation: &crate::agent::cancellation::AgentCancellation,
     ) -> anyhow::Result<()> {
-        let Self::OAuth(oauth) = self else {
+        let Some(snapshot) = self.refresh_snapshot_if_needed() else {
             return Ok(());
         };
-        oauth.refresh_if_needed(cancellation)
+        let refreshed = snapshot.refresh(cancellation)?;
+        self.commit_refreshed_snapshot_if_current(&snapshot, refreshed)?;
+        Ok(())
     }
 }
 
@@ -122,26 +143,62 @@ impl fmt::Debug for ClaudeOAuthCredential {
     }
 }
 
-impl ClaudeOAuthCredential {
-    fn refresh_if_needed(
-        &mut self,
+#[derive(Clone)]
+pub(crate) struct ClaudeOAuthRefreshSnapshot {
+    credential: ClaudeOAuthCredential,
+}
+
+impl fmt::Debug for ClaudeOAuthRefreshSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClaudeOAuthRefreshSnapshot")
+            .field("credential", &self.credential)
+            .finish()
+    }
+}
+
+impl ClaudeOAuthRefreshSnapshot {
+    pub(crate) fn refresh(
+        &self,
         cancellation: &crate::agent::cancellation::AgentCancellation,
-    ) -> anyhow::Result<()> {
-        if !self.requires_refresh() {
-            return Ok(());
-        }
+    ) -> anyhow::Result<RefreshedClaudeToken> {
         cancellation.check()?;
-        let refreshed = self
+        self.credential
             .store
             .refresh_transport
-            .refresh(&self.refresh_token, cancellation)?;
-        self.access_token = refreshed.access_token;
+            .refresh(&self.credential.refresh_token, cancellation)
+    }
+}
+
+impl ClaudeOAuthCredential {
+    fn refresh_snapshot_if_needed(&self) -> Option<ClaudeOAuthRefreshSnapshot> {
+        self.requires_refresh().then(|| ClaudeOAuthRefreshSnapshot {
+            credential: self.clone(),
+        })
+    }
+
+    fn commit_refreshed_snapshot_if_current(
+        &mut self,
+        snapshot: &ClaudeOAuthRefreshSnapshot,
+        refreshed: RefreshedClaudeToken,
+    ) -> anyhow::Result<Option<ClaudeOAuthCredential>> {
+        if *self != snapshot.credential {
+            return Ok(None);
+        }
+        let mut updated = self.clone();
+        updated.access_token = refreshed.access_token;
         if let Some(refresh_token) = refreshed.refresh_token {
-            self.refresh_token = refresh_token;
+            updated.refresh_token = refresh_token;
         }
         if let Some(expires_at_ms) = refreshed.expires_at_ms {
-            self.expires_at_ms = Some(expires_at_ms);
+            updated.expires_at_ms = Some(expires_at_ms);
         }
+        updated.write_file_if_file_sourced()?;
+        *self = updated;
+        Ok(Some(self.clone()))
+    }
+
+    fn write_file_if_file_sourced(&self) -> anyhow::Result<()> {
         if let ClaudeCredentialSource::File(path) = &self.source {
             self.store.write_file_credential(path, self)?;
         }
@@ -234,14 +291,33 @@ fn post_refresh_token(
         .send()
         .map_err(|error| anyhow::anyhow!("Claude Code OAuth refresh request failed: {error}"))?;
     let status = response.status();
-    let text = response.text().unwrap_or_default();
+    handle_refresh_response_text(status, response.text().map_err(|error| error.to_string()))
+}
+
+fn handle_refresh_response_text(
+    status: StatusCode,
+    text: Result<String, String>,
+) -> anyhow::Result<RefreshedClaudeToken> {
+    let text = text.map_err(|error| {
+        anyhow::anyhow!(
+            "Claude Code OAuth refresh response body read failed with status {status}: {}",
+            redacted_snippet(&error)
+        )
+    })?;
+    parse_refresh_http_response(status, &text)
+}
+
+fn parse_refresh_http_response(
+    status: StatusCode,
+    text: &str,
+) -> anyhow::Result<RefreshedClaudeToken> {
     if !status.is_success() {
         anyhow::bail!(
             "Claude Code OAuth refresh failed with status {status}: {}",
-            redacted_snippet(&text)
+            redacted_snippet(text)
         );
     }
-    parse_refresh_response(&text)
+    parse_refresh_response(text)
 }
 
 fn is_fallback_refresh_error(error: &anyhow::Error) -> bool {
@@ -806,6 +882,61 @@ mod tests {
             document.claude_ai_oauth.scopes,
             vec!["user:inference".to_string(), "org:read".to_string()]
         );
+    }
+
+    #[test]
+    fn claude_code_stale_oauth_refresh_snapshot_is_not_committed() {
+        let store = Arc::new(ClaudeCodeCredentialStore::with_credentials_path(
+            PathBuf::from("/tmp/unused"),
+        ));
+        let mut auth = ClaudeCodeAuth::OAuth(ClaudeOAuthCredential {
+            access_token: "cc-old".to_string(),
+            refresh_token: "cc-refresh".to_string(),
+            expires_at_ms: Some(1),
+            source: ClaudeCredentialSource::Keychain,
+            store,
+        });
+        let snapshot = auth.refresh_snapshot_if_needed().unwrap();
+        let ClaudeCodeAuth::OAuth(oauth) = &mut auth else {
+            unreachable!();
+        };
+        oauth.access_token = "cc-newer".to_string();
+
+        let credential_to_write = auth
+            .commit_refreshed_snapshot_if_current(
+                &snapshot,
+                RefreshedClaudeToken {
+                    access_token: "cc-stale".to_string(),
+                    refresh_token: Some("cc-stale-refresh".to_string()),
+                    expires_at_ms: Some(4102444800000),
+                },
+            )
+            .unwrap();
+
+        assert!(credential_to_write.is_none());
+        let ClaudeCodeAuth::OAuth(oauth) = auth else {
+            unreachable!();
+        };
+        assert_eq!(oauth.access_token, "cc-newer");
+        assert_eq!(oauth.refresh_token, "cc-refresh");
+    }
+
+    #[test]
+    fn claude_code_oauth_refresh_body_read_error_keeps_context_and_redacts() {
+        let error = handle_refresh_response_text(
+            StatusCode::OK,
+            Err("transport read failed near sk-secret-refresh-token".to_string()),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(
+            error.contains("Claude Code OAuth refresh response body read failed"),
+            "{error}"
+        );
+        assert!(error.contains("status 200 OK"), "{error}");
+        assert!(!error.contains("sk-secret-refresh-token"), "{error}");
+        assert!(error.contains("<redacted>"), "{error}");
     }
 
     #[cfg(unix)]

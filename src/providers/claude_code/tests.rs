@@ -1,7 +1,9 @@
 use super::*;
+use crate::agent::cancellation::AgentCancellation;
 use crate::providers::{ChatMessage, Provider, ProviderToolResult};
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::Duration;
 
 #[derive(Debug, Default)]
 struct CapturingTransport {
@@ -22,14 +24,69 @@ impl CapturingTransport {
     }
 }
 
+#[derive(Debug)]
+struct BlockingRefreshTransport {
+    started: Mutex<Option<mpsc::Sender<()>>>,
+    finish: (Mutex<bool>, Condvar),
+}
+
+impl BlockingRefreshTransport {
+    fn new(started: mpsc::Sender<()>) -> Self {
+        Self {
+            started: Mutex::new(Some(started)),
+            finish: (Mutex::new(false), Condvar::new()),
+        }
+    }
+
+    fn finish(&self) {
+        let (lock, condvar) = &self.finish;
+        *lock.lock().unwrap() = true;
+        condvar.notify_all();
+    }
+}
+
+impl auth::ClaudeTokenRefreshTransport for BlockingRefreshTransport {
+    fn refresh(
+        &self,
+        _refresh_token: &str,
+        _cancellation: &AgentCancellation,
+    ) -> anyhow::Result<auth::RefreshedClaudeToken> {
+        if let Some(started) = self.started.lock().unwrap().take() {
+            started.send(()).unwrap();
+        }
+        let (lock, condvar) = &self.finish;
+        let mut finished = lock.lock().unwrap();
+        while !*finished {
+            finished = condvar.wait(finished).unwrap();
+        }
+        Ok(auth::RefreshedClaudeToken {
+            access_token: "cc-refreshed".to_string(),
+            refresh_token: Some("cc-refresh-new".to_string()),
+            expires_at_ms: Some(4102444800000),
+        })
+    }
+}
+
 impl HttpTransport for CapturingTransport {
     fn stream_json(
         &self,
         request: HttpRequest,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        // ponytail: test transport delegates cancellable path; cancellation ceiling is chunk-boundary polling.
+        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+    }
+
+    fn stream_json_cancellable(
+        &self,
+        request: HttpRequest,
+        cancellation: &AgentCancellation,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        cancellation.check()?;
         self.requests.lock().unwrap().push(request);
         for chunk in &self.chunks {
+            cancellation.check()?;
             on_chunk(chunk)?;
         }
         Ok(())
@@ -90,7 +147,164 @@ fn claude_code_oauth_headers_exclude_api_key_headers() {
 }
 
 #[test]
-fn claude_code_body_has_identity_prefix_and_resolved_model_alias() {
+fn claude_code_refresh_releases_auth_mutex_during_blocking_io() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let refresh_transport = Arc::new(BlockingRefreshTransport::new(started_tx));
+    let store = auth::ClaudeCodeCredentialStore::with_readers(
+        "/tmp/unused".into(),
+        Arc::new(auth::test_support::StaticKeychainReader(None)),
+        refresh_transport.clone(),
+    );
+    let provider = Arc::new(ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::OAuth(auth::ClaudeOAuthCredential {
+            access_token: "cc-old".to_string(),
+            refresh_token: "cc-refresh".to_string(),
+            expires_at_ms: Some(1),
+            source: auth::ClaudeCredentialSource::Keychain,
+            store: Arc::new(store),
+        }),
+        CapturingTransport::with_chunks(vec!["data: {\"type\":\"message_stop\"}\n\n".to_string()]),
+    ));
+    let streaming_provider = Arc::clone(&provider);
+    let stream_thread = std::thread::spawn(move || {
+        streaming_provider
+            .stream(
+                ProviderRequest::new("ignored", vec![ChatMessage::user("hello")]),
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+    });
+    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let request_provider = Arc::clone(&provider);
+    let (built_tx, built_rx) = mpsc::channel();
+    let build_thread = std::thread::spawn(move || {
+        let result = request_provider
+            .build_http_request(&ProviderRequest::new(
+                "ignored",
+                vec![ChatMessage::user("hello")],
+            ))
+            .map(|request| request.headers["authorization"].clone());
+        built_tx.send(result).unwrap();
+    });
+
+    assert_eq!(
+        built_rx
+            .recv_timeout(Duration::from_millis(200))
+            .unwrap()
+            .unwrap(),
+        "Bearer cc-old"
+    );
+    refresh_transport.finish();
+    stream_thread.join().unwrap();
+    build_thread.join().unwrap();
+}
+
+#[test]
+fn claude_code_concurrent_file_refresh_keeps_newer_persisted_credential() {
+    #[derive(Debug)]
+    struct OrderedRefreshTransport {
+        calls: Mutex<usize>,
+        first_started: Mutex<Option<mpsc::Sender<()>>>,
+        first_finish: (Mutex<bool>, Condvar),
+    }
+
+    impl auth::ClaudeTokenRefreshTransport for OrderedRefreshTransport {
+        fn refresh(
+            &self,
+            _refresh_token: &str,
+            _cancellation: &AgentCancellation,
+        ) -> anyhow::Result<auth::RefreshedClaudeToken> {
+            let call = {
+                let mut calls = self.calls.lock().unwrap();
+                *calls += 1;
+                *calls
+            };
+            if call == 1 {
+                if let Some(started) = self.first_started.lock().unwrap().take() {
+                    started.send(()).unwrap();
+                }
+                let (lock, condvar) = &self.first_finish;
+                let mut finished = lock.lock().unwrap();
+                while !*finished {
+                    finished = condvar.wait(finished).unwrap();
+                }
+                return Ok(auth::RefreshedClaudeToken {
+                    access_token: "cc-older".to_string(),
+                    refresh_token: Some("cc-refresh-older".to_string()),
+                    expires_at_ms: Some(4102444700000),
+                });
+            }
+            Ok(auth::RefreshedClaudeToken {
+                access_token: "cc-newer".to_string(),
+                refresh_token: Some("cc-refresh-newer".to_string()),
+                expires_at_ms: Some(4102444800000),
+            })
+        }
+    }
+
+    let temp = tempfile::TempDir::new().unwrap();
+    let path = temp.path().join(".credentials.json");
+    std::fs::write(
+        &path,
+        r#"{"claudeAiOauth":{"accessToken":"cc-old","refreshToken":"cc-refresh","expiresAt":1}}"#,
+    )
+    .unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let refresh_transport = Arc::new(OrderedRefreshTransport {
+        calls: Mutex::new(0),
+        first_started: Mutex::new(Some(started_tx)),
+        first_finish: (Mutex::new(false), Condvar::new()),
+    });
+    let store = auth::ClaudeCodeCredentialStore::with_readers(
+        path.clone(),
+        Arc::new(auth::test_support::StaticKeychainReader(None)),
+        refresh_transport.clone(),
+    );
+    let provider = Arc::new(ClaudeCodeProvider::new(
+        "sonnet",
+        ClaudeCodeAuth::OAuth(store.read_oauth_credential().unwrap().unwrap()),
+        CapturingTransport::with_chunks(vec!["data: {\"type\":\"message_stop\"}\n\n".to_string()]),
+    ));
+    let first_provider = Arc::clone(&provider);
+    let first_thread = std::thread::spawn(move || {
+        first_provider
+            .stream(
+                ProviderRequest::new("ignored", vec![ChatMessage::user("first")]),
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+    });
+    started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let second_provider = Arc::clone(&provider);
+    std::thread::spawn(move || {
+        second_provider
+            .stream(
+                ProviderRequest::new("ignored", vec![ChatMessage::user("second")]),
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    {
+        let (lock, condvar) = &refresh_transport.first_finish;
+        *lock.lock().unwrap() = true;
+        condvar.notify_all();
+    }
+    first_thread.join().unwrap();
+
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("cc-newer"), "{text}");
+    assert!(text.contains("cc-refresh-newer"), "{text}");
+    assert!(!text.contains("cc-older"), "{text}");
+    assert!(!text.contains("cc-refresh-older"), "{text}");
+}
+
+#[test]
+fn claude_code_body_includes_system_prefix_and_user_messages() {
     let provider = ClaudeCodeProvider::new(
         "sonnet",
         ClaudeCodeAuth::ApiKey {

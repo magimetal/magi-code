@@ -493,7 +493,7 @@ fn before_hook_fail_emits_local_diagnostic_and_skips_tool_dispatch() {
         "provider",
         "model",
         agent.system_prompt(),
-        provider.requests()[0].conversation_items(),
+        provider.requests()[0].conversation_items().as_ref(),
     );
     for forbidden in [
         "before-secret",

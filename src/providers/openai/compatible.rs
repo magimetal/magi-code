@@ -7,6 +7,7 @@ use crate::{
     },
 };
 use serde_json::Value;
+use std::fmt;
 
 use super::{
     Provider,
@@ -18,7 +19,7 @@ use super::{
     headers::{model_catalog_headers, sse_json_headers},
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OpenAiCompatibleProvider<T> {
     model: String,
     api_key: Option<String>,
@@ -28,6 +29,22 @@ pub struct OpenAiCompatibleProvider<T> {
     use_responses_endpoint: bool,
     provider_id: String,
     transport: T,
+}
+
+impl<T: fmt::Debug> fmt::Debug for OpenAiCompatibleProvider<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OpenAiCompatibleProvider")
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .field("chat_completions_url", &self.chat_completions_url)
+            .field("responses_url", &self.responses_url)
+            .field("models_url", &self.models_url)
+            .field("use_responses_endpoint", &self.use_responses_endpoint)
+            .field("provider_id", &self.provider_id)
+            .field("transport", &self.transport)
+            .finish()
+    }
 }
 
 impl<T> OpenAiCompatibleProvider<T> {

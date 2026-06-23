@@ -147,10 +147,21 @@ struct ChunkTransport {
 impl HttpTransport for ChunkTransport {
     fn stream_json(
         &self,
+        request: HttpRequest,
+        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        // ponytail: test transport delegates cancellable path; cancellation ceiling covered by parser callbacks in stream_with_transport tests.
+        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+    }
+
+    fn stream_json_cancellable(
+        &self,
         _request: HttpRequest,
+        cancellation: &AgentCancellation,
         on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         for chunk in &self.chunks {
+            cancellation.check()?;
             self.delivered
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             on_chunk(chunk)?;
@@ -258,6 +269,26 @@ fn custom_env_backed_requests_include_bearer_header() {
             .get("authorization"),
         Some(&"Bearer runtime-key".to_string())
     );
+}
+
+#[test]
+fn custom_provider_debug_redacts_api_key() {
+    let provider = OpenAiCompatibleProvider::custom(
+        "local-ai",
+        "model-a",
+        Some("sk-test-FAKE".to_string()),
+        "http://localhost:8080/v1",
+        false,
+        NoopTransport,
+    );
+
+    let debug = format!("{provider:?}");
+
+    assert!(debug.contains("local-ai"));
+    assert!(debug.contains("model-a"));
+    assert!(debug.contains("http://localhost:8080/v1/chat/completions"));
+    assert!(debug.contains("<redacted>"));
+    assert!(!debug.contains("sk-test-FAKE"));
 }
 
 #[test]
@@ -705,6 +736,36 @@ fn model_catalog_failure_body_is_bounded() {
         "{}",
         error.len()
     );
+}
+
+#[test]
+fn model_catalog_send_error_sanitizes_credential_url() {
+    let secret = "sk-test-FAKE";
+    let request = HttpRequest {
+        method: "GET".to_string(),
+        url: format!("http://user:password@127.0.0.1:9/v1/models?api_key={secret}#frag"),
+        headers: BTreeMap::new(),
+        body: Value::Null,
+    };
+
+    let error = fetch_model_catalog_response_text_cancellable(
+        request,
+        "local-ai",
+        &AgentCancellation::default(),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(
+        error.contains("local-ai model discovery request failed"),
+        "{error}"
+    );
+    assert!(error.contains("http://127.0.0.1:9/v1/models"), "{error}");
+    assert!(!error.contains(secret), "{error}");
+    assert!(!error.contains("user"), "{error}");
+    assert!(!error.contains("password"), "{error}");
+    assert!(!error.contains("api_key"), "{error}");
+    assert!(!error.contains("frag"), "{error}");
 }
 
 #[test]
