@@ -15,12 +15,8 @@ pub(crate) fn switch_model_selection(
     auth_state: &AuthState,
     model_id: &str,
 ) -> anyhow::Result<ModelSwitchResult> {
-    let (model, notice) = crate::model_catalog::switch_model(paths, auth_state, model_id)
-        .map_err(|error| anyhow::anyhow!(error))?;
-    let provider = crate::model_catalog::ModelId::parse(model_id)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?
-        .provider()
-        .to_string();
+    let (provider, model, notice) =
+        crate::model_catalog::switch_model(paths, auth_state, model_id)?;
     Ok(ModelSwitchResult {
         provider,
         model,
@@ -51,7 +47,7 @@ pub(crate) fn refresh_runtime_provider_selection(
         return Ok(());
     };
     let refreshed =
-        crate::config::load_effective_provider_selection(config.paths.clone(), provider, model)?;
+        crate::config::load_effective_provider_selection(&config.paths, provider, model)?;
     state.model = model.to_string();
     state.auth_state = refreshed.auth_state();
     state.config = Some(refreshed);
@@ -115,18 +111,6 @@ pub(crate) fn remove_logout_target(
     if crate::config::read_settings(paths)?
         .custom_providers
         .contains_key(provider_id)
-    {
-        return remove_custom_logout_target(paths, provider_id);
-    }
-    remove_provider_logout_target(paths, provider_id)
-}
-
-pub(crate) fn remove_logout_target_lenient_custom_lookup(
-    paths: &McPaths,
-    provider_id: &str,
-) -> anyhow::Result<LogoutRemoval> {
-    if let Ok(settings) = crate::config::read_settings(paths)
-        && settings.custom_providers.contains_key(provider_id)
     {
         return remove_custom_logout_target(paths, provider_id);
     }

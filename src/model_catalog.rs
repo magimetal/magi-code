@@ -879,30 +879,29 @@ pub fn switch_model(
     paths: &McPaths,
     _auth_state: &AuthState,
     model_id: &str,
-) -> Result<(String, Option<String>), String> {
-    let model_id = ModelId::parse(model_id).map_err(|error| error.to_string())?;
-    let settings = read_settings(paths).map_err(|error| error.to_string())?;
-    let auth = crate::config::read_auth(paths).map_err(|error| error.to_string())?;
+) -> anyhow::Result<(String, String, Option<String>)> {
+    let model_id = ModelId::parse(model_id)?;
+    let settings = read_settings(paths)?;
+    let auth = crate::config::read_auth(paths)?;
     let target_credential = crate::config::resolve_provider_credential(
         model_id.provider(),
         &auth,
         None,
         &settings.custom_providers,
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     if let Some(custom) = settings.custom_providers.get(model_id.provider())
         && target_credential.is_none()
     {
         let Some(env_var) = &custom.api_key_env_var else {
-            return Err(format!(
+            anyhow::bail!(
                 "custom provider '{}' is configured for no-auth but is not ready",
                 model_id.provider()
-            ));
+            );
         };
-        return Err(format!(
+        anyhow::bail!(
             "custom provider '{}' is configured but not ready; set {env_var} before selecting models",
             model_id.provider()
-        ));
+        );
     }
     let target_auth_state = AuthState::for_provider_with_custom(
         model_id.provider(),
@@ -915,9 +914,11 @@ pub fn switch_model(
             source: CatalogSource::FreshCache,
         }
     } else if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
-        load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
+        load_openai_codex_catalog(paths, &target_auth_state, CachePreference::AllowStale)
+            .map_err(|e| anyhow::anyhow!(e))?
     } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
-        load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)?
+        load_anthropic_catalog(paths, &target_auth_state, CachePreference::AllowStale)
+            .map_err(|e| anyhow::anyhow!(e))?
     } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {
         load_custom_provider_catalog(
             paths,
@@ -925,30 +926,32 @@ pub fn switch_model(
             custom,
             target_credential.as_ref(),
             CachePreference::AllowStale,
-        )?
+        )
+        .map_err(|e| anyhow::anyhow!(e))?
     } else {
-        return Err(format!(
+        anyhow::bail!(
             "unsupported provider '{}'; configure it with /login custom-provider before selecting models",
             model_id.provider()
-        ));
+        );
     };
     if !catalog
         .entries
         .iter()
         .any(|entry| entry.provider == model_id.provider() && entry.model == model_id.model())
     {
-        return Err(format!(
-            "model '{model_id}' is not available in the discovered provider catalog"
-        ));
+        anyhow::bail!("model '{model_id}' is not available in the discovered provider catalog");
     }
-    persist_selected_model(paths, model_id.provider(), model_id.model())
-        .map_err(|error| error.to_string())?;
+    persist_selected_model(paths, model_id.provider(), model_id.model())?;
     let notice = match catalog.source {
         CatalogSource::StaleCache { diagnostic } => Some(diagnostic),
         CatalogSource::Live => Some("model catalog refreshed".to_string()),
         CatalogSource::FreshCache => None,
     };
-    Ok((model_id.model().to_string(), notice))
+    Ok((
+        model_id.provider().to_string(),
+        model_id.model().to_string(),
+        notice,
+    ))
 }
 
 pub fn model_usage() -> &'static str {
@@ -1124,7 +1127,7 @@ mod tests {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
 
-        let (model, notice) = switch_model(&paths, &auth, "claude-code/sonnet").unwrap();
+        let (_provider, model, notice) = switch_model(&paths, &auth, "claude-code/sonnet").unwrap();
 
         assert_eq!(model, "sonnet");
         assert!(notice.is_none());
@@ -2277,7 +2280,7 @@ mod tests {
             provider: "zai".to_string(),
         };
 
-        let (model, notice) = switch_model(&paths, &auth, "zai/glm-5.2").unwrap();
+        let (_provider, model, notice) = switch_model(&paths, &auth, "zai/glm-5.2").unwrap();
 
         assert_eq!(model, "glm-5.2");
         assert!(notice.is_none());
@@ -2317,7 +2320,9 @@ mod tests {
         let error = switch_model(&paths, &auth, "zai/glm-5.2").unwrap_err();
 
         assert!(
-            error.contains("model 'zai/glm-5.2' is not available"),
+            error
+                .to_string()
+                .contains("model 'zai/glm-5.2' is not available"),
             "{error}"
         );
     }
@@ -2488,7 +2493,8 @@ mod tests {
         let auth = AuthState::Missing {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
-        let (model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
         assert_eq!(model, "gpt-next");
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
@@ -2520,7 +2526,8 @@ mod tests {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
 
-        let (model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
 
         assert_eq!(model, "gpt-next");
         assert!(notice.is_none());
@@ -2557,7 +2564,8 @@ mod tests {
             provider: "openai".to_string(),
         };
 
-        let (model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
 
         assert_eq!(model, "gpt-next");
         assert!(notice.is_none());
@@ -2577,7 +2585,11 @@ mod tests {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
         let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
-        assert!(error.contains("openai-codex model discovery unavailable"));
+        assert!(
+            error
+                .to_string()
+                .contains("openai-codex model discovery unavailable")
+        );
         assert_eq!(
             crate::config::read_settings(&paths)
                 .unwrap()
@@ -2609,7 +2621,8 @@ mod tests {
             },
         };
 
-        let (model, notice) = switch_model(&paths, &auth, "anthropic/claude-test").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "anthropic/claude-test").unwrap();
 
         assert_eq!(model, "claude-test");
         assert!(notice.is_none());
@@ -2672,7 +2685,8 @@ mod tests {
             provider: "local-ai".to_string(),
         };
 
-        let (model, notice) = switch_model(&paths, &auth, "local-ai/cached-model").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "local-ai/cached-model").unwrap();
 
         assert_eq!(model, "cached-model");
         assert!(notice.is_none());
@@ -2691,7 +2705,10 @@ mod tests {
 
         let error = switch_model(&paths, &auth, "OpenAI/gpt-5.5").unwrap_err();
 
-        assert!(error.contains("unsupported provider 'OpenAI'"), "{error}");
+        assert!(
+            error.to_string().contains("unsupported provider 'OpenAI'"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -2756,8 +2773,8 @@ mod tests {
             provider: "local-ai".to_string(),
         };
         let error = switch_model(&paths, &auth, "local-ai/stale-model").unwrap_err();
-        assert!(error.contains("configured but not ready"));
-        assert!(error.contains(env_var));
+        assert!(error.to_string().contains("configured but not ready"));
+        assert!(error.to_string().contains(env_var));
         let saved = crate::config::read_settings(&paths).unwrap();
         assert!(saved.selected_model.provider.is_none());
         assert!(saved.selected_model.model.is_none());

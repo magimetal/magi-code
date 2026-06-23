@@ -2156,3 +2156,20 @@ fn conversation_replay_compacts_oversized_historical_tool_result_output() {
             .any(|d| d.contains("compacted_historical_tool_result_output"))
     );
 }
+
+#[test]
+fn historical_tool_output_compaction_preserves_multibyte_suffix_boundary() {
+    let edge_chars = REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT / 4;
+    let suffix = format!("{}TAIL", "🦀".repeat(edge_chars - 4));
+    let output = format!(
+        "{}{}",
+        "A".repeat(REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT),
+        suffix
+    );
+
+    let compacted = compact_historical_tool_output(&output, "read", true);
+
+    assert!(compacted.is_char_boundary(compacted.len()));
+    assert!(compacted.ends_with(&suffix));
+    assert!(compacted.contains("historical replay compacted tool result"));
+}
