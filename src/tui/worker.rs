@@ -10,7 +10,7 @@ use std::{
 };
 
 #[derive(Debug, Clone)]
-pub(super) enum WorkerFinalEvent {
+pub(crate) enum WorkerFinalEvent {
     Done,
     RunCanceled {
         prompt: String,
@@ -51,13 +51,18 @@ pub(super) struct WorkerOutcomeState {
 
 impl WorkerOutcomeState {
     fn store_final_event(&self, event: Option<WorkerFinalEvent>) {
-        if let Ok(mut final_event) = self.final_event.lock() {
-            *final_event = event;
-        }
+        let mut final_event = self
+            .final_event
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *final_event = event;
     }
 
     pub(super) fn final_event(&self) -> Option<WorkerFinalEvent> {
-        self.final_event.lock().ok().and_then(|event| event.clone())
+        self.final_event
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 
     fn mark_final_event_sent(&self) {
@@ -85,18 +90,17 @@ pub(super) fn send_completion(
     final_event: Option<WorkerFinalEvent>,
 ) {
     outcome.store_final_event(final_event.clone());
-    if let Some(event) = final_event {
-        match send_critical(sender, event.into_tui_event()) {
-            Err(error) => {
-                let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-            }
-            _ => {
+    let final_event_sent = final_event.is_some();
+    let final_event = final_event.map(|event| Box::new(event.into_tui_event()));
+    match send_critical(sender, TuiEvent::RunFinished { final_event }) {
+        Ok(()) => {
+            if final_event_sent {
                 outcome.mark_final_event_sent();
             }
         }
-    }
-    if let Err(error) = send_critical(sender, TuiEvent::RunFinished) {
-        let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+        Err(error) => {
+            let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+        }
     }
 }
 
@@ -151,5 +155,44 @@ pub(super) fn apply_worker_final_event(
                 state.status = error;
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossbeam_channel::bounded;
+
+    #[test]
+    fn send_completion_emits_single_composite_event() {
+        let (sender, receiver) = bounded::<TuiEvent>(1);
+        let outcome = WorkerOutcomeState::default();
+
+        send_completion(&sender, &outcome, Some(WorkerFinalEvent::Done));
+
+        assert!(outcome.final_event_sent());
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            TuiEvent::RunFinished {
+                final_event: Some(event)
+            } if matches!(*event, TuiEvent::Done)
+        ));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn final_event_lock_recovers_after_poison() {
+        let outcome = WorkerOutcomeState::default();
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = outcome.final_event.lock().unwrap();
+            panic!("poison final event lock");
+        });
+
+        outcome.store_final_event(Some(WorkerFinalEvent::Error("kept".to_string())));
+
+        assert!(matches!(
+            outcome.final_event(),
+            Some(WorkerFinalEvent::Error(message)) if message == "kept"
+        ));
     }
 }

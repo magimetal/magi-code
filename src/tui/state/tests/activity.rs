@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn repeated_started_reparents_existing_root_without_stale_topology() {
+    let mut state = MissionControlState::default();
+    let parent = ActivityId::new("parent");
+    let child = ActivityId::new("child");
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: None,
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child root"),
+    });
+    state.apply_activity_event(ActivityEvent::Started {
+        id: parent.clone(),
+        parent_id: None,
+        kind: ActivityKind::SubagentBatch,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("parent"),
+    });
+    assert_eq!(
+        state.visible_nodes(),
+        vec![(0, child.clone()), (0, parent.clone())]
+    );
+
+    state.apply_activity_event(ActivityEvent::Started {
+        id: child.clone(),
+        parent_id: Some(parent.clone()),
+        kind: ActivityKind::Tool,
+        status: ActivityStatus::Running,
+        metadata: ActivityMetadata::new("child reparented"),
+    });
+
+    assert_eq!(state.roots, vec![parent.clone()]);
+    assert_eq!(state.children.get(&parent), Some(&vec![child.clone()]));
+    assert_eq!(state.visible_nodes(), vec![(0, parent), (1, child)]);
+}
+
+#[test]
 fn repeated_primary_reasoning_started_keeps_one_root_and_stable_order() {
     let mut state = MissionControlState::default();
     let reasoning = ActivityId::new("run-1/reasoning/1");

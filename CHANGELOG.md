@@ -6,6 +6,24 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed activity tree stale parent/root topology when a duplicate `Started` event changes an existing node's parent.
+- Fixed session history silently dropping malformed `tool_result` events; now emits a sanitized transcript warning.
+- Fixed session switch blindly draining critical events (`RunFinished`, `RunCanceled`, `Error`); critical events now survive stale drain.
+- Fixed provider worker thread detached on TUI exit; now joins with bounded grace period before detach.
+- Fixed bounded channel delaying worker completion by ~500ms; consolidated two sequential critical sends into one composite event.
+- Fixed worker mutex poisoning silently dropping final-event reconciliation.
+- Fixed Git porcelain parser using line-based format; now uses NUL-delimited `-z` records for correctness with exotic filenames and renames.
+- Fixed Git timeout cleanup silently ignoring process-group kill failures.
+- Fixed TUI leaving terminal in raw/alt-screen mode on panic; panic hook now restores terminal state.
+
+### Changed
+
+- Documented fire-and-forget contract for ephemeral helper threads (git refresh, model catalog, browser opener, update check).
+- Cached help text with `LazyLock` to avoid rebuilding on every mouse wheel event.
+- Added `--locked` to CI Cargo commands for reproducible builds.
+
 ## [0.39.8] - 2026-06-23
 
 ### Added

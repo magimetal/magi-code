@@ -128,15 +128,22 @@ pub(crate) fn hydrate_session_history(
                     &mut pending_assistant_text,
                     &mut flushed_assistant_text,
                 );
-                let Some((call, result)) = session_event_tool_result(event, &tool_calls) else {
-                    continue;
-                };
-                let summary = crate::output::tool_display_summary(&call, &result);
-                ui_state.apply_output_event(&OutputEvent::ToolResult {
-                    call: Box::new(call),
-                    result: Box::new(result),
-                    summary: Box::new(summary),
-                });
+                match session_event_tool_result(event, &tool_calls) {
+                    Ok((call, result)) => {
+                        let summary = crate::output::tool_display_summary(&call, &result);
+                        ui_state.apply_output_event(&OutputEvent::ToolResult {
+                            call: Box::new(call),
+                            result: Box::new(result),
+                            summary: Box::new(summary),
+                        });
+                    }
+                    Err(message) => {
+                        ui_state.apply_output_event(&OutputEvent::Diagnostic {
+                            level: "warning".to_string(),
+                            message,
+                        });
+                    }
+                }
             }
             Some(SessionEventKind::HookLifecycle) => {
                 flush_pending_assistant_history(
@@ -476,8 +483,13 @@ fn session_event_tool_call(event: &SessionEvent) -> Option<ToolCall> {
 fn session_event_tool_result(
     event: &SessionEvent,
     tool_calls: &std::collections::HashMap<String, ToolCall>,
-) -> Option<(ToolCall, ToolResult)> {
-    let result: ToolResult = serde_json::from_value(event.payload.get("result")?.clone()).ok()?;
+) -> Result<(ToolCall, ToolResult), String> {
+    let result_value = event.payload.get("result").ok_or_else(|| {
+        "session replay warning: tool_result event missing result payload".to_string()
+    })?;
+    let result: ToolResult = serde_json::from_value(result_value.clone()).map_err(|_| {
+        "session replay warning: tool_result event has malformed result payload".to_string()
+    })?;
     let call_id = event
         .payload
         .get("call_id")
@@ -491,7 +503,7 @@ fn session_event_tool_result(
             name: result.tool_name.clone(),
             arguments: serde_json::json!({}),
         });
-    Some((call, result))
+    Ok((call, result))
 }
 
 fn hydrate_hook_lifecycle_event(
@@ -803,6 +815,32 @@ mod tests {
         assert!(detail.contains("Command: false"));
         assert!(detail.contains("Output preview\nstderr: boom"));
         assert!(!detail.contains("TOOL END"));
+    }
+
+    #[test]
+    fn hydrate_session_history_warns_for_malformed_tool_result() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let session_id = "malformed-tool-result-session";
+        let events = vec![crate::sessions::SessionEvent::new(
+            "tool_result",
+            session_id.to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({"call_id":"call_bash","result":{"tool_name":42,"success":"nope"}}),
+        )];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        assert_eq!(ui_state.transcript.len(), 1);
+        assert!(
+            ui_state.transcript[0].contains(
+                "warning: session replay warning: tool_result event has malformed result payload"
+            ),
+            "{:?}",
+            ui_state.transcript
+        );
+        assert!(!ui_state.transcript[0].contains("call_bash"));
+        assert!(!ui_state.transcript[0].contains("tool_name"));
     }
 
     #[test]

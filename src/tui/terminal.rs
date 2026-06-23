@@ -35,6 +35,11 @@ trait TerminalOps {
 #[derive(Debug, Default)]
 struct CrosstermTerminalOps;
 
+pub(crate) struct TerminalGuard {
+    ops: Box<dyn TerminalOps>,
+    enhanced_keyboard_enabled: bool,
+}
+
 impl TerminalOps for CrosstermTerminalOps {
     fn run(&self, op: TerminalOp) -> Result<()> {
         match op {
@@ -70,11 +75,6 @@ impl TerminalOps for CrosstermTerminalOps {
     }
 }
 
-pub(crate) struct TerminalGuard {
-    ops: Box<dyn TerminalOps>,
-    enhanced_keyboard_enabled: bool,
-}
-
 impl TerminalGuard {
     pub(crate) fn enter() -> Result<Self> {
         Self::enter_with_ops(Box::new(CrosstermTerminalOps))
@@ -101,6 +101,13 @@ impl TerminalGuard {
             enhanced_keyboard_enabled: enhanced_keyboard_supported,
         })
     }
+}
+
+pub(crate) fn restore_terminal_best_effort() {
+    let ops = CrosstermTerminalOps;
+    let _ = ops.run(TerminalOp::DisableEnhancedKeyboard);
+    let _ = ops.run(TerminalOp::DisableInputAndLeaveAlternateScreen);
+    let _ = ops.run(TerminalOp::DisableRawMode);
 }
 
 impl Drop for TerminalGuard {

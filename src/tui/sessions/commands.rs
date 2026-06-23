@@ -5,17 +5,33 @@ use crate::{
         Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
     },
     shell::{ShellState, handle_builtin},
-    tui::{PADDED_INLINE_SEPARATOR, TuiEvent, state},
+    tui::{
+        PADDED_INLINE_SEPARATOR, TuiEvent,
+        events::delivery::{EventDelivery, tui_event_delivery},
+        send_critical, state,
+    },
 };
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
-fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) {
-    while receiver.try_recv().is_ok() {}
+fn drain_stale_tui_events(
+    receiver: &Receiver<TuiEvent>,
+    sender: &Sender<TuiEvent>,
+) -> anyhow::Result<()> {
+    let mut critical = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        if tui_event_delivery(&event) == EventDelivery::Critical {
+            critical.push(event);
+        }
+    }
+    for event in critical {
+        send_critical(sender, event)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn session_picker_rows(
@@ -260,6 +276,7 @@ pub(crate) fn execute_switch_session_command(
     ui_state: &mut state::MissionControlState,
     session_id: &str,
     receiver: &Receiver<TuiEvent>,
+    sender: &Sender<TuiEvent>,
 ) -> anyhow::Result<String> {
     let sessions = shell_state.session_manager.list_metadata_summaries()?;
     let target_summary = sessions
@@ -280,7 +297,7 @@ pub(crate) fn execute_switch_session_command(
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
     let events = tolerant.events;
-    drain_stale_tui_events(receiver);
+    drain_stale_tui_events(receiver, sender)?;
     shell_state.current_session = Some(session);
     ui_state.reset_for_new_session();
     let injected_content_settings = shell_state
@@ -444,6 +461,27 @@ mod tests {
     use super::*;
     use crate::output::{ActivityEvent, OutputEvent};
     use crossbeam_channel::bounded;
+
+    #[test]
+    fn drain_stale_tui_events_preserves_critical_run_finished() {
+        let (sender, receiver) = bounded::<TuiEvent>(4);
+        sender
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta {
+                text: "streaming".to_string(),
+            }))
+            .unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
+
+        drain_stale_tui_events(&receiver, &sender).unwrap();
+
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(TuiEvent::RunFinished { final_event: None })
+        ));
+        assert!(receiver.try_recv().is_err());
+    }
 
     #[test]
     fn execute_new_session_command_switches_session_and_resets_ui() {
@@ -777,7 +815,7 @@ mod tests {
             format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
         )
         .unwrap();
-        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -789,9 +827,14 @@ mod tests {
         );
         let mut ui_state = state::MissionControlState::default();
 
-        let status =
-            execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
-                .unwrap();
+        let status = execute_switch_session_command(
+            &mut shell_state,
+            &mut ui_state,
+            target.id(),
+            &receiver,
+            &sender,
+        )
+        .unwrap();
 
         assert!(status.contains("switched session"));
         assert_eq!(shell_state.active_session_id(), Some(target.id()));
@@ -834,7 +877,7 @@ mod tests {
             .collect::<Vec<_>>();
         lines.push(serde_json::to_string(&prompt).unwrap());
         fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
-        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -846,8 +889,14 @@ mod tests {
         );
         let mut ui_state = state::MissionControlState::default();
 
-        execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
-            .unwrap();
+        execute_switch_session_command(
+            &mut shell_state,
+            &mut ui_state,
+            target.id(),
+            &receiver,
+            &sender,
+        )
+        .unwrap();
 
         assert_eq!(shell_state.active_session_id(), Some(target.id()));
         assert!(
@@ -885,7 +934,7 @@ mod tests {
             .unwrap();
         fs::create_dir_all(target.path().parent().unwrap()).unwrap();
         fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
-        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -897,9 +946,14 @@ mod tests {
         );
         let mut ui_state = state::MissionControlState::default();
 
-        let error =
-            execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
-                .unwrap_err();
+        let error = execute_switch_session_command(
+            &mut shell_state,
+            &mut ui_state,
+            target.id(),
+            &receiver,
+            &sender,
+        )
+        .unwrap_err();
 
         assert!(
             error
@@ -979,14 +1033,19 @@ mod tests {
             ..Default::default()
         };
         sender
-            .send(TuiEvent::Output(OutputEvent::UserPrompt {
+            .send(TuiEvent::Output(OutputEvent::AssistantDelta {
                 text: "queued".into(),
             }))
             .unwrap();
 
-        let status =
-            execute_switch_session_command(&mut shell_state, &mut ui_state, target.id(), &receiver)
-                .unwrap();
+        let status = execute_switch_session_command(
+            &mut shell_state,
+            &mut ui_state,
+            target.id(),
+            &receiver,
+            &sender,
+        )
+        .unwrap();
 
         assert_eq!(shell_state.active_session_id(), Some(target.id()));
         assert_eq!(ui_state.footer_session_id.as_deref(), Some(target.id()));
@@ -1022,7 +1081,7 @@ mod tests {
                 serde_json::json!({}),
             ))
             .unwrap();
-        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1041,6 +1100,7 @@ mod tests {
             &mut ui_state,
             "deleted-session",
             &receiver,
+            &sender,
         )
         .unwrap_err()
         .to_string();
@@ -1154,7 +1214,7 @@ mod tests {
                 serde_json::json!({}),
             ))
             .unwrap();
-        let (_sender, receiver) = bounded::<TuiEvent>(4);
+        let (sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(
             manager,
             Some(active.clone()),
@@ -1175,9 +1235,14 @@ mod tests {
             1,
         );
         let before = active.read_events().unwrap().len();
-        let status =
-            execute_switch_session_command(&mut shell_state, &mut ui_state, active.id(), &receiver)
-                .unwrap();
+        let status = execute_switch_session_command(
+            &mut shell_state,
+            &mut ui_state,
+            active.id(),
+            &receiver,
+            &sender,
+        )
+        .unwrap();
         assert!(status.contains("session unchanged"));
         assert!(!ui_state.session_picker_visible());
         assert_eq!(active.read_events().unwrap().len(), before);

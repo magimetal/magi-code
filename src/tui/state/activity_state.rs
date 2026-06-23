@@ -313,6 +313,14 @@ impl MissionControlState {
                 if new_node {
                     self.attach(&id, attached_parent_id.as_ref());
                     self.expanded.insert(id.clone());
+                } else {
+                    let previous_parent_id =
+                        self.nodes.get(&id).and_then(|node| node.parent_id.clone());
+                    if previous_parent_id != attached_parent_id {
+                        self.detach(&id, previous_parent_id.as_ref());
+                        self.attach(&id, attached_parent_id.as_ref());
+                        invalidate_visible_nodes = true;
+                    }
                 }
                 let (preview, preview_truncated) = self
                     .nodes
@@ -554,6 +562,15 @@ impl MissionControlState {
                     self.roots.push(id.clone());
                 }
             }
+        }
+    }
+
+    fn detach(&mut self, id: &ActivityId, parent: Option<&ActivityId>) {
+        self.roots.retain(|root| root != id);
+        if let Some(parent) = parent
+            && let Some(children) = self.children.get_mut(parent)
+        {
+            children.retain(|child| child != id);
         }
     }
 

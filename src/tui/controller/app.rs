@@ -240,6 +240,7 @@ impl MissionControlApp {
                                 &mut state,
                                 &session_id,
                                 &receiver,
+                                &self.events,
                             ) {
                                 Ok(status) => {
                                     state.status = status;
@@ -349,6 +350,7 @@ impl MissionControlApp {
                             if let Some(status) = self.cancel_active_worker(&mut state) {
                                 state.status = status;
                             }
+                            self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT);
                             break;
                         }
                         input::InputAction::None => {}
@@ -416,6 +418,7 @@ impl MissionControlApp {
             }
         }
         self.cancel_active_worker(&mut state);
+        self.join_worker_with_timeout(&mut state, WORKER_EXIT_JOIN_TIMEOUT);
         Ok(())
     }
 
@@ -502,6 +505,7 @@ impl MissionControlApp {
     pub(crate) fn spawn_git_refresh_worker(&self, request: GitRefreshRequest) {
         let cwd = self.state.cwd.clone();
         let sender = self.events.clone();
+        // fire-and-forget: git refresh is ephemeral; result returns through TUI channel and stale request ids are ignored.
         thread::spawn(move || {
             let mut status = None;
             let mut diff = None;
@@ -683,6 +687,31 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
     ) -> bool {
         self.finish_worker_if_ready(ui_state)
+    }
+
+    pub(crate) fn join_worker_with_timeout(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        timeout: Duration,
+    ) -> bool {
+        if self.worker.is_none() {
+            return true;
+        }
+        let deadline = Instant::now() + timeout;
+        while self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.handle.is_finished())
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if self.finish_worker_if_ready(ui_state) || self.worker.is_none() {
+            true
+        } else {
+            eprintln!("tui warning=worker_join_timeout action=detach");
+            false
+        }
     }
 
     pub(crate) fn reconcile_worker_outcome(
@@ -1707,6 +1736,7 @@ impl MissionControlApp {
         ui_state.pending_model_catalog_request_id = Some(request_id);
         let paths = self.config.paths.clone();
         let sender = self.events.clone();
+        // fire-and-forget: model catalog load is short-lived; completion returns through TUI channel with request id.
         thread::spawn(move || {
             let agg = crate::model_catalog::load_aggregated_catalog(
                 &paths,

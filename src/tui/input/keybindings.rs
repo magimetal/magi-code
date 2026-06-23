@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum TuiAction {
@@ -378,7 +379,13 @@ fn bracketed_label(label: &str) -> String {
     format!("[{label}]")
 }
 
-pub(super) fn help_text() -> String {
+static HELP_TEXT: LazyLock<String> = LazyLock::new(build_help_text);
+
+pub(super) fn help_text() -> &'static str {
+    &HELP_TEXT
+}
+
+fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),

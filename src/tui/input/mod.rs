@@ -182,7 +182,7 @@ pub(crate) enum InputAction {
     Exit,
 }
 
-pub(crate) fn help_text() -> String {
+pub(crate) fn help_text() -> &'static str {
     keybindings_help_text()
 }
 

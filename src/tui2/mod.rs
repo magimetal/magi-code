@@ -136,7 +136,7 @@ impl Tui2App {
             | TuiEvent::Error(_)
             | TuiEvent::Done
             | TuiEvent::RunCanceled { .. }
-            | TuiEvent::RunFinished
+            | TuiEvent::RunFinished { .. }
             | TuiEvent::SessionTitleUpdated { .. }
             | TuiEvent::ModelCatalog { .. }
             | TuiEvent::LoginInstructions(_)
