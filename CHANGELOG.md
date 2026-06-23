@@ -6,11 +6,36 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-## [0.39.7] - 2026-06-22
+## [0.39.7] - 2026-06-23
+
+### Added
+
+- Added bounded, redacted session-listing/pruning diagnostics for invalid or corrupt session entries instead of silently skipping them.
+- Added MCP hardening for protocol-version validation, repeated `tools/list` cursor rejection, failed GET-SSE pending-response detection, checked OAuth token expiry parsing, and UTF-8-safe bounded error truncation.
+- Added syntax-highlighting prewarm before Mission Control startup to avoid first-code-block cold-start latency.
+
+### Changed
+
+- Refactored print-mode agent setup/turn-loop orchestration, context replay extraction, hook runtime/tests, provider tests/SSE helpers, and Markdown renderer internals without changing public behavior.
+- Centralized settings validation, canonical JSON, stable hashing, token traversal, in-process file-lock helpers, and command provider-selection plumbing to remove duplicated logic.
+- Tightened command/logout/model-selection internals with typed provider errors, borrowed path configuration, and strict TUI logout behavior matching shell behavior.
+
+### Fixed
+
+- Fixed Print-mode completion potentially hanging while waiting on blocked background session-title generation; title jobs now join only after they finish, including guard-drop paths.
+- Fixed auth/settings hardening gaps: auth reads now lock and use same-handle validation with Unix no-follow behavior, Windows auth reparse points are rejected, custom-provider labels reject secret-looking values, and unknown nested hook settings survive unrelated updates.
+- Fixed instruction discovery TOCTOU/error handling and made `.md` suffix checks case-insensitive.
+- Fixed hook execution correctness/security: multi-file `read.paths` affected-path metadata, continued hook `context_items` preservation, block/fail context clearing, payload-ref session-id traversal validation, cleanup warnings, joined stdin writer threads, and symlink containment handling via canonicalization.
+- Fixed `skill` tool calls with empty or whitespace-only `reference` values to load the default `SKILL.md` instead of failing validation.
+- Fixed session metadata/listing resilience: sidecar write/update failures warn without aborting JSONL appends, invalid session files surface bounded diagnostics, and title generation avoids cloning prompt text.
+- Fixed Markdown rendering of link destinations, `~~~` unclosed fence detection, CommonMark fence indentation/length handling, diff classification coverage, and zero-allocation blank-line checks.
+- Fixed provider reliability/security issues: redacted Debug output, sanitized credential-bearing transport errors, retry-path parser propagation, panic-free conversation item borrowing, honored HTTP request methods, required cancellable JSON streaming, Claude Code auth mutex release during I/O, joined error-body workers, shared catalog transport cleanup, bounded retry jitter, preserved OAuth refresh body-read context, and extracted SSE helpers/tests.
+- Fixed MCP stdio shutdown avoiding a blocking stdin flush before process termination.
 
 ### Documentation
 
 - Updated eval harness docs for stripped `--dump-prompt` context, JSON/HTML result output, Foundry matrix credentials, relaxed expectation design rules, and current tool-case coverage semantics.
+- Added audit/remediation plans for agent, context, commands, config, hooks, rendering, MCP, and provider code-quality work.
 
 ## [0.39.6] - 2026-06-22
 
