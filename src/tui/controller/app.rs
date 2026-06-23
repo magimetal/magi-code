@@ -1362,10 +1362,7 @@ impl MissionControlApp {
         provider_id: &str,
         ui_state: &mut state::MissionControlState,
     ) {
-        match crate::commands::runtime::remove_logout_target_lenient_custom_lookup(
-            &self.config.paths,
-            provider_id,
-        ) {
+        match crate::commands::runtime::remove_logout_target(&self.config.paths, provider_id) {
             Ok(removal) => {
                 if removal.removed() {
                     crate::commands::runtime::clear_runtime_auth_for_provider(
@@ -1647,7 +1644,7 @@ impl MissionControlApp {
                 let notice = selection.notice;
                 self.state.model = model.clone();
                 if let Ok(refreshed) = crate::config::load_effective_provider_selection(
-                    self.config.paths.clone(),
+                    &self.config.paths,
                     &provider,
                     &model,
                 ) {

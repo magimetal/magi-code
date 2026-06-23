@@ -66,15 +66,10 @@ impl BuiltInCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommandKind {
-    BuiltIn(BuiltInCommand),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlashCommand {
     pub name: String,
     pub description: String,
-    pub kind: CommandKind,
+    pub command: BuiltInCommand,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,11 +97,8 @@ pub(crate) fn parse_slash_command<'a>(
         return ParsedSlashCommand::Prompt(trimmed);
     }
     let (token, arg) = split_slash_command(trimmed);
-    match commands.get(token).map(|command| &command.kind) {
-        Some(CommandKind::BuiltIn(command)) => ParsedSlashCommand::BuiltIn {
-            command: *command,
-            arg,
-        },
+    match commands.get(token).map(|command| command.command) {
+        Some(command) => ParsedSlashCommand::BuiltIn { command, arg },
         None => ParsedSlashCommand::Unknown { token },
     }
 }
@@ -114,8 +106,9 @@ pub(crate) fn parse_slash_command<'a>(
 fn split_slash_command(input: &str) -> (&str, Option<&str>) {
     input
         .split_once(char::is_whitespace)
-        .map(|(token, arg)| (token, Some(arg.trim()).filter(|arg| !arg.is_empty())))
-        .unwrap_or((input, None))
+        .map_or((input, None), |(token, arg)| {
+            (token, Some(arg.trim()).filter(|arg| !arg.is_empty()))
+        })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -149,7 +142,7 @@ impl CommandRegistry {
             SlashCommand {
                 name,
                 description: command.description().to_string(),
-                kind: CommandKind::BuiltIn(command),
+                command,
             },
         );
     }
@@ -241,48 +234,52 @@ mod tests {
             ]
         );
         assert_eq!(
-            registry.get("/help").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Help))
+            registry.get("/help").map(|command| command.command),
+            Some(BuiltInCommand::Help)
         );
         assert_eq!(
-            registry.get("/login").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Login))
+            registry.get("/login").map(|command| command.command),
+            Some(BuiltInCommand::Login)
         );
         assert_eq!(
-            registry.get("/logout").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Logout))
+            registry.get("/logout").map(|command| command.command),
+            Some(BuiltInCommand::Logout)
         );
         assert_eq!(
-            registry.get("/compact").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Compact))
+            registry.get("/compact").map(|command| command.command),
+            Some(BuiltInCommand::Compact)
         );
         assert_eq!(
-            registry.get("/new").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::New))
+            registry.get("/new").map(|command| command.command),
+            Some(BuiltInCommand::New)
         );
         assert_eq!(
-            registry.get("/model").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Model))
+            registry.get("/model").map(|command| command.command),
+            Some(BuiltInCommand::Model)
         );
         assert_eq!(
-            registry.get("/system-prompt").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::SystemPrompt))
+            registry
+                .get("/system-prompt")
+                .map(|command| command.command),
+            Some(BuiltInCommand::SystemPrompt)
         );
         assert_eq!(
-            registry.get("/skills").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Skills))
+            registry.get("/skills").map(|command| command.command),
+            Some(BuiltInCommand::Skills)
         );
         assert_eq!(
-            registry.get("/sessions").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Sessions))
+            registry.get("/sessions").map(|command| command.command),
+            Some(BuiltInCommand::Sessions)
         );
         assert_eq!(
-            registry.get("/prune-sessions").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::PruneSessions))
+            registry
+                .get("/prune-sessions")
+                .map(|command| command.command),
+            Some(BuiltInCommand::PruneSessions)
         );
         assert_eq!(
-            registry.get("/quit").map(|command| &command.kind),
-            Some(&CommandKind::BuiltIn(BuiltInCommand::Quit))
+            registry.get("/quit").map(|command| command.command),
+            Some(BuiltInCommand::Quit)
         );
         for removed in ["/session", "/resume", "/skill:review"] {
             assert!(

@@ -175,14 +175,14 @@ impl EffectiveConfig {
 }
 
 pub fn load_effective_provider_selection(
-    paths: McPaths,
+    paths: &McPaths,
     provider: &str,
     model: &str,
 ) -> anyhow::Result<EffectiveConfig> {
-    let settings = read_settings(&paths)?;
+    let settings = read_settings(paths)?;
     validate_custom_provider_settings(&settings)?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
-    let auth_file = read_auth(&paths)?;
+    let auth_file = read_auth(paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
     let api_key = match &auth {
         Some(ProviderCredential::ApiKey { key }) => Some(key.clone()),
@@ -197,7 +197,7 @@ pub fn load_effective_provider_selection(
         thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
         api_key,
         auth,
-        paths,
+        paths: paths.clone(),
     })
 }
 
@@ -503,7 +503,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let config =
-            load_effective_provider_selection(paths, &title.provider, &title.model).unwrap();
+            load_effective_provider_selection(&paths, &title.provider, &title.model).unwrap();
 
         assert_eq!(config.provider.as_deref(), Some("title-provider"));
         assert_eq!(config.model.as_deref(), Some("title-model"));
@@ -1603,7 +1603,7 @@ mod tests {
         )
         .unwrap();
 
-        let config = load_effective_provider_selection(paths, "openai", "gpt-test").unwrap();
+        let config = load_effective_provider_selection(&paths, "openai", "gpt-test").unwrap();
 
         assert!(!config.file_autocomplete_respects_gitignore);
     }

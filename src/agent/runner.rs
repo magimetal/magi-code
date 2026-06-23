@@ -518,7 +518,7 @@ fn run_provider_once_streaming_inner(
             let paths = config.paths.clone();
             move |selection: &ProviderSelection, cwd: &Path| {
                 let provider_config = crate::config::load_effective_provider_selection(
-                    paths.clone(),
+                    &paths,
                     &selection.provider,
                     &selection.model,
                 )?;

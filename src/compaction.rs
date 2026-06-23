@@ -101,7 +101,7 @@ fn compaction_effective_config(
         return Ok(active_config.clone());
     }
     load_effective_provider_selection(
-        active_config.paths.clone(),
+        &active_config.paths,
         &compaction_config.provider,
         &compaction_config.model,
     )
