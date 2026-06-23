@@ -73,11 +73,10 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
     let selection = ProviderSelection::from_config(&config)?;
     let provider = crate::agent::runner::provider_from_selection(&config, &selection, &job.cwd)?;
     job.cancellation.check()?;
-    let title_context = title_context(&job);
     let Some(title) = generate_title_cancellable(
         provider.as_ref(),
         &selection.model,
-        &title_context,
+        title_context(&job),
         &job.cancellation,
     )?
     else {
@@ -97,8 +96,8 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
     }))
 }
 
-fn title_context(job: &SessionTitleJob) -> String {
-    job.first_prompt.clone()
+fn title_context(job: &SessionTitleJob) -> &str {
+    &job.first_prompt
 }
 
 fn record_title_generation_diagnostic(job: &SessionTitleJob, reason: &str, message: &str) {
