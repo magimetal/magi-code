@@ -1,15 +1,17 @@
-use crate::{
-    tools::process::{
-        recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
-    },
-    update_check::{CURRENT_VERSION, UpdateCheckResult, check_github_releases},
+#[cfg(not(windows))]
+use crate::tools::process::{
+    recv_pipe_reader_with_timeout, spawn_bounded_pipe_reader, terminate_child_tree_and_wait,
 };
+use crate::update_check::{CURRENT_VERSION, UpdateCheckResult, check_github_releases};
 use anyhow::{Context, Result};
 use regex::Regex;
 use std::{
     fmt,
     io::Write,
     process::{Command, Stdio},
+};
+#[cfg(not(windows))]
+use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -23,10 +25,12 @@ type CommandRunner<'a> = dyn Fn(&InstallCommand) -> Result<CommandOutput> + 'a;
 pub(crate) const AUTHENTICATED_GIT_URL: &str = "ssh://git@github.com/magimetal/magi-code.git";
 const PACKAGE_NAME: &str = env!("CARGO_PKG_NAME");
 const OUTPUT_LIMIT_BYTES: usize = 16 * 1024;
-#[cfg(not(test))]
+const DETACHED_MARKER: &str = "__magi_code_detached_update__";
+#[cfg(all(not(test), not(windows)))]
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(not(windows))]
 const UPDATE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const GIT_SSH_COMMAND: &str = "ssh -o BatchMode=yes -o NumberOfPasswordPrompts=0 -o StrictHostKeyChecking=yes -o ConnectTimeout=2";
 
@@ -115,6 +119,20 @@ pub(crate) fn run_with<W: Write>(
         ))
     })?;
 
+    if output.status == 0 && output.stdout == DETACHED_MARKER {
+        writeln!(writer, "Update launched in the background.")?;
+        writeln!(
+            writer,
+            "magi-code must exit to release the executable lock on Windows."
+        )?;
+        writeln!(
+            writer,
+            "Run `magi-code --version` in a few minutes to confirm the update to {}.",
+            notice.tag
+        )?;
+        return Ok(());
+    }
+
     let stdout = truncate_output(&sanitize_updater_text(&output.stdout));
     let stderr = truncate_output(&sanitize_updater_text(&output.stderr));
     if output.status == 0 {
@@ -139,6 +157,7 @@ pub(crate) fn run_with<W: Write>(
     )))
 }
 
+#[cfg(not(windows))]
 fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
     let mut command_process = install_process(command);
     let mut child = command_process
@@ -217,6 +236,33 @@ fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
     ))
 }
 
+#[cfg(windows)]
+fn run_cargo_install(command: &InstallCommand) -> Result<CommandOutput> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut cmd = Command::new(command.program());
+    cmd.args(command.args())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "true")
+        .env("GIT_SSH_COMMAND", GIT_SSH_COMMAND)
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+
+    cmd.spawn()
+        .with_context(|| "cargo install process failed to start")?;
+
+    Ok(CommandOutput::new(
+        0,
+        DETACHED_MARKER.to_string(),
+        String::new(),
+    ))
+}
+
+#[cfg(not(windows))]
 fn install_process(command: &InstallCommand) -> Command {
     let mut command_process = Command::new(command.program());
     command_process
@@ -235,6 +281,7 @@ fn install_process(command: &InstallCommand) -> Command {
     command_process
 }
 
+#[cfg(not(windows))]
 fn annotate_bounded_output(mut output: String, truncated: bool, reader_timed_out: bool) -> String {
     if truncated {
         if !output.is_empty() {
@@ -305,6 +352,7 @@ mod tests {
         })
     }
 
+    #[cfg(not(windows))]
     fn write_fake_command(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
         let path = dir.join("fake-cargo.sh");
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -318,6 +366,7 @@ mod tests {
         path
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn cargo_install_process_is_non_interactive_for_git_and_ssh() {
         let command = InstallCommand::for_tag("v1.2.3");
@@ -347,6 +396,7 @@ mod tests {
         assert!(ssh_command.contains("ConnectTimeout=2"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn updater_bounds_child_output() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -362,6 +412,7 @@ mod tests {
         assert!(output.stdout.len() < OUTPUT_LIMIT_BYTES + 256);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn updater_timeout_terminates_process_tree() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -420,6 +471,20 @@ mod tests {
         assert!(text.contains("Checking for latest stable magi-code release..."));
         assert!(text.contains("Updating magi-code to v1.2.3..."));
         assert!(text.contains("Updated magi-code to v1.2.3."));
+    }
+
+    #[test]
+    fn detached_update_prints_background_message() {
+        let mut output = Vec::new();
+        run_with(&mut output, &|| available("v1.2.3"), &|_| {
+            Ok(CommandOutput::new(0, DETACHED_MARKER, ""))
+        })
+        .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Update launched in the background."));
+        assert!(text.contains("magi-code --version"));
+        assert!(text.contains("v1.2.3"));
+        assert!(!text.contains("Updated magi-code to v1.2.3."));
     }
 
     #[test]

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Windows `--update` failing with "access denied" even as admin: `cargo install` now spawns detached (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`) so the parent process exits and releases the executable file lock before Cargo attempts the overwrite.
+
 ## [0.39.9] - 2026-06-23
 
 ### Fixed
