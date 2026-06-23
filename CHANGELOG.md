@@ -6,7 +6,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-## [0.39.7] - 2026-06-23
+## [0.39.8] - 2026-06-23
 
 ### Added
 

@@ -44,23 +44,28 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
-## Release `v0.39.7`
+## Release `v0.39.8`
 
-`v0.39.7` is a patch release because it ships updated eval harness documentation while preserving existing CLI/config/session behavior.
+`v0.39.8` is a patch release because it ships reliability, security, rendering, MCP, and documentation hardening while preserving existing CLI/config/session behavior.
 
-Before tagging `v0.39.7`:
+Before tagging `v0.39.8`:
 
-1. Confirm `Cargo.toml` has `version = "0.39.7"` and README badges or version references match.
-2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.7] - YYYY-MM-DD` section.
-3. Confirm the `v0.39.7` changelog calls out:
-   - Updated eval harness docs for stripped `--dump-prompt` context, JSON/HTML result output, Foundry matrix credentials, relaxed expectation design rules, and current tool-case coverage semantics.
+1. Confirm `Cargo.toml` has `version = "0.39.8"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.39.8] - YYYY-MM-DD` section.
+3. Confirm the `v0.39.8` changelog calls out:
+   - Session-listing/pruning diagnostics for invalid or corrupt session entries.
+   - MCP protocol, cursor, SSE, OAuth expiry, and error-truncation hardening.
+   - Syntax-highlighting prewarm before Mission Control startup.
+   - Print-mode, context replay, hook runtime, provider tests/SSE helper, settings, command, logout/model-selection, and Markdown renderer refactors.
+   - Print-mode title-generation hang fix, auth/settings hardening, instruction discovery, hook execution, skill reference, session metadata/listing, Markdown rendering, provider reliability/security, and MCP stdio shutdown fixes.
+   - Eval harness documentation updates and audit/remediation plan additions.
 4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
 5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
-6. Commit with subject `release: v0.39.7`.
-7. Create and push the immutable annotated tag `v0.39.7`.
-8. Publish a GitHub Release for `v0.39.7` using the changelog notes.
+6. Commit with subject `release: v0.39.8`.
+7. Create and push the immutable annotated tag `v0.39.8`.
+8. Publish a GitHub Release for `v0.39.8` using the changelog notes.
 
-Do not tag `v0.39.7` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+Do not tag `v0.39.8` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
 
 ## Release `v0.39.6`
 
