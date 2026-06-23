@@ -2320,7 +2320,9 @@ mod tests {
         let error = switch_model(&paths, &auth, "zai/glm-5.2").unwrap_err();
 
         assert!(
-            error.to_string().contains("model 'zai/glm-5.2' is not available"),
+            error
+                .to_string()
+                .contains("model 'zai/glm-5.2' is not available"),
             "{error}"
         );
     }
@@ -2491,7 +2493,8 @@ mod tests {
         let auth = AuthState::Missing {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
-        let (_provider, model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
         assert_eq!(model, "gpt-next");
         assert!(notice.is_none());
         let saved = crate::config::read_settings(&paths).unwrap();
@@ -2523,7 +2526,8 @@ mod tests {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
 
-        let (_provider, model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
 
         assert_eq!(model, "gpt-next");
         assert!(notice.is_none());
@@ -2560,7 +2564,8 @@ mod tests {
             provider: "openai".to_string(),
         };
 
-        let (_provider, model, notice) = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap();
 
         assert_eq!(model, "gpt-next");
         assert!(notice.is_none());
@@ -2580,7 +2585,11 @@ mod tests {
             provider: providers::OPENAI_CODEX_PROVIDER.to_string(),
         };
         let error = switch_model(&paths, &auth, "openai-codex/gpt-next").unwrap_err();
-        assert!(error.to_string().contains("openai-codex model discovery unavailable"));
+        assert!(
+            error
+                .to_string()
+                .contains("openai-codex model discovery unavailable")
+        );
         assert_eq!(
             crate::config::read_settings(&paths)
                 .unwrap()
@@ -2612,7 +2621,8 @@ mod tests {
             },
         };
 
-        let (_provider, model, notice) = switch_model(&paths, &auth, "anthropic/claude-test").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "anthropic/claude-test").unwrap();
 
         assert_eq!(model, "claude-test");
         assert!(notice.is_none());
@@ -2675,7 +2685,8 @@ mod tests {
             provider: "local-ai".to_string(),
         };
 
-        let (_provider, model, notice) = switch_model(&paths, &auth, "local-ai/cached-model").unwrap();
+        let (_provider, model, notice) =
+            switch_model(&paths, &auth, "local-ai/cached-model").unwrap();
 
         assert_eq!(model, "cached-model");
         assert!(notice.is_none());
@@ -2694,14 +2705,17 @@ mod tests {
 
         let error = switch_model(&paths, &auth, "OpenAI/gpt-5.5").unwrap_err();
 
-        assert!(error.to_string().contains("unsupported provider 'OpenAI'"), "{error}");
+        assert!(
+            error.to_string().contains("unsupported provider 'OpenAI'"),
+            "{error}"
+        );
     }
 
     #[test]
     fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let env_var = "MC_TEST_CUSTOM_PROVIDER_MISSING_ENV_UNSET_7F4D2C1B";
+        let env_var = "MC_TEST_MISSING_ENV";
         crate::config::write_settings(
             &paths,
             &crate::config::Settings {

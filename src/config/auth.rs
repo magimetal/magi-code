@@ -1,13 +1,10 @@
-use crate::persistence::{CrossProcessFileLock, atomic_write_with_permissions};
+use crate::persistence::{
+    CrossProcessFileLock, atomic_write_with_permissions, in_process_file_lock,
+};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, HashMap},
-    env, fmt, fs, io,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
-};
+use std::{collections::BTreeMap, env, fmt, fs, io::Read, path::Path};
 
 use super::{CustomProviderConfig, McPaths};
 use anyhow::Context;
@@ -322,37 +319,97 @@ pub fn read_auth(paths: &McPaths) -> anyhow::Result<Auth> {
     let _auth_guard = auth_lock
         .lock()
         .map_err(|_| anyhow::anyhow!("auth lock was poisoned"))?;
+    let _file_guard = CrossProcessFileLock::acquire(&paths.auth_file)?;
     read_auth_unlocked(paths)
 }
 
 fn read_auth_unlocked(paths: &McPaths) -> anyhow::Result<Auth> {
-    validate_auth_file_before_read(&paths.auth_file)?;
-    read_json_if_exists(&paths.auth_file).map(|auth| auth.unwrap_or_default())
+    read_auth_file(&paths.auth_file).map(|auth| auth.unwrap_or_default())
 }
 
-fn validate_auth_file_before_read(path: &Path) -> anyhow::Result<()> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
+fn read_auth_file(path: &Path) -> anyhow::Result<Option<Auth>> {
+    validate_auth_file_path_before_open(path)?;
+
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.file_type().is_symlink() {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(o_no_follow());
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if path_is_symlink(path) => {
+            let _ = error;
             anyhow::bail!(
                 "auth.json must be a regular private file; symlinked auth files are not allowed"
             );
         }
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    validate_open_auth_file(&file)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    Ok(Some(serde_json::from_str(&text)?))
+}
+
+fn validate_open_auth_file(file: &fs::File) -> anyhow::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        anyhow::bail!("auth.json must be a regular private file");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o077 != 0 {
             anyhow::bail!("auth.json permissions must be private/owner-only (0600 or stricter)");
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-    }
     Ok(())
+}
+
+#[cfg(windows)]
+fn validate_auth_file_path_before_open(path: &Path) -> anyhow::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
+            anyhow::bail!(
+                "auth.json must be a regular private file; reparse-point auth files are not allowed"
+            );
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
+    }
+}
+
+#[cfg(not(windows))]
+fn validate_auth_file_path_before_open(_path: &Path) -> anyhow::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn path_is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+#[cfg(all(unix, target_os = "linux"))]
+fn o_no_follow() -> i32 {
+    0x20000
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn o_no_follow() -> i32 {
+    0x100
 }
 
 pub fn write_auth(paths: &McPaths, auth: &Auth) -> anyhow::Result<()> {
@@ -416,46 +473,21 @@ pub fn remove_provider_auth(
     })
 }
 
-static AUTH_FILE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
-
-fn auth_file_lock(path: &Path) -> anyhow::Result<Arc<Mutex<()>>> {
-    let key = normalize_auth_lock_path(path);
-    let registry = AUTH_FILE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut locks = registry
-        .lock()
-        .map_err(|_| anyhow::anyhow!("auth lock registry was poisoned"))?;
-    if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
-        return Ok(lock);
-    }
-    locks.retain(|_, lock| lock.strong_count() > 0);
-    let lock = Arc::new(Mutex::new(()));
-    locks.insert(key, Arc::downgrade(&lock));
-    Ok(lock)
-}
-
-fn normalize_auth_lock_path(path: &Path) -> PathBuf {
-    if let Ok(canonical) = path.canonicalize() {
-        return canonical;
-    }
-    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
-        && let Ok(parent) = parent.canonicalize()
-    {
-        return parent.join(file_name);
-    }
-    path.to_path_buf()
-}
-
-fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> anyhow::Result<Option<T>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("failed to read {}", path.display())),
-    }
+fn auth_file_lock(path: &Path) -> anyhow::Result<std::sync::Arc<std::sync::Mutex<()>>> {
+    in_process_file_lock(path, "auth")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn set_mode(path: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(mode);
+        fs::set_permissions(path, permissions).unwrap();
+    }
 
     #[test]
     fn concurrent_auth_updates_preserve_independent_providers() {
@@ -492,6 +524,55 @@ mod tests {
         let auth = read_auth(&paths).unwrap();
         assert!(auth.providers.contains_key("provider-a"));
         assert!(auth.providers.contains_key("provider-b"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_auth_rejects_symlink_with_no_follow_open_on_unix() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        let target = temp.path().join("target-auth.json");
+        fs::write(&target, r#"{"api_key":"target-secret"}"#).unwrap();
+        set_mode(&target, 0o600);
+        symlink(&target, &paths.auth_file).unwrap();
+
+        let error = read_auth(&paths).unwrap_err().to_string();
+
+        assert!(error.contains("auth.json"), "{error}");
+        assert!(
+            error.contains("symlink") || error.contains("regular private file"),
+            "{error}"
+        );
+        assert!(!error.contains("target-secret"), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn read_auth_rejects_reparse_point_on_windows() {
+        use std::os::windows::fs::symlink_file;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        let target = temp.path().join("target-auth.json");
+        fs::write(&target, r#"{"api_key":"target-secret"}"#).unwrap();
+        if let Err(error) = symlink_file(&target, &paths.auth_file) {
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                return;
+            }
+            panic!("symlink_file failed: {error}");
+        }
+
+        let error = read_auth(&paths).unwrap_err().to_string();
+
+        assert!(
+            error.contains("reparse") || error.contains("regular private file"),
+            "{error}"
+        );
+        assert!(!error.contains("target-secret"), "{error}");
     }
 
     #[test]
