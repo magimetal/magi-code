@@ -2698,7 +2698,7 @@ mod tests {
     fn custom_provider_missing_env_is_not_selectable_from_stale_cache() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let env_var = "MC_TEST_CUSTOM_PROVIDER_MISSING_ENV_UNSET_7F4D2C1B";
+        let env_var = "MC_TEST_MISSING_ENV";
         crate::config::write_settings(
             &paths,
             &crate::config::Settings {
