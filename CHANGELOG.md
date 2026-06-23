@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed shell cwd-scope preflight hardening for newline-separated commands and embedded option/assignment path escapes.
+- Fixed interactive OpenAI Codex login cleanup so non-success worker paths cancel, close manual input, and join before returning.
+- Refactored shell auth and compaction helpers into focused modules while preserving public shell APIs.
+
 ## [0.39.8] - 2026-06-23
 
 ### Added

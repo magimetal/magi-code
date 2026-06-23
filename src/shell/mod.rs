@@ -1,5 +1,14 @@
+mod auth;
+mod compact;
 pub(crate) mod runtime;
 
+use self::{
+    auth::{
+        handle_login_builtin_interactive, handle_logout_builtin_interactive,
+        refresh_codex_auth_state,
+    },
+    compact::handle_compact_builtin,
+};
 use crate::{
     commands::{BuiltInCommand, CommandRegistry, ParsedSlashCommand, parse_slash_command},
     config::{AuthState, EffectiveConfig},
@@ -12,12 +21,6 @@ use serde_json::json;
 use std::{
     io::{BufRead, Write},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,219 +284,6 @@ fn handle_builtin_interactive(
     handle_builtin(command, arg, state)
 }
 
-fn handle_login_builtin_interactive(
-    arg: Option<&str>,
-    state: &mut ShellState,
-    line_reader: &mut dyn LineReader,
-    writer: &mut dyn Write,
-) -> anyhow::Result<String> {
-    let config = state
-        .config
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("/login requires loaded runtime config"))?;
-    let Some(provider) = arg else {
-        return Ok(crate::login::provider_list_text(&config.paths));
-    };
-    if provider == crate::login::CUSTOM_PROVIDER_LOGIN_ID || provider == "custom" {
-        return prompt_custom_provider_login(&config.paths, line_reader, writer);
-    }
-    if provider != crate::providers::OPENAI_CODEX_PROVIDER {
-        anyhow::bail!(
-            "unsupported login provider '{provider}'; supported providers: openai-codex, custom-provider"
-        );
-    }
-
-    let paths = config.paths.clone();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = Arc::clone(&cancel);
-    let (manual_tx, manual_rx) = mpsc::channel();
-    let (progress_tx, progress_rx) = mpsc::channel();
-    let (result_tx, result_rx) = mpsc::channel();
-
-    let handle = thread::spawn(move || {
-        let result = crate::login::login_openai_codex_with_controls(
-            &paths,
-            worker_cancel,
-            Some(manual_rx),
-            move |instructions| {
-                let _ = progress_tx.send(instructions);
-            },
-        )
-        .map(|result| result.message)
-        .map_err(|error| error.to_string());
-        let _ = result_tx.send(result);
-    });
-
-    let instructions = progress_rx
-        .recv()
-        .map_err(|_| anyhow::anyhow!("login worker exited before producing OAuth instructions"))?;
-    writeln!(writer, "{}", instructions.message)?;
-    writeln!(
-        writer,
-        "Paste redirect URL/code and press Enter, or press Enter to continue waiting for loopback callback. Input is not added to shell history."
-    )?;
-    writer.flush()?;
-
-    match line_reader.read_sensitive_line("oauth> ", writer)? {
-        LineRead::Line(input) if !input.trim().is_empty() => {
-            let _ = manual_tx.send(input);
-        }
-        LineRead::Line(_) => {}
-        LineRead::Eof | LineRead::Interrupted => {
-            cancel.store(true, Ordering::SeqCst);
-        }
-    }
-    drop(manual_tx);
-
-    let message = result_rx
-        .recv()
-        .map_err(|_| anyhow::anyhow!("login worker exited without reporting a result"))?
-        .map_err(|error| anyhow::anyhow!(error))?;
-    handle
-        .join()
-        .map_err(|_| anyhow::anyhow!("login worker panicked"))?;
-    refresh_codex_auth_state(state);
-    Ok(message)
-}
-
-fn prompt_required_line(
-    line_reader: &mut dyn LineReader,
-    writer: &mut dyn Write,
-    prompt: &str,
-) -> anyhow::Result<String> {
-    match line_reader.read_line(prompt, writer)? {
-        LineRead::Line(value) if !value.trim().is_empty() => Ok(value.trim().to_string()),
-        LineRead::Line(_) => {
-            anyhow::bail!("custom provider setup cancelled: required field was empty")
-        }
-        LineRead::Eof | LineRead::Interrupted => anyhow::bail!("custom provider setup cancelled"),
-    }
-}
-
-fn prompt_custom_provider_login(
-    paths: &crate::config::McPaths,
-    line_reader: &mut dyn LineReader,
-    writer: &mut dyn Write,
-) -> anyhow::Result<String> {
-    writeln!(
-        writer,
-        "Configure a custom OpenAI-compatible provider. API key values are never stored; only the env var name is saved."
-    )?;
-    let id = prompt_required_line(line_reader, writer, "provider id> ")?;
-    let label = prompt_required_line(line_reader, writer, "display label> ")?;
-    let base_url = prompt_required_line(line_reader, writer, "base URL (e.g. https://host/v1)> ")?;
-    let env_var = match line_reader.read_line(
-        "API key env var name (optional; blank for no auth)> ",
-        writer,
-    )? {
-        LineRead::Line(value) => value.trim().to_string(),
-        LineRead::Eof | LineRead::Interrupted => anyhow::bail!("custom provider setup cancelled"),
-    };
-    let settings = crate::config::read_settings(paths)?;
-    if settings.custom_providers.contains_key(id.trim()) {
-        writeln!(
-            writer,
-            "Custom provider '{}' already exists. Type yes to replace: ",
-            id.trim()
-        )?;
-        match line_reader.read_sensitive_line("replace> ", writer)? {
-            LineRead::Line(input) if matches!(input.trim(), "yes" | "y") => {}
-            _ => {
-                return Ok(format!(
-                    "custom provider setup cancelled; '{}' unchanged",
-                    id.trim()
-                ));
-            }
-        }
-    }
-    crate::login::configure_custom_provider(paths, &id, &label, &base_url, &env_var)
-        .map(|result| result.message)
-}
-fn refresh_codex_auth_state(state: &mut ShellState) {
-    let Some(config) = &mut state.config else {
-        return;
-    };
-    if let Ok(credential) = crate::login::codex_credential_from_store(&config.paths) {
-        state.auth_state = AuthState::Ready {
-            provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-            credential: credential.clone(),
-        };
-        config.auth = Some(credential);
-    }
-}
-
-fn handle_logout_builtin_interactive(
-    arg: Option<&str>,
-    state: &mut ShellState,
-    line_reader: &mut dyn LineReader,
-    writer: &mut dyn Write,
-) -> anyhow::Result<String> {
-    let config = state
-        .config
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("/logout requires loaded runtime config"))?;
-    let Some(provider_id) = arg else {
-        return crate::login::logout_provider_list_text(&config.paths);
-    };
-    if crate::config::read_settings(&config.paths)?
-        .custom_providers
-        .contains_key(provider_id)
-    {
-        writeln!(
-            writer,
-            "Remove custom provider metadata for {provider_id}? Type yes to confirm: "
-        )?;
-        match line_reader.read_sensitive_line("logout> ", writer)? {
-            LineRead::Line(input) if matches!(input.trim(), "yes" | "y") => {}
-            _ => {
-                return Ok(format!(
-                    "logout cancelled; custom provider {provider_id} unchanged"
-                ));
-            }
-        }
-        if crate::config::remove_custom_provider(&config.paths, provider_id)? {
-            crate::commands::runtime::clear_runtime_auth_for_provider(state, provider_id);
-            return Ok(format!("removed custom provider {provider_id}"));
-        }
-        return Ok(format!("custom provider {provider_id} is not configured"));
-    }
-    let provider = crate::login::validate_logout_provider(provider_id)?;
-    let status = crate::login::logout_provider_status(&config.paths, provider.id)?;
-    if status == crate::login::LogoutProviderStatus::Missing {
-        return Ok(format!(
-            "{} ({}) is not configured; credentials unchanged",
-            provider.label, provider.id
-        ));
-    }
-    writeln!(
-        writer,
-        "Remove local auth for {} ({})? Type yes to confirm: ",
-        provider.label, provider.id
-    )?;
-    match line_reader.read_sensitive_line("logout> ", writer)? {
-        LineRead::Line(input) if matches!(input.trim(), "yes" | "y") => {}
-        LineRead::Line(_) | LineRead::Eof | LineRead::Interrupted => {
-            return Ok(format!(
-                "logout cancelled; {} ({}) credentials unchanged",
-                provider.label, provider.id
-            ));
-        }
-    }
-    let removal = crate::config::remove_provider_auth(&config.paths, provider.id)?;
-    if removal.removed {
-        crate::commands::runtime::clear_runtime_auth_for_provider(state, provider.id);
-        Ok(format!(
-            "removed local auth for {} ({})",
-            provider.label, provider.id
-        ))
-    } else {
-        Ok(format!(
-            "{} ({}) is not configured; credentials unchanged",
-            provider.label, provider.id
-        ))
-    }
-}
-
 pub fn handle_builtin(
     command: BuiltInCommand,
     arg: Option<&str>,
@@ -592,43 +382,6 @@ fn handle_prune_sessions_builtin(
         .session_manager
         .prune_sessions(retention_days, state.active_session_id())?;
     Ok(report.summary())
-}
-
-fn handle_compact_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
-    let Some(session) = state.current_session.clone() else {
-        anyhow::bail!(
-            "/compact requires an active persisted session; start without --no-session or run /new"
-        )
-    };
-    let mut active_config = state
-        .config
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("/compact requires loaded runtime config"))?;
-    active_config.model = Some(state.model.clone());
-    let settings = crate::config::read_settings(&active_config.paths)?;
-    if let Some(auth_state) = crate::compaction::refresh_active_auth_for_compaction_if_inherited(
-        &mut active_config,
-        &settings,
-        &state.auth_state,
-    )? {
-        state.auth_state = auth_state;
-    }
-    if let Some(config) = &mut state.config {
-        config.auth = active_config.auth.clone();
-        config.model = active_config.model.clone();
-    }
-    let result = crate::compaction::compact_session(crate::compaction::CompactSessionJob {
-        active_config,
-        settings,
-        session,
-        cwd: state.cwd.clone(),
-        cancellation: crate::agent::cancellation::AgentCancellation::default(),
-        custom_instructions: arg.map(str::to_string),
-    })?;
-    match result {
-        Some(result) => Ok(crate::compaction::compaction_success_message(&result)),
-        None => Ok("compaction produced empty summary; no checkpoint was written".to_string()),
-    }
 }
 
 #[cfg(test)]
