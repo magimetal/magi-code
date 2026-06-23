@@ -38,6 +38,7 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
     let mut code = String::new();
     let mut table_alignments = Vec::<Alignment>::new();
     let mut table_row = Vec::<Vec<DisplaySpan>>::new();
+    let mut link_url_stack = Vec::<String>::new();
 
     for event in parser {
         match event {
@@ -197,6 +198,16 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
                     }
                 }
             }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                link_url_stack.push(dest_url.to_string());
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some(url) = link_url_stack.pop()
+                    && !url.is_empty()
+                {
+                    current.push(DisplaySpan::new(format!(" ({url})"), DisplayRole::Plain));
+                }
+            }
             Event::Code(text) => current.push(DisplaySpan::new(text, DisplayRole::InlineCode)),
             Event::SoftBreak => current.push(DisplaySpan::new(" ", DisplayRole::Plain)),
             Event::HardBreak => flush_current(&mut lines, &mut current),
@@ -213,38 +224,99 @@ fn render_with_pulldown(input: &str) -> Vec<DisplayLine> {
 }
 
 fn render_unclosed_fence_fallback(input: &str) -> Vec<DisplayLine> {
-    let mut lines = Vec::new();
-    let mut in_code = false;
-    let mut language: Option<String> = None;
-    let mut code = Vec::new();
+    let lines: Vec<&str> = input.split('\n').collect();
+    let Some(unclosed_start) = find_unclosed_fence_start(&lines) else {
+        return render_fallback_fence_lines(&lines);
+    };
 
-    for line in input.split('\n') {
-        if !in_code {
-            if let Some(rest) = line.trim_start().strip_prefix("```") {
-                in_code = true;
-                language = rest
-                    .split_whitespace()
-                    .next()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                lines.push(DisplayLine::from_span(line, DisplayRole::CodeFence));
-            } else {
-                lines.push(DisplayLine::plain(line));
+    let mut rendered = Vec::new();
+    if unclosed_start > 0 {
+        rendered.extend(super::render_plain(&lines[..unclosed_start].join("\n")));
+    }
+    rendered.extend(render_fallback_fence_lines(&lines[unclosed_start..]));
+    rendered
+}
+
+fn find_unclosed_fence_start(lines: &[&str]) -> Option<usize> {
+    let mut opener: Option<(char, usize, usize)> = None;
+
+    for (index, line) in lines.iter().enumerate() {
+        match opener {
+            Some((opener_char, opener_len, _)) => {
+                if is_closing_fence(line, opener_char, opener_len) {
+                    opener = None;
+                }
             }
-        } else {
-            code.push(line);
+            None => {
+                if let Some((marker_char, marker_len)) = parse_fence_marker(line) {
+                    opener = Some((marker_char, marker_len, index));
+                }
+            }
         }
     }
-    if !code.is_empty() {
-        let code = code.join("\n");
-        let rendered_code = if language.as_deref().is_some_and(is_diff_fence_language) {
-            render(&code, RenderInputKind::Diff)
-        } else {
-            render(&code, RenderInputKind::Code { language })
-        };
-        lines.extend(add_code_gutter(rendered_code));
+
+    opener.map(|(_, _, start)| start)
+}
+
+fn render_fallback_fence_lines(input_lines: &[&str]) -> Vec<DisplayLine> {
+    let mut lines = Vec::new();
+    let mut opener: Option<(char, usize, Option<String>)> = None;
+    let mut code = Vec::new();
+
+    for line in input_lines {
+        match opener.take() {
+            Some((opener_char, opener_len, language)) => {
+                if is_closing_fence(line, opener_char, opener_len) {
+                    render_fallback_code_lines(&mut lines, &mut code, language);
+                    lines.push(DisplayLine::from_span(*line, DisplayRole::CodeFence));
+                } else {
+                    code.push(*line);
+                    opener = Some((opener_char, opener_len, language));
+                }
+            }
+            None => {
+                if let Some((marker_char, marker_len)) = parse_fence_marker(line) {
+                    opener = Some((marker_char, marker_len, fence_language(line, marker_len)));
+                    lines.push(DisplayLine::from_span(*line, DisplayRole::CodeFence));
+                } else {
+                    lines.push(DisplayLine::plain(*line));
+                }
+            }
+        }
+    }
+
+    if let Some((_, _, language)) = opener
+        && !code.is_empty()
+    {
+        render_fallback_code_lines(&mut lines, &mut code, language);
     }
     lines
+}
+
+fn fence_language(line: &str, marker_len: usize) -> Option<String> {
+    let indent = line.chars().take_while(|c| *c == ' ').take(4).count();
+    line[indent + marker_len..]
+        .split_whitespace()
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn render_fallback_code_lines(
+    lines: &mut Vec<DisplayLine>,
+    code: &mut Vec<&str>,
+    language: Option<String>,
+) {
+    if code.is_empty() {
+        return;
+    }
+    let code = std::mem::take(code).join("\n");
+    let rendered_code = if language.as_deref().is_some_and(is_diff_fence_language) {
+        render(&code, RenderInputKind::Diff)
+    } else {
+        render(&code, RenderInputKind::Code { language })
+    };
+    lines.extend(add_code_gutter(rendered_code));
 }
 
 fn add_code_gutter(lines: Vec<DisplayLine>) -> Vec<DisplayLine> {
@@ -264,12 +336,65 @@ fn is_diff_fence_language(language: &str) -> bool {
 }
 
 fn input_has_unclosed_fence(input: &str) -> bool {
-    input
-        .lines()
-        .filter(|line| line.trim_start().starts_with("```"))
-        .count()
-        % 2
-        == 1
+    let mut opener: Option<(char, usize)> = None;
+    for line in input.split('\n') {
+        match opener {
+            Some((opener_char, opener_len)) => {
+                if is_closing_fence(line, opener_char, opener_len) {
+                    opener = None;
+                }
+            }
+            None => {
+                if let Some(parsed) = parse_fence_marker(line) {
+                    opener = Some(parsed);
+                }
+            }
+        }
+    }
+    opener.is_some()
+}
+
+/// Returns (marker_char, marker_len) if the line opens a CommonMark fence.
+/// Recognizes 0..=3 leading spaces, backtick or tilde marker runs of length >= 3.
+fn parse_fence_marker(line: &str) -> Option<(char, usize)> {
+    let indent = line.chars().take_while(|c| *c == ' ').take(4).count();
+    if indent >= 4 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let marker_char = rest.chars().next()?;
+    if marker_char != '`' && marker_char != '~' {
+        return None;
+    }
+    let run_len = rest.chars().take_while(|c| *c == marker_char).count();
+    if run_len < 3 {
+        return None;
+    }
+    if marker_char == '`' {
+        let info = &rest[run_len..];
+        if info.contains('`') {
+            return None;
+        }
+    }
+    Some((marker_char, run_len))
+}
+
+/// Checks whether the line closes a fence opened with the given marker char and length.
+fn is_closing_fence(line: &str, opener_char: char, opener_len: usize) -> bool {
+    let indent = line.chars().take_while(|c| *c == ' ').take(4).count();
+    if indent >= 4 {
+        return false;
+    }
+    let rest = &line[indent..];
+    if !rest.starts_with(opener_char) {
+        return false;
+    }
+    let run_len = rest.chars().take_while(|c| *c == opener_char).count();
+    if run_len < opener_len {
+        return false;
+    }
+    let after = rest[run_len..].trim();
+    after.is_empty()
 }
 
 fn push_table_row(lines: &mut Vec<DisplayLine>, cells: Vec<Vec<DisplaySpan>>) {
@@ -319,19 +444,13 @@ fn set_role(spans: &mut [DisplaySpan], role: DisplayRole) {
 }
 
 fn push_blank_if_needed(lines: &mut Vec<DisplayLine>) {
-    if !lines
-        .last()
-        .is_some_and(|line| line.plain_text().is_empty())
-    {
+    if !lines.last().is_some_and(|line| line.is_blank()) {
         lines.push(DisplayLine::plain(""));
     }
 }
 
 fn trim_trailing_blank(lines: &mut Vec<DisplayLine>) {
-    while lines
-        .last()
-        .is_some_and(|line| line.plain_text().is_empty())
-    {
+    while lines.last().is_some_and(|line| line.is_blank()) {
         lines.pop();
     }
 }
@@ -369,6 +488,20 @@ mod tests {
                 .any(|span| span.role == DisplayRole::BlockQuote)
         );
         assert!(plain_projection(&lines).contains("# Title"));
+    }
+
+    #[test]
+    fn renders_markdown_link_destination() {
+        let lines = render_markdown("[docs](https://example.test/path)");
+        let projection = plain_projection(&lines);
+        assert!(
+            projection.contains("docs"),
+            "link label must be visible, got: {projection}"
+        );
+        assert!(
+            projection.contains("https://example.test/path"),
+            "link URL must be visible, got: {projection}"
+        );
     }
 
     #[test]
@@ -556,6 +689,57 @@ mod tests {
                     .any(|span| span.text == "+new" && span.role == DisplayRole::DiffInserted)
             );
         }
+    }
+
+    #[test]
+    fn unclosed_tilde_fence_uses_streaming_fallback() {
+        let lines = render_markdown("~~~rust\ncode here");
+        assert!(!lines.is_empty());
+        assert!(plain_projection(&lines).contains("code here"));
+    }
+
+    #[test]
+    fn closed_tilde_fence_uses_pulldown_path() {
+        let lines = render_markdown("~~~rust\ncode\n~~~");
+        let projection = plain_projection(&lines);
+        assert!(projection.contains("code"));
+    }
+
+    #[test]
+    fn mixed_fence_markers_do_not_close() {
+        assert!(input_has_unclosed_fence("```rust\ncode\n~~~"));
+    }
+
+    #[test]
+    fn shorter_closing_fence_does_not_close() {
+        assert!(input_has_unclosed_fence("``````rust\ncode\n```"));
+    }
+
+    #[test]
+    fn four_space_indented_fence_is_not_streaming_fallback() {
+        assert!(!input_has_unclosed_fence("    ```rust\ncode"));
+    }
+
+    #[test]
+    fn four_space_indented_closing_fence_does_not_close() {
+        assert!(input_has_unclosed_fence("```rust\ncode\n    ```"));
+    }
+
+    #[test]
+    fn one_to_three_space_indented_fences_still_match() {
+        assert!(input_has_unclosed_fence("  ```rust\ncode"));
+    }
+
+    #[test]
+    fn earlier_closed_fence_before_later_unclosed_fence_stays_preserved() {
+        let input = "```rust\nfoo\n```\n\n~~~rust\nbar";
+        assert!(input_has_unclosed_fence(input));
+        let lines = render_markdown(input);
+        let projection = plain_projection(&lines);
+        assert!(projection.contains("foo"));
+        assert!(projection.contains("bar"));
+        assert!(!lines.iter().any(|line| line.plain_text() == "│ foo"));
+        assert!(lines.iter().any(|line| line.plain_text() == "│ bar"));
     }
 
     #[test]
