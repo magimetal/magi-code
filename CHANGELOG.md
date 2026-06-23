@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `parallel_subagents` reliability and safety edge cases: parent cancellation and worker setup failures now cancel and drain child workers before returning, provider-visible subagent output serializes display paths lossily instead of hiding serialization failures, profile discovery rejects symlinked roots, and truncation respects tiny character limits.
+
 ## [0.39.8] - 2026-06-23
 
 ### Added
