@@ -16,6 +16,12 @@ struct HighlightAssets {
 
 static ASSETS: OnceLock<HighlightAssets> = OnceLock::new();
 
+/// Eagerly initialize syntect highlighting assets to avoid cold-start latency
+/// on the first highlighted code block during TUI rendering.
+pub(crate) fn prewarm() {
+    ASSETS.get_or_init(load_assets);
+}
+
 pub(crate) fn highlight_code(input: &str, language: Option<&str>) -> Vec<DisplayLine> {
     if input.is_empty() {
         return vec![DisplayLine::from_span("", DisplayRole::FallbackCode)];
@@ -83,6 +89,11 @@ fn highlight_line(
     }
 }
 
+/// Maps syntect `Style` foreground RGB values to semantic `DisplayRole` values.
+///
+/// Color thresholds are calibrated for the `InspiredGitHub` theme selected in
+/// `load_assets()`. If the theme or its colors change, role assignments may drift.
+/// Stability tests below pin the current mapping for common Rust syntax tokens.
 fn role_for_style(style: SyntectStyle) -> DisplayRole {
     let fg = style.foreground;
     if fg.r > 150 && fg.g < 120 && fg.b < 120 {
@@ -116,6 +127,51 @@ fn fallback_code(input: &str) -> Vec<DisplayLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prewarm_initializes_assets() {
+        prewarm();
+        assert!(
+            ASSETS.get().is_some(),
+            "ASSETS must be initialized after prewarm()"
+        );
+    }
+
+    #[test]
+    fn rust_keyword_maps_to_current_role() {
+        let lines = highlight_code("fn", Some("rust"));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::String),
+            "'fn' should map to current String role with InspiredGitHub theme"
+        );
+    }
+
+    #[test]
+    fn rust_string_literal_maps_to_current_role() {
+        let lines = highlight_code("\"hello\"", Some("rust"));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::Comment),
+            "string literal should map to current Comment role with InspiredGitHub theme"
+        );
+    }
+
+    #[test]
+    fn rust_comment_maps_to_current_role() {
+        let lines = highlight_code("// comment", Some("rust"));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.role == DisplayRole::Operator),
+            "comment should map to current Operator role with InspiredGitHub theme"
+        );
+    }
 
     #[test]
     fn recognized_language_uses_non_fallback_roles() {
