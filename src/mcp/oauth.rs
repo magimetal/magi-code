@@ -887,11 +887,24 @@ pub(crate) fn stored_token_from_response(
         .split_whitespace()
         .map(ToString::to_string)
         .collect::<Vec<_>>();
+    let expires_at = response
+        .expires_in
+        .map(|seconds| {
+            let seconds = i64::try_from(seconds).map_err(|_| McpError::Protocol {
+                code: -32602,
+                message: "MCP OAuth token response expires_in is too large".to_string(),
+            })?;
+            now.checked_add(seconds).ok_or_else(|| McpError::Protocol {
+                code: -32602,
+                message: "MCP OAuth token response expires_in is too large".to_string(),
+            })
+        })
+        .transpose()?;
     Ok(StoredToken {
         client_id: client_id.to_string(),
         access_token: response.access_token,
         refresh_token: response.refresh_token.filter(|value| !value.is_empty()),
-        expires_at: response.expires_in.map(|seconds| now + seconds as i64),
+        expires_at,
         granted_scopes: scopes,
         client_secret,
         authorization_server,
@@ -1729,6 +1742,57 @@ mod tests {
         let metadata = discover_authorization_server(&server.base, &client).unwrap();
 
         assert_eq!(metadata.issuer, "http://issuer.example.test");
+    }
+
+    #[test]
+    fn stored_token_from_response_sets_checked_expiry() {
+        let token = stored_token_from_response(
+            TokenResponse {
+                access_token: "access".to_string(),
+                token_type: "Bearer".to_string(),
+                expires_in: Some(3600),
+                refresh_token: None,
+                scope: None,
+                extra: BTreeMap::new(),
+            },
+            "client-1",
+            None,
+            "https://mcp.example.test/mcp",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert!(token.expires_at.unwrap() >= token.token_received_at + 3600);
+    }
+
+    #[test]
+    fn stored_token_from_response_rejects_expiry_overflow() {
+        match stored_token_from_response(
+            TokenResponse {
+                access_token: "access".to_string(),
+                token_type: "Bearer".to_string(),
+                expires_in: Some(u64::MAX),
+                refresh_token: None,
+                scope: None,
+                extra: BTreeMap::new(),
+            },
+            "client-1",
+            None,
+            "https://mcp.example.test/mcp",
+            None,
+            None,
+            None,
+            None,
+        ) {
+            Err(McpError::Protocol { code, message }) => {
+                assert_eq!(code, -32602);
+                assert_eq!(message, "MCP OAuth token response expires_in is too large");
+            }
+            other => panic!("expected protocol error for expires_in overflow, got {other:?}"),
+        }
     }
 
     #[test]

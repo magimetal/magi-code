@@ -5,7 +5,7 @@ use crate::{
         McpError, McpResult,
         jsonrpc::{JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
         oauth::{TokenProvider, parse_www_authenticate_resource_metadata},
-        protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED},
+        protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED, PROTOCOL_VERSION},
         sse::{DEFAULT_MAX_SSE_EVENT_BYTES, jsonrpc_message_from_event, read_sse_event},
     },
 };
@@ -365,6 +365,17 @@ impl HttpConnection {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
                 return Err(McpError::Transport(error.to_string()));
             }
+            if let Some(reason) = self
+                .notification_stream_unavailable
+                .lock()
+                .ok()
+                .and_then(|reason| reason.clone())
+            {
+                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
+                return Err(McpError::Transport(format!(
+                    "MCP HTTP GET SSE unavailable while waiting for response: {reason}"
+                )));
+            }
             let remaining = self.timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
@@ -431,6 +442,7 @@ impl HttpConnection {
 
     fn capture_initialize_result(&self, value: &Value) {
         if let Some(protocol_version) = value.get("protocolVersion").and_then(Value::as_str)
+            && protocol_version == PROTOCOL_VERSION
             && let Ok(mut stored) = self.protocol_version.lock()
         {
             *stored = Some(protocol_version.to_string());
@@ -820,6 +832,7 @@ mod tests {
         SessionMismatch,
         OAuthRequireNewToken,
         OAuth401ThenOk,
+        AsyncAcceptedGetClosed,
         AuthRequiredMetadata,
     }
 
@@ -958,6 +971,9 @@ mod tests {
                     "text/event-stream",
                     "id: priming-1\nretry: 1000\ndata:\n\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\",\"params\":{}}\n\n",
                 ),
+                Mode::AsyncAcceptedGetClosed => {
+                    write_response(stream, "200 OK", "text/event-stream", "")
+                }
                 _ => write_response(stream, "405 Method Not Allowed", "text/plain", "no"),
             }
             return;
@@ -1034,6 +1050,26 @@ mod tests {
             return;
         }
         match method {
+            "initialize" if matches!(mode, Mode::SessionMismatch) => write_response_with_headers(
+                stream,
+                "200 OK",
+                "application/json",
+                &format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"mock-http\",\"version\":\"1\"}}}}}}"
+                ),
+                &["Mcp-Session-Id: session-1"],
+            ),
+            "initialize" if matches!(mode, Mode::AsyncAcceptedGetClosed) => {
+                write_response_with_headers(
+                    stream,
+                    "200 OK",
+                    "application/json",
+                    &format!(
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"mock-http\",\"version\":\"1\"}}}}}}"
+                    ),
+                    &[],
+                )
+            }
             "initialize" => write_response_with_headers(
                 stream,
                 "200 OK",
@@ -1059,6 +1095,9 @@ mod tests {
                         "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tools\":[{{\"name\":\"echo\",\"description\":\"Echo\",\"inputSchema\":{{\"type\":\"object\"}}}}]}}}}"
                     ),
                 );
+            }
+            "tools/call" if matches!(mode, Mode::AsyncAcceptedGetClosed) => {
+                write_response(stream, "202 Accepted", "text/plain", "")
             }
             "tools/call" if matches!(mode, Mode::PostSse) => write_response(
                 stream,
@@ -1163,6 +1202,24 @@ mod tests {
         let mut client = McpClient::connect(&server.config()).unwrap();
         client.initialize().unwrap();
         assert_eq!(client.list_tools().unwrap().len(), 1);
+        client.shutdown();
+    }
+
+    #[test]
+    fn http_pending_async_response_fails_when_get_sse_closes() {
+        let server = MockServer::start(Mode::AsyncAcceptedGetClosed);
+        let mut client = McpClient::connect(&server.config()).unwrap();
+        client.initialize().unwrap();
+
+        let started = std::time::Instant::now();
+        let error = client.call_tool("echo", None).unwrap_err().to_string();
+
+        assert!(error.contains("GET SSE unavailable"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "elapsed: {:?}",
+            started.elapsed()
+        );
         client.shutdown();
     }
 

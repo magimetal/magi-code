@@ -8,7 +8,7 @@ use crate::{
         protocol::{
             CallToolParams, CallToolResult, InitializeRequestParams, InitializeResult,
             ListToolsParams, ListToolsResult, METHOD_INITIALIZE, METHOD_INITIALIZED,
-            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, Tool,
+            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, PROTOCOL_VERSION, Tool,
         },
         stdio::StdioConnection,
     },
@@ -16,6 +16,7 @@ use crate::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
+    collections::HashSet,
     path::Path,
     sync::{Arc, Mutex, atomic::AtomicU64},
 };
@@ -162,6 +163,15 @@ impl McpClient {
         let params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
         let result: InitializeResult = decode(self.send_request(METHOD_INITIALIZE, Some(params))?)?;
+        if result.protocol_version != PROTOCOL_VERSION {
+            return Err(McpError::Protocol {
+                code: -32602,
+                message: format!(
+                    "unsupported MCP protocol version {}; expected {PROTOCOL_VERSION}",
+                    result.protocol_version
+                ),
+            });
+        }
         if let Ok(mut server_info) = self.server_info.lock() {
             *server_info = Some(result.server_info.clone());
         }
@@ -172,6 +182,7 @@ impl McpClient {
     pub(crate) fn list_tools(&self) -> McpResult<Vec<Tool>> {
         let mut tools = Vec::new();
         let mut cursor = None;
+        let mut seen_cursors = HashSet::new();
         loop {
             let params = serde_json::to_value(ListToolsParams {
                 cursor: cursor.clone(),
@@ -181,7 +192,14 @@ impl McpClient {
                 decode(self.send_request(METHOD_TOOLS_LIST, Some(params))?)?;
             tools.extend(result.tools);
             cursor = result.next_cursor;
-            if cursor.is_none() {
+            if let Some(next_cursor) = cursor.as_ref() {
+                if !seen_cursors.insert(next_cursor.clone()) {
+                    return Err(McpError::Protocol {
+                        code: -32603,
+                        message: "MCP tools/list returned repeated pagination cursor".to_string(),
+                    });
+                }
+            } else {
                 break;
             }
         }
@@ -358,6 +376,26 @@ mod tests {
         let tools = client.list_tools().unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, "echo");
+        client.shutdown();
+    }
+
+    #[test]
+    fn list_tools_rejects_repeated_cursor() {
+        let mut client = McpClient::connect_stdio(&mock_config("repeated_cursor", 2)).unwrap();
+        client.initialize().unwrap();
+        let error = client.list_tools().unwrap_err().to_string();
+        assert!(error.contains("repeated pagination cursor"), "{error}");
+        client.shutdown();
+    }
+
+    #[test]
+    fn initialize_rejects_unsupported_protocol_version() {
+        let mut client = McpClient::connect_stdio(&mock_config("old_protocol", 2)).unwrap();
+        let error = client.initialize().unwrap_err().to_string();
+        assert!(
+            error.contains("unsupported MCP protocol version"),
+            "{error}"
+        );
         client.shutdown();
     }
 

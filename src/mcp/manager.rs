@@ -235,7 +235,13 @@ fn validate_qualified_name(name: &str) -> McpResult<()> {
 fn bounded_error(mut error: String) -> String {
     const MAX_ERROR_BYTES: usize = 512;
     if error.len() > MAX_ERROR_BYTES {
-        error.truncate(MAX_ERROR_BYTES);
+        let truncate_at = error
+            .char_indices()
+            .map(|(index, _)| index)
+            .take_while(|index| *index <= MAX_ERROR_BYTES)
+            .last()
+            .unwrap_or(0);
+        error.truncate(truncate_at);
         error.push_str("...");
     }
     error
@@ -244,6 +250,21 @@ fn bounded_error(mut error: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_error_truncates_ascii() {
+        let error = bounded_error("x".repeat(600));
+        assert!(error.ends_with("..."), "{error}");
+        assert_eq!(error.len(), 515);
+    }
+
+    #[test]
+    fn bounded_error_truncates_on_utf8_boundary() {
+        let error = bounded_error(format!("{}é", "x".repeat(511)));
+        assert!(error.ends_with("..."), "{error}");
+        assert!(error.is_char_boundary(error.len()));
+        assert!(!error.contains('é'), "{error}");
+    }
 
     #[test]
     fn manager_failed_http_status_does_not_leak_url_credentials_or_headers() {

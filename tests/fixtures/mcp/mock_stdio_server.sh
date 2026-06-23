@@ -22,7 +22,11 @@ while IFS= read -r line; do
 
   case "$method" in
     initialize)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"mock-mcp","version":"1.0.0"}}}\n' "$id"
+      if [ "$mode" = "old_protocol" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"mock-mcp","version":"1.0.0"}}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"mock-mcp","version":"1.0.0"}}}\n' "$id"
+      fi
       ;;
     notifications/initialized)
       :
@@ -37,6 +41,8 @@ while IFS= read -r line; do
       elif [ "$mode" = "list_changed" ]; then
         printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}\n'
         printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}]}}\n' "$id"
+      elif [ "$mode" = "repeated_cursor" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object"}}],"nextCursor":"same"}}\n' "$id"
       else
         printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"Echo input text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}},{"name":"add","description":"Add two integers","inputSchema":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}}}}]}}\n' "$id"
       fi
