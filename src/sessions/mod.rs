@@ -151,6 +151,7 @@ pub(crate) struct PruneSessionsReport {
     pub(crate) deleted_ids: Vec<String>,
     pub(crate) skipped_active_id: Option<String>,
     pub(crate) failed_ids: Vec<String>,
+    pub(crate) diagnostics: Vec<SessionInternalDiagnostic>,
 }
 
 impl PruneSessionsReport {
@@ -197,6 +198,61 @@ pub(crate) fn parse_prune_sessions_days(arg: Option<&str>) -> Result<u64, &'stat
 struct PruneCandidate {
     session: Session,
     activity_time: SystemTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionInternalDiagnostic {
+    pub(crate) session_id: Option<String>,
+    pub(crate) message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionListReport {
+    pub(crate) summaries: Vec<SessionMetadataSummary>,
+    pub(crate) diagnostics: Vec<SessionInternalDiagnostic>,
+}
+
+#[derive(Debug, Clone)]
+struct PruneCandidatesReport {
+    candidates: Vec<PruneCandidate>,
+    diagnostics: Vec<SessionInternalDiagnostic>,
+}
+
+const MAX_SESSION_INTERNAL_DIAGNOSTICS: usize = 64;
+
+fn push_session_diagnostic(
+    diagnostics: &mut Vec<SessionInternalDiagnostic>,
+    session_id: Option<String>,
+    message: String,
+) {
+    if diagnostics.len() < MAX_SESSION_INTERNAL_DIAGNOSTICS {
+        diagnostics.push(SessionInternalDiagnostic {
+            session_id,
+            message: redact_sensitive_text(&message),
+        });
+    }
+}
+
+fn report_session_diagnostic(operation: &str, path: &Path, error: impl std::fmt::Display) {
+    let raw = format!(
+        "warning: session {operation} failed at {}: {error}",
+        path.display()
+    );
+    let redacted = redact_sensitive_text(&raw);
+    let single_line = redacted
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut chars = single_line.chars();
+    let mut bounded = chars.by_ref().take(500).collect::<String>();
+    if chars.next().is_some() {
+        bounded.push('…');
+    }
+    if !bounded.is_empty() {
+        eprintln!("{bounded}");
+    }
 }
 
 const SESSION_METADATA_SCHEMA_VERSION: u64 = 1;
@@ -272,6 +328,7 @@ pub struct SessionManager {
 }
 
 impl SessionManager {
+    #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
@@ -302,21 +359,64 @@ impl SessionManager {
     }
 
     pub(crate) fn list_metadata_summaries(&self) -> anyhow::Result<Vec<SessionMetadataSummary>> {
+        Ok(self.list_metadata_report()?.summaries)
+    }
+
+    pub(crate) fn list_metadata_report(&self) -> anyhow::Result<SessionListReport> {
         if !self.root.exists() {
-            return Ok(Vec::new());
+            return Ok(SessionListReport {
+                summaries: Vec::new(),
+                diagnostics: Vec::new(),
+            });
         }
-        let mut sessions = fs::read_dir(&self.root)?
-            .filter_map(Result::ok)
-            .filter_map(|entry| session_from_entry(entry.path()))
-            .filter_map(|(id, path)| validate_session_id(id).ok().map(|id| Session { id, path }))
-            .filter_map(|session| session_metadata_summary(session).ok())
-            .collect::<Vec<_>>();
-        sessions.sort_by(|left, right| {
+        let mut summaries = Vec::new();
+        let mut diagnostics = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        None,
+                        format!("failed to read session directory entry: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let Some((id, path)) = session_from_entry(path) else {
+                continue;
+            };
+            let id = match validate_session_id(id) {
+                Ok(id) => id,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        None,
+                        format!("ignored invalid session file {}: {error}", path.display()),
+                    );
+                    continue;
+                }
+            };
+            let session = Session { id, path };
+            match session_metadata_summary(session) {
+                Ok(summary) => summaries.push(summary),
+                Err(error) => push_session_diagnostic(
+                    &mut diagnostics,
+                    None,
+                    format!("failed to load session metadata: {error}"),
+                ),
+            }
+        }
+        summaries.sort_by(|left, right| {
             left.latest_activity_time
                 .cmp(&right.latest_activity_time)
                 .then_with(|| left.session.id.cmp(&right.session.id))
         });
-        Ok(sessions)
+        Ok(SessionListReport {
+            summaries,
+            diagnostics,
+        })
     }
 
     pub fn most_recent(&self) -> anyhow::Result<Option<Session>> {
@@ -358,8 +458,11 @@ impl SessionManager {
             deleted_ids: Vec::new(),
             skipped_active_id: None,
             failed_ids: Vec::new(),
+            diagnostics: Vec::new(),
         };
-        for candidate in self.prune_candidates()? {
+        let candidates_report = self.prune_candidates()?;
+        report.diagnostics = candidates_report.diagnostics;
+        for candidate in candidates_report.candidates {
             if candidate.activity_time >= cutoff {
                 continue;
             }
@@ -378,16 +481,36 @@ impl SessionManager {
         Ok(report)
     }
 
-    fn prune_candidates(&self) -> anyhow::Result<Vec<PruneCandidate>> {
+    fn prune_candidates(&self) -> anyhow::Result<PruneCandidatesReport> {
         if !self.root.exists() {
-            return Ok(Vec::new());
+            return Ok(PruneCandidatesReport {
+                candidates: Vec::new(),
+                diagnostics: Vec::new(),
+            });
         }
         let mut candidates = Vec::new();
+        let mut diagnostics = Vec::new();
         for entry in fs::read_dir(&self.root)? {
-            let Ok(entry) = entry else {
-                continue;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        None,
+                        format!("failed to read session directory entry: {error}"),
+                    );
+                    continue;
+                }
             };
             let Ok(file_type) = entry.file_type() else {
+                push_session_diagnostic(
+                    &mut diagnostics,
+                    None,
+                    format!(
+                        "failed to read session file type at {}",
+                        entry.path().display()
+                    ),
+                );
                 continue;
             };
             if !file_type.is_file() {
@@ -397,21 +520,55 @@ impl SessionManager {
             let Some((id, path)) = session_from_entry(path) else {
                 continue;
             };
-            let Ok(id) = validate_session_id(id) else {
-                continue;
+            let id = match validate_session_id(id) {
+                Ok(id) => id,
+                Err(error) => {
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        None,
+                        format!("ignored invalid session file {}: {error}", path.display()),
+                    );
+                    continue;
+                }
             };
             let expected_path = self.path_for_valid_id(&id)?;
             if path != expected_path {
+                push_session_diagnostic(
+                    &mut diagnostics,
+                    Some(id),
+                    format!(
+                        "ignored session file with unexpected path {}",
+                        path.display()
+                    ),
+                );
                 continue;
             }
             let session = Session { id, path };
-            let metadata = session_metadata_for_listing(&session)?;
+            let metadata = match session_metadata_for_listing(&session) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    report_session_diagnostic(
+                        "metadata load for prune",
+                        &metadata_path_for_session(&session),
+                        &error,
+                    );
+                    push_session_diagnostic(
+                        &mut diagnostics,
+                        Some(session.id.clone()),
+                        format!("failed to load session metadata for prune: {error}"),
+                    );
+                    continue;
+                }
+            };
             candidates.push(PruneCandidate {
                 activity_time: metadata.activity_time(&session),
                 session,
             });
         }
-        Ok(candidates)
+        Ok(PruneCandidatesReport {
+            candidates,
+            diagnostics,
+        })
     }
 
     #[cfg(test)]
@@ -506,7 +663,13 @@ fn rebuild_session_metadata_from_jsonl(session: &Session) -> anyhow::Result<Sess
     let marker = jsonl_marker(session)?;
     record.jsonl_len = marker.len;
     record.jsonl_modified_ns = marker.modified_ns;
-    let _ = write_session_metadata(session, &record);
+    if let Err(error) = write_session_metadata(session, &record) {
+        report_session_diagnostic(
+            "metadata sidecar write",
+            &metadata_path_for_session(session),
+            &error,
+        );
+    }
     Ok(record)
 }
 
@@ -1065,7 +1228,13 @@ impl Session {
                 )
             })?;
         }
-        let _ = update_session_metadata_after_append(self, previous_metadata, &event);
+        if let Err(error) = update_session_metadata_after_append(self, previous_metadata, &event) {
+            report_session_diagnostic(
+                "metadata sidecar update",
+                &metadata_path_for_session(self),
+                &error,
+            );
+        }
         Ok(())
     }
 
@@ -2055,6 +2224,45 @@ mod tests {
     }
 
     #[test]
+    fn list_metadata_report_surfaces_invalid_session_entries_without_failing() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        fs::create_dir_all(temp.path().join("sessions")).unwrap();
+        let valid = manager.open("valid-session").unwrap();
+        append_event_at(&valid, temp.path(), 2024, 2, 1);
+        fs::write(temp.path().join("sessions/bad.name.jsonl"), "{}").unwrap();
+
+        let report = manager.list_metadata_report().unwrap();
+
+        assert_eq!(report.summaries.len(), 1);
+        assert_eq!(report.summaries[0].session.id(), "valid-session");
+        assert_eq!(report.diagnostics.len(), 1);
+        assert!(report.diagnostics[0].message.contains("invalid session"));
+    }
+
+    #[test]
+    fn metadata_sidecar_write_failure_warns_but_append_succeeds() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("metadata-fails").unwrap();
+        fs::create_dir_all(metadata_path_for_session(&session)).unwrap();
+
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"durable"}),
+            ))
+            .unwrap();
+
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["text"], "durable");
+        assert!(metadata_path_for_session(&session).is_dir());
+    }
+
+    #[test]
     fn concurrent_session_appends_update_metadata_without_losing_latest() {
         let temp = TempDir::new().unwrap();
         let manager = SessionManager::new(temp.path().join("sessions"));
@@ -2364,6 +2572,8 @@ mod tests {
         assert_eq!(report.deleted_ids, vec!["old-session"]);
         assert_eq!(report.skipped_active_id.as_deref(), Some("active-session"));
         assert!(report.failed_ids.is_empty());
+        assert_eq!(report.diagnostics.len(), 1);
+        assert!(report.diagnostics[0].message.contains("invalid session"));
         assert!(!old.path().exists());
         assert!(active.path().exists());
         assert!(new.path().exists());
