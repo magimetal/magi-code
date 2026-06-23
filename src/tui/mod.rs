@@ -69,6 +69,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use std::fs;
 use std::{
     collections::VecDeque,
+    panic,
     path::PathBuf,
     process::Command,
     sync::{
@@ -113,7 +114,9 @@ pub(crate) enum TuiEvent {
     RunCanceled {
         prompt: String,
     },
-    RunFinished,
+    RunFinished {
+        final_event: Option<Box<TuiEvent>>,
+    },
     SessionTitleUpdated {
         session_id: String,
         title: String,
@@ -149,6 +152,10 @@ pub(crate) fn normalize_inline_separators(text: &str) -> String {
 }
 #[cfg(test)]
 const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
+#[cfg(test)]
+const WORKER_EXIT_JOIN_TIMEOUT: Duration = CANCEL_JOIN_GRACE_PERIOD;
+#[cfg(not(test))]
+const WORKER_EXIT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
@@ -172,10 +179,19 @@ pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
 }
 
 pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<()> {
+    install_terminal_restore_panic_hook();
     let _terminal = terminal::TerminalGuard::enter()?;
     let (sender, receiver) = bounded::<TuiEvent>(1024);
     let mut app = MissionControlApp::new(config, sender);
     app.run(receiver)
+}
+
+fn install_terminal_restore_panic_hook() {
+    let previous_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |panic_info| {
+        terminal::restore_terminal_best_effort();
+        previous_hook(panic_info);
+    }));
 }
 
 mod controller;
@@ -448,7 +464,9 @@ mod tests {
     #[test]
     fn run_finished_requests_git_refresh_while_off_git_tab() {
         let (sender, receiver) = bounded::<TuiEvent>(1);
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
         let mut state = state::MissionControlState::default();
 
         let result = drain_tui_events(&receiver, &mut state);
@@ -460,7 +478,9 @@ mod tests {
     #[test]
     fn run_finished_requests_status_and_diff_while_git_tab_active() {
         let (sender, receiver) = bounded::<TuiEvent>(1);
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
         let mut state = state::MissionControlState::default();
         state.set_right_column_tab(state::RightColumnTab::Git);
 
@@ -1379,7 +1399,9 @@ mod tests {
     fn drain_tui_events_reports_run_finished_without_overwriting_status() {
         let (sender, receiver) = bounded::<TuiEvent>(2);
         sender.send(TuiEvent::Error("failed".to_string())).unwrap();
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
 
         let mut state = state::MissionControlState::default();
         let result = drain_tui_events(&receiver, &mut state);
@@ -1397,7 +1419,9 @@ mod tests {
                 prompt: "inspect repo".to_string(),
             })
             .unwrap();
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
 
         let mut state = state::MissionControlState::default();
         state.start_running_prompt("inspect repo".to_string());
@@ -2169,7 +2193,9 @@ mod tests {
                 })),
             })
             .unwrap();
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
         let mut ui_state = state::MissionControlState::default();
 
         let result = drain_tui_events(&receiver, &mut ui_state);
@@ -2201,7 +2227,9 @@ mod tests {
             }))
             .unwrap();
         sender.send(TuiEvent::Done).unwrap();
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
 
         let result = drain_stale_tui_events(&receiver);
 
@@ -2262,7 +2290,9 @@ mod tests {
             }))
             .unwrap();
         sender.send(TuiEvent::Done).unwrap();
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
 
         app.submit(
             "  /new  ".to_string(),
@@ -2861,7 +2891,9 @@ mod tests {
     #[test]
     fn submit_decision_accepts_after_run_finished() {
         let (sender, receiver) = bounded::<TuiEvent>(2);
-        sender.send(TuiEvent::RunFinished).unwrap();
+        sender
+            .send(TuiEvent::RunFinished { final_event: None })
+            .unwrap();
         let mut state = state::MissionControlState::default();
         assert!(drain_tui_events(&receiver, &mut state).run_finished);
         assert_eq!(submit_decision(false, "next"), SubmitDecision::Accept);
@@ -3260,6 +3292,7 @@ mod tests {
                 while !worker_cancel.load(Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(1));
                 }
+                thread::sleep(Duration::from_millis(25));
             }),
             cancel: cancel.clone(),
             login_manual: None,
@@ -3555,11 +3588,17 @@ mod tests {
         let active_before = active.read_events().unwrap().len();
         let target_before = target.read_events().unwrap().len();
         let (sender, receiver) = bounded::<TuiEvent>(8);
-        let mut app = test_app_with_active_session(&temp, sender, Some(active.clone()));
+        let mut app = test_app_with_active_session(&temp, sender.clone(), Some(active.clone()));
         let mut ui_state = state::MissionControlState::default();
 
-        execute_switch_session_command(&mut app.state, &mut ui_state, target.id(), &receiver)
-            .unwrap();
+        execute_switch_session_command(
+            &mut app.state,
+            &mut ui_state,
+            target.id(),
+            &receiver,
+            &sender,
+        )
+        .unwrap();
         app.submit(
             "next prompt".to_string(),
             &mut ui_state,

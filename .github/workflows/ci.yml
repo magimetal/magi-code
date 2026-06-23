@@ -16,10 +16,10 @@ jobs:
           toolchain: 1.88.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo check
-      - run: cargo test
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo --locked fmt --check
+      - run: cargo check --locked
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Check evals crate
         run: |
           cargo check --manifest-path evals/magi-code-evals/Cargo.toml --locked

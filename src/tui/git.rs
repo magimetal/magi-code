@@ -132,28 +132,33 @@ pub(crate) fn collect_diff(cwd: &Path, row: &GitChangedFile) -> String {
 }
 
 pub(crate) fn parse_porcelain_status(input: &str) -> Vec<GitChangedFile> {
-    input.lines().filter_map(parse_porcelain_line).collect()
+    let mut rows = Vec::new();
+    let mut fields = input.split('\0').filter(|field| !field.is_empty());
+    while let Some(field) = fields.next() {
+        if let Some(row) = parse_porcelain_field(field, &mut fields) {
+            rows.push(row);
+        }
+    }
+    rows
 }
 
-fn parse_porcelain_line(line: &str) -> Option<GitChangedFile> {
-    if line.len() < 4 {
+fn parse_porcelain_field<'a>(
+    field: &'a str,
+    fields: &mut impl Iterator<Item = &'a str>,
+) -> Option<GitChangedFile> {
+    if field.len() < 4 {
         return None;
     }
-    let mut chars = line.chars();
+    let mut chars = field.chars();
     let x = chars.next()?;
     let y = chars.next()?;
     if chars.next()? != ' ' {
         return None;
     }
-    let raw_path = chars.as_str();
-    let path = if matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C') {
-        raw_path
-            .rsplit_once(" -> ")
-            .map(|(_, path)| path)
-            .unwrap_or(raw_path)
-    } else {
-        raw_path
-    };
+    let path = chars.as_str();
+    if matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C') {
+        let _source_path = fields.next()?;
+    }
     let untracked = x == '?' && y == '?';
     let staged = !untracked && x != ' ';
     let unstaged = !untracked && y != ' ';
@@ -162,46 +167,13 @@ fn parse_porcelain_line(line: &str) -> Option<GitChangedFile> {
     } else {
         [x, y].into_iter().filter(|ch| *ch != ' ').collect()
     };
-    let path = unquote_porcelain_path(path);
     Some(GitChangedFile {
         status: redact_sensitive_text(&status),
-        path: redact_sensitive_text(&path),
+        path: redact_sensitive_text(path),
         staged,
         unstaged,
         untracked,
     })
-}
-
-fn unquote_porcelain_path(path: &str) -> String {
-    let Some(inner) = path
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-    else {
-        return path.to_string();
-    };
-    let mut out = String::new();
-    let mut escaped = false;
-    for ch in inner.chars() {
-        if escaped {
-            match ch {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                '\\' => out.push('\\'),
-                '"' => out.push('"'),
-                other => out.push(other),
-            }
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else {
-            out.push(ch);
-        }
-    }
-    if escaped {
-        out.push('\\');
-    }
-    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +189,7 @@ fn status_command() -> GitCommandSpec {
         "core.quotepath=false",
         "status",
         "--porcelain=v1",
+        "-z",
         "--untracked-files=normal",
     ])
 }
@@ -409,17 +382,30 @@ fn configure_child_cleanup(_command: &mut Command) {}
 #[cfg(unix)]
 fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> {
     let child_pid = child.id();
-    if child_process_group_id(child_pid) != Some(child_pid) {
-        let _ = child.kill();
+    let process_group_id = match child_process_group_id(child_pid) {
+        Ok(process_group_id) => process_group_id,
+        Err(error) => {
+            child.kill()?;
+            return Err(error);
+        }
+    };
+    if process_group_id != child_pid {
+        child.kill()?;
         return Ok(());
     }
     let pgid = child_pid.to_string();
-    let _ = Command::new("/bin/kill")
+    let term_status = Command::new("/bin/kill")
         .args(["-TERM", "--", &format!("-{pgid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()?;
+    if !term_status.success() {
+        child.kill()?;
+        return Err(std::io::Error::other(format!(
+            "failed to terminate git process group {pgid}: {term_status}"
+        )));
+    }
     let grace_deadline = Instant::now() + KILL_GROUP_GRACE;
     while Instant::now() < grace_deadline {
         if child.try_wait()?.is_some() {
@@ -427,35 +413,45 @@ fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> 
         }
         thread::sleep(WAIT_POLL_INTERVAL);
     }
-    let _ = Command::new("/bin/kill")
+    let kill_status = Command::new("/bin/kill")
         .args(["-KILL", "--", &format!("-{pgid}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    let _ = child.kill();
+        .status()?;
+    if !kill_status.success() {
+        child.kill()?;
+        return Err(std::io::Error::other(format!(
+            "failed to kill git process group {pgid}: {kill_status}"
+        )));
+    }
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+    }
     Ok(())
 }
 
 #[cfg(unix)]
-fn child_process_group_id(pid: u32) -> Option<u32> {
+fn child_process_group_id(pid: u32) -> std::io::Result<u32> {
     let output = Command::new("/bin/ps")
         .args(["-o", "pgid=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
+        .output()?;
     if !output.status.success() {
-        return None;
+        return Err(std::io::Error::other(format!(
+            "failed to inspect git process group for pid {pid}: {}",
+            output.status
+        )));
     }
-    String::from_utf8_lossy(&output.stdout)
+    let pgid = String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse::<u32>()
-        .ok()
+        .map_err(|error| std::io::Error::other(format!("invalid process group id: {error}")))?;
+    Ok(pgid)
 }
 
 #[cfg(not(unix))]
 fn terminate_child_tree(child: &mut std::process::Child) -> std::io::Result<()> {
-    let _ = child.kill();
-    Ok(())
+    child.kill()
 }
 
 fn drain_capped(mut reader: impl Read, cap: usize) -> std::io::Result<CappedRead> {
@@ -499,7 +495,7 @@ mod tests {
     #[test]
     fn parse_porcelain_status_rows() {
         let rows = parse_porcelain_status(
-            " M src/lib.rs\nA  staged.txt\n?? new file.txt\nR  old name.txt -> new name.txt\n",
+            " M src/lib.rs\0A  staged.txt\0?? new file.txt\0R  new name.txt\0old name.txt\0",
         );
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].path, "src/lib.rs");
@@ -513,14 +509,36 @@ mod tests {
 
     #[test]
     fn parse_porcelain_status_preserves_paths_with_spaces() {
-        let rows = parse_porcelain_status(" M dir/file with spaces.txt\n");
+        let rows = parse_porcelain_status(" M dir/file with spaces.txt\0");
         assert_eq!(rows[0].path, "dir/file with spaces.txt");
         assert!(rows[0].unstaged);
     }
 
     #[test]
+    fn parse_porcelain_status_preserves_special_characters_with_z_format() {
+        let rows = parse_porcelain_status("?? weird -> name\nwith tab\tand quote \".txt\0");
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "weird -> name\nwith tab\tand quote \".txt");
+        assert!(rows[0].untracked);
+    }
+
+    #[test]
+    fn status_command_uses_z_porcelain_output() {
+        let command = status_command();
+        assert!(command.args.iter().any(|arg| arg == "--porcelain=v1"));
+        assert!(command.args.iter().any(|arg| arg == "-z"));
+    }
+
+    #[test]
+    fn parse_porcelain_status_skips_incomplete_rename() {
+        let rows = parse_porcelain_status("R  new-name.txt\0");
+        assert!(rows.is_empty());
+    }
+
+    #[test]
     fn git_diff_redacts_fake_secret_before_state_storage() {
-        let rows = parse_porcelain_status(" M api_key=secretvalue.txt\n");
+        let rows = parse_porcelain_status(" M api_key=secretvalue.txt\0");
         assert!(!rows[0].path.contains("secretvalue"));
         let text = redact_sensitive_text("diff --git a/x b/x\n+password=secretvalue");
         let rendered = crate::rendering::render(&text, crate::rendering::RenderInputKind::Diff);

@@ -401,7 +401,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     scroll_rows,
                     text_area.height.max(1),
                     text_area.width.max(1),
-                    &help_text,
+                    help_text,
                 )
             }),
         ),
@@ -413,7 +413,7 @@ pub(crate) fn handle_mouse_event_with_scroll_rows(
                     scroll_rows,
                     text_area.height.max(1),
                     text_area.width.max(1),
-                    &help_text,
+                    help_text,
                 )
             }),
         ),

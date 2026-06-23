@@ -5,7 +5,7 @@ use crate::{
 use crossbeam_channel::Sender;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EventDelivery {
+pub(in crate::tui) enum EventDelivery {
     Critical,
     BestEffort,
 }
@@ -43,7 +43,7 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
     }
 }
 
-pub(super) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
+pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
     match event {
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
@@ -55,7 +55,7 @@ pub(super) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
         | TuiEvent::CompactionFinished { .. }
         | TuiEvent::Done
         | TuiEvent::RunCanceled { .. }
-        | TuiEvent::RunFinished
+        | TuiEvent::RunFinished { .. }
         | TuiEvent::SessionTitleUpdated { .. }
         | TuiEvent::GitRefresh { .. } => EventDelivery::Critical,
     }

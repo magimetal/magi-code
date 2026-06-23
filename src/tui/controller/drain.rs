@@ -193,7 +193,10 @@ pub(crate) fn apply_control_event_to_state(
             state.record_canceled_transcript(&preview);
             state.status = format!("canceled: {preview}");
         }
-        TuiEvent::RunFinished => {
+        TuiEvent::RunFinished { final_event } => {
+            if let Some(event) = final_event {
+                apply_control_event_to_state(state, *event, result);
+            }
             state.finish_assistant_streaming();
             state.clear_running_prompt();
             result.run_finished = true;
@@ -255,7 +258,7 @@ fn apply_git_refresh_result(
 pub(crate) fn drain_stale_tui_events(receiver: &Receiver<TuiEvent>) -> DrainResult {
     let mut result = DrainResult::default();
     while let Ok(event) = receiver.try_recv() {
-        if matches!(event, TuiEvent::RunFinished) {
+        if matches!(event, TuiEvent::RunFinished { .. }) {
             result.run_finished = true;
         }
         result.changed = true;

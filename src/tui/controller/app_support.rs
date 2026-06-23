@@ -26,6 +26,7 @@ pub(crate) fn spawn_startup_update_check<F>(sender: Sender<TuiEvent>, check_fn: 
 where
     F: FnOnce() -> UpdateCheckResult + Send + 'static,
 {
+    // fire-and-forget: startup update check sends only an optional notice and does not own TUI state.
     thread::spawn(move || {
         let result = check_fn();
         if matches!(result, UpdateCheckResult::Available(_))
@@ -90,6 +91,7 @@ pub(crate) fn open_url_in_browser(url: &str) -> anyhow::Result<()> {
     #[cfg(any(unix, target_os = "windows"))]
     {
         let mut child = command.spawn()?;
+        // fire-and-forget: browser opener waits for detached OS child process so TUI input is not blocked.
         thread::spawn(move || {
             let _ = child.wait();
         });
