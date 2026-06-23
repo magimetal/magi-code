@@ -6,7 +6,7 @@ use super::{
     },
     contract::{metadata_key as meta, tool_name},
 };
-use crate::output::redact_sensitive_text;
+use crate::{agent::cancellation::AgentCancellation, output::redact_sensitive_text};
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::{StatusCode, blocking::Client};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ const EXA_TEST_CONNECT_TIMEOUT: Duration = Duration::from_millis(100);
 #[cfg(test)]
 const EXA_TEST_REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const EXA_ERROR_BODY_MAX_BYTES: u64 = 2_000;
+const EXA_RESPONSE_MAX_BYTES: usize = 2 * 1024 * 1024;
 const TOOL_OUTPUT_MAX_BYTES: usize = 48 * 1024;
 const WEB_INLINE_SOURCE_MAX_CHARS: usize = 2_000;
 const WEB_INLINE_QUERY_MAX_CHARS: usize = 8_000;
@@ -124,12 +125,13 @@ type ExaResultValue<T> = Result<T, ExaToolError>;
 
 impl ExaClient {
     fn from_env() -> ExaResultValue<Self> {
+        // EXA_API_KEY is env-only by ADR-0024. settings.json is non-secret and must not store EXA credentials.
         let api_key = std::env::var("EXA_API_KEY")
             .ok()
             .map(|key| key.trim().to_string())
             .filter(|key| !key.is_empty())
             .ok_or_else(|| {
-                ExaToolError::new("EXA_API_KEY is required for EXA-backed search tools")
+                ExaToolError::new("EXA_API_KEY is required for EXA-backed search tools; set/export EXA_API_KEY in the process environment")
             })?;
         Self::new(
             EXA_BASE_URL,
@@ -189,18 +191,38 @@ impl ExaClient {
             let body = read_error_body(response);
             return Err(ExaToolError::status(status, body));
         }
+        if response
+            .content_length()
+            .is_some_and(|length| length > EXA_RESPONSE_MAX_BYTES as u64)
+        {
+            return Err(ExaToolError::new(format!(
+                "EXA response exceeded {EXA_RESPONSE_MAX_BYTES} byte limit"
+            )));
+        }
+        let mut bytes = Vec::new();
         response
-            .json::<ExaSearchResponse>()
+            .take((EXA_RESPONSE_MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|error| ExaToolError::new(format!("EXA response read failed: {error}")))?;
+        if bytes.len() > EXA_RESPONSE_MAX_BYTES {
+            return Err(ExaToolError::new(format!(
+                "EXA response exceeded {EXA_RESPONSE_MAX_BYTES} byte limit"
+            )));
+        }
+        serde_json::from_slice::<ExaSearchResponse>(&bytes)
             .map_err(|error| ExaToolError::new(format!("EXA returned malformed JSON: {error}")))
     }
 }
 
 fn read_error_body(mut response: reqwest::blocking::Response) -> String {
     let mut body = String::new();
-    let _ = response
+    let read_result = response
         .by_ref()
         .take(EXA_ERROR_BODY_MAX_BYTES + 1)
         .read_to_string(&mut body);
+    if let Err(error) = read_result {
+        body.push_str(&format!("<failed to read error body: {error}>"));
+    }
     if body.len() > EXA_ERROR_BODY_MAX_BYTES as usize {
         truncate_to_char_boundary(&body, EXA_ERROR_BODY_MAX_BYTES as usize).to_string()
     } else {
@@ -209,26 +231,45 @@ fn read_error_body(mut response: reqwest::blocking::Response) -> String {
 }
 
 impl ToolRuntime {
-    pub(super) fn web_search(&self, args: WebSearchArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn web_search(
+        &self,
+        args: WebSearchArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
         let client = match ExaClient::from_env() {
             Ok(client) => client,
             Err(error) => return Ok(search_error_result(tool_name::WEB_SEARCH, error, None)),
         };
-        Ok(self.web_search_with_client(args, &client))
+        Ok(self.web_search_with_client_cancellable(args, &client, cancellation))
     }
 
-    pub(super) fn code_search(&self, args: CodeSearchArgs) -> anyhow::Result<ToolResult> {
+    pub(super) fn code_search(
+        &self,
+        args: CodeSearchArgs,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
+        cancellation.check()?;
         let client = match ExaClient::from_env() {
             Ok(client) => client,
             Err(error) => return Ok(search_error_result(tool_name::CODE_SEARCH, error, None)),
         };
-        Ok(self.code_search_with_client(args, &client))
+        Ok(self.code_search_with_client_cancellable(args, &client, cancellation))
     }
 
+    #[cfg(test)]
     pub(super) fn web_search_with_client(
         &self,
         args: WebSearchArgs,
         client: &ExaClient,
+    ) -> ToolResult {
+        self.web_search_with_client_cancellable(args, client, &AgentCancellation::default())
+    }
+
+    pub(super) fn web_search_with_client_cancellable(
+        &self,
+        args: WebSearchArgs,
+        client: &ExaClient,
+        cancellation: &AgentCancellation,
     ) -> ToolResult {
         let queries = args.normalized_queries();
         let mut sections = Vec::new();
@@ -237,9 +278,15 @@ impl ToolRuntime {
         let mut failures = Vec::new();
         let include_content = args.include_content();
         for query in &queries {
+            if let Err(error) = cancellation.check() {
+                return cancellation_result(tool_name::WEB_SEARCH, error);
+            }
             let request = web_request(query, &args);
             match client.search(&request) {
                 Ok(response) => {
+                    if let Err(error) = cancellation.check() {
+                        return cancellation_result(tool_name::WEB_SEARCH, error);
+                    }
                     total_results += response.results.len();
                     let (section, section_truncated) = format_web_query_section(
                         query,
@@ -256,10 +303,7 @@ impl ToolRuntime {
             }
         }
         if failures.len() == queries.len() {
-            let error = failures
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| ExaToolError::new("EXA search failed"));
+            let error = aggregate_search_errors(failures);
             return search_error_result(tool_name::WEB_SEARCH, error, Some(queries.len()));
         }
         let mut content = sections.join("\n\n");
@@ -283,11 +327,24 @@ impl ToolRuntime {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn code_search_with_client(
         &self,
         args: CodeSearchArgs,
         client: &ExaClient,
     ) -> ToolResult {
+        self.code_search_with_client_cancellable(args, client, &AgentCancellation::default())
+    }
+
+    pub(super) fn code_search_with_client_cancellable(
+        &self,
+        args: CodeSearchArgs,
+        client: &ExaClient,
+        cancellation: &AgentCancellation,
+    ) -> ToolResult {
+        if let Err(error) = cancellation.check() {
+            return cancellation_result(tool_name::CODE_SEARCH, error);
+        }
         let max_tokens = args.max_tokens();
         let char_budget = (max_tokens * 4).clamp(4_000, CODE_SEARCH_MAX_MAX_TOKENS * 4) as usize;
         let request = ExaSearchRequest {
@@ -308,6 +365,9 @@ impl ToolRuntime {
             Ok(response) => response,
             Err(error) => return search_error_result(tool_name::CODE_SEARCH, error, None),
         };
+        if let Err(error) = cancellation.check() {
+            return cancellation_result(tool_name::CODE_SEARCH, error);
+        }
         let (mut content, mut truncated) =
             format_code_search_output(&args.query, &response.results, char_budget);
         truncated |= enforce_output_cap(&mut content);
@@ -577,6 +637,28 @@ fn truncate_to_char_boundary(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+fn aggregate_search_errors(failures: Vec<ExaToolError>) -> ExaToolError {
+    let timeout = failures.iter().any(|failure| failure.timeout);
+    let rate_limited = failures.iter().any(|failure| failure.rate_limited);
+    let mut error = failures
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| ExaToolError::new("EXA search failed"));
+    error.timeout = timeout;
+    error.rate_limited = rate_limited;
+    error
+}
+
+fn cancellation_result(tool_name_value: &str, error: anyhow::Error) -> ToolResult {
+    ToolResult {
+        tool_name: tool_name_value.to_string(),
+        success: false,
+        content: error.to_string(),
+        metadata: json!({}),
+        display: ToolResultDisplay::default(),
+    }
+}
+
 fn search_error_result(
     tool_name_value: &str,
     error: ExaToolError,
@@ -607,7 +689,11 @@ mod tests {
     use std::{
         io::{Read, Write},
         net::TcpListener,
-        sync::mpsc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
         thread,
     };
 
@@ -747,6 +833,104 @@ mod tests {
         assert!(result.content.contains("## Inline content"));
         assert!(result.content.contains("[truncated]"));
         assert_eq!(result.metadata[meta::TRUNCATED], true);
+    }
+
+    #[test]
+    fn web_search_cancellation_after_query_response_aborts_batch() {
+        let response = http_ok(
+            r#"{"results":[{"title":"One","url":"https://one.example","highlights":["first"]}]}"#,
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancellation = AgentCancellation::new(Arc::clone(&cancel));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 16384];
+            let n = stream.read(&mut buf).unwrap();
+            tx.send(String::from_utf8_lossy(&buf[..n]).to_string())
+                .unwrap();
+            cancel.store(true, Ordering::SeqCst);
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let client = ExaClient::for_test(&format!("http://{address}"));
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":["one", "two"]}))
+            .unwrap()
+            .validate()
+            .unwrap();
+
+        let result = runtime.web_search_with_client_cancellable(args, &client, &cancellation);
+        handle.join().unwrap();
+        let first_request = rx.recv().unwrap();
+
+        assert!(
+            first_request.contains("\"query\":\"one\""),
+            "{first_request}"
+        );
+        assert!(!result.success);
+        assert_eq!(result.content, "prompt canceled");
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn oversized_success_response_is_rejected_before_json_parse() {
+        let oversized = "{".repeat(EXA_RESPONSE_MAX_BYTES + 1);
+        let response = http_ok(&oversized);
+        let (base, _rx, handle) = fake_server(Box::leak(response.into_boxed_str()));
+        let client = ExaClient::for_test(&base);
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let args = serde_json::from_value::<CodeSearchArgs>(json!({"query":"rust"}))
+            .unwrap()
+            .validate()
+            .unwrap();
+
+        let result = runtime.code_search_with_client(args, &client);
+        handle.join().unwrap();
+
+        assert!(!result.success);
+        assert!(result.content.contains("exceeded"), "{}", result.content);
+        assert!(
+            !result.content.contains("malformed JSON"),
+            "{}",
+            result.content
+        );
+    }
+
+    #[test]
+    fn aggregate_search_errors_preserves_first_message_and_any_flags() {
+        let error = aggregate_search_errors(vec![
+            ExaToolError::timeout("first timeout"),
+            ExaToolError::status(StatusCode::TOO_MANY_REQUESTS, "rate limited".to_string()),
+        ]);
+
+        assert_eq!(error.message, "first timeout");
+        assert!(error.timeout);
+        assert!(error.rate_limited);
+    }
+
+    #[test]
+    fn web_search_all_failed_metadata_rate_limited_from_any_error() {
+        let first = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nfirst".to_string();
+        let second = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nsecond".to_string();
+        let (base, _rx, handle) = fake_server_responses(vec![first, second]);
+        let client = ExaClient::for_test(&base);
+        let temp = tempfile::TempDir::new().unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+        let args = serde_json::from_value::<WebSearchArgs>(json!({"queries":["one", "two"]}))
+            .unwrap()
+            .validate()
+            .unwrap();
+
+        let result = runtime.web_search_with_client(args, &client);
+        handle.join().unwrap();
+
+        assert!(!result.success);
+        assert_eq!(result.metadata[meta::QUERY_COUNT], 2);
+        assert_eq!(result.metadata[meta::RATE_LIMITED], true);
     }
 
     #[test]

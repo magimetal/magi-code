@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Hardened `src/tools` audit findings across `view_image`, `browser`, and Exa search tools: bounded image/Exa reads, image magic-byte validation, custom Responses routing, cancellation checks, serialized browser subprocess operations, stricter browser argument parsing, secure temp script directories, response caps, and HTTP client reuse.
+- Clarified dependency/CI audit outcomes with ratatui-comfy-tabs license allowance, documented accepted AWS-LC/rustls build-chain risk, and eval-crate CI verification.
+
+### Documentation
+
+- Added tools audit remediation plan documenting verified finding coverage and intentional exclusions.
+
 ## [0.39.8] - 2026-06-23
 
 ### Added
