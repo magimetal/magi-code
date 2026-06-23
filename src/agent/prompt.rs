@@ -259,7 +259,7 @@ fn render_skills_list(skills: &SkillDiscovery) -> String {
             skill
                 .frontmatter
                 .get("description")
-                .and_then(serde_json::Value::as_str)
+                .map(String::as_str)
                 .map(str::trim)
                 .filter(|description| !description.is_empty())
                 .map_or_else(
@@ -436,7 +436,6 @@ mod tests {
         instructions::InstructionSourceKind,
         skills::{Skill, filter_enabled_skills},
     };
-    use serde_json::Value;
     use std::{
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
@@ -447,17 +446,16 @@ mod tests {
         Skill {
             name: name.to_string(),
             path: PathBuf::from(format!("/repo/.agents/skills/{name}/SKILL.md")),
-            frontmatter: BTreeMap::<String, Value>::new(),
+            frontmatter: BTreeMap::<String, String>::new(),
             body: format!("{name} skill"),
         }
     }
 
     fn skill_with_description(name: &str, description: &str) -> Skill {
         let mut skill = skill(name);
-        skill.frontmatter.insert(
-            "description".to_string(),
-            Value::String(description.to_string()),
-        );
+        skill
+            .frontmatter
+            .insert("description".to_string(), description.to_string());
         skill
     }
 
