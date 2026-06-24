@@ -1,0 +1,496 @@
+use super::provider_context::provider_context_injection_transcript_row;
+use super::*;
+
+impl MissionControlState {
+    pub(crate) fn apply_output_event(&mut self, event: &OutputEvent) {
+        match event {
+            OutputEvent::SessionHeader { model, cwd, .. } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(format!(
+                    "session: {model}{PADDED_INLINE_SEPARATOR}{}",
+                    cwd.display()
+                ))
+            }
+            OutputEvent::UserPrompt { text } => {
+                self.finish_hard_stream_boundary();
+                self.context_usage = None;
+                self.push_transcript(format!("you: {text}"));
+            }
+            OutputEvent::BashCommand { command } => {
+                self.finish_hard_stream_boundary();
+                self.context_usage = None;
+                self.push_transcript(format!("bash: {command}"));
+            }
+            OutputEvent::ContextUsage {
+                current_tokens,
+                max_tokens,
+                reasoning_tokens,
+                source,
+                request_sequence,
+            } => {
+                self.update_context_usage_from_event(
+                    *current_tokens,
+                    *max_tokens,
+                    *reasoning_tokens,
+                    *source,
+                    *request_sequence,
+                );
+            }
+            OutputEvent::ThinkingSummaryDelta { text } => {
+                self.assistant_streaming = false;
+                self.append_thinking_delta(text);
+            }
+            OutputEvent::ThinkingSummaryComplete { text } => {
+                self.assistant_streaming = false;
+                self.reconcile_thinking_summary(text);
+            }
+            OutputEvent::AssistantDelta { text } => {
+                self.finish_thinking_live_redaction();
+                self.assistant_streaming = true;
+                self.append_assistant_delta(text);
+            }
+            OutputEvent::AssistantComplete { text } => {
+                self.assistant_streaming = false;
+                self.finish_assistant_live_redaction();
+                self.reconcile_assistant_text(text);
+            }
+            OutputEvent::Diagnostic { level, message } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(format!(
+                    "{}: {}",
+                    level,
+                    crate::output::redact_sensitive_text(message)
+                ));
+            }
+            OutputEvent::HookDiagnostic { diagnostic } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(format!("hook: {}", diagnostic.sanitized_message()));
+            }
+            OutputEvent::ProviderContextInjection { metadata } => {
+                self.finish_hard_stream_boundary();
+                self.push_transcript(provider_context_injection_transcript_row(metadata));
+            }
+            OutputEvent::ToolStarted { call, label } => {
+                self.finish_hard_stream_boundary();
+                if !call.id.trim().is_empty() {
+                    self.start_tool_transcript(call, label);
+                }
+            }
+            OutputEvent::ToolResult {
+                call,
+                result,
+                summary,
+            } => {
+                self.finish_hard_stream_boundary();
+                self.finish_tool_transcript(
+                    ActivityId::new(call.id.clone()),
+                    call.name.clone(),
+                    transcript_tool_row(call, summary),
+                );
+                if !call.id.trim().is_empty() {
+                    let preview = format_tool_activity_detail_block(call, result);
+                    self.upsert_tool_result_preview(
+                        ActivityId::new(call.id.clone()),
+                        &preview,
+                        ActivityMetadata {
+                            label: summary.label.clone(),
+                            detail: Some(activity::final_preview_detail(&summary.tool_name)),
+                            fields: summary.metadata.clone(),
+                        },
+                        if result.success {
+                            ActivityStatus::Success
+                        } else {
+                            ActivityStatus::Failed
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn apply_session_title_update(&mut self, session_id: &str, title: &str) {
+        let label = format!("{}  [{}]", title, short_session_id(session_id));
+        if self.footer_session_id.as_deref() == Some(session_id) {
+            self.footer_session = label.clone();
+        }
+        if let Some(picker) = &mut self.modals.session_picker
+            && let Some(row) = picker.rows.iter_mut().find(|row| row.id == session_id)
+        {
+            row.label = label;
+        }
+    }
+
+    pub(crate) fn finish_assistant_streaming(&mut self) {
+        if self.assistant_streaming {
+            let changed_index = self.active_assistant_transcript_index;
+            self.finish_assistant_live_redaction();
+            self.assistant_streaming = false;
+            self.invalidate_transcript_changed_entry_cache(0, changed_index);
+        }
+    }
+
+    pub(crate) fn record_error_transcript(&mut self, message: &str) {
+        if is_transient_status_error(message) {
+            return;
+        }
+        self.finish_hard_stream_boundary();
+        let before = self.transcript.len();
+        let last = self.transcript.last().cloned();
+        let drained = transcript::push_error_transcript(&mut self.transcript, message);
+        self.normalize_transcript_indices_after_drain(drained);
+        if self.transcript.len() != before || self.transcript.last() != last.as_ref() {
+            self.invalidate_transcript_append_cache(drained);
+        }
+    }
+
+    pub(crate) fn record_canceled_transcript(&mut self, prompt_preview: &str) {
+        self.finish_hard_stream_boundary();
+        let preview = transcript::sanitize_preview(prompt_preview);
+        let line = if preview.trim().is_empty() {
+            "canceled: prompt".to_string()
+        } else {
+            format!("canceled: {preview}")
+        };
+        if self.transcript.last().is_some_and(|last| last == &line) {
+            return;
+        }
+        self.push_transcript(line);
+    }
+
+    fn update_context_usage_from_event(
+        &mut self,
+        current_tokens: usize,
+        max_tokens: usize,
+        reasoning_tokens: Option<usize>,
+        source: ContextUsageSource,
+        request_sequence: u64,
+    ) {
+        let incoming = ContextUsageState {
+            current_tokens,
+            max_tokens,
+            reasoning_tokens,
+            source,
+            request_sequence,
+        };
+        self.context_usage = Some(merge_context_usage(self.context_usage, incoming));
+    }
+
+    pub(super) fn push_transcript(&mut self, line: String) {
+        let drained = transcript::push_transcript(&mut self.transcript, line);
+        self.normalize_transcript_indices_after_drain(drained);
+        self.retain_valid_active_tool_transcripts();
+        self.invalidate_transcript_append_cache(drained);
+    }
+
+    fn start_tool_transcript(&mut self, call: &crate::providers::ToolCall, label: &str) {
+        let id = ActivityId::new(call.id.clone());
+        let label = normalize_inline_separators(&transcript::sanitize_preview(label));
+        let activity = pending_tool_display_summary(call)
+            .map(|summary| {
+                let parts = transcript_tool_metadata(&summary);
+                let status = crate::output::tool_status_label(summary.status);
+                if parts.is_empty() {
+                    status.to_string()
+                } else {
+                    format!(
+                        "{status}{PADDED_INLINE_SEPARATOR}{}",
+                        parts.join(PADDED_INLINE_SEPARATOR)
+                    )
+                }
+            })
+            .unwrap_or_else(|| "starting".to_string());
+        let subagents = (call.name == "parallel_subagents")
+            .then(|| ActiveSubagentTranscript::from_tool_call(&id, &call.arguments));
+        let active = ActiveToolTranscript {
+            index: self.transcript.len(),
+            label,
+            activity,
+            subagents,
+        };
+        let line = active.render_line();
+        let drained = transcript::push_transcript(&mut self.transcript, line);
+        self.normalize_transcript_indices_after_drain(drained);
+        let index = active
+            .index
+            .saturating_sub(drained)
+            .min(self.transcript.len().saturating_sub(1));
+        let mut active = active;
+        active.index = index;
+        self.transcript_activity_links.insert(
+            index,
+            TranscriptActivityLink {
+                activity_id: id.clone(),
+                tool_name: call.name.clone(),
+            },
+        );
+        self.active_tool_transcripts.insert(id, active);
+        self.invalidate_transcript_append_cache(drained);
+    }
+
+    pub(super) fn update_tool_transcript(&mut self, id: &ActivityId, activity: &str) {
+        self.retain_valid_active_tool_transcripts();
+        let Some(active) = self.active_tool_transcripts.get_mut(id) else {
+            return;
+        };
+        active.activity = normalize_inline_separators(&transcript::sanitize_preview(activity));
+        let index = active.index;
+        let line = active.render_line();
+        if let Some(transcript_line) = self.transcript.get_mut(index) {
+            *transcript_line = line;
+            self.invalidate_transcript_entry_cache(index);
+        }
+    }
+    fn finish_tool_transcript(&mut self, id: ActivityId, tool_name: String, final_row: String) {
+        self.retain_valid_active_tool_transcripts();
+        if let Some(active) = self.active_tool_transcripts.remove(&id)
+            && let Some(line) = self.transcript.get_mut(active.index)
+        {
+            *line = normalize_inline_separators(&transcript::sanitize_preview(&format!(
+                "tool: {final_row}"
+            )));
+            self.invalidate_transcript_entry_cache(active.index);
+            return;
+        }
+        let index = self.transcript.len();
+        self.push_transcript(normalize_inline_separators(&format!("tool: {final_row}")));
+        if !id.as_str().trim().is_empty() {
+            let normalized_index = index.min(self.transcript.len().saturating_sub(1));
+            self.transcript_activity_links.insert(
+                normalized_index,
+                TranscriptActivityLink {
+                    activity_id: id,
+                    tool_name,
+                },
+            );
+            self.invalidate_transcript_visual_projection_cache();
+        }
+    }
+
+    pub(super) fn retain_valid_active_tool_transcripts(&mut self) {
+        let len = self.transcript.len();
+        self.active_tool_transcripts
+            .retain(|_, active| active.index < len);
+        self.transcript_activity_links
+            .retain(|index, _| *index < len);
+    }
+
+    fn normalize_transcript_indices_after_drain(&mut self, drained: usize) {
+        if drained == 0 {
+            return;
+        }
+        self.transcript_activity_links = self
+            .transcript_activity_links
+            .drain()
+            .filter_map(|(index, link)| index.checked_sub(drained).map(|index| (index, link)))
+            .collect();
+        self.active_tool_transcripts.retain(|_, active| {
+            if let Some(index) = active.index.checked_sub(drained) {
+                active.index = index;
+                true
+            } else {
+                false
+            }
+        });
+        self.active_assistant_transcript_index = self
+            .active_assistant_transcript_index
+            .and_then(|index| index.checked_sub(drained));
+        self.active_thinking_transcript_index = self
+            .active_thinking_transcript_index
+            .and_then(|index| index.checked_sub(drained));
+    }
+
+    fn finish_assistant_live_redaction(&mut self) {
+        self.active_assistant_text.clear();
+    }
+
+    fn finish_thinking_live_redaction(&mut self) {
+        self.active_thinking_text.clear();
+    }
+
+    fn finish_hard_stream_boundary(&mut self) {
+        self.finish_assistant_live_redaction();
+        self.finish_thinking_live_redaction();
+        self.active_assistant_transcript_index = None;
+        self.active_thinking_transcript_index = None;
+        self.assistant_streaming = false;
+    }
+
+    fn append_assistant_delta(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.active_assistant_text.is_empty()
+            && self.active_assistant_transcript_index.is_some()
+            && transcript::latest_current_segment_entry_for_prefix(&self.transcript, "assistant: ")
+                .is_none()
+        {
+            self.active_assistant_transcript_index = None;
+        }
+        self.active_assistant_text.push_str(text);
+        let (drained, index) = transcript::reconcile_assistant_text(
+            &mut self.transcript,
+            self.active_assistant_text.as_str(),
+            self.active_assistant_transcript_index,
+        );
+        self.normalize_transcript_indices_after_drain(drained);
+        self.active_assistant_transcript_index = index;
+        self.invalidate_transcript_changed_entry_cache(drained, index);
+    }
+
+    fn reconcile_assistant_text(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            self.active_assistant_text.clear();
+            self.invalidate_transcript_changed_entry_cache(
+                0,
+                self.active_assistant_transcript_index,
+            );
+            return;
+        }
+        self.active_assistant_text.clear();
+        let (drained, index) = transcript::reconcile_assistant_text(
+            &mut self.transcript,
+            text,
+            self.active_assistant_transcript_index,
+        );
+        self.normalize_transcript_indices_after_drain(drained);
+        self.active_assistant_transcript_index = None;
+        self.invalidate_transcript_changed_entry_cache(drained, index);
+    }
+
+    fn append_thinking_delta(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.active_thinking_text.push_str(text);
+        self.reconcile_active_thinking_summary();
+    }
+
+    fn reconcile_active_thinking_summary(&mut self) {
+        let text = transcript::sanitize_preview(&self.active_thinking_text);
+        if text.is_empty() {
+            return;
+        }
+        let line = format!("thinking: {text}");
+        if let Some(index) = self.active_thinking_transcript_index
+            && let Some(transcript_line) = self.transcript.get_mut(index)
+            && transcript_line.starts_with("thinking: ")
+        {
+            *transcript_line = line;
+            self.invalidate_transcript_entry_cache(index);
+            return;
+        }
+        let index = self.transcript.len();
+        let drained = transcript::push_transcript(&mut self.transcript, line);
+        self.normalize_transcript_indices_after_drain(drained);
+        self.active_thinking_transcript_index = Some(
+            index
+                .saturating_sub(drained)
+                .min(self.transcript.len().saturating_sub(1)),
+        );
+        self.retain_valid_active_tool_transcripts();
+        self.invalidate_transcript_append_cache(drained);
+    }
+
+    fn reconcile_thinking_summary(&mut self, text: &str) {
+        self.active_thinking_text.clear();
+        let text = transcript::sanitize_preview(text);
+        if text.is_empty() {
+            self.active_thinking_transcript_index = None;
+            return;
+        }
+        let final_line = format!("thinking: {text}");
+        if let Some(index) = self.active_thinking_transcript_index
+            && let Some(line) = self.transcript.get_mut(index)
+            && line.starts_with("thinking: ")
+        {
+            *line = final_line;
+            self.active_thinking_transcript_index = None;
+            self.invalidate_transcript_entry_cache(index);
+            return;
+        }
+        if self
+            .transcript
+            .last()
+            .is_some_and(|last| last == &final_line)
+        {
+            self.active_thinking_transcript_index = None;
+            return;
+        }
+        if let Some(index) =
+            transcript::latest_current_segment_entry_for_prefix(&self.transcript, "thinking: ")
+            && let Some(line) = self.transcript.get_mut(index)
+            && let Some(streamed) = line.strip_prefix("thinking: ")
+            && (text.starts_with(streamed) || streamed.ends_with(&text) || streamed == text)
+        {
+            *line = final_line;
+            self.active_thinking_transcript_index = None;
+            self.invalidate_transcript_entry_cache(index);
+            return;
+        }
+        self.push_transcript(final_line);
+        self.active_thinking_transcript_index = None;
+    }
+
+    pub(super) fn upsert_activity_final_preview(
+        &mut self,
+        id: ActivityId,
+        preview: &str,
+        metadata: ActivityMetadata,
+        status: ActivityStatus,
+    ) {
+        if !self.nodes.contains_key(&id) {
+            self.attach(&id, None);
+            self.nodes.insert(
+                id.clone(),
+                ActivityNode {
+                    id: id.clone(),
+                    parent_id: None,
+                    kind: ActivityKind::Diagnostic,
+                    status,
+                    metadata: metadata.clone(),
+                    preview: String::new(),
+                    preview_truncated: false,
+                },
+            );
+        }
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.status = status;
+            node.metadata = metadata;
+            node.preview.clear();
+            node.preview_truncated = false;
+            activity::append_preview(node, preview);
+        }
+    }
+
+    fn upsert_tool_result_preview(
+        &mut self,
+        id: ActivityId,
+        preview: &str,
+        metadata: ActivityMetadata,
+        status: ActivityStatus,
+    ) {
+        if !self.nodes.contains_key(&id) {
+            self.attach(&id, None);
+            self.nodes.insert(
+                id.clone(),
+                ActivityNode {
+                    id: id.clone(),
+                    parent_id: None,
+                    kind: ActivityKind::Tool,
+                    status,
+                    metadata: metadata.clone(),
+                    preview: String::new(),
+                    preview_truncated: false,
+                },
+            );
+        }
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.status = status;
+            node.metadata = metadata;
+            node.preview.clear();
+            node.preview_truncated = false;
+            activity::append_preview(node, preview);
+        }
+        self.invalidate_activity_render_cache();
+    }
+}

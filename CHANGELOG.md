@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Refactored oversized TUI/runtime source files into focused submodules and adjacent test files for maintainability, preserving behavior and public APIs.
+
 ## [0.40.3] - 2026-06-24
 
 ### Added

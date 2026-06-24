@@ -1,0 +1,392 @@
+use super::super::*;
+use super::MissionControlApp;
+use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
+
+impl MissionControlApp {
+    pub(crate) fn submit(
+        &mut self,
+        prompt: String,
+        ui_state: &mut state::MissionControlState,
+        receiver: &Receiver<TuiEvent>,
+        terminal_area: ratatui::layout::Rect,
+    ) -> bool {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.handle.is_finished())
+        {
+            let drain_result = drain_tui_events(receiver, ui_state);
+            self.handle_git_refresh_drain(ui_state, &drain_result);
+            if drain_result.run_finished {
+                self.join_completed_worker(ui_state);
+            }
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.handle.is_finished())
+            {
+                self.finish_worker_if_ready(ui_state);
+            }
+        }
+
+        let command = tui_submit_command(&prompt, &self.commands);
+        if command.requires_idle() && (self.active_run || self.worker.is_some()) {
+            if let Some(message) = command.active_run_error() {
+                let _ = send_critical(&self.events, TuiEvent::Error(message.to_string()));
+            }
+            return false;
+        }
+
+        match command {
+            TuiSubmitCommand::Help => {
+                ui_state.show_help = true;
+                ui_state.help_scroll = 0;
+                ui_state.status = "showing help".to_string();
+                return false;
+            }
+            TuiSubmitCommand::Login(Some(provider_id)) => {
+                self.start_login(provider_id, ui_state);
+                return false;
+            }
+            TuiSubmitCommand::Login(None) => {
+                self.open_login_picker(ui_state, terminal_area);
+                return false;
+            }
+            TuiSubmitCommand::Logout(Some(provider_id)) => {
+                self.logout_provider(provider_id, ui_state);
+                return false;
+            }
+            TuiSubmitCommand::Logout(None) => {
+                self.open_logout_picker(ui_state, terminal_area);
+                return false;
+            }
+            TuiSubmitCommand::Model(Some(model_id)) => {
+                self.select_model(model_id, ui_state);
+                return false;
+            }
+            TuiSubmitCommand::Model(None) => {
+                self.open_model_picker(ui_state, terminal_area);
+                return false;
+            }
+            TuiSubmitCommand::Skills => {
+                self.open_skills_modal(ui_state, terminal_area);
+                return false;
+            }
+            TuiSubmitCommand::Sessions(Some(_)) => {
+                ui_state.status = "usage: /sessions".to_string();
+                return false;
+            }
+            TuiSubmitCommand::Sessions(None) => {
+                self.open_sessions_modal(ui_state, terminal_area);
+                return false;
+            }
+            TuiSubmitCommand::SystemPrompt => {
+                let mut run_config = self
+                    .state
+                    .config
+                    .clone()
+                    .unwrap_or_else(|| self.config.clone());
+                run_config.model = Some(self.state.model.clone());
+                let discovery = crate::subagents::profiles::discover_subagent_profiles(
+                    &run_config.paths.subagents,
+                );
+                let agent = new_parent_agent_with_subagent_profiles(
+                    run_config
+                        .model
+                        .clone()
+                        .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+                    Some(&run_config.paths.prompts),
+                    &self.instructions,
+                    &self.skills,
+                    &discovery,
+                );
+                match agent {
+                    Ok(agent) => {
+                        let agent = append_primary_agent_to_main_prompt(
+                            agent,
+                            ui_state.selected_primary_agent_profile().as_ref(),
+                        );
+                        ui_state.open_system_prompt_modal(agent.system_prompt().to_string());
+                        ui_state.status = "showing current computed system prompt".to_string();
+                    }
+                    Err(error) => {
+                        ui_state.open_system_prompt_modal(format!(
+                            "Failed to compute system prompt: {error}"
+                        ));
+                        ui_state.status = "failed to compute system prompt".to_string();
+                    }
+                }
+                return false;
+            }
+            TuiSubmitCommand::New => {
+                let _ = drain_stale_tui_events(receiver);
+                match execute_new_session_command(&mut self.state, ui_state) {
+                    Ok(status) => {
+                        ui_state.status = status;
+                        self.refresh_git_pane(ui_state, git::GitRefreshReason::StatusOnly);
+                    }
+                    Err(error) => {
+                        let _ = send_critical(&self.events, TuiEvent::Error(error.to_string()));
+                    }
+                }
+                return false;
+            }
+            TuiSubmitCommand::PruneSessions(arg) => {
+                match execute_prune_sessions_command(&mut self.state, ui_state, arg) {
+                    Ok(status) => ui_state.status = status,
+                    Err(error) => ui_state.status = error.to_string(),
+                }
+                return false;
+            }
+            TuiSubmitCommand::Compact(arg) => {
+                self.start_compaction(arg.map(str::to_string), ui_state);
+                return false;
+            }
+            TuiSubmitCommand::Unsupported(command) => {
+                let message = format!("unknown command: {command}");
+                let _ = record_session_event(
+                    self.state.current_session.as_ref(),
+                    &self.state.cwd,
+                    SessionEventKind::Diagnostic,
+                    serde_json::json!({"level":"error", "message": message}),
+                );
+                let _ = send_critical(&self.events, TuiEvent::Error(message));
+                return false;
+            }
+            TuiSubmitCommand::Quit => return false,
+            TuiSubmitCommand::None => {}
+        }
+
+        match submit_decision(self.active_run, &prompt) {
+            SubmitDecision::Accept => {}
+            SubmitDecision::IgnoreEmpty => return false,
+            SubmitDecision::QueueSteering => {
+                let Some(worker) = self
+                    .worker
+                    .as_ref()
+                    .filter(|worker| worker.accepts_steering)
+                else {
+                    ui_state.input = prompt;
+                    ui_state.prompt_cursor = ui_state.input.len();
+                    ui_state.prompt_scroll = 0;
+                    ui_state.prompt_target_column = None;
+                    ui_state.focus_prompt();
+                    ui_state.status =
+                        "active run cannot accept steering; wait for it to finish".to_string();
+                    return false;
+                };
+                match worker.steering.try_enqueue(prompt.clone()) {
+                    Ok(queued) => {
+                        ui_state.clear_prompt_input();
+                        ui_state.set_pending_steering_count(queued.pending_count);
+                        self.last_steering_pending_count = queued.pending_count;
+                        ui_state.status = "Steering queued".to_string();
+                        return false;
+                    }
+                    Err(SteeringRejected::Full { capacity }) => {
+                        let message = format!("Steering queue full ({capacity} max)");
+                        ui_state.input = prompt;
+                        ui_state.prompt_cursor = ui_state.input.len();
+                        ui_state.prompt_scroll = 0;
+                        ui_state.prompt_target_column = None;
+                        ui_state.focus_prompt();
+                        ui_state.status = message.clone();
+                        let _ = send_critical(&self.events, TuiEvent::Error(message));
+                        return false;
+                    }
+                    Err(SteeringRejected::Empty) => return false,
+                }
+            }
+        }
+        if self.worker.is_some() {
+            let _ = send_critical(
+                &self.events,
+                TuiEvent::Error("previous prompt worker still shutting down".to_string()),
+            );
+            return false;
+        }
+        let sender = self.events.clone();
+        let activity_namespace = next_activity_namespace();
+        let activity_sender: ActivitySender = Arc::new({
+            let sender = sender.clone();
+            let activity_namespace = activity_namespace.clone();
+            move |event| {
+                let event = events::namespace_activity_event(event, &activity_namespace);
+                if let Err(error) = send_tui_event(&sender, TuiEvent::Activity(event)) {
+                    let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+                }
+            }
+        });
+        let mut run_config = self
+            .state
+            .config
+            .clone()
+            .unwrap_or_else(|| self.config.clone());
+        run_config.model = Some(self.state.model.clone());
+        run_config.thinking_level = ui_state.thinking_level;
+        let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
+        let auth_state = if is_bash_mode {
+            self.state.auth_state.clone()
+        } else {
+            match crate::login::refreshed_auth_state(&run_config.paths, &self.state.auth_state) {
+                Ok(auth_state) => auth_state,
+                Err(error) => {
+                    ui_state.provider_ready = false;
+                    let message = codex_refresh_error_message(error);
+                    let _ = send_critical(&sender, TuiEvent::Error(message));
+                    return false;
+                }
+            }
+        };
+        if !is_bash_mode {
+            if auth_state.is_ready() {
+                self.state.auth_state = auth_state.clone();
+                ui_state.provider_ready = true;
+                run_config.auth = auth_state.credential().cloned();
+            } else {
+                ui_state.provider_ready = false;
+            }
+        }
+        let session = self.state.current_session.clone();
+        let cwd = self.state.cwd.clone();
+        let instructions = self.instructions.clone();
+        let skills = self.skills.clone();
+        let selected_primary_agent = ui_state.selected_primary_agent_profile();
+        if !is_bash_mode && !auth_state.is_ready() {
+            let message = format!("provider not configured for '{}'", auth_state.provider());
+            let _ = record_session_event(
+                session.as_ref(),
+                &cwd,
+                SessionEventKind::Diagnostic,
+                serde_json::json!({"level":"error", "message": message}),
+            );
+            let _ = send_critical(&sender, TuiEvent::Error(message));
+            return false;
+        }
+        ui_state.start_running_prompt(prompt.clone());
+        ui_state.status = if is_bash_mode {
+            "bash-mode: running command…".to_string()
+        } else {
+            "running prompt…".to_string()
+        };
+        self.active_run = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(WorkerOutcomeState::default());
+        let worker_cancel = Arc::clone(&cancel);
+        let worker_outcome = Arc::clone(&outcome);
+        let steering = crate::agent::steering::AgentSteering::new();
+        self.last_steering_pending_count = 0;
+        let worker_steering = steering.clone();
+        self.steering = steering.clone();
+        let thread_steering = steering.clone();
+        let handle = thread::spawn(move || {
+            if worker_cancel.load(Ordering::SeqCst) {
+                send_completion(
+                    &sender,
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::RunCanceled {
+                        prompt: prompt.clone(),
+                    }),
+                );
+                return;
+            }
+            let mut sink =
+                events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
+            let title_sender = sender.clone();
+            let title_notifier: crate::sessions::titles::SessionTitleNotifier =
+                Arc::new(move |update| {
+                    let _ = send_critical(
+                        &title_sender,
+                        TuiEvent::SessionTitleUpdated {
+                            session_id: update.session_id,
+                            title: update.title,
+                        },
+                    );
+                });
+            let result = if is_bash_mode {
+                run_bash_mode_once(
+                    &run_config,
+                    &skills,
+                    ProviderRunOptions {
+                        settings: None,
+                        prompt: &prompt,
+                        session: session.as_ref(),
+                        cwd: &cwd,
+                        output_sink: Some(&mut sink),
+                        selected_primary_agent: None,
+                        cancellation: Some(Arc::clone(&worker_cancel)),
+                        session_title_notifier: None,
+                        invocation_mode: crate::output::InvocationMode::MissionControl,
+                    },
+                )
+            } else {
+                run_provider_once_streaming_with_steering(
+                    &run_config,
+                    &instructions,
+                    &skills,
+                    ProviderRunOptions {
+                        settings: None,
+                        prompt: &prompt,
+                        session: session.as_ref(),
+                        cwd: &cwd,
+                        output_sink: Some(&mut sink),
+                        selected_primary_agent,
+                        cancellation: Some(Arc::clone(&worker_cancel)),
+                        session_title_notifier: Some(title_notifier),
+                        invocation_mode: crate::output::InvocationMode::MissionControl,
+                    },
+                    thread_steering,
+                )
+            };
+            if worker_cancel.load(Ordering::SeqCst) {
+                send_completion(
+                    &sender,
+                    &worker_outcome,
+                    Some(WorkerFinalEvent::RunCanceled {
+                        prompt: prompt.clone(),
+                    }),
+                );
+                return;
+            }
+            match result {
+                Ok(_) => {
+                    send_completion(&sender, &worker_outcome, Some(WorkerFinalEvent::Done));
+                }
+                Err(error) if is_run_canceled(&error) => {
+                    send_completion(
+                        &sender,
+                        &worker_outcome,
+                        Some(WorkerFinalEvent::RunCanceled {
+                            prompt: prompt.clone(),
+                        }),
+                    );
+                }
+                Err(error) => {
+                    if !is_bash_mode {
+                        let _ = record_session_event(
+                            session.as_ref(),
+                            &cwd,
+                            SessionEventKind::Diagnostic,
+                            serde_json::json!({"level":"error", "message": error.to_string()}),
+                        );
+                    }
+                    send_completion(
+                        &sender,
+                        &worker_outcome,
+                        Some(WorkerFinalEvent::Error(error.to_string())),
+                    );
+                }
+            }
+        });
+        self.worker = Some(WorkerState {
+            handle,
+            cancel,
+            login_manual: None,
+            outcome,
+            outcome_reconciled: false,
+            steering: worker_steering,
+            accepts_steering: !is_bash_mode,
+        });
+        true
+    }
+}
