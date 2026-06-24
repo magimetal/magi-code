@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Refactored oversized TUI/runtime source files into focused submodules and adjacent test files for maintainability, preserving behavior and public APIs.
+
 ### Fixed
 
 - Added progressive backoff for OpenAI-family 429 rate-limit stream retries before surfacing retry exhaustion.
