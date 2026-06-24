@@ -38,7 +38,8 @@ use self::{
     },
     sessions::commands::{
         apply_footer_context, execute_new_session_command, execute_prune_sessions_command,
-        execute_switch_session_command, load_session_preview, session_picker_rows,
+        execute_switch_session_command, load_session_preview, refresh_footer_git_branch,
+        session_picker_rows,
     },
     worker::{
         WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
@@ -132,6 +133,7 @@ pub(crate) enum TuiEvent {
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+const FOOTER_GIT_BRANCH_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
 pub(crate) const PADDED_INLINE_SEPARATOR: &str = " • ";
@@ -1120,20 +1122,23 @@ mod tests {
         let last_blink = now - Duration::from_millis(200);
 
         assert_eq!(
-            next_ui_timer_timeout(&state, last_blink, now),
+            next_ui_timer_timeout(&state, last_blink, now, now,),
             Some(PROMPT_CURSOR_BLINK_INTERVAL - Duration::from_millis(200))
         );
     }
 
     #[test]
-    fn next_ui_timer_timeout_is_none_for_static_non_prompt_ui() {
+    fn next_ui_timer_timeout_uses_footer_git_branch_refresh_due_time() {
         let state = state::MissionControlState {
             focus_pane: state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         let now = Instant::now();
 
-        assert_eq!(next_ui_timer_timeout(&state, now, now), None);
+        assert_eq!(
+            next_ui_timer_timeout(&state, now, now, now),
+            Some(FOOTER_GIT_BRANCH_REFRESH_INTERVAL)
+        );
     }
 
     #[test]
