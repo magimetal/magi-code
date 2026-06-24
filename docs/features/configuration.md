@@ -70,7 +70,14 @@ Provider-specific auth exceptions: `openai-codex` ignores API keys and requires 
     "enabled": true,
     "max_tokens": 128000,
     "reserve_tokens": 16384,
-    "keep_recent_tokens": 20000
+    "keep_recent_tokens": 20000,
+    "model_overrides": {
+      "openai-codex/gpt-5.5": { "max_tokens": 400000 },
+      "local-provider/small-summary-model": {
+        "max_tokens": 256000,
+        "reserve_tokens": 32768
+      }
+    }
   },
   "tools": {
     "read": { "absolute_paths": true },
@@ -187,6 +194,7 @@ Notes:
 - `file_autocomplete_respects_gitignore` defaults to `true`. Mission Control `@filename` autocomplete stays cwd-scoped and bounded, includes dotfiles when they are not ignored, and excludes files matched by repository `.gitignore` patterns. Set it to `false` to include gitignored files in autocomplete candidates without changing file-tool permissions or attaching file contents.
 - `integrations.herdr.enabled` is disabled by default. Set `"integrations": { "herdr": { "enabled": true } }` to opt in to best-effort local agent-state reporting when magi-code is already running inside Herdr. Runtime env must also provide `HERDR_ENV=1` and `HERDR_PANE_ID`; optional `HERDR_SOCKET_PATH` overrides the Unix socket path, otherwise magi-code uses `~/.config/herdr/herdr.sock`. The integration sends only coarse lifecycle status (`thinking`, tool running, done, stopped) through Herdr-valid agent states, never launches Herdr, never changes stdout/stderr, and never writes Herdr data into provider requests, prompts, tool payloads, or session replay. Socket/reporting failures are ignored and never fail agent execution.
 - TachyonFX Mission Control effects and the supported `tui.effects` setting were removed by issue #128 / ADR-0040. `settings.json` currently has no documented Mission Control effects setting; any leftover nested `tui.effects` value from older files is historical and has no active user-facing behavior.
+- `context.model_overrides` is optional and non-secret. Keys must exactly match the active `provider/model` string, for example `openai-codex/gpt-5.5` or `zai/glm-5.2`; magi-code does not trim, normalize, infer, or validate model existence from these keys. Matching overrides apply after global context settings and cached catalog context-window metadata, so explicit local settings win when upstream metadata is missing, stale, or wrong. Overrides can set `max_tokens`, `reserve_tokens`, and `keep_recent_tokens`; oversizing `max_tokens` only changes local budgeting and can still be rejected by the provider.
 - `context.keep_recent_tokens` is legacy compatibility config. Active provider requests replay full structured session history and fail over budget instead of recent-slicing history.
 - `tools.<tool>.absolute_paths` defaults to `true` for `read`, `edit`, `write`, `ffgrep`, `bash`, and `parallel_subagents`. Relative paths are resolved from the runtime cwd and cannot escape it; absolute paths may target locations outside cwd. Set an individual tool to `false` to restore cwd-bounded absolute-path behavior for that tool.
 - `tools.parallel_subagents.max_depth` defaults to `2`, allowing one nested subagent batch from a child and hiding the `parallel_subagents` provider schema at the limit. Accepted settings are bounded to `1` through `4`; set `1` to restore top-level-only subagents. Mission Control subagent task activity includes depth metadata for nested visibility.
@@ -223,6 +231,7 @@ Notes:
 | Skill additional discovery roots | `skills.additional_paths` | None | Optional non-secret absolute directory paths containing direct `<skill-name>/SKILL.md` children or one-level `<folder>/<skill-name>/SKILL.md` grouped children; relative entries are skipped with diagnostics. |
 | Configured markdown instructions | `instructions.additional_markdown_paths` | None | Optional non-secret absolute `.md` file paths appended after `AGENTS.md` in configured order and inherited by subagents. Invalid paths fail locally before provider requests. |
 | Disabled skill names | `skills.disabled` | None | Optional non-secret skill-name list maintained by `/skills`; skill files are not edited or deleted. |
+| Per-model context budget overrides | `context.model_overrides.<provider/model>.max_tokens`, `reserve_tokens`, `keep_recent_tokens` | None | Optional non-secret local budget overrides. Exact `provider/model` key matches only; applied after cached catalog metadata; does not change provider-side model capability. |
 | Bash shell expansion policy | `tools.bash.shell_expansion` | None | Optional non-secret tool setting. Defaults `true`; set `false` to reject `$`, `~`, backticks, `{`, and `}` in `bash` / `shell` commands before execution. |
 | Parallel subagent max depth | `tools.parallel_subagents.max_depth` | None | Optional non-secret tool limit. Defaults `2`, bounded `1`–`4`; set `1` for top-level-only subagents. |
 | Tool output compression | `tools.output_compression.enabled` | None | Optional non-secret provider-visible compression flag. Defaults off; when true, recognized `bash` commands send curated summaries to provider while raw local/session tool results stay preserved. |

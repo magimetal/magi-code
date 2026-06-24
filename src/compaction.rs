@@ -122,6 +122,7 @@ fn compaction_context_budget(
     {
         budget.max_tokens = context_window;
     }
+    budget.apply_model_override(provider, model);
     budget
 }
 
@@ -419,6 +420,7 @@ mod tests {
                 max_tokens: 128_000,
                 reserve_tokens: 40_000,
                 keep_recent_tokens: 20_000,
+                ..ContextBudget::default()
             }),
             ..Settings::default()
         };
@@ -434,6 +436,50 @@ mod tests {
         assert_eq!(budget.reserve_tokens, 40_000);
         assert!(budget.enabled);
         assert_eq!(budget.keep_recent_tokens, 20_000);
+    }
+
+    #[test]
+    fn compaction_context_budget_model_override_wins_after_cached_window() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let mut entry = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-test");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache(
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            &[entry],
+        )
+        .unwrap();
+        let settings = Settings {
+            context: Some(ContextBudget {
+                max_tokens: 128_000,
+                reserve_tokens: 16_384,
+                model_overrides: std::collections::BTreeMap::from([(
+                    "openai-codex/gpt-test".to_string(),
+                    crate::context::ContextBudgetOverride {
+                        max_tokens: Some(400_000),
+                        reserve_tokens: Some(32_000),
+                        keep_recent_tokens: None,
+                    },
+                )]),
+                ..ContextBudget::default()
+            }),
+            ..Settings::default()
+        };
+
+        let budget = compaction_context_budget(
+            &settings,
+            &paths,
+            crate::providers::OPENAI_CODEX_PROVIDER,
+            "gpt-test",
+        );
+
+        assert_eq!(budget.max_tokens, 400_000);
+        assert_eq!(budget.reserve_tokens, 32_000);
+        assert_eq!(
+            budget.keep_recent_tokens,
+            ContextBudget::default().keep_recent_tokens
+        );
     }
 
     #[test]
@@ -730,6 +776,7 @@ mod tests {
             max_tokens: 4,
             reserve_tokens: 1,
             keep_recent_tokens: 1,
+            ..ContextBudget::default()
         };
 
         let error = compact_session_with_provider(CompactionProviderRun {

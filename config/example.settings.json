@@ -55,7 +55,14 @@
     "enabled": true,
     "max_tokens": 128000,
     "reserve_tokens": 16384,
-    "keep_recent_tokens": 20000
+    "keep_recent_tokens": 20000,
+    "model_overrides": {
+      "openai-codex/gpt-5.5": { "max_tokens": 400000 },
+      "hosted-provider/unlisted-model-name": {
+        "max_tokens": 256000,
+        "reserve_tokens": 32768
+      }
+    }
   },
   "tools": {
     "read": { "absolute_paths": true },
