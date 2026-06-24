@@ -131,6 +131,7 @@ impl MissionControlApp {
         let mut pending_input_events = VecDeque::new();
         let mut last_area = ratatui::layout::Rect::default();
         let mut last_prompt_cursor_blink = Instant::now();
+        let mut last_footer_git_branch_refresh = Instant::now();
         let mut clipboard = input::clipboard::Osc52Clipboard;
         let input_events = TerminalInputBridge::spawn();
         loop {
@@ -159,12 +160,21 @@ impl MissionControlApp {
             if drain_result.model_catalog_finished {
                 self.model_catalog_loading = false;
             }
-            if state.expire_toast(Instant::now()) {
+            let now = Instant::now();
+            if now.duration_since(last_footer_git_branch_refresh)
+                >= FOOTER_GIT_BRANCH_REFRESH_INTERVAL
+            {
+                if refresh_footer_git_branch(&mut state, &self.state.cwd) {
+                    redraw_intent.request_immediate();
+                }
+                last_footer_git_branch_refresh = now;
+            }
+            if state.expire_toast(now) {
                 redraw_intent.request_immediate();
             }
             if prompt_cursor_blink_due(&state, last_prompt_cursor_blink) {
                 state.toggle_prompt_cursor();
-                last_prompt_cursor_blink = Instant::now();
+                last_prompt_cursor_blink = now;
                 redraw_intent.request_immediate();
             }
             if should_draw_frame(redraw_intent) {
@@ -178,7 +188,12 @@ impl MissionControlApp {
                 event
             } else {
                 let now = Instant::now();
-                let timeout = next_ui_timer_timeout(&state, last_prompt_cursor_blink, now);
+                let timeout = next_ui_timer_timeout(
+                    &state,
+                    last_prompt_cursor_blink,
+                    last_footer_git_branch_refresh,
+                    now,
+                );
                 crossbeam_channel::select! {
                     recv(receiver) -> event => {
                         match event {

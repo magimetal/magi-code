@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control TUI Branch label to periodically refresh the current git branch so it no longer stays stale after an external `git checkout` during an active TUI session.
+
 ## [0.40.3] - 2026-06-24
 
 ### Added

@@ -401,6 +401,18 @@ pub(crate) fn apply_footer_context(
     ui_state.footer_git_branch = current_git_branch(cwd);
 }
 
+pub(crate) fn refresh_footer_git_branch(
+    ui_state: &mut state::MissionControlState,
+    cwd: &Path,
+) -> bool {
+    let git_branch = current_git_branch(cwd);
+    if ui_state.footer_git_branch == git_branch {
+        return false;
+    }
+    ui_state.footer_git_branch = git_branch;
+    true
+}
+
 fn session_title_label(session_id: &str, latest_title: Option<&str>) -> String {
     match latest_title {
         Some(title) => format!("{}  [{}]", title, short_session_id(session_id)),
@@ -461,6 +473,23 @@ mod tests {
     use super::*;
     use crate::output::{ActivityEvent, OutputEvent};
     use crossbeam_channel::bounded;
+
+    #[test]
+    fn refresh_footer_git_branch_detects_branch_change() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let git_dir = temp.path().join(".git");
+        fs::create_dir(&git_dir).unwrap();
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let mut ui_state = state::MissionControlState::default();
+
+        assert!(refresh_footer_git_branch(&mut ui_state, temp.path()));
+        assert_eq!(ui_state.footer_git_branch.as_deref(), Some("main"));
+
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/other\n").unwrap();
+        assert!(refresh_footer_git_branch(&mut ui_state, temp.path()));
+        assert_eq!(ui_state.footer_git_branch.as_deref(), Some("other"));
+        assert!(!refresh_footer_git_branch(&mut ui_state, temp.path()));
+    }
 
     #[test]
     fn drain_stale_tui_events_preserves_critical_run_finished() {
