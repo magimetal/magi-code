@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Added progressive backoff for OpenAI-family 429 rate-limit stream retries before surfacing retry exhaustion.
+
 ## [0.40.3] - 2026-06-24
 
 ### Added
