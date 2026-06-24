@@ -38,17 +38,31 @@ cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
   --report /tmp/read-report.txt
 ```
 
+To also submit report to EvalForge, export the upload key in environment and pass project id:
+
+```sh
+EVALFORGE_API_KEY=sk-eval-... cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
+  --provider openai-codex \
+  --model gpt-5.5 \
+  --cases evals/magi-code-evals/cases/read \
+  --report /tmp/read-report.txt \
+  --upload-project-id 00000000-0000-0000-0000-000000000000
+```
+
+If key lives in local `.env`, source it before running without printing values: `set -a; source ~/.mc/.env; set +a`.
+
 **Exit codes:** `0` = all cases passed, `1` = at least one failed, `2` = setup/config error.
 
 ### Full model matrix (all models × all tools)
 
 ```sh
-OPENAI_API_KEY="$FOUNDRY_API_KEY" cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
+OPENAI_API_KEY="$FOUNDRY_API_KEY" EVALFORGE_API_KEY=sk-eval-... cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
   --matrix \
   --matrix-config evals/magi-code-evals/matrix.toml \
   --matrix-cases evals/magi-code-evals/cases \
   --matrix-report /tmp/model-comparison.txt \
-  --matrix-results /tmp/magi-code-eval-results
+  --matrix-results /tmp/magi-code-eval-results \
+  --upload-project-id 00000000-0000-0000-0000-000000000000
 ```
 
 `OPENAI_API_KEY="$FOUNDRY_API_KEY"` is needed when the default matrix uses the Foundry OpenAI-compatible entry. Use whichever env var holds your Foundry key; never print or commit the key.
@@ -81,6 +95,7 @@ Models with missing credentials are skipped and noted in the report.
 --cases <DIR>          Directory containing *.ron eval cases
 --report <PATH>        Text report output path (default: reports/read.txt)
 --results <DIR>        HTML/JSON single-run results directory
+--upload-project-id <UUID> Upload run report to EvalForge project; reads EVALFORGE_API_KEY from environment
 -h, --help             Print help
 ```
 
@@ -93,7 +108,7 @@ Models with missing credentials are skipped and noted in the report.
 | `openai-codex` | ChatGPT Codex Responses SSE | `OPENAI_CODEX_ACCESS_TOKEN` / `MC_OPENAI_CODEX_ACCESS_TOKEN` + account id, or `~/.mc/auth.json` |
 | `openai-compatible` | Chat Completions SSE | `OPENAI_API_KEY` / `MC_API_KEY`; optional `OPENAI_BASE_URL` / `MC_OPENAI_BASE_URL` |
 
-Set credentials via environment variables. Never commit them.
+Set credentials via environment variables. Never commit them. EvalForge upload uses `EVALFORGE_API_KEY` plus `--upload-project-id`; upload failures warn on stderr and do not replace local report output.
 
 ## Add a new tool eval
 

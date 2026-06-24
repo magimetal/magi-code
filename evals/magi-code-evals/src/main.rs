@@ -64,6 +64,7 @@ fn parse_args() -> Result<CommandConfig, String> {
     let mut matrix_report = manifest_dir.join("reports/model-comparison.txt");
     let mut matrix_results_dir = None;
     let mut matrix_mode = false;
+    let mut upload_project_id = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -90,6 +91,9 @@ fn parse_args() -> Result<CommandConfig, String> {
             "--cases" => cases = PathBuf::from(next_value(&mut args, "--cases")?),
             "--report" => report = PathBuf::from(next_value(&mut args, "--report")?),
             "--results" => results_dir = Some(PathBuf::from(next_value(&mut args, "--results")?)),
+            "--upload-project-id" => {
+                upload_project_id = Some(next_value(&mut args, "--upload-project-id")?)
+            }
             unknown => return Err(format!("unknown argument `{unknown}`")),
         }
     }
@@ -97,10 +101,12 @@ fn parse_args() -> Result<CommandConfig, String> {
     if matrix_mode {
         let mut config = MatrixRunnerConfig::new(matrix_path, matrix_cases_root, matrix_report);
         config.results_dir = matrix_results_dir;
+        config.upload_project_id = upload_project_id;
         Ok(CommandConfig::Matrix(config))
     } else {
         let mut config = RunnerConfig::new(provider, model, cases, report);
         config.results_dir = results_dir;
+        config.upload_project_id = upload_project_id;
         Ok(CommandConfig::Single(config))
     }
 }
@@ -113,6 +119,6 @@ fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<Str
 
 fn print_help() {
     println!(
-        "magi-code-evals\n\nUsage: magi-code-evals [OPTIONS]\n\nOptions:\n  --matrix               Run model matrix from matrix.toml\n  --matrix-config <PATH> Matrix TOML path (default: matrix.toml)\n  --matrix-cases <DIR>   Root containing tool case directories (default: cases)\n  --matrix-report <PATH> Text comparison report output path (default: reports/model-comparison.txt)\n  --matrix-results <DIR> HTML/JSON matrix results directory\n  --provider <PROVIDER>  Provider adapter to use: anthropic, claude-code, openai-codex, openai-compatible (default: anthropic)\n  --model <MODEL>        Model id (default: claude-sonnet-4-20250514)\n  --cases <DIR>          Directory containing *.ron eval cases (default: cases/read)\n  --report <PATH>        Text report output path (default: reports/read.txt)\n  --results <DIR>        HTML/JSON single-run results directory\n  -h, --help             Print help"
+        "magi-code-evals\n\nUsage: magi-code-evals [OPTIONS]\n\nOptions:\n  --matrix               Run model matrix from matrix.toml\n  --matrix-config <PATH> Matrix TOML path (default: matrix.toml)\n  --matrix-cases <DIR>   Root containing tool case directories (default: cases)\n  --matrix-report <PATH> Text comparison report output path (default: reports/model-comparison.txt)\n  --matrix-results <DIR> HTML/JSON matrix results directory\n  --provider <PROVIDER>  Provider adapter to use: anthropic, claude-code, openai-codex, openai-compatible (default: anthropic)\n  --model <MODEL>        Model id (default: claude-sonnet-4-20250514)\n  --cases <DIR>          Directory containing *.ron eval cases (default: cases/read)\n  --report <PATH>        Text report output path (default: reports/read.txt)\n  --results <DIR>        HTML/JSON single-run results directory\n  --upload-project-id <UUID> Upload run report to EvalForge project (requires EVALFORGE_API_KEY)\n  -h, --help             Print help"
     );
 }

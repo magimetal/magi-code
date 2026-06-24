@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::agent::MagiCodeAgent;
 use crate::cases::{MagiCodeEvalCase, load_eval_cases};
+use crate::upload::apply_upload_config;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct MatrixConfig {
@@ -37,6 +38,7 @@ pub struct MatrixRunnerConfig {
     pub cases_root: PathBuf,
     pub report_path: PathBuf,
     pub results_dir: Option<PathBuf>,
+    pub upload_project_id: Option<String>,
     pub temperature: f32,
 }
 
@@ -51,6 +53,7 @@ impl MatrixRunnerConfig {
             cases_root: cases_root.into(),
             report_path: report_path.into(),
             results_dir: None,
+            upload_project_id: None,
             temperature: 0.0,
         }
     }
@@ -262,12 +265,18 @@ fn load_combined_cases_by_tool(
 
 fn matrix_run_meta(config: &MatrixRunnerConfig, label: &str, system_prompt: &str) -> RunMeta {
     let meta = RunMeta::new(config.temperature, label.to_owned(), system_prompt);
-    match &config.results_dir {
+    let meta = match &config.results_dir {
         Some(results_dir) => meta
             .persist_to(results_dir, label.to_owned())
             .cases_dir(config.cases_root.to_string_lossy().into_owned()),
         None => meta,
-    }
+    };
+    apply_upload_config(
+        meta,
+        config.upload_project_id.as_deref(),
+        label,
+        &config.cases_root,
+    )
 }
 
 impl std::fmt::Display for MatrixReport {
@@ -713,6 +722,20 @@ base_url = "https://foundry.teragontechnologies.com/api/v1"
         } else {
             ("bash", json!({"command": "rustc --version"}))
         }
+    }
+
+    #[test]
+    fn matrix_meta_upload_stays_disabled_without_project_id() {
+        let temp = tempdir().expect("tempdir");
+        let config = MatrixRunnerConfig::new(
+            temp.path().join("matrix.toml"),
+            temp.path().join("cases"),
+            temp.path().join("comparison.txt"),
+        );
+
+        let meta = matrix_run_meta(&config, "synthetic/model", "synthetic system prompt");
+
+        assert!(meta.upload.is_none());
     }
 
     #[test]

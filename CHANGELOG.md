@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added EvalForge upload wiring for the eval harness, including the `eval-core` 0.4 upgrade, shared `--upload-project-id` CLI option for single and matrix runs, and README guidance for `EVALFORGE_API_KEY` usage.
+
 ## [0.40.2] - 2026-06-24
 
 ### Fixed
