@@ -32,7 +32,8 @@ mod tui;
 mod tui2;
 mod update_check;
 
-// Intentional public API surface for the CLI crate:
+// Intentional public API surface for the CLI crate. Keep this surface non-breaking unless a
+// SemVer-major plan explicitly changes it:
 // - `run_from_env()` is the supported binary entrypoint used by `src/bin/magi-code.rs`.
 // - `config`, `context`, and `sessions` stay public because they expose durable settings,
 //   context-budget/token helpers, and JSONL session IDs used by integration coverage.

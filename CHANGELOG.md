@@ -13,6 +13,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Fixed updater diagnostics so launch failures include actionable Cargo/PATH guidance without retaining unsanitized runner errors in error chains, while keeping detached Windows update messaging intact.
 - Cached updater redaction regexes instead of recompiling them for each sanitizer call.
 - Verified the accepted `syntect` -> `bincode` RustSec advisory policy remains narrowly scoped to `RUSTSEC-2025-0141`.
+- Fixed compaction to build provider requests and checkpoint cutoffs from one bounded session snapshot, preserving events appended while summary generation is running.
+- Fixed context-cache file fingerprints to use SHA-256 content digests instead of 64-bit stable hashes.
+- Fixed Rust audit findings by bounding streaming redactor buffering, limiting custom-provider model catalog discovery concurrency, and returning promptly from disconnected manual OAuth login fallback.
+- Fixed redaction gaps in unknown-tool scalar argument display and update-check diagnostics so assigned sensitive values and case variants are sanitized before display.
+- Clarified and hardened Herdr reporting as best-effort observability: socket write failures are explicitly ignored, sequence values document generation order rather than delivery order, and the intentional public crate API surface remains non-breaking.
 
 ## [0.40.1] - 2026-06-23
 

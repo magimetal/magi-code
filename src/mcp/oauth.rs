@@ -1271,7 +1271,7 @@ fn endpoint_directory_path(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     match trimmed.rsplit_once('/') {
         Some(("", _)) | None => "/".to_string(),
-        Some((parent, _)) => format!("{}/", parent),
+        Some((parent, _)) => format!("{parent}/"),
     }
 }
 

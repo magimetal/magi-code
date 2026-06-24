@@ -1,4 +1,4 @@
-use crate::tools::process::terminate_child_tree_and_wait;
+use crate::{output::redact_sensitive_text, tools::process::terminate_child_tree_and_wait};
 use serde::Deserialize;
 use std::{
     fmt, io,
@@ -313,16 +313,10 @@ pub(crate) fn sanitize_error(error: impl fmt::Display) -> String {
     if let Some(index) = sanitized.find('?') {
         sanitized.truncate(index);
     }
-    for marker in [
-        "Authorization",
-        "Bearer",
-        "token",
-        "api_key",
-        "access_token",
-    ] {
-        sanitized = sanitized.replace(marker, "[redacted]");
-    }
-    format!("GitHub update check failed: {sanitized}")
+    format!(
+        "GitHub update check failed: {}",
+        redact_sensitive_text(&sanitized)
+    )
 }
 
 #[cfg(test)]
@@ -535,12 +529,28 @@ mod tests {
     #[test]
     fn sanitized_error_omits_queries_and_sensitive_markers() {
         let sanitized = sanitize_error(
-            "request failed for https://api.github.com/repos?access_token=secret Authorization Bearer token raw-body",
+            "request failed for https://api.github.com/repos?access_token=sk-querySecret123456&raw-body=secret",
         );
-        assert!(!sanitized.contains("access_token=secret"));
-        assert!(!sanitized.contains("Authorization"));
-        assert!(!sanitized.contains("Bearer"));
-        assert!(!sanitized.contains("token"));
+
+        assert!(sanitized.starts_with("GitHub update check failed: "));
+        assert!(sanitized.contains("https://api.github.com/repos"));
+        assert!(!sanitized.contains("access_token="));
+        assert!(!sanitized.contains("sk-querySecret"));
         assert!(!sanitized.contains("raw-body"));
+    }
+
+    #[test]
+    fn sanitized_error_redacts_assigned_sensitive_values_and_case_variants() {
+        let sanitized = sanitize_error(
+            "request failed: api_key=sk-lowerSecret123456 API_KEY=sk-upperSecret123456 Authorization: Bearer bearerSecret123456",
+        );
+
+        assert!(sanitized.starts_with(
+            "GitHub update check failed: request failed: api_key=<redacted> API_KEY=<redacted> Authorization: <redacted>"
+        ));
+        assert!(!sanitized.contains("Bearer"));
+        assert!(!sanitized.contains("sk-lowerSecret"));
+        assert!(!sanitized.contains("sk-upperSecret"));
+        assert!(!sanitized.contains("bearerSecret"));
     }
 }

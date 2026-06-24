@@ -508,6 +508,11 @@ fn capture_loopback_or_manual_code(
             match rx.try_recv() {
                 Ok(input) => return parse_manual_fallback_input(&input, expected_state),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) if listener.is_none() => {
+                    anyhow::bail!(
+                        "manual OAuth fallback input closed and loopback callback is unavailable; retry /login openai-codex from a terminal with local loopback access"
+                    )
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
         }
@@ -846,6 +851,31 @@ mod tests {
             !timed_out,
             "silent OAuth callback client blocked beyond bounded read timeout"
         );
+    }
+
+    #[test]
+    fn manual_fallback_disconnect_returns_promptly_when_loopback_unavailable() {
+        let _held_callback_port = TcpListener::bind(CALLBACK_ADDR).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        drop(tx);
+        let cancel = AtomicBool::new(false);
+
+        let started = Instant::now();
+        let error = capture_loopback_or_manual_code(
+            "expected-state",
+            Duration::from_secs(30),
+            &cancel,
+            Some(&rx),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(started.elapsed() < Duration::from_millis(200), "{error}");
+        assert!(
+            error.contains("manual OAuth fallback input closed"),
+            "{error}"
+        );
+        assert!(!error.contains("expected-state"), "{error}");
     }
 
     #[test]

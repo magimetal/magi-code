@@ -2,12 +2,15 @@ use crate::{
     agent::cancellation::AgentCancellation,
     agent::load_compact_prompt,
     config::{AuthState, EffectiveConfig, McPaths, Settings, load_effective_provider_selection},
-    context::{ContextBudget, build_conversation_replay, project_provider_request_input_tokens},
+    context::{
+        ContextBudget, ConversationReplayLimits, build_conversation_replay_from_events,
+        project_provider_request_input_tokens,
+    },
     providers::{
         ChatMessage, Provider, ProviderConversationItem, ProviderEvent, ProviderRequest,
         ProviderSelection,
     },
-    sessions::{Session, record_session_compaction, sanitize_compaction_summary},
+    sessions::{Session, SessionEvent, record_session_compaction, sanitize_compaction_summary},
 };
 use std::path::{Path, PathBuf};
 
@@ -138,9 +141,21 @@ pub(crate) fn compact_session_with_provider(
     run: CompactionProviderRun<'_>,
 ) -> anyhow::Result<Option<CompactionResult>> {
     run.cancellation.check()?;
-    let cutoff_event_count = run.session.read_events_tolerant()?.events.len();
-    let request =
-        build_compaction_request(run.paths, run.session, run.model, run.custom_instructions)?;
+    let snapshot = run
+        .session
+        .read_events_tolerant_bounded(
+            ConversationReplayLimits::default().max_lines,
+            ConversationReplayLimits::default().max_bytes,
+        )?
+        .events;
+    let cutoff_event_count = snapshot.len();
+    let request = build_compaction_request_from_events(
+        run.paths,
+        run.session.id(),
+        &snapshot,
+        run.model,
+        run.custom_instructions,
+    )?;
     ensure_compaction_request_fits(&request, run.provider_id, run.context_budget)?;
     run.cancellation.check()?;
 
@@ -175,14 +190,31 @@ pub(crate) fn compact_session_with_provider(
     }))
 }
 
+#[cfg(test)]
 pub(crate) fn build_compaction_request(
     paths: &McPaths,
     session: &Session,
     model: &str,
     custom_instructions: Option<&str>,
 ) -> anyhow::Result<ProviderRequest> {
+    let snapshot = session
+        .read_events_tolerant_bounded(
+            ConversationReplayLimits::default().max_lines,
+            ConversationReplayLimits::default().max_bytes,
+        )?
+        .events;
+    build_compaction_request_from_events(paths, session.id(), &snapshot, model, custom_instructions)
+}
+
+pub(crate) fn build_compaction_request_from_events(
+    paths: &McPaths,
+    session_id: &str,
+    events: &[SessionEvent],
+    model: &str,
+    custom_instructions: Option<&str>,
+) -> anyhow::Result<ProviderRequest> {
     let prompt = load_compact_prompt(Some(&paths.prompts))?;
-    let replay = build_conversation_replay(Some(session))?;
+    let replay = build_conversation_replay_from_events(session_id, events);
     let mut conversation = Vec::with_capacity(replay.items.len() + 2);
     conversation.push(ProviderConversationItem::Message(ChatMessage::system(
         prompt,
@@ -249,6 +281,12 @@ mod tests {
         error: Option<&'static str>,
     }
 
+    struct AppendingProvider {
+        request: Mutex<Option<ProviderRequest>>,
+        session: Session,
+        cwd: PathBuf,
+    }
+
     impl Provider for CapturingProvider {
         fn stream(
             &self,
@@ -262,6 +300,24 @@ mod tests {
             for delta in &self.deltas {
                 on_event(ProviderEvent::TextDelta((*delta).to_string()))?;
             }
+            on_event(ProviderEvent::Done)
+        }
+    }
+
+    impl Provider for AppendingProvider {
+        fn stream(
+            &self,
+            request: ProviderRequest,
+            on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            *self.request.lock().unwrap() = Some(request);
+            append_event(
+                &self.session,
+                &self.cwd,
+                "user_input",
+                json!({"text":"CONCURRENT_APPEND_AFTER_SNAPSHOT"}),
+            );
+            on_event(ProviderEvent::TextDelta("summary".to_string()))?;
             on_event(ProviderEvent::Done)
         }
     }
@@ -514,6 +570,54 @@ mod tests {
             item,
             ProviderConversationItem::ToolResult(ProviderToolResult { output, .. }) if output == "file text"
         )));
+    }
+
+    #[test]
+    fn compaction_uses_one_bounded_snapshot_for_request_and_cutoff() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        append_event(
+            &session,
+            temp.path(),
+            "user_input",
+            json!({"text":"SNAPSHOT_ONLY"}),
+        );
+        let provider = AppendingProvider {
+            request: Mutex::new(None),
+            session: session.clone(),
+            cwd: temp.path().to_path_buf(),
+        };
+
+        compact_session_with_provider(CompactionProviderRun {
+            paths: &paths,
+            session: &session,
+            cwd: temp.path(),
+            provider_id: "local",
+            model: "compact-model",
+            provider: &provider,
+            context_budget: &ContextBudget::default(),
+            cancellation: &AgentCancellation::default(),
+            custom_instructions: None,
+        })
+        .unwrap()
+        .unwrap();
+
+        let request = provider.request.lock().unwrap().clone().unwrap();
+        let request_items = request.conversation_items();
+        let material = crate::context::conversation_cache_material(
+            "local",
+            "compact-model",
+            "",
+            request_items.as_ref(),
+        );
+        assert!(material.contains("SNAPSHOT_ONLY"));
+        assert!(!material.contains("CONCURRENT_APPEND_AFTER_SNAPSHOT"));
+        let events = session.read_events().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events.last().unwrap().event_type, "compaction");
+        assert_eq!(events.last().unwrap().payload["cutoff_event_count"], 1);
     }
 
     #[test]

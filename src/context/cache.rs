@@ -1,6 +1,6 @@
 use super::canonical_json;
 use crate::{
-    hash::stable_hash, hex::lower_hex, persistence::atomic_write, providers::ChatMessage,
+    hex::lower_hex, persistence::atomic_write, providers::ChatMessage,
     providers::ProviderConversationItem,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub struct FileFingerprint {
     pub path: PathBuf,
     pub len: u64,
     pub modified_nanos: u128,
-    pub content_hash: u64,
+    pub content_hash: String,
 }
 
 impl FileFingerprint {
@@ -32,7 +32,7 @@ impl FileFingerprint {
             path: path.to_path_buf(),
             len: metadata.len(),
             modified_nanos,
-            content_hash: stable_hash(&content),
+            content_hash: lower_hex(Sha256::digest(&content)),
         })
     }
 }
@@ -97,11 +97,7 @@ impl ContextCache {
                 "file.modified_nanos",
                 &file.modified_nanos.to_string(),
             );
-            push_material_field(
-                &mut data,
-                "file.content_hash",
-                &file.content_hash.to_string(),
-            );
+            push_material_field(&mut data, "file.content_hash", &file.content_hash);
         }
         digest_material(&data)
     }

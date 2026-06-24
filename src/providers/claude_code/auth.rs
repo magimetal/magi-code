@@ -7,19 +7,22 @@ use chrono::Utc;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(target_os = "macos")]
 use std::process::{self as proc_mod, Output, Stdio};
 use std::{
     fmt, fs,
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(target_os = "macos")]
+use std::{thread, time::Instant};
 
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const PRIMARY_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const FALLBACK_TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
 const OAUTH_REFRESH_SKEW_SECS: i64 = 300;
+#[cfg(target_os = "macos")]
 const KEYCHAIN_READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const CLAUDE_CODE_CREDENTIALS_PATH_ENV: &str = "MC_CLAUDE_CODE_CREDENTIALS_PATH";
 
@@ -481,6 +484,7 @@ fn read_existing_scopes(path: &Path) -> anyhow::Result<Vec<String>> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn run_command_with_timeout(
     command: &mut proc_mod::Command,
     timeout: Duration,
@@ -939,7 +943,7 @@ mod tests {
         assert!(error.contains("<redacted>"), "{error}");
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     #[test]
     fn claude_code_keychain_command_timeout_returns_without_waiting_forever() {
         let start = Instant::now();
