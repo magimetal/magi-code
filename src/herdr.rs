@@ -2,6 +2,7 @@ use crate::config::HerdrSettings;
 use serde::Serialize;
 use std::{
     ffi::{OsStr, OsString},
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -14,6 +15,9 @@ const SOURCE: &str = "custom:magi-code";
 const AGENT: &str = "magi-code";
 const DEFAULT_SOCKET_RELATIVE: &str = ".config/herdr/herdr.sock";
 static NEXT_REPORT_ID: AtomicU64 = AtomicU64::new(1);
+// Sequence values describe report generation order inside this process. Herdr transport is
+// best-effort and opens one socket connection per report, so receivers must not treat seq as a
+// sender-side delivery-order guarantee.
 static NEXT_REPORT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -31,7 +35,7 @@ pub(crate) struct HerdrReporter {
 }
 
 trait HerdrTransport: Send + Sync {
-    fn write_line(&self, socket_path: &Path, line: &str);
+    fn write_line(&self, socket_path: &Path, line: &str) -> io::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,8 +49,9 @@ struct RecordingHerdrTransport {
 
 #[cfg(test)]
 impl HerdrTransport for RecordingHerdrTransport {
-    fn write_line(&self, _socket_path: &Path, line: &str) {
+    fn write_line(&self, _socket_path: &Path, line: &str) -> io::Result<()> {
         self.lines.lock().unwrap().push(line.to_string());
+        Ok(())
     }
 }
 
@@ -106,7 +111,9 @@ impl HerdrReporter {
     pub(crate) fn report(&self, state: HerdrAgentState, custom_status: &str, message: &str) {
         let seq = NEXT_REPORT_SEQ.fetch_add(1, Ordering::Relaxed);
         if let Ok(line) = report_agent_line(&self.pane_id, state, custom_status, message, seq) {
-            self.transport.write_line(&self.socket_path, &line);
+            // Herdr status is observability only. Dropped/unavailable sockets must never fail the
+            // active agent turn; receivers can use seq to sort generated reports if delivery races.
+            let _ = self.transport.write_line(&self.socket_path, &line);
         }
     }
 
@@ -252,24 +259,25 @@ impl HerdrEnv for RealEnv {
 }
 
 impl HerdrTransport for UnixSocketTransport {
-    fn write_line(&self, socket_path: &Path, line: &str) {
-        write_line_to_socket(socket_path, line);
+    fn write_line(&self, socket_path: &Path, line: &str) -> io::Result<()> {
+        write_line_to_socket(socket_path, line)
     }
 }
 
 #[cfg(unix)]
-fn write_line_to_socket(socket_path: &Path, line: &str) {
+fn write_line_to_socket(socket_path: &Path, line: &str) -> io::Result<()> {
     use std::{io::Write, os::unix::net::UnixStream};
 
-    if let Ok(mut stream) = UnixStream::connect(socket_path) {
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
-        let _ = stream.write_all(line.as_bytes());
-        let _ = stream.flush();
-    }
+    let mut stream = UnixStream::connect(socket_path)?;
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+    stream.write_all(line.as_bytes())?;
+    stream.flush()
 }
 
 #[cfg(not(unix))]
-fn write_line_to_socket(_socket_path: &Path, _line: &str) {}
+fn write_line_to_socket(_socket_path: &Path, _line: &str) -> io::Result<()> {
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -301,8 +309,17 @@ mod tests {
     }
 
     impl HerdrTransport for RecordingTransport {
-        fn write_line(&self, _socket_path: &Path, line: &str) {
+        fn write_line(&self, _socket_path: &Path, line: &str) -> io::Result<()> {
             self.lines.lock().unwrap().push(line.to_string());
+            Ok(())
+        }
+    }
+
+    struct FailingTransport;
+
+    impl HerdrTransport for FailingTransport {
+        fn write_line(&self, _socket_path: &Path, _line: &str) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::NotFound, "herdr unavailable"))
         }
     }
 
@@ -459,5 +476,16 @@ mod tests {
             value["params"]["message"],
             "magi-code: running badtoolnamewithspaces"
         );
+    }
+
+    #[test]
+    fn herdr_transport_failure_is_best_effort() {
+        let reporter = HerdrReporter::new_with_transport(
+            "pane-1".to_string(),
+            PathBuf::from("/tmp/missing-herdr.sock"),
+            Arc::new(FailingTransport),
+        );
+
+        reporter.report_thinking();
     }
 }
