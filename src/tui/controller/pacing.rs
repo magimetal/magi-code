@@ -12,19 +12,17 @@ pub(crate) fn prompt_cursor_blink_due(
 pub(crate) fn next_ui_timer_timeout(
     state: &state::MissionControlState,
     last_blink: Instant,
+    last_footer_git_branch_refresh: Instant,
     now: Instant,
 ) -> Option<Duration> {
-    let mut next_due: Option<Instant> = None;
+    let mut next_due = last_footer_git_branch_refresh + FOOTER_GIT_BRANCH_REFRESH_INTERVAL;
     if state.is_prompt_focused() && state.input.is_empty() {
-        next_due = Some(last_blink + PROMPT_CURSOR_BLINK_INTERVAL);
+        next_due = next_due.min(last_blink + PROMPT_CURSOR_BLINK_INTERVAL);
     }
     if let Some(toast) = &state.toast {
-        next_due = Some(match next_due {
-            Some(current) => current.min(toast.expires_at()),
-            None => toast.expires_at(),
-        });
+        next_due = next_due.min(toast.expires_at());
     }
-    next_due.map(|due| due.saturating_duration_since(now))
+    Some(next_due.saturating_duration_since(now))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

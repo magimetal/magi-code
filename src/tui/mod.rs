@@ -38,7 +38,8 @@ use self::{
     },
     sessions::commands::{
         apply_footer_context, execute_new_session_command, execute_prune_sessions_command,
-        execute_switch_session_command, load_session_preview, session_picker_rows,
+        execute_switch_session_command, load_session_preview, refresh_footer_git_branch,
+        session_picker_rows,
     },
     worker::{
         WorkerFinalEvent, WorkerOutcomeState, WorkerState, apply_worker_final_event,
@@ -134,6 +135,7 @@ pub(crate) enum TuiEvent {
 
 const CRITICAL_EVENT_TIMEOUT: Duration = Duration::from_millis(250);
 const PROMPT_CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
+const FOOTER_GIT_BRANCH_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(crate) const INLINE_SEPARATOR_CHAR: char = '•';
 pub(crate) const PADDED_INLINE_SEPARATOR: &str = " • ";

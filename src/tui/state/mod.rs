@@ -147,6 +147,7 @@ pub(crate) struct MissionControlState {
 
     // focus, cursor, and viewport state
     pub(crate) focus_pane: TuiFocusPane,
+    pub(crate) last_key_event_at: Option<Instant>,
     pub(crate) last_standalone_ctrl: Option<Instant>,
     pub(crate) ignore_next_standalone_ctrl_release: bool,
     pub(crate) prompt_cursor_visible: bool,

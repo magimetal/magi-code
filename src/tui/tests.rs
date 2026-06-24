@@ -910,20 +910,23 @@ fn next_ui_timer_timeout_uses_cursor_blink_due_time() {
     let last_blink = now - Duration::from_millis(200);
 
     assert_eq!(
-        next_ui_timer_timeout(&state, last_blink, now),
+        next_ui_timer_timeout(&state, last_blink, now, now),
         Some(PROMPT_CURSOR_BLINK_INTERVAL - Duration::from_millis(200))
     );
 }
 
 #[test]
-fn next_ui_timer_timeout_is_none_for_static_non_prompt_ui() {
+fn next_ui_timer_timeout_uses_footer_git_branch_refresh_due_time() {
     let state = state::MissionControlState {
         focus_pane: state::TuiFocusPane::Transcript,
         ..Default::default()
     };
     let now = Instant::now();
 
-    assert_eq!(next_ui_timer_timeout(&state, now, now), None);
+    assert_eq!(
+        next_ui_timer_timeout(&state, now, now, now),
+        Some(FOOTER_GIT_BRANCH_REFRESH_INTERVAL)
+    );
 }
 
 #[test]

@@ -11,12 +11,19 @@ use std::{
 };
 
 const PROVIDER_STREAM_MAX_ATTEMPTS: usize = 3;
+const RATE_LIMIT_RETRY_BACKOFFS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+];
+const RATE_LIMIT_MAX_ATTEMPTS: usize = RATE_LIMIT_RETRY_BACKOFFS.len() + 1;
 
 #[cfg(not(test))]
 pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(test)]
 pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_millis(10);
 
+#[derive(Debug)]
 pub(super) struct StreamAttemptError {
     pub(super) error: anyhow::Error,
     pub(super) made_semantic_progress: bool,
@@ -108,9 +115,34 @@ fn stream_with_transport_attempt_result_with_parser<
     parser: P,
     on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
 ) -> Result<(), StreamAttemptError> {
+    let mut sleep = sleep_cancellable;
+    stream_with_transport_attempt_result_with_parser_and_sleep::<T, P, _>(
+        transport,
+        http_request,
+        cancellation,
+        semantic_progress_timeout,
+        parser,
+        on_event,
+        &mut sleep,
+    )
+}
+
+fn stream_with_transport_attempt_result_with_parser_and_sleep<
+    T: HttpTransport,
+    P: ProviderStreamParser + Default,
+    S: FnMut(Duration, &AgentCancellation) -> anyhow::Result<()>,
+>(
+    transport: &T,
+    http_request: HttpRequest,
+    cancellation: &AgentCancellation,
+    semantic_progress_timeout: Duration,
+    parser: P,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    sleep: &mut S,
+) -> Result<(), StreamAttemptError> {
     let mut last_retryable_error = None;
     let mut first_attempt_parser = Some(parser);
-    for attempt in 1..=PROVIDER_STREAM_MAX_ATTEMPTS {
+    for attempt in 1..=RATE_LIMIT_MAX_ATTEMPTS {
         if let Err(error) = cancellation.check() {
             return Err(StreamAttemptError {
                 error,
@@ -129,29 +161,25 @@ fn stream_with_transport_attempt_result_with_parser<
             Ok(()) => return Ok(()),
             Err(attempt_error)
                 if !attempt_error.made_semantic_progress
-                    && retryable_provider_error(&attempt_error.error)
-                    && attempt < PROVIDER_STREAM_MAX_ATTEMPTS =>
+                    && retryable_provider_error(&attempt_error.error) =>
             {
+                let Some(backoff) = provider_retry_backoff_for(&attempt_error.error, attempt)
+                else {
+                    let error = attempt_error.error;
+                    return Err(StreamAttemptError {
+                        error: anyhow::anyhow!(
+                            "provider request failed after {attempt} attempts: {error}"
+                        ),
+                        made_semantic_progress: false,
+                    });
+                };
                 last_retryable_error = Some(attempt_error.error);
-                if let Err(error) = sleep_cancellable(provider_retry_backoff(attempt), cancellation)
-                {
+                if let Err(error) = sleep(backoff, cancellation) {
                     return Err(StreamAttemptError {
                         error,
                         made_semantic_progress: false,
                     });
                 }
-            }
-            Err(attempt_error)
-                if !attempt_error.made_semantic_progress
-                    && retryable_provider_error(&attempt_error.error) =>
-            {
-                let error = attempt_error.error;
-                return Err(StreamAttemptError {
-                    error: anyhow::anyhow!(
-                        "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
-                    ),
-                    made_semantic_progress: false,
-                });
             }
             Err(attempt_error) => return Err(attempt_error),
         }
@@ -161,7 +189,7 @@ fn stream_with_transport_attempt_result_with_parser<
         .unwrap_or_else(|| "unknown provider retry failure".to_string());
     Err(StreamAttemptError {
         error: anyhow::anyhow!(
-            "provider request failed after {PROVIDER_STREAM_MAX_ATTEMPTS} attempts: {error}"
+            "provider request failed after {RATE_LIMIT_MAX_ATTEMPTS} attempts: {error}"
         ),
         made_semantic_progress: false,
     })
@@ -269,6 +297,25 @@ pub(super) fn sleep_cancellable(
     }
 }
 
+fn provider_retry_backoff_for(error: &anyhow::Error, attempt: usize) -> Option<Duration> {
+    if !retryable_provider_error(error) {
+        return None;
+    }
+    if is_rate_limited(error) {
+        return RATE_LIMIT_RETRY_BACKOFFS
+            .get(attempt.checked_sub(1)?)
+            .copied();
+    }
+    (attempt < PROVIDER_STREAM_MAX_ATTEMPTS).then(|| provider_retry_backoff(attempt))
+}
+
+fn is_rate_limited(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ProviderError>()
+        .and_then(ProviderError::http_status_code)
+        == Some(429)
+}
+
 static RETRY_JITTER_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn provider_retry_backoff(attempt: usize) -> Duration {
@@ -289,9 +336,9 @@ mod tests {
     use crate::providers::stream::StreamParseOutcome;
     use serde_json::Value;
     use std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, VecDeque},
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
     };
@@ -391,6 +438,54 @@ mod tests {
         }
     }
 
+    enum ScriptStep {
+        RateLimit,
+        Done,
+    }
+
+    struct ScriptedTransport {
+        steps: Mutex<VecDeque<ScriptStep>>,
+        attempts: Arc<Mutex<usize>>,
+    }
+
+    impl ScriptedTransport {
+        fn new(steps: Vec<ScriptStep>) -> Self {
+            Self {
+                steps: Mutex::new(steps.into()),
+                attempts: Arc::new(Mutex::new(0)),
+            }
+        }
+
+        fn attempts_handle(&self) -> Arc<Mutex<usize>> {
+            Arc::clone(&self.attempts)
+        }
+    }
+
+    impl HttpTransport for ScriptedTransport {
+        fn stream_json(
+            &self,
+            request: HttpRequest,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            // ponytail: test transport delegates cancellable path; cancellation ceiling is before scripted step.
+            self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
+        }
+
+        fn stream_json_cancellable(
+            &self,
+            _request: HttpRequest,
+            cancellation: &AgentCancellation,
+            on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            cancellation.check()?;
+            *self.attempts.lock().unwrap() += 1;
+            match self.steps.lock().unwrap().pop_front().unwrap() {
+                ScriptStep::RateLimit => Err(rate_limit_error()),
+                ScriptStep::Done => on_chunk("data: [DONE]\n\n"),
+            }
+        }
+    }
+
     struct SingleChunkTransport;
 
     impl HttpTransport for SingleChunkTransport {
@@ -447,6 +542,138 @@ mod tests {
             headers: BTreeMap::new(),
             body: Value::Null,
         }
+    }
+
+    fn rate_limit_error() -> anyhow::Error {
+        ProviderError::http_status(429, "rate limit").into()
+    }
+
+    fn status_error(status: u16) -> anyhow::Error {
+        ProviderError::http_status(status, format!("http {status}")).into()
+    }
+
+    #[test]
+    fn rate_limit_retry_backoff_uses_progressive_schedule() {
+        assert_eq!(
+            provider_retry_backoff_for(&rate_limit_error(), 1),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(
+            provider_retry_backoff_for(&rate_limit_error(), 2),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            provider_retry_backoff_for(&rate_limit_error(), 3),
+            Some(Duration::from_secs(20))
+        );
+        assert_eq!(provider_retry_backoff_for(&rate_limit_error(), 4), None);
+    }
+
+    #[test]
+    fn non_rate_limit_retry_backoff_preserves_existing_schedule() {
+        for attempt in [1, 2] {
+            let backoff = provider_retry_backoff_for(&status_error(503), attempt).unwrap();
+            let range = if attempt == 1 {
+                Duration::from_millis(200)..=Duration::from_millis(300)
+            } else {
+                Duration::from_millis(600)..=Duration::from_millis(900)
+            };
+            assert!(range.contains(&backoff), "{backoff:?}");
+        }
+        assert_eq!(provider_retry_backoff_for(&status_error(503), 3), None);
+    }
+
+    #[test]
+    fn non_retryable_status_has_no_retry_backoff() {
+        assert_eq!(provider_retry_backoff_for(&status_error(401), 1), None);
+    }
+
+    #[test]
+    fn rate_limit_retries_three_times_with_progressive_backoff_before_success() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::RateLimit,
+            ScriptStep::RateLimit,
+            ScriptStep::RateLimit,
+            ScriptStep::Done,
+        ]);
+        let attempts = transport.attempts_handle();
+        let mut sleeps = Vec::new();
+        let mut events = Vec::new();
+
+        stream_with_transport_attempt_result_with_parser_and_sleep::<
+            ScriptedTransport,
+            crate::providers::stream::StreamParser,
+            _,
+        >(
+            &transport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            crate::providers::stream::StreamParser::default(),
+            &mut |event| {
+                events.push(event);
+                Ok(())
+            },
+            &mut |duration, _| {
+                sleeps.push(duration);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(*attempts.lock().unwrap(), 4);
+        assert_eq!(
+            sleeps,
+            vec![
+                Duration::from_secs(2),
+                Duration::from_secs(10),
+                Duration::from_secs(20)
+            ]
+        );
+        assert_eq!(events, vec![ProviderEvent::Done]);
+    }
+
+    #[test]
+    fn rate_limit_failure_stops_after_three_retries() {
+        let transport = ScriptedTransport::new(vec![
+            ScriptStep::RateLimit,
+            ScriptStep::RateLimit,
+            ScriptStep::RateLimit,
+            ScriptStep::RateLimit,
+        ]);
+        let attempts = transport.attempts_handle();
+        let mut sleeps = Vec::new();
+
+        let error = stream_with_transport_attempt_result_with_parser_and_sleep::<
+            ScriptedTransport,
+            crate::providers::stream::StreamParser,
+            _,
+        >(
+            &transport,
+            request(),
+            &AgentCancellation::default(),
+            PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+            crate::providers::stream::StreamParser::default(),
+            &mut |_| Ok(()),
+            &mut |duration, _| {
+                sleeps.push(duration);
+                Ok(())
+            },
+        )
+        .unwrap_err()
+        .error
+        .to_string();
+
+        assert_eq!(*attempts.lock().unwrap(), 4);
+        assert_eq!(
+            sleeps,
+            vec![
+                Duration::from_secs(2),
+                Duration::from_secs(10),
+                Duration::from_secs(20)
+            ]
+        );
+        assert!(error.contains("after 4 attempts"), "{error}");
     }
 
     #[test]
