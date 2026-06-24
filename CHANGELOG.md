@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added `context.model_overrides` per-provider/model context budget overrides, applied after cached catalog windows for normal runs and `/compact` checks.
+- Added EvalForge upload wiring for the eval harness, including the `eval-core` 0.4 upgrade, shared `--upload-project-id` CLI option for single and matrix runs, and README guidance for `EVALFORGE_API_KEY` usage.
 
 ## [0.40.2] - 2026-06-24
 

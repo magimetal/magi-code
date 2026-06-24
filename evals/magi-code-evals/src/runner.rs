@@ -5,6 +5,7 @@ use eval_core::{Agent, EvalError, RunMeta, run_suite_with_meta};
 
 use crate::agent::MagiCodeAgent;
 use crate::cases::{MagiCodeEvalCase, load_eval_cases};
+use crate::upload::apply_upload_config;
 
 #[derive(Clone, Debug)]
 pub struct RunnerConfig {
@@ -13,6 +14,7 @@ pub struct RunnerConfig {
     pub cases_dir: PathBuf,
     pub report_path: PathBuf,
     pub results_dir: Option<PathBuf>,
+    pub upload_project_id: Option<String>,
     pub temperature: f32,
 }
 
@@ -29,6 +31,7 @@ impl RunnerConfig {
             cases_dir: cases_dir.into(),
             report_path: report_path.into(),
             results_dir: None,
+            upload_project_id: None,
             temperature: 0.0,
         }
     }
@@ -72,10 +75,16 @@ fn run_cases_with_agent_and_prompt(
     let meta = RunMeta::new(config.temperature, label.clone(), system_prompt);
     let meta = match &config.results_dir {
         Some(results_dir) => meta
-            .persist_to(results_dir, label)
+            .persist_to(results_dir, label.clone())
             .cases_dir(config.cases_dir.to_string_lossy().into_owned()),
         None => meta,
     };
+    let meta = apply_upload_config(
+        meta,
+        config.upload_project_id.as_deref(),
+        &label,
+        &config.cases_dir,
+    );
     let report = run_suite_with_meta(agent, cases, meta);
     write_report(&config.report_path, &report.to_string())?;
     Ok(RunnerSummary {
@@ -155,6 +164,18 @@ mod tests {
         assert_eq!(transcript[0]["role"], "user");
         assert_eq!(transcript[1]["role"], "assistant");
         assert!(transcript.iter().all(|entry| entry["role"] != "system"));
+    }
+
+    #[test]
+    fn runner_meta_upload_stays_disabled_without_project_id() {
+        let meta = apply_upload_config(
+            RunMeta::new(0.0, "synthetic/read-agent", "synthetic system prompt"),
+            None,
+            "synthetic/read-agent",
+            Path::new("cases/read"),
+        );
+
+        assert!(meta.upload.is_none());
     }
 
     struct SyntheticReadAgent;

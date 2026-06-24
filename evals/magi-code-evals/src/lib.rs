@@ -6,6 +6,7 @@ pub mod matrix;
 pub mod mock_exa;
 pub mod providers;
 pub mod runner;
+mod upload;
 
 pub use agent::MagiCodeAgent;
 pub use error::{EvalHarnessError, Result};
