@@ -9,6 +9,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fixed Rust audit findings by bounding streaming redactor buffering, limiting custom-provider model catalog discovery concurrency, and returning promptly from disconnected manual OAuth login fallback.
+- Fixed redaction gaps in unknown-tool scalar argument display and update-check diagnostics so assigned sensitive values and case variants are sanitized before display.
+- Clarified and hardened Herdr reporting as best-effort observability: socket write failures are explicitly ignored, sequence values document generation order rather than delivery order, and the intentional public crate API surface remains non-breaking.
 
 ## [0.40.1] - 2026-06-23
 
