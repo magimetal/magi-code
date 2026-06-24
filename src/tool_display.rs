@@ -567,7 +567,11 @@ fn append_safe_scalar_arguments(lines: &mut Vec<String>, args: &Value) {
             continue;
         }
         match value {
-            Value::String(text) => lines.push(format!("{}: {text}", key.to_uppercase())),
+            Value::String(text) => lines.push(format!(
+                "{}: {}",
+                key.to_uppercase(),
+                redact_sensitive_text(text)
+            )),
             Value::Bool(value) => lines.push(format!("{}: {value}", key.to_uppercase())),
             Value::Number(value) => lines.push(format!("{}: {value}", key.to_uppercase())),
             _ => {}
@@ -1636,6 +1640,24 @@ mod tests {
         assert!(block.contains("<redacted>"));
         assert!(!block.contains("sk-liveSecret"));
         assert!(!block.contains("sk-resultSecret"));
+    }
+
+    #[test]
+    fn unknown_tool_metadata_redacts_secret_like_values_under_safe_scalar_keys() {
+        let secret = "sk-safeScalarSecret123456";
+        let block = format_tool_block(
+            &call(
+                "custom_tool",
+                json!({"path":"safe.txt","note":secret,"enabled":true,"count":3}),
+            ),
+            &result("custom_tool", true, "ok", json!({})),
+        );
+
+        assert!(block.contains("PATH: safe.txt"), "{block}");
+        assert!(block.contains("NOTE: <redacted>"), "{block}");
+        assert!(block.contains("ENABLED: true"), "{block}");
+        assert!(block.contains("COUNT: 3"), "{block}");
+        assert!(!block.contains(secret), "{block}");
     }
 
     #[test]
