@@ -292,7 +292,8 @@ fn handle_paste_inner(
     autocomplete_candidates: &[AutocompleteCandidate],
 ) -> InputAction {
     if prompt_accepts_paste(state) && !text.is_empty() {
-        state.insert_prompt_str(text, viewport.visible_rows, viewport.wrap_width);
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        state.insert_prompt_str(&normalized, viewport.visible_rows, viewport.wrap_width);
         refresh_autocomplete_after_key(state, autocomplete_candidates);
     }
     InputAction::None
@@ -2876,6 +2877,27 @@ mod tests {
         ));
         assert_eq!(state.input, "alpha\nbeta\ngammaomega");
         assert_eq!(state.prompt_cursor, "alpha\nbeta\ngamma".len());
+    }
+
+    #[test]
+    fn prompt_paste_normalizes_windows_newlines() {
+        for (pasted, expected) in [
+            ("a\r\nb", "a\nb"),
+            ("a\rb", "a\nb"),
+            ("a\r\n\r\nb", "a\n\nb"),
+        ] {
+            let mut state = MissionControlState {
+                focus_pane: crate::tui::state::TuiFocusPane::Prompt,
+                ..Default::default()
+            };
+
+            assert_eq!(
+                handle_paste_with_viewport(pasted, &mut state, None, &[]),
+                InputAction::None
+            );
+            assert_eq!(state.input, expected);
+            assert_eq!(state.prompt_cursor, expected.len());
+        }
     }
 
     #[test]
