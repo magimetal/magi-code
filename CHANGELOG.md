@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed redaction gaps in unknown-tool scalar argument display and update-check diagnostics so assigned sensitive values and case variants are sanitized before display.
+
 ## [0.40.1] - 2026-06-23
 
 ### Fixed
