@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Clarified and hardened Herdr reporting as best-effort observability: socket write failures are explicitly ignored, sequence values document generation order rather than delivery order, and the intentional public crate API surface remains non-breaking.
+
 ## [0.40.1] - 2026-06-23
 
 ### Fixed
