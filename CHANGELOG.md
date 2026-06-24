@@ -8,6 +8,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Fixed stale session/config lock recovery with a recovery guard so concurrent stale cleanup does not delete a newly acquired replacement lock.
+- Fixed default atomic writes on Unix to preserve existing target file permissions when no explicit mode is provided.
+- Fixed updater diagnostics so launch failures include actionable Cargo/PATH guidance without retaining unsanitized runner errors in error chains, while keeping detached Windows update messaging intact.
+- Cached updater redaction regexes instead of recompiling them for each sanitizer call.
+- Verified the accepted `syntect` -> `bincode` RustSec advisory policy remains narrowly scoped to `RUSTSEC-2025-0141`.
 - Fixed compaction to build provider requests and checkpoint cutoffs from one bounded session snapshot, preserving events appended while summary generation is running.
 - Fixed context-cache file fingerprints to use SHA-256 content digests instead of 64-bit stable hashes.
 - Fixed Rust audit findings by bounding streaming redactor buffering, limiting custom-provider model catalog discovery concurrency, and returning promptly from disconnected manual OAuth login fallback.
