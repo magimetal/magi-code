@@ -116,6 +116,7 @@ fn apply_cached_context_window_if_eligible(
     ) {
         context_budget.max_tokens = context_window;
     }
+    context_budget.apply_model_override(&selection.provider, &selection.model);
 }
 
 fn custom_provider_from_config<T>(
@@ -584,6 +585,7 @@ mod primary_agent_tests {
     use super::*;
     use crate::{
         config::{McPaths, ProviderCredential},
+        context::ContextBudgetOverride,
         instructions::InstructionFile,
         model_catalog::ModelCatalogEntry,
         skills::SkillDiscovery,
@@ -726,6 +728,73 @@ mod primary_agent_tests {
             ..ContextBudget::default()
         };
         apply_cached_context_window_if_eligible(&mut budget, &config, &unsupported, None);
+        assert_eq!(budget.max_tokens, 10);
+    }
+
+    #[test]
+    fn model_context_override_wins_after_cached_window_for_provider_runs() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            OPENAI_CODEX_PROVIDER,
+            "gpt-test",
+        );
+        let mut entry = ModelCatalogEntry::new_codex("gpt-test");
+        entry.context_window = Some(196_000);
+        crate::model_catalog::write_catalog_cache(&config.paths, OPENAI_CODEX_PROVIDER, &[entry])
+            .unwrap();
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-test".to_string(),
+        };
+        let mut budget = ContextBudget {
+            max_tokens: 10,
+            reserve_tokens: 2,
+            keep_recent_tokens: 3,
+            model_overrides: BTreeMap::from([(
+                "openai-codex/gpt-test".to_string(),
+                ContextBudgetOverride {
+                    max_tokens: Some(400_000),
+                    reserve_tokens: Some(32_000),
+                    keep_recent_tokens: Some(50_000),
+                },
+            )]),
+            ..ContextBudget::default()
+        };
+
+        apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
+
+        assert_eq!(budget.max_tokens, 400_000);
+        assert_eq!(budget.reserve_tokens, 32_000);
+        assert_eq!(budget.keep_recent_tokens, 50_000);
+    }
+
+    #[test]
+    fn model_context_override_requires_exact_provider_model_match() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = base_config(
+            McPaths::from_root(temp.path().join("mc")),
+            OPENAI_CODEX_PROVIDER,
+            "gpt-other",
+        );
+        let selection = ProviderSelection {
+            provider: OPENAI_CODEX_PROVIDER.to_string(),
+            model: "gpt-other".to_string(),
+        };
+        let mut budget = ContextBudget {
+            max_tokens: 10,
+            model_overrides: BTreeMap::from([(
+                "openai-codex/gpt-test".to_string(),
+                ContextBudgetOverride {
+                    max_tokens: Some(400_000),
+                    ..ContextBudgetOverride::default()
+                },
+            )]),
+            ..ContextBudget::default()
+        };
+
+        apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
+
         assert_eq!(budget.max_tokens, 10);
     }
 

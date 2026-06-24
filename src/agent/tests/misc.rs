@@ -65,6 +65,7 @@ fn provider_reasoning_tokens_reach_output_usage_event() {
             max_tokens: 8_000,
             reserve_tokens: 0,
             keep_recent_tokens: 0,
+            ..ContextBudget::default()
         },
     );
     let mut sink = CapturingOutputSink::default();

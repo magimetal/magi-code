@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::{
     output::ContextUsageSource,
     providers::{ChatMessage, ProviderConversationItem, ProviderRequest, Usage},
@@ -15,6 +17,18 @@ pub struct ContextBudget {
     pub reserve_tokens: usize,
     #[serde(default = "default_keep_recent_tokens")]
     pub keep_recent_tokens: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_overrides: BTreeMap<String, ContextBudgetOverride>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ContextBudgetOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_recent_tokens: Option<usize>,
 }
 
 impl Default for ContextBudget {
@@ -24,6 +38,7 @@ impl Default for ContextBudget {
             max_tokens: default_max_tokens(),
             reserve_tokens: default_reserve_tokens(),
             keep_recent_tokens: default_keep_recent_tokens(),
+            model_overrides: BTreeMap::new(),
         }
     }
 }
@@ -41,9 +56,33 @@ fn default_keep_recent_tokens() -> usize {
     20_000
 }
 
+impl ContextBudgetOverride {
+    pub fn is_empty(&self) -> bool {
+        self.max_tokens.is_none()
+            && self.reserve_tokens.is_none()
+            && self.keep_recent_tokens.is_none()
+    }
+}
+
 impl ContextBudget {
     pub fn threshold_tokens(&self) -> usize {
         self.max_tokens.saturating_sub(self.reserve_tokens)
+    }
+
+    pub fn apply_model_override(&mut self, provider: &str, model: &str) {
+        let key = format!("{provider}/{model}");
+        let Some(model_override) = self.model_overrides.get(&key) else {
+            return;
+        };
+        if let Some(max_tokens) = model_override.max_tokens {
+            self.max_tokens = max_tokens;
+        }
+        if let Some(reserve_tokens) = model_override.reserve_tokens {
+            self.reserve_tokens = reserve_tokens;
+        }
+        if let Some(keep_recent_tokens) = model_override.keep_recent_tokens {
+            self.keep_recent_tokens = keep_recent_tokens;
+        }
     }
 }
 

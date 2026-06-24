@@ -1695,16 +1695,9 @@ impl MissionControlApp {
                     self.config.thinking_level,
                     ui_state.thinking_levels.clone(),
                 );
-                let context_window = crate::model_catalog::cached_model_context_window(
-                    &self.config.paths,
-                    &provider,
-                    &model,
-                )
-                .unwrap_or_else(|| {
-                    crate::config::load_context_budget(&self.config)
-                        .map(|budget| budget.max_tokens)
-                        .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens)
-                });
+                let context_window = crate::config::load_context_budget(&self.config)
+                    .map(|budget| budget.max_tokens)
+                    .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens);
                 ui_state.update_context_window(context_window);
                 ui_state.status = format!("model switched to {provider}/{model}");
                 if let Some(notice) = notice {

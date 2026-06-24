@@ -154,6 +154,7 @@ fn context_budget_checks_effective_injected_prompt() {
             max_tokens: 10,
             reserve_tokens: 0,
             keep_recent_tokens: 0,
+            ..ContextBudget::default()
         }),
     );
 

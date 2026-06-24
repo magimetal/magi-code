@@ -274,7 +274,20 @@ pub fn clear_provider_auth(config: &EffectiveConfig) -> anyhow::Result<Auth> {
 pub fn load_context_budget(
     config: &EffectiveConfig,
 ) -> anyhow::Result<crate::context::ContextBudget> {
-    Ok(read_settings(&config.paths)?.context.unwrap_or_default())
+    let settings = read_settings(&config.paths)?;
+    let mut budget = settings.context.unwrap_or_default();
+    let provider = config.provider_id();
+    let model = config
+        .model
+        .as_deref()
+        .unwrap_or_else(|| crate::providers::default_model_for_provider(provider));
+    if let Some(context_window) =
+        crate::model_catalog::cached_model_context_window(&config.paths, provider, model)
+    {
+        budget.max_tokens = context_window;
+    }
+    budget.apply_model_override(provider, model);
+    Ok(budget)
 }
 
 #[cfg(test)]

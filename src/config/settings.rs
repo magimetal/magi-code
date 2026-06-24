@@ -194,7 +194,38 @@ impl std::fmt::Debug for McpHttpServerConfig {
 
 pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
+    validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
+    Ok(())
+}
+
+fn validate_context_model_overrides(
+    context: Option<&crate::context::ContextBudget>,
+) -> anyhow::Result<()> {
+    let Some(context) = context else {
+        return Ok(());
+    };
+    for (key, model_override) in &context.model_overrides {
+        let Some((provider, model)) = key.split_once('/') else {
+            anyhow::bail!("context.model_overrides key '{key}' must use provider/model");
+        };
+        if provider.is_empty() || model.is_empty() {
+            anyhow::bail!("context.model_overrides key '{key}' must use non-empty provider/model");
+        }
+        if key
+            .chars()
+            .any(|ch| ch.is_ascii_whitespace() || ch.is_ascii_control())
+        {
+            anyhow::bail!(
+                "context.model_overrides key '{key}' must not contain ASCII whitespace or control characters"
+            );
+        }
+        if model_override.is_empty() {
+            anyhow::bail!(
+                "context.model_overrides.{key} must set at least one of max_tokens, reserve_tokens, or keep_recent_tokens"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1391,6 +1422,45 @@ mod tests {
         assert!(error.contains("userinfo"), "{error}");
         assert!(!error.contains("password"), "{error}");
         assert_eq!(fs::read_to_string(&paths.settings_file).unwrap(), before);
+    }
+
+    #[test]
+    fn context_model_overrides_parse_serialize_and_validate_keys() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"context":{"max_tokens":128000,"model_overrides":{"openai-codex/gpt-5.5":{"max_tokens":400000,"reserve_tokens":32768},"zai/Qwen/Qwen3":{"keep_recent_tokens":50000}}}}"#,
+        )
+        .unwrap();
+        let budget = settings.context.as_ref().unwrap();
+        let codex = budget.model_overrides.get("openai-codex/gpt-5.5").unwrap();
+        assert_eq!(codex.max_tokens, Some(400_000));
+        assert_eq!(codex.reserve_tokens, Some(32_768));
+        assert_eq!(codex.keep_recent_tokens, None);
+        assert_eq!(
+            budget
+                .model_overrides
+                .get("zai/Qwen/Qwen3")
+                .unwrap()
+                .keep_recent_tokens,
+            Some(50_000)
+        );
+        let serialized = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            serialized["context"]["model_overrides"]["openai-codex/gpt-5.5"]["max_tokens"],
+            400000
+        );
+
+        for raw in [
+            r#"{"context":{"model_overrides":{"missing-slash":{"max_tokens":1}}}}"#,
+            r#"{"context":{"model_overrides":{"/missing-provider":{"max_tokens":1}}}}"#,
+            r#"{"context":{"model_overrides":{"provider/":{"max_tokens":1}}}}"#,
+            r#"{"context":{"model_overrides":{"provider /model":{"max_tokens":1}}}}"#,
+            r#"{"context":{"model_overrides":{"provider/model":{}}}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Settings>(raw).is_err(),
+                "accepted {raw}"
+            );
+        }
     }
 
     #[test]

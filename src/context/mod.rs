@@ -14,7 +14,8 @@ pub(crate) use replay::{
 #[cfg(test)]
 pub(crate) use tokens::estimate_provider_request_input_tokens;
 pub use tokens::{
-    ContextBudget, estimate_messages_tokens, estimate_text_tokens, usage_input_tokens,
+    ContextBudget, ContextBudgetOverride, estimate_messages_tokens, estimate_text_tokens,
+    usage_input_tokens,
 };
 pub(crate) use tokens::{
     ContextTokenCount, project_provider_conversation_items_tokens,
