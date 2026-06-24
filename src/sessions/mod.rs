@@ -865,7 +865,7 @@ pub(crate) fn latest_valid_compaction_checkpoint(
         if event.kind() != Some(SessionEventKind::Compaction) {
             continue;
         }
-        match validate_compaction_checkpoint(session_id, event, event_index) {
+        match validate_compaction_checkpoint(session_id, event, event_index, events.len()) {
             Ok(checkpoint) => return (Some(checkpoint), diagnostics),
             Err(message) => diagnostics.push(message),
         }
@@ -877,6 +877,7 @@ fn validate_compaction_checkpoint(
     session_id: &str,
     event: &SessionEvent,
     event_index: usize,
+    total_event_count: usize,
 ) -> Result<CompactionCheckpoint, String> {
     if event.session_id != session_id {
         return Err(format!(
@@ -919,6 +920,11 @@ fn validate_compaction_checkpoint(
                 "ignored malformed compaction checkpoint at event_index={event_index}: missing_cutoff_event_count"
             )
         })?;
+    if cutoff_event_count > event_index || cutoff_event_count > total_event_count {
+        return Err(format!(
+            "ignored malformed compaction checkpoint at event_index={event_index}: cutoff_event_count_out_of_bounds"
+        ));
+    }
     Ok(CompactionCheckpoint {
         summary,
         provider,
@@ -1518,7 +1524,7 @@ mod tests {
             "summary with sk-testSecret123456",
             "provider-a",
             "model-a",
-            7,
+            0,
         )
         .unwrap();
 
@@ -1531,7 +1537,7 @@ mod tests {
         );
         assert_eq!(events[0].payload["provider"], "provider-a");
         assert_eq!(events[0].payload["model"], "model-a");
-        assert_eq!(events[0].payload["cutoff_event_count"], 7);
+        assert_eq!(events[0].payload["cutoff_event_count"], 0);
         assert!(
             !events[0].payload["summary"]
                 .to_string()
@@ -1543,7 +1549,7 @@ mod tests {
         let checkpoint = checkpoint.unwrap();
         assert_eq!(checkpoint.provider, "provider-a");
         assert_eq!(checkpoint.model, "model-a");
-        assert_eq!(checkpoint.cutoff_event_count, 7);
+        assert_eq!(checkpoint.cutoff_event_count, 0);
         assert_eq!(checkpoint.event_index, 0);
     }
 
@@ -1575,7 +1581,7 @@ mod tests {
                 "summary":"valid summary",
                 "provider":"p",
                 "model":"m",
-                "cutoff_event_count": 1,
+                "cutoff_event_count": 0,
             }),
         );
         let malformed = SessionEvent::new_kind(

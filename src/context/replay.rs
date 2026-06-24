@@ -61,28 +61,37 @@ pub(crate) fn build_conversation_replay_with_limits(
             replay_diagnostics: Vec::new(),
         });
     };
-    let mut builder = ConversationReplayBuilder::default();
     let tolerant = session.read_events_tolerant_bounded(limits.max_lines, limits.max_bytes)?;
+    let mut replay = build_conversation_replay_from_events(session.id(), &tolerant.events);
+    replay.session_read_diagnostics = tolerant.diagnostics;
+    Ok(replay)
+}
+
+pub(crate) fn build_conversation_replay_from_events(
+    session_id: &str,
+    events: &[SessionEvent],
+) -> ConversationReplay {
+    let mut builder = ConversationReplayBuilder::default();
     let (checkpoint, mut replay_diagnostics) =
-        latest_valid_compaction_checkpoint(session.id(), &tolerant.events);
+        latest_valid_compaction_checkpoint(session_id, events);
     let start_index = checkpoint
         .as_ref()
-        .map(|checkpoint| checkpoint.event_index + 1)
+        .map(|checkpoint| checkpoint.cutoff_event_count)
         .unwrap_or(0);
     if let Some(checkpoint) = checkpoint {
         builder.push_compaction_summary(&checkpoint.summary);
     }
-    for event in tolerant.events.iter().skip(start_index) {
+    for event in events.iter().skip(start_index) {
         builder.push_event(event);
     }
     builder.finish();
     replay_diagnostics.extend(builder.replay_diagnostics);
-    Ok(ConversationReplay {
+    ConversationReplay {
         items: builder.items,
         legacy_lossy_events: builder.legacy_lossy_events,
-        session_read_diagnostics: tolerant.diagnostics,
+        session_read_diagnostics: Vec::new(),
         replay_diagnostics,
-    })
+    }
 }
 
 #[derive(Default)]

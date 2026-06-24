@@ -1445,6 +1445,48 @@ fn conversation_replay_uses_latest_valid_compaction_as_hard_boundary() {
 }
 
 #[test]
+fn conversation_replay_uses_compaction_cutoff_not_checkpoint_index() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"RAW_BEFORE_CUTOFF"}),
+    );
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"CONCURRENT_AFTER_CUTOFF"}),
+    );
+    crate::sessions::record_session_compaction(
+        &session,
+        temp.path(),
+        "SUMMARY_CUTOFF",
+        "provider-a",
+        "model-a",
+        1,
+    )
+    .unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"AFTER_CHECKPOINT"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+
+    assert!(material.contains("SUMMARY_CUTOFF"));
+    assert!(material.contains("CONCURRENT_AFTER_CUTOFF"));
+    assert!(material.contains("AFTER_CHECKPOINT"));
+    assert!(!material.contains("RAW_BEFORE_CUTOFF"));
+}
+
+#[test]
 fn conversation_replay_malformed_latest_compaction_falls_back_to_previous_valid() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -1497,6 +1539,61 @@ fn conversation_replay_malformed_latest_compaction_falls_back_to_previous_valid(
             .replay_diagnostics
             .iter()
             .any(|message| message.contains("empty_summary"))
+    );
+}
+
+#[test]
+fn conversation_replay_ignores_compaction_with_cutoff_after_checkpoint_index() {
+    let temp = TempDir::new().unwrap();
+    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+    let session = manager.create().unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"RAW_BEFORE_FIRST"}),
+    );
+    crate::sessions::record_session_compaction(
+        &session,
+        temp.path(),
+        "VALID_SUMMARY",
+        "provider-a",
+        "model-a",
+        1,
+    )
+    .unwrap();
+    let malformed = crate::sessions::SessionEvent::new(
+        "compaction",
+        session.id().to_string(),
+        temp.path().to_path_buf(),
+        json!({
+            "schema_version": 1,
+            "summary":"BAD_SUMMARY",
+            "provider":"provider-a",
+            "model":"model-a",
+            "cutoff_event_count": 99,
+        }),
+    );
+    session.append(&malformed).unwrap();
+    append_test_event(
+        &session,
+        temp.path(),
+        "user_input",
+        json!({"text":"AFTER_BAD"}),
+    );
+
+    let replay = build_conversation_replay(Some(&session)).unwrap();
+    let material = replay_material(&replay);
+
+    assert!(material.contains("VALID_SUMMARY"));
+    assert!(material.contains("AFTER_BAD"));
+    assert!(!material.contains("BAD_SUMMARY"));
+    assert!(!material.contains("RAW_BEFORE_FIRST"));
+    assert!(
+        replay
+            .replay_diagnostics
+            .iter()
+            .any(|message| message.contains("cutoff_event_count_out_of_bounds"))
     );
 }
 
