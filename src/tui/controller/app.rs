@@ -20,6 +20,7 @@ fn should_treat_enter_as_paste_newline(
         && key.code == crossterm::event::KeyCode::Enter
         && key.modifiers == crossterm::event::KeyModifiers::NONE
         && state.is_prompt_focused()
+        && !state.modal_active()
 }
 
 pub(crate) struct MissionControlApp {
@@ -1887,6 +1888,20 @@ mod tests {
             &state,
             &enter_key(),
             now + Duration::from_millis(1),
+            PASTE_BURST_THRESHOLD_MS
+        ));
+    }
+
+    #[test]
+    fn paste_burst_enter_with_active_modal_is_not_newline() {
+        let now = Instant::now();
+        let mut state = state_with_last_key(now);
+        state.open_system_prompt_modal("system prompt".to_string());
+
+        assert!(!should_treat_enter_as_paste_newline(
+            &state,
+            &enter_key(),
+            now,
             PASTE_BURST_THRESHOLD_MS
         ));
     }
