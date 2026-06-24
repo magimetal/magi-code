@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Regenerated hierarchical AGENTS.md knowledge-base docs: added `src/mcp/`, `src/hooks/`, `src/tui/controller/` coverage; updated root, `src/`, and `src/tui/` for new modules and recent refactors.
+
 ### Changed
 
 - Refactored oversized TUI/runtime source files into focused submodules and adjacent test files for maintainability, preserving behavior and public APIs.
@@ -14,6 +18,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added progressive backoff for OpenAI-family 429 rate-limit stream retries before surfacing retry exhaustion.
 - Fixed Mission Control TUI Branch label to periodically refresh the current git branch so it no longer stays stale after an external `git checkout` during an active TUI session.
+- Guarded paste-burst Enter heuristic against active modals to prevent paste-newline detection from interfering with modal navigation.
+- Normalized paste CRLF and detected paste burst for multi-line paste on Windows.
 
 ## [0.40.3] - 2026-06-24
 

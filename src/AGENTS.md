@@ -18,7 +18,10 @@ src/
 ├── tui/                    # Mission Control input/render/event drain only
 ├── rendering/ output.rs    # markdown/code/diff/plain projection and redacted output
 ├── skills/ subagents/      # skill discovery and bounded child-agent execution
-├── commands/ hooks/ shell/ # slash commands, hook runtime, shell helpers
+├── commands/ hooks/ shell/ # slash commands, hook runtime (see hooks/AGENTS.md), shell helpers
+├── mcp/                   # MCP client: stdio/HTTP transports, OAuth, tool routing (see mcp/AGENTS.md)
+├── self_update.rs update_check.rs  # GitHub release check, detached install
+├── herdr.rs               # herd/coordination reporting helpers
 └── instructions/           # runtime instruction discovery/assembly helpers
 ```
 
@@ -35,7 +38,9 @@ src/
 | Prompt inputs | `instructions/`, `skills/`, `subagents/`, `../prompts/` | Discovery/filtering before provider payload. |
 | User-visible rendering | `rendering/`, `output.rs`, `tool_display.rs` | Redaction, previews, terminal/TUI projections. |
 | Mission Control | `tui/` | UI state only; no provider/session ownership. |
-| Hooks/slash commands | `hooks/`, `commands/` | Runtime extension points; preserve payload contracts. |
+| Hooks/slash commands | `hooks/` (child AGENTS.md), `commands/` | Runtime extension points; preserve payload contracts. |
+| MCP servers | `mcp/` (child AGENTS.md) | Stdio/HTTP transports, OAuth PKCE, JSON-RPC, qualified tool routing. |
+| Self-update | `self_update.rs`, `update_check.rs` | GitHub release check, detached cargo install. |
 
 ## CONVENTIONS
 - Runtime stays blocking/synchronous unless ADR changes architecture.

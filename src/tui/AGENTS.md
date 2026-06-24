@@ -12,12 +12,13 @@ src/tui/
 ├── worker.rs          # blocking worker outcome/final-event reconciliation
 ├── git.rs             # Git pane status/diff data and refresh reasons
 ├── transcript.rs      # transcript sanitizing, wrapping, render cache helpers
-├── controller/        # app loop, event drain, pacing, git refresh, input bridge
+├── controller/        # child AGENTS.md; app loop, event drain, pacing, git refresh, input bridge, worker lifecycle
 ├── events/            # delivery/backpressure helpers
 ├── input/             # child AGENTS.md; key/mouse/clipboard/autocomplete/submit
 ├── render/            # child AGENTS.md; Ratatui widgets and pane projection
 ├── screens/           # startup/primary-agent screens
 ├── sessions/          # session picker commands/history previews
+├── transcript_cards/  # transcript card projection: copy mapping, visual lines
 └── state/             # child AGENTS.md; display-only reducers and modal state
 ```
 
@@ -27,9 +28,9 @@ src/tui/
 | TUI entry/lifecycle | `mod.rs`, `terminal.rs` | channel setup, terminal guard, public crate-local seam |
 | Worker completion | `worker.rs` | final event storage, `RunFinished`, cancellation display |
 | Event application | `controller/drain.rs` | output/activity/control events mutate display state |
-| Main loop | `controller/app.rs`, `controller/pacing.rs` | frame cadence, input bridge, redraw decisions |
+| Main loop | `controller/app/mod.rs`, `controller/pacing.rs` | frame cadence, input bridge, redraw decisions; see `controller/AGENTS.md` |
 | Git UI | `git.rs`, `controller/git_refresh.rs` | refresh coalescing, status/diff display data |
-| Text transcript | `transcript.rs`, `transcript_cards.rs` | sanitization, wrapping, activity links |
+| Text transcript | `transcript.rs`, `transcript_cards/` | sanitization, wrapping, activity links |
 | Input details | `input/AGENTS.md` then `input/` | keys, mouse, autocomplete, copy, submit actions |
 | Rendering details | `render/AGENTS.md` then `render/` | panes, modals, header, prompt, transcript, activity |
 | State details | `state/AGENTS.md` then `state/` | display model, modals, caches, selectors |
