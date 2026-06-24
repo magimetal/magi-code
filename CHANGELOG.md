@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Added progressive backoff for OpenAI-family 429 rate-limit stream retries before surfacing retry exhaustion.
 - Fixed Mission Control TUI Branch label to periodically refresh the current git branch so it no longer stays stale after an external `git checkout` during an active TUI session.
 
 ## [0.40.3] - 2026-06-24
