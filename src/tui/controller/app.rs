@@ -1,6 +1,27 @@
 use super::*;
 use crate::agent::{cancellation::is_run_canceled, steering::SteeringRejected};
 
+const PASTE_BURST_THRESHOLD_MS: u128 = 10;
+
+fn should_record_key_event_at(key: &crossterm::event::KeyEvent) -> bool {
+    key.kind != crossterm::event::KeyEventKind::Release
+}
+
+fn should_treat_enter_as_paste_newline(
+    state: &state::MissionControlState,
+    key: &crossterm::event::KeyEvent,
+    now: Instant,
+    threshold_ms: u128,
+) -> bool {
+    state
+        .last_key_event_at
+        .is_some_and(|last| now.duration_since(last).as_millis() < threshold_ms)
+        && key.kind != crossterm::event::KeyEventKind::Release
+        && key.code == crossterm::event::KeyCode::Enter
+        && key.modifiers == crossterm::event::KeyModifiers::NONE
+        && state.is_prompt_focused()
+}
+
 pub(crate) struct MissionControlApp {
     pub(crate) config: EffectiveConfig,
     pub(crate) instructions: Vec<InstructionFile>,
@@ -221,7 +242,30 @@ impl MissionControlApp {
             match input_event {
                 crossterm::event::Event::Key(key) => {
                     let focus_before = state.focus_pane;
+                    let now = Instant::now();
+                    let treat_enter_as_paste_newline = should_treat_enter_as_paste_newline(
+                        &state,
+                        &key,
+                        now,
+                        PASTE_BURST_THRESHOLD_MS,
+                    );
+                    if should_record_key_event_at(&key) {
+                        state.last_key_event_at = Some(now);
+                    }
                     let viewports = viewports::key_viewports(last_area, &state);
+                    if treat_enter_as_paste_newline {
+                        let prompt_viewport = viewports.prompt.unwrap_or(input::PromptViewport {
+                            visible_rows: 1,
+                            wrap_width: 80,
+                        });
+                        state.insert_prompt_char(
+                            '\n',
+                            prompt_viewport.visible_rows.max(1),
+                            prompt_viewport.wrap_width.max(1),
+                        );
+                        redraw_intent.request_immediate();
+                        continue;
+                    }
                     match input::handle_key_with_all_viewports(
                         key,
                         &mut state,
@@ -1755,5 +1799,129 @@ impl MissionControlApp {
                 },
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enter_key() -> crossterm::event::KeyEvent {
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        )
+    }
+
+    fn state_with_last_key(now: Instant) -> state::MissionControlState {
+        state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Prompt,
+            last_key_event_at: Some(now - Duration::from_millis(1)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn paste_burst_bare_enter_while_prompt_focused_is_newline() {
+        let now = Instant::now();
+        let state = state_with_last_key(now);
+
+        assert!(should_treat_enter_as_paste_newline(
+            &state,
+            &enter_key(),
+            now,
+            PASTE_BURST_THRESHOLD_MS
+        ));
+    }
+
+    #[test]
+    fn paste_burst_enter_at_threshold_is_not_newline() {
+        let now = Instant::now();
+        let state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Prompt,
+            last_key_event_at: Some(now - Duration::from_millis(PASTE_BURST_THRESHOLD_MS as u64)),
+            ..Default::default()
+        };
+
+        assert!(!should_treat_enter_as_paste_newline(
+            &state,
+            &enter_key(),
+            now,
+            PASTE_BURST_THRESHOLD_MS
+        ));
+    }
+
+    #[test]
+    fn paste_burst_enter_release_is_not_newline() {
+        let now = Instant::now();
+        let state = state_with_last_key(now);
+        let key = crossterm::event::KeyEvent::new_with_kind(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+            crossterm::event::KeyEventKind::Release,
+        );
+
+        assert!(!should_treat_enter_as_paste_newline(
+            &state,
+            &key,
+            now,
+            PASTE_BURST_THRESHOLD_MS
+        ));
+    }
+
+    #[test]
+    fn release_event_does_not_prime_next_enter_as_paste_burst() {
+        let now = Instant::now();
+        let release_key = crossterm::event::KeyEvent::new_with_kind(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::NONE,
+            crossterm::event::KeyEventKind::Release,
+        );
+        let state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Prompt,
+            last_key_event_at: should_record_key_event_at(&release_key).then_some(now),
+            ..Default::default()
+        };
+
+        assert!(!should_treat_enter_as_paste_newline(
+            &state,
+            &enter_key(),
+            now + Duration::from_millis(1),
+            PASTE_BURST_THRESHOLD_MS
+        ));
+    }
+
+    #[test]
+    fn paste_burst_shift_enter_is_not_newline() {
+        let now = Instant::now();
+        let state = state_with_last_key(now);
+        let key = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::SHIFT,
+        );
+
+        assert!(!should_treat_enter_as_paste_newline(
+            &state,
+            &key,
+            now,
+            PASTE_BURST_THRESHOLD_MS
+        ));
+    }
+
+    #[test]
+    fn paste_burst_enter_outside_prompt_focus_is_not_newline() {
+        let now = Instant::now();
+        let state = state::MissionControlState {
+            focus_pane: state::TuiFocusPane::Transcript,
+            last_key_event_at: Some(now - Duration::from_millis(1)),
+            ..Default::default()
+        };
+
+        assert!(!should_treat_enter_as_paste_newline(
+            &state,
+            &enter_key(),
+            now,
+            PASTE_BURST_THRESHOLD_MS
+        ));
     }
 }
