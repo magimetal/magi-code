@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.40.3] - 2026-06-24
+
 ### Added
 
 - Added `context.model_overrides` per-provider/model context budget overrides, applied after cached catalog windows for normal runs and `/compact` checks.
