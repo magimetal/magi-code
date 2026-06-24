@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
     thread,
@@ -62,10 +62,13 @@ impl CrossProcessFileLock {
 
 #[cfg(unix)]
 fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
-    match read_lock_pid(path) {
+    let Some(observed) = LockSnapshot::read(path)? else {
+        return Ok(true);
+    };
+    match lock_pid_from_contents(&observed.contents) {
         LockPid::Alive => Ok(false),
-        LockPid::Dead => remove_lock_file(path),
-        LockPid::MissingOrCorrupt => steal_lock_if_old_enough(path),
+        LockPid::Dead => remove_lock_file_if_unchanged(path, &observed),
+        LockPid::MissingOrCorrupt => steal_lock_if_old_enough(path, &observed),
     }
 }
 
@@ -75,15 +78,24 @@ fn recover_stale_lock(_path: &Path) -> anyhow::Result<bool> {
 }
 
 #[cfg(unix)]
-fn steal_lock_if_old_enough(path: &Path) -> anyhow::Result<bool> {
-    if !lock_is_older_than(path, STALE_LOCK_MAX_AGE) {
+fn steal_lock_if_old_enough(path: &Path, observed: &LockSnapshot) -> anyhow::Result<bool> {
+    if !observed.is_older_than(STALE_LOCK_MAX_AGE) {
         return Ok(false);
     }
-    remove_lock_file(path)
+    remove_lock_file_if_unchanged(path, observed)
 }
 
 #[cfg(unix)]
-fn remove_lock_file(path: &Path) -> anyhow::Result<bool> {
+fn remove_lock_file_if_unchanged(path: &Path, observed: &LockSnapshot) -> anyhow::Result<bool> {
+    let Some(_guard) = StaleLockRecoveryGuard::try_acquire(path)? else {
+        return Ok(false);
+    };
+    let Some(current) = LockSnapshot::read(path)? else {
+        return Ok(true);
+    };
+    if !current.same_file_and_contents(observed) {
+        return Ok(false);
+    }
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
@@ -92,11 +104,88 @@ fn remove_lock_file(path: &Path) -> anyhow::Result<bool> {
 }
 
 #[cfg(unix)]
-fn lock_is_older_than(path: &Path, max_age: Duration) -> bool {
-    path.metadata()
-        .and_then(|metadata| metadata.modified())
-        .and_then(|modified| modified.elapsed().map_err(std::io::Error::other))
-        .is_ok_and(|age| age >= max_age)
+struct StaleLockRecoveryGuard {
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+impl StaleLockRecoveryGuard {
+    fn try_acquire(lock_path: &Path) -> anyhow::Result<Option<Self>> {
+        let path = stale_lock_recovery_guard_path(lock_path);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                writeln!(file, "pid={}", std::process::id())?;
+                file.flush()?;
+                Ok(Some(Self { path }))
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StaleLockRecoveryGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(unix)]
+fn stale_lock_recovery_guard_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("state.lock");
+    // ponytail: recovery guard is best-effort stdlib coordination for magi-code contenders;
+    // external unlink/replacement actors can still race outside the protocol. Use OS file locks
+    // if cross-tool mutual exclusion is required.
+    path.with_file_name(format!(".{name}.recovery"))
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LockSnapshot {
+    dev: u64,
+    ino: u64,
+    modified: Option<SystemTime>,
+    contents: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl LockSnapshot {
+    fn read(path: &Path) -> anyhow::Result<Option<Self>> {
+        use std::os::unix::fs::MetadataExt;
+
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = file.metadata()?;
+        let mut contents = Vec::new();
+        file.read_to_end(&mut contents)?;
+        Ok(Some(Self {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            modified: metadata.modified().ok(),
+            contents,
+        }))
+    }
+
+    fn is_older_than(&self, max_age: Duration) -> bool {
+        self.modified
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= max_age)
+    }
+
+    fn same_file_and_contents(&self, other: &Self) -> bool {
+        self.dev == other.dev && self.ino == other.ino && self.contents == other.contents
+    }
 }
 
 #[cfg(unix)]
@@ -108,8 +197,8 @@ enum LockPid {
 }
 
 #[cfg(unix)]
-fn read_lock_pid(path: &Path) -> LockPid {
-    let Ok(contents) = fs::read_to_string(path) else {
+fn lock_pid_from_contents(contents: &[u8]) -> LockPid {
+    let Ok(contents) = std::str::from_utf8(contents) else {
         return LockPid::MissingOrCorrupt;
     };
     let Some(pid) = contents.lines().find_map(parse_lock_pid) else {
@@ -215,12 +304,13 @@ pub(crate) fn atomic_write_with_permissions(
     fs::create_dir_all(parent)?;
     let temp = temp_path(path);
     let result = (|| -> anyhow::Result<()> {
+        let target_mode = unix_target_mode(path, unix_mode)?;
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true).truncate(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(unix_mode.unwrap_or(0o666));
+            options.mode(target_mode.unwrap_or(0o666));
         }
         let mut file = options.open(&temp)?;
         file.write_all(bytes)?;
@@ -228,7 +318,7 @@ pub(crate) fn atomic_write_with_permissions(
         file.sync_all()?;
         drop(file);
         #[cfg(unix)]
-        if let Some(mode) = unix_mode {
+        if let Some(mode) = target_mode {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&temp, fs::Permissions::from_mode(mode))?;
         }
@@ -240,6 +330,25 @@ pub(crate) fn atomic_write_with_permissions(
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+#[cfg(unix)]
+fn unix_target_mode(path: &Path, unix_mode: Option<u32>) -> anyhow::Result<Option<u32>> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if unix_mode.is_some() {
+        return Ok(unix_mode);
+    }
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.permissions().mode() & 0o777)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn unix_target_mode(_path: &Path, unix_mode: Option<u32>) -> anyhow::Result<Option<u32>> {
+    Ok(unix_mode)
 }
 
 fn temp_path(path: &Path) -> PathBuf {
@@ -279,12 +388,11 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn read_lock_pid_treats_corrupt_content_as_missing_or_corrupt() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let lock = dir.path().join("state.lock");
-        fs::write(&lock, "not a lock").expect("write lock");
-
-        assert_eq!(read_lock_pid(&lock), LockPid::MissingOrCorrupt);
+    fn lock_pid_from_contents_treats_corrupt_content_as_missing_or_corrupt() {
+        assert_eq!(
+            lock_pid_from_contents(b"not a lock"),
+            LockPid::MissingOrCorrupt
+        );
     }
 
     #[cfg(unix)]
@@ -314,5 +422,94 @@ mod tests {
 
         assert!(!recover_stale_lock(&lock).expect("recover lock"));
         assert!(lock.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_lock_removal_keeps_replaced_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        fs::write(&lock, "pid=1\n").expect("write observed lock");
+        let observed = LockSnapshot::read(&lock)
+            .expect("read snapshot")
+            .expect("snapshot exists");
+        fs::remove_file(&lock).expect("remove observed lock");
+        fs::write(&lock, format!("pid={}\n", std::process::id())).expect("write replacement lock");
+
+        assert!(!remove_lock_file_if_unchanged(&lock, &observed).expect("guarded remove"));
+        assert_eq!(
+            fs::read_to_string(&lock).expect("replacement remains"),
+            format!("pid={}\n", std::process::id())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_lock_recovery_guard_blocks_parallel_removal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        fs::write(&lock, "pid=1\n").expect("write observed lock");
+        let observed = LockSnapshot::read(&lock)
+            .expect("read snapshot")
+            .expect("snapshot exists");
+        let _guard = StaleLockRecoveryGuard::try_acquire(&lock)
+            .expect("acquire guard")
+            .expect("guard acquired");
+
+        assert!(!remove_lock_file_if_unchanged(&lock, &observed).expect("guarded remove"));
+        assert_eq!(fs::read_to_string(&lock).expect("lock remains"), "pid=1\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_lock_recovery_guard_is_removed_on_drop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock = dir.path().join("state.lock");
+        let guard_path = stale_lock_recovery_guard_path(&lock);
+        {
+            let _guard = StaleLockRecoveryGuard::try_acquire(&lock)
+                .expect("acquire guard")
+                .expect("guard acquired");
+            assert!(guard_path.exists());
+        }
+        assert!(!guard_path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_preserves_existing_mode_without_explicit_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        fs::write(&path, "old").expect("write original");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("chmod original");
+
+        atomic_write(&path, b"new").expect("atomic write");
+
+        assert_eq!(fs::read_to_string(&path).expect("read updated"), "new");
+        assert_eq!(
+            fs::metadata(&path).expect("metadata").permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_explicit_mode_still_wins() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        fs::write(&path, "old").expect("write original");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("chmod original");
+
+        atomic_write_with_permissions(&path, b"new", Some(0o600)).expect("atomic write");
+
+        assert_eq!(fs::read_to_string(&path).expect("read updated"), "new");
+        assert_eq!(
+            fs::metadata(&path).expect("metadata").permissions().mode() & 0o777,
+            0o600
+        );
     }
 }

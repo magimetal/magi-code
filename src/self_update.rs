@@ -9,6 +9,7 @@ use std::{
     fmt,
     io::Write,
     process::{Command, Stdio},
+    sync::LazyLock,
 };
 #[cfg(not(windows))]
 use std::{
@@ -112,15 +113,20 @@ pub(crate) fn run_with<W: Write>(
 
     let command = InstallCommand::for_tag(&notice.tag);
     writeln!(writer, "Updating magi-code to {}...", notice.tag)?;
-    let output = command_runner(&command).with_context(|| {
-        sanitize_updater_text(format!(
+    let output = match command_runner(&command) {
+        Ok(output) => output,
+        Err(_) => anyhow::bail!(sanitize_updater_text(format!(
             "Cannot update: failed to run `{}`. Confirm Cargo is installed and available on PATH.",
             command.display()
-        ))
-    })?;
+        ))),
+    };
 
     if output.status == 0 && output.stdout == DETACHED_MARKER {
         writeln!(writer, "Update launched in the background.")?;
+        writeln!(
+            writer,
+            "This command only confirms the updater started; it cannot report the final install status."
+        )?;
         writeln!(
             writer,
             "magi-code must exit to release the executable lock on Windows."
@@ -312,9 +318,8 @@ fn truncate_output(text: &str) -> String {
     )
 }
 
-pub(crate) fn sanitize_updater_text(text: impl fmt::Display) -> String {
-    let mut sanitized = text.to_string();
-    let replacements = [
+static UPDATER_REDACTIONS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
         (r"https?://[^\s/@:]+:[^\s/@]+@", "https://<redacted>@"),
         (
             r"(?i)(access_token|token|api_key|code)=([^\s&]+)",
@@ -330,10 +335,21 @@ pub(crate) fn sanitize_updater_text(text: impl fmt::Display) -> String {
             "$1=<redacted>",
         ),
         (r"sk-[A-Za-z0-9_-]{8,}", "sk-<redacted>"),
-    ];
-    for (pattern, replacement) in replacements {
-        let regex = Regex::new(pattern).expect("valid updater redaction regex");
-        sanitized = regex.replace_all(&sanitized, replacement).into_owned();
+    ]
+    .into_iter()
+    .map(|(pattern, replacement)| {
+        (
+            Regex::new(pattern).expect("valid updater redaction regex"),
+            replacement,
+        )
+    })
+    .collect()
+});
+
+pub(crate) fn sanitize_updater_text(text: impl fmt::Display) -> String {
+    let mut sanitized = text.to_string();
+    for (regex, replacement) in UPDATER_REDACTIONS.iter() {
+        sanitized = regex.replace_all(&sanitized, *replacement).into_owned();
     }
     sanitized
 }
@@ -482,9 +498,34 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(output).unwrap();
         assert!(text.contains("Update launched in the background."));
+        assert!(text.contains("only confirms the updater started"));
         assert!(text.contains("magi-code --version"));
         assert!(text.contains("v1.2.3"));
         assert!(!text.contains("Updated magi-code to v1.2.3."));
+    }
+
+    #[test]
+    fn runner_spawn_failure_returns_sanitized_update_guidance() {
+        let mut output = Vec::new();
+        let error = run_with(&mut output, &|| available("v1.2.3"), &|_| {
+            anyhow::bail!("failed with token=secret Authorization: Bearer secretbearer")
+        })
+        .unwrap_err();
+        let display = error.to_string();
+        let debug = format!("{error:?}");
+        let chain = error
+            .chain()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(display.contains("Cannot update: failed to run `cargo install"));
+        assert!(display.contains("Confirm Cargo is installed and available on PATH"));
+        for text in [&display, &debug, &chain] {
+            assert!(!text.contains("secret"), "leaked secret: {text}");
+            assert!(!text.contains("token=secret"), "leaked token: {text}");
+            assert!(!text.contains("secretbearer"), "leaked bearer: {text}");
+        }
     }
 
     #[test]

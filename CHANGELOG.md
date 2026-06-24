@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed stale session/config lock recovery with a recovery guard so concurrent stale cleanup does not delete a newly acquired replacement lock.
+- Fixed default atomic writes on Unix to preserve existing target file permissions when no explicit mode is provided.
+- Fixed updater diagnostics so launch failures include actionable Cargo/PATH guidance without retaining unsanitized runner errors in error chains, while keeping detached Windows update messaging intact.
+- Cached updater redaction regexes instead of recompiling them for each sanitizer call.
+- Verified the accepted `syntect` -> `bincode` RustSec advisory policy remains narrowly scoped to `RUSTSEC-2025-0141`.
+
 ## [0.40.1] - 2026-06-23
 
 ### Fixed
