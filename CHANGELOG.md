@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Rust audit findings by bounding streaming redactor buffering, limiting custom-provider model catalog discovery concurrency, and returning promptly from disconnected manual OAuth login fallback.
+
 ## [0.40.1] - 2026-06-23
 
 ### Fixed

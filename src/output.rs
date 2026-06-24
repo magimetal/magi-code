@@ -29,42 +29,87 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StreamingRedactor {
     pending: String,
+    suppressing_secret_until_delimiter: bool,
 }
 
 impl StreamingRedactor {
     const HOLD_BACK_CHARS: usize = 96;
+    // ponytail: fixed cap bounds delimiter-free streams without rewriting redaction as a parser.
+    // Ceiling: one long credential value is suppressed until delimiter/flush; upgrade path is token-state redaction.
+    const MAX_PENDING_CHARS: usize = Self::HOLD_BACK_CHARS * 8;
 
     pub(crate) fn push(&mut self, text: &str) -> String {
         self.pending.push_str(text);
+        if self.suppressing_secret_until_delimiter {
+            return self.drain_suppressed_secret();
+        }
         let char_count = self.pending.chars().count();
         if char_count <= Self::HOLD_BACK_CHARS {
             return String::new();
         }
         let emit_chars = char_count - Self::HOLD_BACK_CHARS;
-        let split = self
-            .pending
-            .char_indices()
-            .nth(emit_chars)
-            .map(|(index, _)| index)
-            .unwrap_or(self.pending.len());
+        let split = char_split_index(&self.pending, emit_chars);
         let candidate = &self.pending[..split];
         let safe_split = candidate
             .rfind(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']'))
             .map(|index| index + self.pending[index..].chars().next().unwrap().len_utf8())
             .unwrap_or(0);
         if safe_split == 0 {
-            return String::new();
+            if char_count <= Self::MAX_PENDING_CHARS {
+                return String::new();
+            }
+            let forced_split = char_split_index(&self.pending, char_count - Self::HOLD_BACK_CHARS);
+            let emitted = self.pending.drain(..forced_split).collect::<String>();
+            let redacted = redact_sensitive_text(&emitted);
+            if redacted.contains("<redacted>") && redacted != emitted {
+                self.suppressing_secret_until_delimiter = true;
+            }
+            return redacted;
         }
         let emitted = self.pending.drain(..safe_split).collect::<String>();
         redact_sensitive_text(&emitted)
+    }
+
+    fn drain_suppressed_secret(&mut self) -> String {
+        let delimiter = self
+            .pending
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | '}' | ']'));
+        match delimiter {
+            Some(index) => {
+                let split = index + self.pending[index..].chars().next().unwrap().len_utf8();
+                self.pending.drain(..split);
+                self.suppressing_secret_until_delimiter = false;
+                String::new()
+            }
+            None => {
+                let char_count = self.pending.chars().count();
+                if char_count > Self::HOLD_BACK_CHARS {
+                    let split = char_split_index(&self.pending, char_count - Self::HOLD_BACK_CHARS);
+                    self.pending.drain(..split);
+                }
+                String::new()
+            }
+        }
     }
 
     pub(crate) fn flush(&mut self) -> String {
         if self.pending.is_empty() {
             return String::new();
         }
-        redact_sensitive_text(&std::mem::take(&mut self.pending))
+        let pending = std::mem::take(&mut self.pending);
+        if self.suppressing_secret_until_delimiter {
+            self.suppressing_secret_until_delimiter = false;
+            return String::new();
+        }
+        redact_sensitive_text(&pending)
     }
+}
+
+fn char_split_index(text: &str, chars: usize) -> usize {
+    text.char_indices()
+        .nth(chars)
+        .map(|(index, _)| index)
+        .unwrap_or(text.len())
 }
 
 pub(crate) fn is_credential_like_key(key: &str) -> bool {
@@ -1323,6 +1368,39 @@ mod tests {
         assert!(text.contains("Bearer <redacted>"), "{text}");
         assert!(!text.contains(assistant_secret), "{text}");
         assert!(!text.contains(thinking_secret), "{text}");
+    }
+
+    #[test]
+    fn streaming_redactor_emits_long_delimiter_free_text_before_flush() {
+        let mut redactor = StreamingRedactor::default();
+        let mut emitted = String::new();
+
+        for _ in 0..10 {
+            emitted.push_str(&redactor.push(&"x".repeat(StreamingRedactor::MAX_PENDING_CHARS)));
+        }
+        emitted.push_str(&redactor.flush());
+
+        assert!(!emitted.is_empty());
+        assert_eq!(emitted.len(), StreamingRedactor::MAX_PENDING_CHARS * 10);
+    }
+
+    #[test]
+    fn streaming_redactor_suppresses_long_delimiter_free_secret_value() {
+        let mut redactor = StreamingRedactor::default();
+        let secret = "s".repeat(StreamingRedactor::MAX_PENDING_CHARS * 3);
+        let mut emitted = String::new();
+
+        emitted.push_str(&redactor.push("api_key="));
+        for chunk in secret.as_bytes().chunks(StreamingRedactor::HOLD_BACK_CHARS) {
+            emitted.push_str(&redactor.push(std::str::from_utf8(chunk).unwrap()));
+        }
+        emitted.push_str(&redactor.flush());
+
+        assert!(emitted.contains("api_key=<redacted>"), "{emitted}");
+        assert!(
+            !emitted.contains(&secret[..StreamingRedactor::MAX_PENDING_CHARS]),
+            "{emitted}"
+        );
     }
 
     #[test]

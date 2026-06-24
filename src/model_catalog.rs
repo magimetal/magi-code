@@ -23,6 +23,7 @@ const MODEL_CATALOG_REQUEST_TIMEOUT: StdDuration = StdDuration::from_secs(30);
 // catalog overrides cannot be hidden by stale discovered-only caches.
 const CACHE_SCHEMA_VERSION: u32 = 5;
 const CATALOG_TTL_HOURS: i64 = 24;
+const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelId {
@@ -341,11 +342,11 @@ fn load_aggregated_catalog_with_models_dev(
     }
 
     let provider_results = thread::scope(|scope| {
-        let mut handles = Vec::new();
+        let mut base_handles = Vec::new();
         {
             let paths = paths.clone();
             let shared_models_dev = Arc::clone(&shared_models_dev);
-            handles.push(scope.spawn(move || {
+            base_handles.push(scope.spawn(move || {
                 load_openai_codex_catalog_with_models_dev(
                     &paths,
                     &openai_state,
@@ -356,31 +357,45 @@ fn load_aggregated_catalog_with_models_dev(
         }
         {
             let paths = paths.clone();
-            handles.push(
+            base_handles.push(
                 scope.spawn(move || load_anthropic_catalog(&paths, &anthropic_state, preference)),
             );
         }
-        for (provider, custom, credential) in custom_jobs {
-            let paths = paths.clone();
-            let shared_models_dev = Arc::clone(&shared_models_dev);
-            handles.push(scope.spawn(move || {
-                load_custom_provider_catalog_with_models_dev(
-                    &paths,
-                    &provider,
-                    &custom,
-                    Some(&credential),
-                    preference,
-                    Some(&*shared_models_dev),
-                )
+
+        let mut custom_results = Vec::new();
+        for chunk in custom_jobs.chunks(MAX_CUSTOM_PROVIDER_CATALOG_WORKERS) {
+            let handles = chunk
+                .iter()
+                .map(|(provider, custom, credential)| {
+                    let paths = paths.clone();
+                    let shared_models_dev = Arc::clone(&shared_models_dev);
+                    scope.spawn(move || {
+                        load_custom_provider_catalog_with_models_dev(
+                            &paths,
+                            provider,
+                            custom,
+                            Some(credential),
+                            preference,
+                            Some(&*shared_models_dev),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            custom_results.extend(handles.into_iter().map(|handle| match handle.join() {
+                Ok(result) => result,
+                Err(_) => Err("model catalog worker panicked".to_string()),
             }));
         }
-        handles
+
+        let mut results = base_handles
             .into_iter()
             .map(|handle| match handle.join() {
                 Ok(result) => result,
                 Err(_) => Err("model catalog worker panicked".to_string()),
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        results.extend(custom_results);
+        results
     });
 
     for result in provider_results {
@@ -1100,6 +1115,7 @@ fn write_catalog_cache_with_fingerprint(
 mod tests {
     use super::*;
     use crate::config::AuthState;
+    use std::sync::Arc;
     use tempfile::TempDir;
 
     #[test]
@@ -1414,6 +1430,74 @@ mod tests {
     }
 
     #[test]
+    fn aggregated_catalog_bounds_custom_provider_worker_concurrency() {
+        let temp = TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut providers = std::collections::BTreeMap::new();
+        let mut handles = Vec::new();
+
+        for index in 0..(MAX_CUSTOM_PROVIDER_CATALOG_WORKERS + 3) {
+            let provider = format!("provider-{index}");
+            let model = format!("bounded-{index}");
+            let (url, handle) = spawn_counted_model_catalog_server(
+                &model,
+                std::time::Duration::from_millis(100),
+                Arc::clone(&active),
+                Arc::clone(&peak),
+            );
+            handles.push(handle);
+            providers.insert(
+                provider,
+                CustomProviderConfig {
+                    label: format!("Provider {index}"),
+                    base_url: url,
+                    api_key_env_var: None,
+                    models_dev_provider: None,
+                    use_responses_endpoint: false,
+                    extra_models: Vec::new(),
+                },
+            );
+        }
+        crate::config::write_settings(
+            &paths,
+            &crate::config::Settings {
+                custom_providers: providers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut models_dev = ModelsDevLookup {
+            attempted: true,
+            value: Some(serde_json::json!({})),
+        };
+
+        let catalog = load_aggregated_catalog_with_models_dev(
+            &paths,
+            CachePreference::AllowStale,
+            &mut models_dev,
+        );
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert!(
+            peak.load(std::sync::atomic::Ordering::SeqCst) <= MAX_CUSTOM_PROVIDER_CATALOG_WORKERS,
+            "peak custom provider requests exceeded cap; notices={:?}",
+            catalog.notices
+        );
+        for index in 0..(MAX_CUSTOM_PROVIDER_CATALOG_WORKERS + 3) {
+            let id = format!("provider-{index}/bounded-{index}");
+            assert!(
+                catalog.entries.iter().any(|entry| entry.id == id),
+                "missing {id}; notices={:?}",
+                catalog.notices
+            );
+        }
+    }
+
+    #[test]
     fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
@@ -1538,6 +1622,37 @@ mod tests {
             write!(
                 stream,
                 "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        (format!("http://{address}/v1"), handle)
+    }
+
+    fn spawn_counted_model_catalog_server(
+        model: &str,
+        delay: std::time::Duration,
+        active: Arc<std::sync::atomic::AtomicUsize>,
+        peak: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let model = model.to_string();
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+
+            let (mut stream, _) = listener.accept().unwrap();
+            let current = active.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            peak.fetch_max(current, std::sync::atomic::Ordering::SeqCst);
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            std::thread::sleep(delay);
+            active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            let body = serde_json::json!({"data": [{"id": model}]}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 body.len(),
                 body
             )
