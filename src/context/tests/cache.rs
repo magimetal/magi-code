@@ -55,6 +55,16 @@ fn cache_key_is_stable_and_invalidates_on_file_change() {
     let file = temp.path().join("a.txt");
     fs::write(&file, "one").unwrap();
     let fp1 = FileFingerprint::from_path(&file).unwrap();
+    assert_eq!(
+        fp1.content_hash,
+        "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+    );
+    assert_eq!(fp1.content_hash.len(), 64);
+    assert!(
+        fp1.content_hash
+            .chars()
+            .all(|ch| { ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase() })
+    );
     let messages = vec![ChatMessage::user("hello")];
     let key1 = ContextCache::key("p", "m", "sys", &messages, std::slice::from_ref(&fp1));
     let key2 = ContextCache::key("p", "m", "sys", &messages, &[fp1]);

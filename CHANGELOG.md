@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed compaction to build provider requests and checkpoint cutoffs from one bounded session snapshot, preserving events appended while summary generation is running.
+- Fixed context-cache file fingerprints to use SHA-256 content digests instead of 64-bit stable hashes.
+
 ## [0.40.1] - 2026-06-23
 
 ### Fixed
