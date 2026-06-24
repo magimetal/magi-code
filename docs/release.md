@@ -44,6 +44,31 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.40.2`
+
+`v0.40.2` is a patch release because it hardens session/config locking, atomic writes, updater diagnostics, compaction snapshots, context-cache fingerprints, redaction, manual OAuth cleanup, and Herdr observability while preserving existing CLI/config/session behavior.
+
+Before tagging `v0.40.2`:
+
+1. Confirm `Cargo.toml` has `version = "0.40.2"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.40.2] - YYYY-MM-DD` section.
+3. Confirm the `v0.40.2` changelog calls out:
+   - stale session/config lock recovery guard.
+   - Unix atomic-write permission preservation.
+   - updater diagnostics and redaction-cache fixes.
+   - narrowly scoped `syntect` -> `bincode` RustSec advisory acceptance.
+   - compaction snapshot consistency and SHA-256 context-cache file fingerprints.
+   - bounded streaming redactor buffering, custom-provider catalog discovery concurrency limits, and prompt manual OAuth fallback cleanup.
+   - redaction hardening for unknown-tool scalar arguments and update-check diagnostics.
+   - best-effort Herdr reporting contract clarification.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.40.2`.
+7. Create and push the immutable annotated tag `v0.40.2`.
+8. Publish a GitHub Release for `v0.40.2` using the changelog notes.
+
+Do not tag `v0.40.2` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.40.1`
 
 `v0.40.1` is a patch release because it hardens diffusiongemma/vLLM tool-call parsing while preserving existing CLI/config/session behavior.

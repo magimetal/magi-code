@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.40.2] - 2026-06-24
+
 ### Fixed
 
 - Fixed stale session/config lock recovery with a recovery guard so concurrent stale cleanup does not delete a newly acquired replacement lock.
