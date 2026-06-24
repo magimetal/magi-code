@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.40.4] - 2026-06-24
+
 ### Documentation
 
 - Regenerated hierarchical AGENTS.md knowledge-base docs: added `src/mcp/`, `src/hooks/`, `src/tui/controller/` coverage; updated root, `src/`, and `src/tui/` for new modules and recent refactors.

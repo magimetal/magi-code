@@ -44,6 +44,29 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.40.4`
+
+`v0.40.4` is a patch release with TUI/runtime source refactoring into focused submodules, paste handling fixes, 429 retry backoff, git branch label refresh, and regenerated AGENTS.md knowledge-base docs.
+
+Before tagging `v0.40.4`:
+
+1. Confirm `Cargo.toml` has `version = "0.40.4"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.40.4] - YYYY-MM-DD` section.
+3. Confirm the `v0.40.4` changelog calls out:
+   - TUI/runtime source file refactoring into focused submodules.
+   - Progressive 429 rate-limit retry backoff for OpenAI-family providers.
+   - Git branch label periodic refresh in Mission Control TUI.
+   - Paste-burst Enter heuristic guard against active modals.
+   - Paste CRLF normalization and multi-line paste burst detection on Windows.
+   - Regenerated hierarchical AGENTS.md docs.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.40.4`.
+7. Create and push the immutable annotated tag `v0.40.4`.
+8. Publish a GitHub Release for `v0.40.4` using the changelog notes.
+
+Do not tag `v0.40.4` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.40.3`
 
 `v0.40.3` is released as requested. Contents include user-visible additions: per-provider/model context budget overrides and EvalForge upload support, while preserving existing CLI/config/session behavior.
