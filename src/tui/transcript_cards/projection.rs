@@ -49,6 +49,7 @@ pub(crate) enum TranscriptCardRole {
     Assistant,
     Session,
     Diagnostic,
+    Compaction,
     Error,
     Empty,
 }
@@ -185,6 +186,7 @@ fn project_entry(state: &MissionControlState, entry_index: usize, entry: &str) -
             "tool" => tool_card(state, id, link, body),
             "error" => basic_card(id, TranscriptCardRole::Error, "Error", body),
             "session" => basic_card(id, TranscriptCardRole::Session, "Session", body),
+            "compact" => basic_card(id, TranscriptCardRole::Compaction, "🗜Compaction", body),
             _ => legacy_diagnostic_card(id, entry),
         };
     }

@@ -157,6 +157,24 @@ impl MissionControlState {
         self.push_transcript(line);
     }
 
+    pub(crate) fn record_compaction_started_transcript(&mut self) {
+        self.finish_hard_stream_boundary();
+        let line = "compact: started".to_string();
+        if self.transcript.last().is_some_and(|last| last == &line) {
+            return;
+        }
+        self.push_transcript(line);
+    }
+
+    pub(crate) fn record_compaction_complete_transcript(&mut self) {
+        self.finish_hard_stream_boundary();
+        let line = "compact: complete".to_string();
+        if self.transcript.last().is_some_and(|last| last == &line) {
+            return;
+        }
+        self.push_transcript(line);
+    }
+
     fn update_context_usage_from_event(
         &mut self,
         current_tokens: usize,

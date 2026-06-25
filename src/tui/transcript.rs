@@ -241,6 +241,8 @@ pub(crate) fn transcript_entry_parts(entry: &str) -> Option<(&'static str, &'sta
         .map(|(_, body)| body)
     {
         Some(("• Session", "session", body))
+    } else if let Some(body) = entry.strip_prefix("compact: ") {
+        Some(("🗜 Compaction", "compact", body))
     } else {
         None
     }

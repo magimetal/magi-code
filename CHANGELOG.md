@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Mission Control TUI transcript items for `/compact` showing `🗜Compaction: started` when compaction begins and `🗜Compaction: complete` when it finishes, so users can clearly see when compaction is in progress and done.
+
 ## [0.40.5] - 2026-06-24
 
 ### Fixed

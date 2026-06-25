@@ -1973,7 +1973,7 @@ fn submit_compact_requires_active_session_and_creates_no_worker() {
 }
 
 #[test]
-fn compaction_finished_event_sets_success_status_without_transcript() {
+fn compaction_finished_event_sets_success_status_with_complete_transcript() {
     let (sender, receiver) = bounded::<TuiEvent>(2);
     sender
         .send(TuiEvent::CompactionFinished {
@@ -1998,7 +1998,64 @@ fn compaction_finished_event_sets_success_status_without_transcript() {
             .status
             .contains("compaction complete: session session-1")
     );
-    assert!(ui_state.transcript.is_empty());
+    assert_eq!(ui_state.transcript.len(), 1);
+    assert_eq!(ui_state.transcript[0], "compact: complete");
+}
+
+#[test]
+fn compaction_finished_event_empty_summary_still_records_complete_transcript() {
+    let (sender, receiver) = bounded::<TuiEvent>(2);
+    sender
+        .send(TuiEvent::CompactionFinished { result: Ok(None) })
+        .unwrap();
+    sender
+        .send(TuiEvent::RunFinished { final_event: None })
+        .unwrap();
+    let mut ui_state = state::MissionControlState::default();
+
+    let result = drain_tui_events(&receiver, &mut ui_state);
+
+    assert!(result.run_finished);
+    assert!(
+        ui_state
+            .status
+            .contains("compaction produced empty summary")
+    );
+    assert_eq!(ui_state.transcript.len(), 1);
+    assert_eq!(ui_state.transcript[0], "compact: complete");
+}
+
+#[test]
+fn compaction_finished_error_does_not_record_complete_transcript() {
+    let (sender, receiver) = bounded::<TuiEvent>(2);
+    sender
+        .send(TuiEvent::CompactionFinished {
+            result: Err("network failure".to_string()),
+        })
+        .unwrap();
+    sender
+        .send(TuiEvent::RunFinished { final_event: None })
+        .unwrap();
+    let mut ui_state = state::MissionControlState::default();
+
+    drain_tui_events(&receiver, &mut ui_state);
+
+    assert!(
+        ui_state
+            .transcript
+            .iter()
+            .all(|row| !row.starts_with("compact:"))
+    );
+}
+
+#[test]
+fn compaction_started_pushes_compact_started_transcript() {
+    let mut ui_state = state::MissionControlState::default();
+
+    ui_state.record_compaction_started_transcript();
+
+    assert_eq!(ui_state.transcript.len(), 1);
+    assert_eq!(ui_state.transcript[0], "compact: started");
 }
 
 #[test]

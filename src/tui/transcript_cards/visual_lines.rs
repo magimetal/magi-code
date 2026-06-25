@@ -1080,6 +1080,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool) -> Style {
         TranscriptCardRole::Session
         | TranscriptCardRole::Bash
         | TranscriptCardRole::Diagnostic
+        | TranscriptCardRole::Compaction
         | TranscriptCardRole::Empty => MATRIX_GREEN.muted(active),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool | TranscriptCardRole::SubagentBatch => {
@@ -1100,9 +1101,9 @@ fn role_body_style(role: TranscriptCardRole, _active: bool) -> Style {
             MATRIX_GREEN.transcript_tool_body()
         }
         TranscriptCardRole::Error => MATRIX_GREEN.transcript_error_body(),
-        TranscriptCardRole::Session | TranscriptCardRole::Diagnostic => {
-            MATRIX_GREEN.transcript_session_body()
-        }
+        TranscriptCardRole::Session
+        | TranscriptCardRole::Diagnostic
+        | TranscriptCardRole::Compaction => MATRIX_GREEN.transcript_session_body(),
         TranscriptCardRole::Reasoning => MATRIX_GREEN.dim(false),
         TranscriptCardRole::Assistant | TranscriptCardRole::Empty => MATRIX_GREEN.pane(),
     }

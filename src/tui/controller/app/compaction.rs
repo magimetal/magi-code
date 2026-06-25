@@ -50,6 +50,7 @@ impl MissionControlApp {
         self.config.model = active_config.model.clone();
         ui_state.provider_ready = self.state.auth_state.is_ready();
         ui_state.status = "compacting session…".to_string();
+        ui_state.record_compaction_started_transcript();
         self.active_run = true;
         let cwd = self.state.cwd.clone();
         let sender = self.events.clone();
