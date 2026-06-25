@@ -91,24 +91,36 @@ fn assistant_complete_updates_assistant_card_after_interleaved_thinking() {
 }
 
 #[test]
-fn assistant_complete_after_hard_boundary_appends_new_card() {
+fn assistant_complete_before_tool_boundary_updates_existing_card() {
     let mut state = MissionControlState::default();
 
     state.apply_output_event(&OutputEvent::AssistantDelta {
         text: "old".to_string(),
     });
-    state.apply_output_event(&OutputEvent::Diagnostic {
-        level: "warning".to_string(),
-        message: "boundary".to_string(),
-    });
     state.apply_output_event(&OutputEvent::AssistantComplete {
         text: "old new".to_string(),
     });
+    apply_tool_started(
+        &mut state,
+        test_tool_call(
+            "call_read",
+            "read",
+            serde_json::json!({"path":"src/lib.rs"}),
+        ),
+        "read src/lib.rs",
+    );
 
     assert_eq!(
-        state.transcript,
-        vec!["assistant: old", "warning: boundary", "assistant: old new"]
+        state
+            .transcript
+            .iter()
+            .filter(|entry| entry.starts_with("assistant: "))
+            .count(),
+        1
     );
+    assert_eq!(state.transcript.len(), 2);
+    assert_eq!(state.transcript[0], "assistant: old new");
+    assert!(state.transcript[1].contains("tool: ⟳ read src/lib.rs"));
 }
 
 #[test]

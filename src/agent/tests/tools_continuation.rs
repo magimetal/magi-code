@@ -356,7 +356,7 @@ fn final_assistant_boundary_without_pending_steering_emits_no_diagnostic() {
 }
 
 #[test]
-fn mixed_text_tool_turn_defers_assistant_complete_until_tools_finish() {
+fn mixed_text_tool_turn_emits_assistant_complete_before_tools() {
     let temp = tempfile::TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "tool text").unwrap();
     let provider = ScriptedProvider::new(vec![
@@ -407,9 +407,9 @@ fn mixed_text_tool_turn_defers_assistant_complete_until_tools_finish() {
         .position(|event| matches!(event, OutputEvent::AssistantComplete { text } if text == "I will inspect."))
         .expect("mixed-turn assistant complete");
 
-    assert!(assistant_delta < tool_started);
+    assert!(assistant_delta < first_complete);
+    assert!(first_complete < tool_started);
     assert!(tool_started < tool_result);
-    assert!(tool_result < first_complete);
 }
 
 #[test]

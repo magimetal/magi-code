@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Mission Control TUI showing duplicate assistant message before and after tool calls by emitting `AssistantComplete` before tool lifecycle so the TUI reconciles the existing transcript row before the hard stream boundary clears the active assistant index.
+
 ## [0.40.4] - 2026-06-24
 
 ### Documentation

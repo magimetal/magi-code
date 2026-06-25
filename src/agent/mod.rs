@@ -1071,6 +1071,11 @@ impl AgentSession {
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
         let tool_turn_assistant_complete = self.prepare_tool_turn_assistant_complete(state, run)?;
+        if let Some(text) = tool_turn_assistant_complete
+            && let Some(sink) = run.output_sink.as_deref_mut()
+        {
+            sink.output_event(OutputEvent::AssistantComplete { text })?;
+        }
         run_tool_lifecycle(ToolLifecycleRun {
             tool_calls,
             tools: run.tools,
@@ -1083,11 +1088,6 @@ impl AgentSession {
             session_persistence: &mut state.session_persistence,
             hook_context: state.hook_context.clone(),
         })?;
-        if let Some(text) = tool_turn_assistant_complete
-            && let Some(sink) = run.output_sink.as_deref_mut()
-        {
-            sink.output_event(OutputEvent::AssistantComplete { text })?;
-        }
         state.turn_state.finish_tool_iteration();
         Ok(())
     }
