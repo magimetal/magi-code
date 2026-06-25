@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.40.5`
+
+`v0.40.5` is a patch release fixing a Mission Control TUI display bug where assistant text appeared duplicated around tool calls.
+
+Before tagging `v0.40.5`:
+
+1. Confirm `Cargo.toml` has `version = "0.40.5"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.40.5] - YYYY-MM-DD` section.
+3. Confirm the `v0.40.5` changelog calls out:
+   - TUI duplicate assistant message around tool calls fix.
+4. Confirm release-related documentation still points stable installs and `magi-code --update` at immutable SemVer tags, not `main`.
+5. Run `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, and `cargo run --bin magi-code -- --version`.
+6. Commit with subject `release: v0.40.5`.
+7. Create and push the immutable annotated tag `v0.40.5`.
+8. Publish a GitHub Release for `v0.40.5` using the changelog notes.
+
+Do not tag `v0.40.5` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.40.4`
 
 `v0.40.4` is a patch release with TUI/runtime source refactoring into focused submodules, paste handling fixes, 429 retry backoff, git branch label refresh, and regenerated AGENTS.md knowledge-base docs.
