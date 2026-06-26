@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.43.1`
+
+`v0.43.1` is a patch release expanding opt-in tool output compression coverage for git log, `git --no-pager`, safe fd redirects, and safe pipe summaries while preserving passthrough for unsafe shell shapes.
+
+Before tagging `v0.43.1`:
+
+1. Confirm `Cargo.toml` has `version = "0.43.1"` and README badges or version references match.
+2. Confirm the `v0.43.1` changelog calls out:
+   - Added `bash.git_log` curated output compression rule for `git log --oneline`.
+   - Expanded classifier support for `git --no-pager diff/status/log`.
+   - Allowed safe fd redirects and safe pipe whitelist for compressed bash commands.
+   - Unsafe pipe targets and compound operators still pass through unchanged.
+3. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --help`, `cargo run --bin magi-code -- --version`.
+4. Confirm `magi-code --version` prints `magi-code 0.43.1`.
+5. Commit with subject `release: v0.43.1`.
+6. Create and push the immutable annotated tag `v0.43.1`.
+7. Publish a GitHub Release for `v0.43.1` using the changelog notes.
+
+Do not tag `v0.43.1` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.43.0`
 
 `v0.43.0` is a minor release renaming the built-in search tools from `ffgrep`/`fffind` to `grep`/`find` with backwards-compatible aliases.
