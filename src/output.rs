@@ -311,6 +311,7 @@ pub(crate) enum ActivityKind {
     SubagentTask,
     Assistant,
     Diagnostic,
+    Compaction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

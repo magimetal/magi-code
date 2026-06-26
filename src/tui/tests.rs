@@ -1397,6 +1397,14 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     let result = drain_tui_events(&receiver, &mut ui_state);
     assert!(result.run_finished);
     assert!(ui_state.status.contains("compaction complete: session"));
+    let compaction_nodes = ui_state
+        .nodes
+        .values()
+        .filter(|node| node.kind == crate::output::ActivityKind::Compaction)
+        .collect::<Vec<_>>();
+    assert_eq!(compaction_nodes.len(), 1);
+    assert_eq!(compaction_nodes[0].status, ActivityStatus::Success);
+    assert_eq!(compaction_nodes[0].preview, "tui override summary");
     let events = session.read_events().unwrap();
     assert_eq!(
         events.last().unwrap().payload["summary"],
@@ -2145,7 +2153,7 @@ fn compaction_finished_event_sets_success_status_with_complete_transcript() {
             .contains("compaction complete: session session-1")
     );
     assert_eq!(ui_state.transcript.len(), 1);
-    assert_eq!(ui_state.transcript[0], "compact: complete");
+    assert_eq!(ui_state.transcript[0], "compact: complete • summary");
 }
 
 #[test]
@@ -2202,6 +2210,72 @@ fn compaction_started_pushes_compact_started_transcript() {
 
     assert_eq!(ui_state.transcript.len(), 1);
     assert_eq!(ui_state.transcript[0], "compact: started");
+}
+
+#[test]
+fn compaction_activity_lifecycle_updates_single_node() {
+    let id = crate::output::ActivityId::new("compaction:session-1:1");
+    let mut ui_state = state::MissionControlState::default();
+    let mut metadata = crate::output::ActivityMetadata::new("compaction");
+    metadata.fields = vec![
+        ("session_id".to_string(), "session-1".to_string()),
+        ("provider".to_string(), "local".to_string()),
+        ("model".to_string(), "compact-model".to_string()),
+    ];
+
+    ui_state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: crate::output::ActivityKind::Compaction,
+        status: ActivityStatus::Running,
+        metadata: metadata.clone(),
+    });
+    ui_state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: id.clone(),
+        preview: "summary text".to_string(),
+        metadata: None,
+        status: Some(ActivityStatus::Success),
+    });
+    ui_state.apply_activity_event(ActivityEvent::Finished {
+        id: id.clone(),
+        status: ActivityStatus::Success,
+        metadata: Some(metadata),
+    });
+
+    assert_eq!(ui_state.roots, vec![id.clone()]);
+    let node = ui_state.nodes.get(&id).unwrap();
+    assert_eq!(node.kind, crate::output::ActivityKind::Compaction);
+    assert_eq!(node.status, ActivityStatus::Success);
+    assert_eq!(node.preview, "summary text");
+    let detail = ui_state.selected_activity_text();
+    assert!(detail.contains("type: compaction"), "{detail}");
+    assert!(detail.contains("summary text"), "{detail}");
+}
+
+#[test]
+fn compaction_activity_finished_failed_without_duplicate_node() {
+    let id = crate::output::ActivityId::new("compaction:session-1:2");
+    let mut ui_state = state::MissionControlState::default();
+
+    ui_state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: None,
+        kind: crate::output::ActivityKind::Compaction,
+        status: ActivityStatus::Running,
+        metadata: crate::output::ActivityMetadata::new("compaction"),
+    });
+    ui_state.apply_activity_event(ActivityEvent::Finished {
+        id: id.clone(),
+        status: ActivityStatus::Failed,
+        metadata: None,
+    });
+
+    assert_eq!(ui_state.roots, vec![id.clone()]);
+    assert_eq!(ui_state.nodes.len(), 1);
+    assert_eq!(
+        ui_state.nodes.get(&id).unwrap().status,
+        ActivityStatus::Failed
+    );
 }
 
 #[test]

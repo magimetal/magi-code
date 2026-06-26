@@ -166,9 +166,14 @@ impl MissionControlState {
         self.push_transcript(line);
     }
 
-    pub(crate) fn record_compaction_complete_transcript(&mut self) {
+    pub(crate) fn record_compaction_complete_transcript(&mut self, summary: Option<&str>) {
         self.finish_hard_stream_boundary();
-        let line = "compact: complete".to_string();
+        let line = summary
+            .map(crate::output::redact_sensitive_text)
+            .map(|summary| transcript::sanitize_preview(&summary))
+            .filter(|summary| !summary.trim().is_empty())
+            .map(|summary| format!("compact: complete{PADDED_INLINE_SEPARATOR}{summary}"))
+            .unwrap_or_else(|| "compact: complete".to_string());
         if self.transcript.last().is_some_and(|last| last == &line) {
             return;
         }

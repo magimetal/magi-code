@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added compaction summary display in Mission Control transcript completion card, showing redacted/sanitized summary text after successful compaction.
+- Added `ActivityKind::Compaction` variant and Activity Tree lifecycle items (started/finished/canceled) for compaction runs in Mission Control.
+
 ## [0.43.2] - 2026-06-26
 
 ### Added

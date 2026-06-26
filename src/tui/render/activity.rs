@@ -204,6 +204,7 @@ fn kind_mark(kind: &ActivityKind) -> &'static str {
         ActivityKind::SubagentTask => "◇",
         ActivityKind::Assistant => "✦",
         ActivityKind::Diagnostic => "!",
+        ActivityKind::Compaction => "⤓",
     }
 }
 

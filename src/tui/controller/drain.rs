@@ -154,11 +154,11 @@ pub(crate) fn apply_control_event_to_state(
         }
         TuiEvent::CompactionFinished { result: outcome } => match outcome {
             Ok(Some(result_value)) => {
-                state.record_compaction_complete_transcript();
+                state.record_compaction_complete_transcript(Some(&result_value.summary));
                 state.status = crate::compaction::compaction_success_message(&result_value);
             }
             Ok(None) => {
-                state.record_compaction_complete_transcript();
+                state.record_compaction_complete_transcript(None);
                 state.status =
                     "compaction produced empty summary; no checkpoint was written".to_string();
             }
