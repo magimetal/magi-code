@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.43.2] - 2026-06-26
+
 ### Added
 
 - Added prompt-guidance eval cases for `view_image`, `web_fetch`, and `ast_grep`, expanding eval harness coverage to 54 cases across 14 built-in tools.
