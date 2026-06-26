@@ -10,6 +10,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added compaction summary display in Mission Control transcript completion card, showing redacted/sanitized summary text after successful compaction.
 - Added `ActivityKind::Compaction` variant and Activity Tree lifecycle items (started/finished/canceled) for compaction runs in Mission Control.
+### Documentation
+
+- Updated `grep`, `ast_grep`, and `find` tool prompt descriptions with bidirectional cross-references to steer agents toward the correct search tool (text vs structural vs path).
 
 ## [0.43.2] - 2026-06-26
 
