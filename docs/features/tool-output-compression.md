@@ -30,7 +30,7 @@ No slash command, shell proxy, RTK dependency, or per-rule setting exists for th
 | Hooks | Hook payloads and diagnostics use normal raw tool result behavior; compression does not change hook policy. |
 | Non-`bash` tools | Always pass through unchanged. |
 | Unrecognized `bash` commands | Pass through unchanged. |
-| Compound shell commands | Pass through unchanged when command contains operators such as `&`, `|`, `;`, redirects, `$()`, backticks, newline, or carriage return. |
+| Compound shell commands | Pass through unchanged for unsafe operators (`&&`, `||`, `;`, background `&`, file redirects, `<`, `$()`, backticks, newline, carriage return). Exact fd redirects `2>&1` / `1>&2` and safe filter pipes are allowed. |
 
 Compression changes what next provider request sees. It does not mutate tool execution result, success flag, local transcript, or session artifact already storing/displaying raw output.
 
@@ -38,12 +38,13 @@ Compression changes what next provider request sees. It does not mutate tool exe
 
 | Rule id | Recognized commands | Summary content |
 | --- | --- | --- |
-| `bash.git_status` | `git status` plus allowed short/branch args: `--short`, `--porcelain`, `--porcelain=v1`, `-sb`, `--branch` | Changed-file count, untracked count, branch/ahead-behind line when present, first capped status lines. |
-| `bash.git_diff` | `git diff ...` without compound shell operators | Files touched from `diff --git`, hunk count, insertion/deletion counts, first capped file list, capped stat lines when present. |
-| `bash.cargo_check` | `cargo check ...` without compound shell operators | Exit code, warning/error counts, compiler error codes, final cargo status, first capped diagnostics. |
-| `bash.cargo_test` | `cargo test ...` without compound shell operators | Exit code, warning/error counts, compiler error codes, `test result:` lines, failing test names, first capped failure/panic context. |
+| `bash.git_status` | `git status` or `git --no-pager status` plus allowed short/branch args: `--short`, `--porcelain`, `--porcelain=v1`, `-sb`, `--branch` | Changed-file count, untracked count, branch/ahead-behind line when present, first capped status lines. |
+| `bash.git_diff` | `git diff ...` or `git --no-pager diff ...` with no unsafe shell operators | Files touched from `diff --git`, hunk count, insertion/deletion counts, first capped file list, capped stat lines when present. |
+| `bash.git_log` | `git log ... --oneline ...` or `git --no-pager log ... --oneline ...` with exact `--oneline` token | Non-empty commit line count and first 15 oneline subjects. |
+| `bash.cargo_check` | `cargo check ...` with no unsafe shell operators | Exit code, warning/error counts, compiler error codes, final cargo status, first capped diagnostics. |
+| `bash.cargo_test` | `cargo test ...` with no unsafe shell operators | Exit code, warning/error counts, compiler error codes, `test result:` lines, failing test names, first capped failure/panic context. |
 
-Recognition uses conservative whitespace tokenization. If classification is uncertain, magi-code sends original output to provider.
+Recognition uses conservative whitespace tokenization. Exact `2>&1` and `1>&2` fd redirect tokens are ignored for base command classification. Literal pipes are allowed only when every target starts with one whitelisted filter command: `grep`, `rg`, `tail`, `head`, `sed`, `cat`, `wc`, `sort`, `uniq`, `cut`, `tr`. Unsafe pipe targets such as `awk`, `xargs`, and `tee` pass through unchanged. If classification is uncertain, magi-code sends original output to provider.
 
 ## Provider-visible format
 
@@ -125,6 +126,12 @@ status_lines:
 
 Summary counts files, hunks, insertions, deletions, and first capped files/stat lines. It does not attempt semantic diff interpretation.
 
+`git --no-pager diff` is recognized the same way. `git diff | cat` is also recognized because `cat` is a safe filter and summary uses already-piped captured output.
+
+### `git log --oneline -20`
+
+Provider-visible summary counts non-empty commit lines and includes first 15 oneline entries under `subjects:`. Non-oneline forms such as `git log -5` and `git log --pretty=oneline` pass through unchanged.
+
 ### `cargo test tool_output_compression`
 
 Summary keeps failing test names and first panic/failure lines so provider can continue debugging without receiving entire test logs.
@@ -154,7 +161,8 @@ To add rule:
 - No arbitrary shell-output compression.
 - No compression for `read`, `ffgrep`, `edit`, `write`, `skill`, `parallel_subagents`, `web_search`, or `code_search`.
 - No token-ratio guarantee; summaries reduce common noisy outputs but preserve correctness by passing through when unrecognized.
-- No shell parsing beyond conservative token/operator checks.
+- No shell parsing beyond conservative token/operator checks. Exact fd redirects `2>&1` / `1>&2` and safe filter pipes are the only supported compound shell forms.
+- Safe pipe whitelist is fixed: `grep`, `rg`, `tail`, `head`, `sed`, `cat`, `wc`, `sort`, `uniq`, `cut`, `tr`. Other targets pass through unchanged.
 - No per-rule settings or user-editable caps.
 - Raw output can still be large in local display/session artifacts because preservation is intentional.
 

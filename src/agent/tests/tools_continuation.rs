@@ -837,7 +837,7 @@ fn tool_output_compression_changes_provider_output_only() {
     let provider = ScriptedProvider::new(vec![
         vec![bash_call(
             "call_diff",
-            "git diff --no-index before.txt after.txt",
+            "git --no-pager diff --no-index before.txt after.txt",
         )],
         vec![ProviderEvent::Done],
     ]);
@@ -850,6 +850,9 @@ fn tool_output_compression_changes_provider_output_only() {
     )
     .unwrap();
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
     let mut sink = CapturingOutputSink::default();
 
     let output = agent
@@ -859,7 +862,7 @@ fn tool_output_compression_changes_provider_output_only() {
                 prompt: "diff files",
                 tools: Some(&tools),
                 hooks: None,
-                session: None,
+                session: Some(&session),
                 cwd: temp.path(),
                 output_sink: Some(&mut sink),
                 cancellation: AgentCancellation::default(),
@@ -882,6 +885,18 @@ fn tool_output_compression_changes_provider_output_only() {
         sink.blocks
             .iter()
             .any(|block| block.contains("RAW_PROVIDER_POISON"))
+    );
+    let session_tool_result = session
+        .read_events()
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_type == "tool_result")
+        .expect("session tool_result event");
+    assert!(
+        session_tool_result.payload["result"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("RAW_PROVIDER_POISON")
     );
     let requests = provider.requests();
     assert_eq!(requests[1].tool_results().len(), 1);

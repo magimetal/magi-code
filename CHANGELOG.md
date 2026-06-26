@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-06-26
+
+### Added
+
+- Added `bash.git_log` curated output compression rule for `git log --oneline` commands, summarizing commit count and first capped commit subjects.
+
+### Changed
+
+- Expanded tool output compression classifier to support `git --no-pager diff/status/log` commands that were previously missed.
+- Allowed safe fd redirects (`2>&1`, `1>&2`) in compressed bash commands, enabling coverage of common `cargo test 2>&1` patterns.
+- Added safe pipe whitelist (`grep`, `rg`, `tail`, `head`, `sed`, `cat`, `wc`, `sort`, `uniq`, `cut`, `tr`) to output compression, allowing curated summary of piped commands like `cargo test 2>&1 | tail -25`. Unsafe pipe targets (`awk`, `xargs`, `tee`) and compound operators (`&&`, `||`, `;`) still pass through unchanged.
+
 ## [0.43.0] - 2026-06-26
 
 ### Changed

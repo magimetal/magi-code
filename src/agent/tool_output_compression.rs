@@ -8,8 +8,12 @@ use serde_json::Value;
 
 const STATUS_LINE_CAP: usize = 12;
 const DIFF_FILE_CAP: usize = 20;
+const GIT_LOG_LINE_CAP: usize = 15;
 const DIAGNOSTIC_LINE_CAP: usize = 30;
 const FAILURE_LINE_CAP: usize = 40;
+const SAFE_PIPE_COMMANDS: &[&str] = &[
+    "grep", "rg", "tail", "head", "sed", "cat", "wc", "sort", "uniq", "cut", "tr",
+];
 
 pub(crate) fn provider_visible_tool_output(
     call: &ToolCall,
@@ -37,6 +41,7 @@ pub(crate) fn provider_visible_tool_output(
     let summary = match rule {
         BashCompressionRule::GitStatus => compress_git_status(&stdout),
         BashCompressionRule::GitDiff => compress_git_diff(&stdout),
+        BashCompressionRule::GitLog => compress_git_log(&stdout),
         BashCompressionRule::CargoCheck => compress_cargo_check(result, &stdout, &stderr),
         BashCompressionRule::CargoTest => compress_cargo_test(result, &stdout, &stderr),
     };
@@ -61,6 +66,7 @@ pub(crate) fn provider_visible_tool_output(
 enum BashCompressionRule {
     GitStatus,
     GitDiff,
+    GitLog,
     CargoCheck,
     CargoTest,
 }
@@ -70,6 +76,7 @@ impl BashCompressionRule {
         match self {
             Self::GitStatus => "bash.git_status",
             Self::GitDiff => "bash.git_diff",
+            Self::GitLog => "bash.git_log",
             Self::CargoCheck => "bash.cargo_check",
             Self::CargoTest => "bash.cargo_test",
         }
@@ -86,25 +93,70 @@ fn command_text(call: &ToolCall) -> Option<&str> {
 }
 
 fn classify_bash_command(command: &str) -> Option<BashCompressionRule> {
-    if contains_shell_operator(command) {
+    if contains_unsafe_operator(command) {
         return None;
     }
-    let tokens = command.split_whitespace().collect::<Vec<_>>();
-    match tokens.as_slice() {
-        ["git", "status", rest @ ..] if rest.iter().all(|token| is_git_status_arg(token)) => {
+    let segments = command.split('|').map(str::trim).collect::<Vec<_>>();
+    if segments.iter().any(|segment| segment.is_empty()) {
+        return None;
+    }
+    if segments.len() > 1
+        && !segments[1..]
+            .iter()
+            .all(|segment| safe_pipe_target(segment))
+    {
+        return None;
+    }
+    let tokens = segments[0]
+        .split_whitespace()
+        .filter(|token| !is_allowed_redirect(token))
+        .collect::<Vec<_>>();
+    classify_bash_tokens(&tokens)
+}
+
+fn classify_bash_tokens(tokens: &[&str]) -> Option<BashCompressionRule> {
+    match tokens {
+        ["git", "status", rest @ ..] | ["git", "--no-pager", "status", rest @ ..]
+            if rest.iter().all(|token| is_git_status_arg(token)) =>
+        {
             Some(BashCompressionRule::GitStatus)
         }
-        ["git", "diff", ..] => Some(BashCompressionRule::GitDiff),
+        ["git", "diff", ..] | ["git", "--no-pager", "diff", ..] => {
+            Some(BashCompressionRule::GitDiff)
+        }
+        ["git", "log", rest @ ..] | ["git", "--no-pager", "log", rest @ ..]
+            if rest.contains(&"--oneline") =>
+        {
+            Some(BashCompressionRule::GitLog)
+        }
         ["cargo", "check", ..] => Some(BashCompressionRule::CargoCheck),
         ["cargo", "test", ..] => Some(BashCompressionRule::CargoTest),
         _ => None,
     }
 }
 
-fn contains_shell_operator(command: &str) -> bool {
-    ["&", "|", ";", ">", "<", "$(", "`", "\n", "\r"]
+fn contains_unsafe_operator(command: &str) -> bool {
+    if ["&&", "||", ";", "$(", "`", "\n", "\r", "<", ">>"]
         .iter()
         .any(|operator| command.contains(operator))
+    {
+        return true;
+    }
+    command.split_whitespace().any(|token| {
+        token.contains('>') && !is_allowed_redirect(token)
+            || token.contains('&') && !is_allowed_redirect(token)
+    })
+}
+
+fn is_allowed_redirect(token: &str) -> bool {
+    matches!(token, "2>&1" | "1>&2")
+}
+
+fn safe_pipe_target(segment: &str) -> bool {
+    segment
+        .split_whitespace()
+        .next()
+        .is_some_and(|token| SAFE_PIPE_COMMANDS.contains(&token))
 }
 
 fn is_git_status_arg(token: &str) -> bool {
@@ -171,6 +223,16 @@ fn compress_git_diff(stdout: &str) -> String {
         out.push("stat_lines:".to_string());
         out.extend(capped_prefixed(&stat_lines, DIFF_FILE_CAP));
     }
+    out.join("\n")
+}
+
+fn compress_git_log(stdout: &str) -> String {
+    let lines = non_empty_lines(stdout);
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = vec![format!("commits: {}", lines.len()), "subjects:".to_string()];
+    out.extend(capped_prefixed(&lines, GIT_LOG_LINE_CAP));
     out.join("\n")
 }
 
@@ -502,6 +564,122 @@ mod tests {
         assert!(output.contains("- tests::fails"));
         assert!(output.contains("test result: FAILED"));
         assert!(output.contains("panicked at"));
+    }
+
+    fn assert_rule(command: &str, stdout: &str, stderr: &str, rule: &str) -> String {
+        let output = provider_visible_tool_output(
+            &bash_call(command),
+            &bash_result(stdout, stderr, true, Some(0)),
+            &enabled(),
+        );
+        assert!(output.contains(&format!("rule: {rule}")), "{output}");
+        assert!(output.contains(&format!("command: {command}")), "{output}");
+        output
+    }
+
+    fn assert_passthrough(command: &str) {
+        let result = bash_result("raw output\n", "", true, Some(0));
+        let output = provider_visible_tool_output(&bash_call(command), &result, &enabled());
+        assert_eq!(output, result.content, "{command}");
+    }
+
+    #[test]
+    fn git_no_pager_status_and_diff_classify_like_base_commands() {
+        assert_rule(
+            "git --no-pager diff",
+            "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n",
+            "",
+            "bash.git_diff",
+        );
+        assert_rule(
+            "git --no-pager status --short",
+            " M src/lib.rs\n",
+            "",
+            "bash.git_status",
+        );
+        assert_passthrough("git --no-pager status --bad");
+    }
+
+    #[test]
+    fn git_log_oneline_summary_counts_and_caps_subjects() {
+        let stdout = (1..=20)
+            .map(|index| format!("abc{index:02} subject {index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let output = assert_rule("git log --oneline -20", &stdout, "", "bash.git_log");
+        assert!(output.contains("commits: 20"));
+        assert!(output.contains("subjects:"));
+        assert!(output.contains("- abc01 subject 1"));
+        assert!(output.contains("- abc15 subject 15"));
+        assert!(!output.contains("- abc16 subject 16"));
+        assert_passthrough("git log --pretty=oneline");
+        assert_passthrough("git log -5");
+        assert_rule(
+            "git --no-pager log --oneline -20",
+            "abc123 subject\n",
+            "",
+            "bash.git_log",
+        );
+    }
+
+    #[test]
+    fn safe_fd_redirects_are_stripped_before_classification() {
+        assert_rule(
+            "cargo test --lib 2>&1",
+            "test result: ok. 1 passed\n",
+            "",
+            "bash.cargo_test",
+        );
+        assert_rule(
+            "cargo check 1>&2",
+            "",
+            "Finished `dev` profile\n",
+            "bash.cargo_check",
+        );
+        assert_passthrough("cargo test < input.txt");
+        assert_passthrough("cargo test > out.log");
+        assert_passthrough("cargo test 2>err.log");
+        assert_passthrough("cargo test >>out.log");
+        assert_passthrough("cargo test 2>&1foo");
+        assert_passthrough("cargo test 2 > & 1");
+    }
+
+    #[test]
+    fn safe_pipe_whitelist_classifies_base_command_only() {
+        assert_rule(
+            "cargo test --lib 2>&1 | tail -25",
+            "test result: ok. 1 passed\n",
+            "",
+            "bash.cargo_test",
+        );
+        assert_rule(
+            "cargo test 2>&1 | grep -E \"FAILED\" | head -10",
+            "test tests::fails ... FAILED\n",
+            "",
+            "bash.cargo_test",
+        );
+        assert_rule(
+            "git diff | cat",
+            "diff --git a/a b/a\n@@ -1 +1 @@\n-a\n+b\n",
+            "",
+            "bash.git_diff",
+        );
+        assert_passthrough("git diff | xargs rm");
+        assert_passthrough("git diff | awk '{print $1}'");
+        assert_passthrough("git diff |");
+        assert_passthrough("git diff || true");
+        assert_passthrough("git diff | tee diff.txt");
+    }
+
+    #[test]
+    fn disabled_passthrough_for_new_pipe_shape_returns_exact_content() {
+        let result = bash_result("test result: ok. 1 passed\n", "", true, Some(0));
+        let output = provider_visible_tool_output(
+            &bash_call("cargo test --lib 2>&1 | tail -25"),
+            &result,
+            &ToolSettings::default().output_compression,
+        );
+        assert_eq!(output, result.content);
     }
 
     #[test]
