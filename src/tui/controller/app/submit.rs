@@ -68,6 +68,14 @@ impl MissionControlApp {
                 self.open_model_picker(ui_state, terminal_area);
                 return false;
             }
+            TuiSubmitCommand::Mcp(Some(_)) => {
+                ui_state.status = "usage: /mcp".to_string();
+                return false;
+            }
+            TuiSubmitCommand::Mcp(None) => {
+                self.open_mcp_modal(ui_state, terminal_area);
+                return false;
+            }
             TuiSubmitCommand::Skills => {
                 self.open_skills_modal(ui_state, terminal_area);
                 return false;

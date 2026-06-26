@@ -34,7 +34,7 @@ pub use settings::{
     SessionTitleSettings, Settings, SkillsSettings, ToolOutputCompressionSettings, ToolSettings,
     TuiSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
     disabled_skill_names, read_settings, remove_custom_provider, selected_primary_agent,
-    set_selected_primary_agent, set_skill_disabled, set_thinking_level,
+    set_mcp_server_enabled, set_selected_primary_agent, set_skill_disabled, set_thinking_level,
     update_settings_preserving_unknown_top_level_fields, upsert_custom_provider, write_settings,
 };
 pub(crate) use settings::{

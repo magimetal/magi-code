@@ -10,6 +10,7 @@ pub enum BuiltInCommand {
     Compact,
     New,
     Model,
+    Mcp,
     SystemPrompt,
     Skills,
     Sessions,
@@ -18,13 +19,14 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Help,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::New,
         Self::Model,
+        Self::Mcp,
         Self::SystemPrompt,
         Self::Skills,
         Self::Sessions,
@@ -40,6 +42,7 @@ impl BuiltInCommand {
             Self::Compact => "compact",
             Self::New => "new",
             Self::Model => "model",
+            Self::Mcp => "mcp",
             Self::SystemPrompt => "system-prompt",
             Self::Skills => "skills",
             Self::Sessions => "sessions",
@@ -56,6 +59,7 @@ impl BuiltInCommand {
             Self::Compact => "summarize earlier session turns into a replay boundary",
             Self::New => "start a new session",
             Self::Model => "select a provider-qualified model",
+            Self::Mcp => "manage MCP server availability",
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Skills => "manage assistant skill availability",
             Self::Sessions => "switch active Mission Control session",
@@ -224,6 +228,7 @@ mod tests {
                 "help",
                 "login",
                 "logout",
+                "mcp",
                 "model",
                 "new",
                 "prune-sessions",
@@ -252,6 +257,10 @@ mod tests {
         assert_eq!(
             registry.get("/new").map(|command| command.command),
             Some(BuiltInCommand::New)
+        );
+        assert_eq!(
+            registry.get("/mcp").map(|command| command.command),
+            Some(BuiltInCommand::Mcp)
         );
         assert_eq!(
             registry.get("/model").map(|command| command.command),

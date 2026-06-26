@@ -325,6 +325,9 @@ impl MissionControlApp {
                                 &self.skills,
                             );
                         }
+                        input::InputAction::SetMcpServerEnabled { name, enabled } => {
+                            self.set_mcp_server_enabled(&name, enabled, &mut state);
+                        }
                         input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                             self.persist_primary_agent_selection(
                                 selected_id.as_deref(),

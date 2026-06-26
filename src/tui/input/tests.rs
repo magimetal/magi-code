@@ -1149,6 +1149,21 @@ fn active_modals_ignore_layout_shortcuts() {
         super::super::state::TuiLayoutMode::TranscriptFocused
     );
 
+    let mut mcp = MissionControlState::default();
+    mcp.open_mcp_modal(
+        vec![crate::tui::state::McpServerToggleRow {
+            name: "server-a".into(),
+            kind: "stdio",
+            enabled: true,
+        }],
+        1,
+    );
+    handle_key(modal_key, &mut mcp);
+    assert_eq!(
+        mcp.layout_mode,
+        super::super::state::TuiLayoutMode::TranscriptFocused
+    );
+
     let mut system = MissionControlState::default();
     system.open_system_prompt_modal("modal".into());
     handle_key(modal_key, &mut system);
@@ -1196,6 +1211,38 @@ fn active_modals_ignore_layout_shortcuts() {
     assert_eq!(
         model.layout_mode,
         super::super::state::TuiLayoutMode::TranscriptFocused
+    );
+}
+
+#[test]
+fn mcp_modal_enter_toggles_selected_server() {
+    let mut state = MissionControlState::default();
+    state.open_mcp_modal(
+        vec![
+            crate::tui::state::McpServerToggleRow {
+                name: "server-a".into(),
+                kind: "stdio",
+                enabled: true,
+            },
+            crate::tui::state::McpServerToggleRow {
+                name: "server-b".into(),
+                kind: "http",
+                enabled: false,
+            },
+        ],
+        2,
+    );
+
+    assert_eq!(
+        handle_key(key(KeyCode::Down), &mut state),
+        InputAction::None
+    );
+    assert_eq!(
+        handle_key(key(KeyCode::Enter), &mut state),
+        InputAction::SetMcpServerEnabled {
+            name: "server-b".into(),
+            enabled: true
+        }
     );
 }
 
