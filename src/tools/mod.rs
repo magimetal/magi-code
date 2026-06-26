@@ -21,6 +21,7 @@ mod result;
 mod runtime;
 mod skill;
 mod view_image;
+mod web_fetch;
 
 pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::ToolCapability;

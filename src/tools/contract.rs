@@ -1,4 +1,5 @@
 pub(crate) mod arg_key {
+    pub(crate) const URL: &str = "url";
     pub(crate) const PATH: &str = "path";
     pub(crate) const PROMPT: &str = "prompt";
     pub(crate) const PATHS: &str = "paths";
@@ -31,6 +32,11 @@ pub(crate) mod arg_key {
 }
 
 pub(crate) mod display_label {
+    pub(crate) const URL: &str = "URL";
+    pub(crate) const STATUS: &str = "STATUS";
+    pub(crate) const CONTENT_TYPE: &str = "CONTENT_TYPE";
+    pub(crate) const TITLE: &str = "TITLE";
+    pub(crate) const BYTES: &str = "BYTES";
     pub(crate) const PATH: &str = "PATH";
     pub(crate) const PATHS: &str = "PATHS";
     pub(crate) const OFFSET: &str = "OFFSET";
@@ -73,6 +79,10 @@ pub(crate) mod display_label {
 }
 
 pub(crate) mod metadata_key {
+    pub(crate) const URL: &str = "url";
+    pub(crate) const STATUS: &str = "status";
+    pub(crate) const CONTENT_TYPE: &str = "content_type";
+    pub(crate) const TITLE: &str = "title";
     pub(crate) const PATH: &str = "path";
     pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
@@ -134,6 +144,7 @@ pub(crate) mod metadata_key {
 }
 
 pub(crate) mod summary_metadata_label {
+    pub(crate) const URL: &str = "url";
     pub(crate) const BYTES: &str = "bytes";
     pub(crate) const EDIT_COUNT: &str = "edit_count";
     pub(crate) const EXIT_CODE: &str = "exit_code";
@@ -161,6 +172,7 @@ pub(crate) mod tool_name {
     pub(crate) const FFFIND: &str = "fffind";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
+    pub(crate) const WEB_FETCH: &str = "web_fetch";
     pub(crate) const WEB_SEARCH: &str = "web_search";
     pub(crate) const CODE_SEARCH: &str = "code_search";
     pub(crate) const BROWSER: &str = "browser";

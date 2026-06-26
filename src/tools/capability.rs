@@ -26,11 +26,12 @@ pub enum ToolCapability {
     Skill,
     ParallelSubagents,
     Browser,
+    WebFetch,
     WebSearch,
     CodeSearch,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -41,6 +42,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
     ToolCapability::Fffind,
     ToolCapability::Skill,
     ToolCapability::ParallelSubagents,
+    ToolCapability::WebFetch,
     ToolCapability::WebSearch,
     ToolCapability::CodeSearch,
 ];
@@ -58,6 +60,7 @@ impl ToolCapability {
             Self::Fffind => tool_name::FFFIND,
             Self::Skill => tool_name::SKILL,
             Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
+            Self::WebFetch => tool_name::WEB_FETCH,
             Self::WebSearch => tool_name::WEB_SEARCH,
             Self::CodeSearch => tool_name::CODE_SEARCH,
         }
@@ -232,6 +235,19 @@ impl ToolCapability {
                 "required": [arg_key::TASKS],
                 "additionalProperties": false
             }),
+            Self::WebFetch => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::URL): {"type": "string", "minLength": 1},
+                    (arg_key::MAX_TOKENS): {"type": "integer", "minimum": CODE_SEARCH_MIN_MAX_TOKENS, "maximum": CODE_SEARCH_MAX_MAX_TOKENS}
+                },
+                "required": [arg_key::URL],
+                "additionalProperties": false,
+                "x-defaultMaxTokens": CODE_SEARCH_DEFAULT_MAX_TOKENS,
+                "x-outputMaxBytes": 49152,
+                "x-publicHttpOnly": true,
+                "x-redirects": "none"
+            }),
             Self::WebSearch => json!({
                 "type": "object",
                 "properties": {
@@ -351,6 +367,7 @@ mod tests {
             ToolCapability::ParallelSubagents => {
                 include_str!("../../prompts/tools/parallel_subagents.md").trim()
             }
+            ToolCapability::WebFetch => include_str!("../../prompts/tools/web_fetch.md").trim(),
             ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
             ToolCapability::CodeSearch => include_str!("../../prompts/tools/code_search.md").trim(),
         }
@@ -429,6 +446,38 @@ mod tests {
         );
         assert!(parameters["properties"].get("connectUrl").is_some());
         assert!(parameters["properties"].get("ignoreHttpsErrors").is_some());
+    }
+
+    #[test]
+    fn web_fetch_dispatch_name_and_schema_are_registered() {
+        assert_eq!(
+            ToolCapability::from_dispatch_name("web_fetch"),
+            Some(ToolCapability::WebFetch)
+        );
+        let definitions = mvp_tool_definitions_json();
+        let web_fetch = definitions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|definition| definition["name"] == "web_fetch")
+            .expect("web_fetch definition");
+        let parameters = &web_fetch["parameters"];
+        assert_eq!(parameters["required"], json!(["url"]));
+        assert_eq!(parameters["additionalProperties"], false);
+        assert!(parameters["properties"].get("url").is_some());
+        assert!(parameters["properties"].get("maxTokens").is_some());
+        assert_eq!(
+            parameters["properties"]["maxTokens"]["minimum"],
+            CODE_SEARCH_MIN_MAX_TOKENS
+        );
+        assert_eq!(
+            parameters["properties"]["maxTokens"]["maximum"],
+            CODE_SEARCH_MAX_MAX_TOKENS
+        );
+        assert_eq!(
+            parameters["x-defaultMaxTokens"],
+            CODE_SEARCH_DEFAULT_MAX_TOKENS
+        );
     }
 
     #[test]

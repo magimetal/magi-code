@@ -2,7 +2,7 @@ use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
         BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs,
-        SkillArgs, ViewImageArgs, WebSearchArgs,
+        SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext};
@@ -92,6 +92,10 @@ impl ToolRuntime {
                     .map(|runner| runner(arguments, context))
                     .ok_or_else(|| anyhow::anyhow!("parallel_subagents runtime is not configured"))
             }
+            ToolCapability::WebFetch => self.web_fetch(
+                serde_json::from_value::<WebFetchArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
             ToolCapability::WebSearch => self.web_search(
                 serde_json::from_value::<WebSearchArgs>(arguments)?.validate()?,
                 &context.cancellation,

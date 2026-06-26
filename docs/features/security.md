@@ -16,6 +16,7 @@ Keep credentials out of docs, sessions, transcripts, update flows, and provider-
 - Provider credentials are assistant transport credentials only. They are never used for `magi-code --update`, Cargo, Git, or GitHub SSH authentication.
 - `magi-code --update` uses the fixed non-secret SSH Git URL `ssh://git@github.com/magimetal/magi-code.git`, captures Cargo/Git output, and redacts credential-shaped diagnostics before displaying failures.
 - Set `MC_HOME` to an isolated directory when testing with disposable config/state.
+- `web_fetch` fetches public HTTP(S) only: no auth/custom headers/cookies/body, no redirects, no JavaScript rendering, 512 KiB download cap, 48 KiB redacted output cap. It rejects private, loopback, link-local, unspecified, and multicast resolved IPs before network access and pins validated DNS addresses into the request.
 - `bash` / `shell` has guardrails but no OS-level isolation. Use additional sandboxing for hostile repositories or untrusted prompts.
 
 ---
