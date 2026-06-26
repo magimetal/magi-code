@@ -49,6 +49,7 @@ Interactive slash commands:
 | `/model` | Print provider-qualified usage in classic shell; open the TUI model picker in Mission Control. |
 | `/sessions` | Open a two-column Mission Control session switcher with selected-session preview; classic shell reports that it is TUI-only. |
 | `/skills` | Open the Mission Control skill enable/disable modal; classic shell reports that it is TUI-only. |
+| `/mcp` | Open the Mission Control MCP server enable/disable modal; classic shell reports that it is TUI-only. Changes persist to settings and take effect next run/session. |
 | `/system-prompt` | Open a read-only Mission Control modal showing the computed system prompt. |
 | `/quit` | Exit the shell or TUI. |
 
@@ -56,9 +57,11 @@ Interactive slash commands:
 
 `/prune-sessions [days]` is destructive local cleanup, not chat input. It scans only regular top-level `*.jsonl` session files under `~/.mc/sessions`, computes age from latest valid event timestamp with file mtime fallback, deletes files strictly older than the retention window, skips the active session, and reports deleted/skipped/failed counts. Deleted session files cannot be resumed through `magi-code`.
 
-`/help`, `/sessions`, `/skills`, and `/system-prompt` are Mission Control-only modal commands. `/help` opens the same help overlay as `F1`.
+`/help`, `/sessions`, `/skills`, `/mcp`, and `/system-prompt` are Mission Control-only modal commands. `/help` opens the same help overlay as `F1`.
 
 `/sessions` opens an expanded switcher. Large terminals show a session list on the left and selected-session preview on the right. Preview shows first and most recent conversational user/assistant messages when found within bounded reads; metadata, hook, diagnostic, and tool-only events are ignored and preview text is sanitized/redacted before display. While modal is open, `Tab`/terminal-delivered `Shift-Tab` moves focus between list and preview, `Up`/`Down` moves list or scrolls preview by focus, mouse wheel scrolls hovered column, `Enter` switches, and `Esc` closes without switching.
+
+`/mcp` opens a keyboard-only MCP server toggle modal in Mission Control. Rows show configured server name, stdio/http type, and enabled checkbox. `Up`/`Down` moves, `Enter` toggles and saves `mcp_servers.<name>.enabled` in `settings.json`, and `Esc` closes. Changes do not reconnect live MCP managers; they apply next run/session.
 
 Unknown slash commands return a clear error and are recorded as diagnostics when a session is active.
 

@@ -8,6 +8,10 @@ pub(crate) fn skills_modal_visible_rows(terminal_area: ratatui::layout::Rect) ->
     picker_visible_rows(render::skills_modal_list_area(terminal_area))
 }
 
+pub(crate) fn mcp_modal_visible_rows(terminal_area: ratatui::layout::Rect) -> usize {
+    picker_visible_rows(render::mcp_modal_list_area(terminal_area))
+}
+
 pub(crate) fn model_picker_visible_rows(
     terminal_area: ratatui::layout::Rect,
     has_notice: bool,

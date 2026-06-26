@@ -363,6 +363,9 @@ pub fn handle_builtin(
         BuiltInCommand::Skills => {
             anyhow::bail!("/skills is only available in Mission Control TUI")
         }
+        BuiltInCommand::Mcp => {
+            anyhow::bail!("/mcp is only available in Mission Control TUI")
+        }
         BuiltInCommand::Sessions => {
             if arg.is_some() {
                 anyhow::bail!("usage: /sessions (Mission Control TUI only)")
@@ -542,6 +545,13 @@ mod tests {
             handle_line("/sessions", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Sessions,
+                arg: None
+            }
+        );
+        assert_eq!(
+            handle_line("/mcp", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Mcp,
                 arg: None
             }
         );
@@ -807,6 +817,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("usage: /sessions"));
+    }
+
+    #[test]
+    fn shell_mcp_command_reports_tui_only() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Mcp, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/mcp is only available in Mission Control TUI");
     }
 
     #[test]

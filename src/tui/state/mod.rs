@@ -53,8 +53,8 @@ pub(crate) use activity_state::ActiveToolTranscript;
 pub(crate) use git_state::{GitChangedFile, GitPaneState, GitPaneStatus, RightColumnTab};
 use modal::ModalState;
 pub(crate) use modal::{
-    AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, PreviewMessage,
-    SessionPickerFocus, SessionPickerRow, SessionPickerState, SessionPreview,
+    AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
+    PreviewMessage, SessionPickerFocus, SessionPickerRow, SessionPickerState, SessionPreview,
     SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
 };
 #[cfg(test)]

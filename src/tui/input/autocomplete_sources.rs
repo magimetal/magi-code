@@ -237,6 +237,7 @@ mod tests {
                 "help",
                 "login",
                 "logout",
+                "mcp",
                 "model",
                 "new",
                 "prune-sessions",
@@ -249,6 +250,7 @@ mod tests {
             ]
         );
         assert!(names.contains(&"model"));
+        assert!(names.contains(&"mcp"));
         assert!(names.contains(&"login"));
         assert!(names.contains(&"sessions"));
         assert!(names.contains(&"system-prompt"));

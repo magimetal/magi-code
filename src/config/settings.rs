@@ -111,6 +111,13 @@ impl McpServerConfig {
             Self::Http(config) => config.enabled,
         }
     }
+
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+        match self {
+            Self::Stdio(config) => config.enabled = enabled,
+            Self::Http(config) => config.enabled = enabled,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1005,6 +1012,22 @@ pub fn set_skill_disabled(
         settings.skills.disabled = effective.iter().cloned().collect();
     })?;
     Ok(effective)
+}
+
+pub fn set_mcp_server_enabled(paths: &McPaths, name: &str, enabled: bool) -> anyhow::Result<()> {
+    validate_mcp_server_name(name)?;
+    let name = name.to_string();
+    let mut found = false;
+    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
+        if let Some(config) = settings.mcp_servers.get_mut(&name) {
+            config.set_enabled(enabled);
+            found = true;
+        }
+    })?;
+    if !found {
+        anyhow::bail!("mcp server not found: {name}");
+    }
+    Ok(())
 }
 
 pub(crate) fn set_selected_model(
@@ -1943,6 +1966,53 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
         assert_eq!(value["mcp_servers"]["mock"]["command"], "node");
         assert_eq!(value["future_setting"], true);
+    }
+
+    #[test]
+    fn set_mcp_server_enabled_updates_stdio_http_and_preserves_unknowns() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{
+                "future_setting":{"keep":true},
+                "mcp_servers":{
+                    "mock":{"type":"stdio","command":"node","enabled":true},
+                    "remote":{"type":"http","url":"https://mcp.example.test/mcp","enabled":false}
+                }
+            }"#,
+        )
+        .unwrap();
+
+        set_mcp_server_enabled(&paths, "mock", false).unwrap();
+        set_mcp_server_enabled(&paths, "remote", true).unwrap();
+
+        let value = read_settings_value(&paths);
+        assert_eq!(value["future_setting"]["keep"], true);
+        assert_eq!(value["mcp_servers"]["mock"]["enabled"], false);
+        assert_eq!(value["mcp_servers"]["remote"]["enabled"], true);
+    }
+
+    #[test]
+    fn set_mcp_server_enabled_rejects_missing_or_invalid_name() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = McPaths::from_root(temp.path().join("mc"));
+        fs::create_dir_all(&paths.root).unwrap();
+        fs::write(&paths.settings_file, r#"{"mcp_servers":{}}"#).unwrap();
+
+        let missing = set_mcp_server_enabled(&paths, "missing", true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            missing.contains("mcp server not found: missing"),
+            "{missing}"
+        );
+
+        let invalid = set_mcp_server_enabled(&paths, "bad/name", true)
+            .unwrap_err()
+            .to_string();
+        assert!(invalid.contains("mcp server name"), "{invalid}");
     }
 
     #[test]

@@ -183,6 +183,13 @@ pub(crate) struct SkillToggleRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct McpServerToggleRow {
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillsModalState {
     pub(crate) rows: Vec<SkillToggleRow>,
     pub(crate) selected: usize,
@@ -190,6 +197,24 @@ pub(crate) struct SkillsModalState {
 }
 
 impl SkillsModalState {
+    pub(super) fn clamp(&mut self, visible_rows: usize) {
+        clamp_picker_window(
+            self.rows.len(),
+            &mut self.selected,
+            &mut self.scroll,
+            visible_rows,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct McpModalState {
+    pub(crate) rows: Vec<McpServerToggleRow>,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+}
+
+impl McpModalState {
     pub(super) fn clamp(&mut self, visible_rows: usize) {
         clamp_picker_window(
             self.rows.len(),
@@ -217,6 +242,7 @@ pub(crate) struct ModalState {
         Option<CustomProviderReplacementConfirmationState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
+    pub(crate) mcp_modal: Option<McpModalState>,
     pub(crate) session_picker: Option<SessionPickerState>,
 }
 
@@ -230,6 +256,7 @@ impl ModalState {
             || self.custom_provider_replacement_confirmation.is_some()
             || self.system_prompt_modal.is_some()
             || self.skills_modal.is_some()
+            || self.mcp_modal.is_some()
             || self.session_picker.is_some()
     }
 }
@@ -561,6 +588,62 @@ impl MissionControlState {
 
     pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
         if let Some(modal) = &mut self.modals.skills_modal
+            && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
+        {
+            row.enabled = enabled;
+        }
+    }
+
+    pub(crate) fn open_mcp_modal(&mut self, rows: Vec<McpServerToggleRow>, visible_rows: usize) {
+        let mut modal = McpModalState {
+            rows,
+            selected: 0,
+            scroll: 0,
+        };
+        modal.clamp(visible_rows);
+        self.modals.mcp_modal = Some(modal);
+        self.hide_autocomplete();
+    }
+
+    pub(crate) fn close_mcp_modal(&mut self) -> bool {
+        self.modals.mcp_modal.take().is_some()
+    }
+
+    pub(crate) fn mcp_modal_visible(&self) -> bool {
+        self.modals.mcp_modal.is_some()
+    }
+
+    pub(crate) fn mcp_modal_up(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.modals.mcp_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        modal.selected = modal.selected.saturating_sub(1);
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn mcp_modal_down(&mut self, visible_rows: usize) -> bool {
+        let Some(modal) = &mut self.modals.mcp_modal else {
+            return false;
+        };
+        let before = (modal.selected, modal.scroll);
+        if !modal.rows.is_empty() {
+            modal.selected = modal.selected.saturating_add(1).min(modal.rows.len() - 1);
+        }
+        modal.clamp(visible_rows);
+        before != (modal.selected, modal.scroll)
+    }
+
+    pub(crate) fn toggle_selected_mcp_server(&mut self) -> Option<(String, bool)> {
+        let modal = self.modals.mcp_modal.as_mut()?;
+        let row = modal.rows.get_mut(modal.selected)?;
+        row.enabled = !row.enabled;
+        Some((row.name.clone(), row.enabled))
+    }
+
+    pub(crate) fn set_mcp_server_row_enabled(&mut self, name: &str, enabled: bool) {
+        if let Some(modal) = &mut self.modals.mcp_modal
             && let Some(row) = modal.rows.iter_mut().find(|row| row.name == name)
         {
             row.enabled = enabled;
