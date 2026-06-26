@@ -227,6 +227,7 @@ fn activity_kind_label(kind: &ActivityKind) -> &'static str {
         ActivityKind::SubagentTask => "subagent task",
         ActivityKind::Assistant => "assistant",
         ActivityKind::Diagnostic => "diagnostic",
+        ActivityKind::Compaction => "compaction",
     }
 }
 

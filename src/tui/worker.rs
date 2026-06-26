@@ -127,9 +127,11 @@ pub(super) fn apply_worker_final_event(
         }
         WorkerFinalEvent::CompactionFinished { result } => match result {
             Ok(Some(result)) => {
+                state.record_compaction_complete_transcript(Some(&result.summary));
                 state.status = crate::compaction::compaction_success_message(&result);
             }
             Ok(None) => {
+                state.record_compaction_complete_transcript(None);
                 state.status =
                     "compaction produced empty summary; no checkpoint was written".to_string();
             }
@@ -194,5 +196,29 @@ mod tests {
             outcome.final_event(),
             Some(WorkerFinalEvent::Error(message)) if message == "kept"
         ));
+    }
+
+    #[test]
+    fn apply_worker_final_event_records_compaction_summary_transcript() {
+        let mut state = state::MissionControlState::default();
+
+        apply_worker_final_event(
+            &mut state,
+            WorkerFinalEvent::CompactionFinished {
+                result: Ok(Some(crate::compaction::CompactionResult {
+                    session_id: "session-1".to_string(),
+                    summary: "worker summary".to_string(),
+                    provider: "local".to_string(),
+                    model: "compact-model".to_string(),
+                })),
+            },
+        );
+
+        assert_eq!(state.transcript, vec!["compact: complete • worker summary"]);
+        assert!(
+            state
+                .status
+                .contains("compaction complete: session session-1")
+        );
     }
 }

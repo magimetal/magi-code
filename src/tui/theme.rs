@@ -243,6 +243,7 @@ impl MissionControlTheme {
             ActivityKind::SubagentTask => self.mint,
             ActivityKind::Assistant => self.green_neon,
             ActivityKind::Diagnostic => self.lavender_cool,
+            ActivityKind::Compaction => self.cyan_mint,
         };
         Style::new().fg(fg).bg(bg)
     }

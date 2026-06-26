@@ -248,6 +248,7 @@ pub(super) fn activity_kind_text(kind: &ActivityKind) -> &'static str {
         ActivityKind::SubagentTask => "subagent",
         ActivityKind::Assistant => "assistant",
         ActivityKind::Diagnostic => "diagnostic",
+        ActivityKind::Compaction => "compaction",
     }
 }
 
