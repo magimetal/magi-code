@@ -1,7 +1,7 @@
 use crate::{
     output::ToolDispatchContext,
     skills::SkillDiscovery,
-    tools::{ToolResult, browser, fff},
+    tools::{ToolResult, browser, find},
 };
 use serde_json::Value;
 use std::{
@@ -22,8 +22,8 @@ pub struct ToolRuntime {
     pub(super) view_image_paths: Option<crate::config::McPaths>,
     pub(super) edit_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
-    pub(super) ffgrep_absolute_paths: bool,
-    pub(super) fffind_absolute_paths: bool,
+    pub(super) grep_absolute_paths: bool,
+    pub(super) find_absolute_paths: bool,
     pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
@@ -32,7 +32,7 @@ pub struct ToolRuntime {
     pub(super) output_compression: crate::config::ToolOutputCompressionSettings,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    pub(super) path_search: Arc<fff::FffSearchService>,
+    pub(super) path_search: Arc<find::FindSearchService>,
     pub(super) skills: Arc<BTreeMap<String, crate::skills::Skill>>,
     pub(super) parallel_subagents:
         Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
@@ -68,8 +68,8 @@ impl std::fmt::Debug for ToolRuntime {
             .field("view_image_has_paths", &self.view_image_paths.is_some())
             .field("edit_absolute_paths", &self.edit_absolute_paths)
             .field("write_absolute_paths", &self.write_absolute_paths)
-            .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
-            .field("fffind_absolute_paths", &self.fffind_absolute_paths)
+            .field("grep_absolute_paths", &self.grep_absolute_paths)
+            .field("find_absolute_paths", &self.find_absolute_paths)
             .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
             .field("bash_absolute_paths", &self.bash_absolute_paths)
             .field("bash_shell_expansion", &self.bash_shell_expansion)
@@ -119,8 +119,8 @@ impl ToolRuntime {
             view_image_paths: None,
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
-            ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
-            fffind_absolute_paths: settings.fffind.absolute_paths,
+            grep_absolute_paths: settings.grep.absolute_paths,
+            find_absolute_paths: settings.find.absolute_paths,
             ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
@@ -131,7 +131,7 @@ impl ToolRuntime {
             output_compression: settings.output_compression,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
-            path_search: Arc::new(fff::FffSearchService),
+            path_search: Arc::new(find::FindSearchService),
             skills: Arc::new(BTreeMap::new()),
             parallel_subagents: None,
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
@@ -250,8 +250,8 @@ impl ToolRuntime {
             view_image_paths: self.view_image_paths.clone(),
             edit_absolute_paths: self.edit_absolute_paths,
             write_absolute_paths: self.write_absolute_paths,
-            ffgrep_absolute_paths: self.ffgrep_absolute_paths,
-            fffind_absolute_paths: self.fffind_absolute_paths,
+            grep_absolute_paths: self.grep_absolute_paths,
+            find_absolute_paths: self.find_absolute_paths,
             ast_grep_absolute_paths: self.ast_grep_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,

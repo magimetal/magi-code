@@ -44,6 +44,24 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.43.0`
+
+`v0.43.0` is a minor release renaming the built-in search tools from `ffgrep`/`fffind` to `grep`/`find` with backwards-compatible aliases.
+
+Before tagging `v0.43.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.43.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.43.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.43.0` changelog calls out:
+   - Renamed `ffgrep` → `grep` and `fffind` → `find` with legacy dispatch aliases and serde settings aliases for backwards compatibility.
+4. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --version`.
+5. Confirm `magi-code --version` prints `magi-code 0.43.0`.
+6. Commit with subject `release: v0.43.0`.
+7. Create and push the immutable annotated tag `v0.43.0`.
+8. Publish a GitHub Release for `v0.43.0` using the changelog notes.
+
+Do not tag `v0.43.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.42.0`
 
 `v0.42.0` is a minor release adding the `ast_grep` built-in tool for structural code search using AST pattern matching.

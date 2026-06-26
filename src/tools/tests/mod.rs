@@ -5,7 +5,7 @@ use crate::{
     tools::args::{
         BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, EditArgs, FILE_EDIT_MAX_COUNT,
         FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, FfgrepFallbackLimits, WebSearchArgs,
+        FILE_WRITE_MAX_BYTES, GrepFallbackLimits, WebSearchArgs,
     },
 };
 use serde_json::json;

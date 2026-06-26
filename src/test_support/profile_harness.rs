@@ -118,18 +118,18 @@ fn run_profile(
     }
 }
 
-const FFFIND_BENCH_PREFIX: &str = "fffind_benchmark ";
-const FFFIND_BENCH_DEFAULT_REPETITIONS: usize = 25;
-const FFFIND_BENCH_DEFAULT_LIMIT: usize = 50;
-const FFFIND_BENCH_MAX_LIMIT: usize = 200;
+const FIND_BENCH_PREFIX: &str = "fffind_benchmark ";
+const FIND_BENCH_DEFAULT_REPETITIONS: usize = 25;
+const FIND_BENCH_DEFAULT_LIMIT: usize = 50;
+const FIND_BENCH_MAX_LIMIT: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FffindBenchBaseline {
+enum FindBenchBaseline {
     IgnoreWalk,
     None,
 }
 
-impl FffindBenchBaseline {
+impl FindBenchBaseline {
     fn from_env() -> Self {
         match std::env::var("FFFIND_BENCH_BASELINE")
             .unwrap_or_else(|_| "ignore_walk".to_string())
@@ -148,7 +148,7 @@ impl FffindBenchBaseline {
 }
 
 #[derive(Debug)]
-struct FffindBenchConfig {
+struct FindBenchConfig {
     root: PathBuf,
     root_label: String,
     root_hash: String,
@@ -157,11 +157,11 @@ struct FffindBenchConfig {
     repetitions: usize,
     limit: usize,
     cwd_churn: usize,
-    baseline: FffindBenchBaseline,
+    baseline: FindBenchBaseline,
     show_results: bool,
 }
 
-impl FffindBenchConfig {
+impl FindBenchConfig {
     fn from_env() -> anyhow::Result<Self> {
         let root = std::env::var("FFFIND_BENCH_ROOT")
             .map(PathBuf::from)
@@ -184,15 +184,15 @@ impl FffindBenchConfig {
             .unwrap_or_else(|| ["src", "docs"].into_iter().map(ToOwned::to_owned).collect());
         let repetitions = parse_usize_env(
             "FFFIND_BENCH_REPETITIONS",
-            FFFIND_BENCH_DEFAULT_REPETITIONS,
+            FIND_BENCH_DEFAULT_REPETITIONS,
             1,
             usize::MAX,
         );
         let limit = parse_usize_env(
             "FFFIND_BENCH_LIMIT",
-            FFFIND_BENCH_DEFAULT_LIMIT,
+            FIND_BENCH_DEFAULT_LIMIT,
             1,
-            FFFIND_BENCH_MAX_LIMIT,
+            FIND_BENCH_MAX_LIMIT,
         );
         let cwd_churn = parse_usize_env("FFFIND_BENCH_CWD_CHURN", 0, 0, usize::MAX);
         let show_results = std::env::var("FFFIND_BENCH_SHOW_RESULTS")
@@ -208,7 +208,7 @@ impl FffindBenchConfig {
             repetitions,
             limit,
             cwd_churn,
-            baseline: FffindBenchBaseline::from_env(),
+            baseline: FindBenchBaseline::from_env(),
             show_results,
         })
     }
@@ -259,20 +259,20 @@ fn hash_root_label(root: &Path) -> String {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
-struct FffindDurationStats {
+struct FindDurationStats {
     min: f64,
     p50: f64,
     p95: f64,
     max: f64,
 }
 
-fn duration_stats(durations: &[Duration]) -> FffindDurationStats {
+fn duration_stats(durations: &[Duration]) -> FindDurationStats {
     let mut millis = durations
         .iter()
         .map(|duration| duration.as_secs_f64() * 1000.0)
         .collect::<Vec<_>>();
     millis.sort_by(f64::total_cmp);
-    FffindDurationStats {
+    FindDurationStats {
         min: round_millis(millis.first().copied().unwrap_or_default()),
         p50: round_millis(percentile(&millis, 0.50)),
         p95: round_millis(percentile(&millis, 0.95)),
@@ -377,7 +377,7 @@ fn current_thread_count() -> Option<i64> {
 }
 
 #[derive(Debug)]
-struct FffindBenchObservation {
+struct FindBenchObservation {
     elapsed: Vec<Duration>,
     matches_returned: u64,
     total_matched: u64,
@@ -386,7 +386,7 @@ struct FffindBenchObservation {
     top_results: Option<Vec<String>>,
 }
 
-fn run_fffind_observation(
+fn run_find_observation(
     runtime: &ToolRuntime,
     query: &str,
     kind: &str,
@@ -394,7 +394,7 @@ fn run_fffind_observation(
     limit: usize,
     iterations: usize,
     include_top_results: bool,
-) -> anyhow::Result<FffindBenchObservation> {
+) -> anyhow::Result<FindBenchObservation> {
     let mut elapsed = Vec::with_capacity(iterations);
     let mut matches_returned = 0;
     let mut total_matched = 0;
@@ -408,10 +408,10 @@ fn run_fffind_observation(
             None => json!({"query": query, "kind": kind, "limit": limit}),
         };
         let started = Instant::now();
-        let result = runtime.dispatch("fffind", arguments);
+        let result = runtime.dispatch("find", arguments);
         elapsed.push(started.elapsed());
         if !result.success {
-            anyhow::bail!("fffind benchmark dispatch failed: {}", result.content);
+            anyhow::bail!("find benchmark dispatch failed: {}", result.content);
         }
         matches_returned = metadata_u64(&result.metadata, "matches_returned");
         total_matched = metadata_u64(&result.metadata, "total_matched");
@@ -437,7 +437,7 @@ fn run_fffind_observation(
         }
     }
 
-    Ok(FffindBenchObservation {
+    Ok(FindBenchObservation {
         elapsed,
         matches_returned,
         total_matched,
@@ -533,21 +533,21 @@ fn ignore_walk_matches(
     Ok((returned, total))
 }
 
-fn print_fffind_benchmark_line(value: Value) {
-    println!("{FFFIND_BENCH_PREFIX}{value}");
+fn print_find_benchmark_line(value: Value) {
+    println!("{FIND_BENCH_PREFIX}{value}");
 }
 
 #[allow(
     clippy::too_many_arguments,
     reason = "benchmark output builder mirrors JSON fields for call-site clarity"
 )]
-fn fffind_benchmark_line(
-    cfg: &FffindBenchConfig,
+fn find_benchmark_line(
+    cfg: &FindBenchConfig,
     scenario: &str,
     query: Option<&str>,
     kind: Option<&str>,
     path: Option<&str>,
-    observation: &FffindBenchObservation,
+    observation: &FindBenchObservation,
     resources: ResourceDelta,
     baseline: Option<IgnoreWalkBaselineSummary>,
 ) -> Value {
@@ -577,16 +577,16 @@ fn fffind_benchmark_line(
 }
 
 fn baseline_for_file_scenario(
-    cfg: &FffindBenchConfig,
+    cfg: &FindBenchConfig,
     query: &str,
     path: Option<&str>,
     iterations: usize,
 ) -> anyhow::Result<Option<IgnoreWalkBaselineSummary>> {
     match cfg.baseline {
-        FffindBenchBaseline::IgnoreWalk => {
+        FindBenchBaseline::IgnoreWalk => {
             run_ignore_walk_baseline(&cfg.root, query, path, cfg.limit, iterations).map(Some)
         }
-        FffindBenchBaseline::None => Ok(None),
+        FindBenchBaseline::None => Ok(None),
     }
 }
 
@@ -617,7 +617,7 @@ fn collect_churn_dirs(root: &Path, count: usize) -> Vec<PathBuf> {
 }
 
 fn run_cwd_churn_scenario(
-    cfg: &FffindBenchConfig,
+    cfg: &FindBenchConfig,
     runtime: &ToolRuntime,
     query: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -641,12 +641,12 @@ fn run_cwd_churn_scenario(
         let cwd_runtime = runtime.clone_for_cwd_with_subagent_depth(dir, 0)?;
         let started = Instant::now();
         let result = cwd_runtime.dispatch(
-            "fffind",
+            "find",
             json!({"query": query, "kind": "files", "limit": cfg.limit}),
         );
         elapsed.push(started.elapsed());
         if !result.success {
-            anyhow::bail!("fffind cwd churn dispatch failed: {}", result.content);
+            anyhow::bail!("find cwd churn dispatch failed: {}", result.content);
         }
         matches_returned = metadata_u64(&result.metadata, "matches_returned");
         total_matched = metadata_u64(&result.metadata, "total_matched");
@@ -761,7 +761,7 @@ fn content_search_summary_value(
         }
     }
 
-    let mut ffgrep_by_key: HashMap<ContentSearchPairKey, ContentSearchP95> = HashMap::new();
+    let mut grep_by_key: HashMap<ContentSearchPairKey, ContentSearchP95> = HashMap::new();
     let mut candidate_by_key: HashMap<ContentSearchPairKey, ContentSearchP95> = HashMap::new();
     for value in observed_values {
         if !content_search_warm_success_value(value, value["mode"].as_str().unwrap_or_default()) {
@@ -778,7 +778,7 @@ fn content_search_summary_value(
         };
         let p95 = ContentSearchP95 { p95 };
         if engine.starts_with("ffgrep_") {
-            ffgrep_by_key
+            grep_by_key
                 .entry(key)
                 .and_modify(|existing| {
                     if p95.p95 < existing.p95 {
@@ -801,13 +801,13 @@ fn content_search_summary_value(
     let mut plain_ratios = Vec::new();
     let mut regex_ratios = Vec::new();
     for (key, candidate) in &candidate_by_key {
-        let Some(ffgrep) = ffgrep_by_key.get(key) else {
+        let Some(grep) = grep_by_key.get(key) else {
             continue;
         };
         if candidate.p95 <= 0.0 {
             continue;
         }
-        let ratio = ffgrep.p95 / candidate.p95;
+        let ratio = grep.p95 / candidate.p95;
         match key.mode.as_str() {
             "plain" => plain_ratios.push(ratio),
             "regex" => regex_ratios.push(ratio),
@@ -860,17 +860,17 @@ fn content_search_summary_value(
         {
             return false;
         }
-        observed_values.iter().any(|ffgrep| {
-            ffgrep["engine"]
+        observed_values.iter().any(|grep| {
+            grep["engine"]
                 .as_str()
                 .is_some_and(|engine| engine.starts_with("ffgrep_"))
-                && ffgrep["scenario"] == candidate["scenario"]
-                && ffgrep["path_label"] == candidate["path_label"]
-                && ffgrep["pattern_hash"] == candidate["pattern_hash"]
-                && ffgrep["mode"] == candidate["mode"]
-                && ffgrep["limit"] == candidate["limit"]
-                && ffgrep["context"] == candidate["context"]
-                && ffgrep["matches_returned"].as_u64().unwrap_or_default() > 0
+                && grep["scenario"] == candidate["scenario"]
+                && grep["path_label"] == candidate["path_label"]
+                && grep["pattern_hash"] == candidate["pattern_hash"]
+                && grep["mode"] == candidate["mode"]
+                && grep["limit"] == candidate["limit"]
+                && grep["context"] == candidate["context"]
+                && grep["matches_returned"].as_u64().unwrap_or_default() > 0
         })
     });
     let rss_known = observed_values
@@ -1016,7 +1016,7 @@ const CONTENT_SEARCH_BENCH_DEFAULT_REPETITIONS: usize = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContentSearchBaseline {
-    Ffgrep,
+    Grep,
     Candidate,
     Both,
 }
@@ -1027,7 +1027,7 @@ impl ContentSearchBaseline {
             .unwrap_or_else(|_| "both".to_string())
             .trim()
         {
-            "ffgrep" => Self::Ffgrep,
+            "grep" => Self::Grep,
             "candidate" => Self::Candidate,
             "both" | "" => Self::Both,
             value => {
@@ -1039,8 +1039,8 @@ impl ContentSearchBaseline {
         }
     }
 
-    fn includes_ffgrep(self) -> bool {
-        matches!(self, Self::Ffgrep | Self::Both)
+    fn includes_grep(self) -> bool {
+        matches!(self, Self::Grep | Self::Both)
     }
 
     fn includes_candidate(self) -> bool {
@@ -1049,7 +1049,7 @@ impl ContentSearchBaseline {
 
     fn as_str(self) -> &'static str {
         match self {
-            Self::Ffgrep => "ffgrep",
+            Self::Grep => "grep",
             Self::Candidate => "candidate",
             Self::Both => "both",
         }
@@ -1087,7 +1087,7 @@ struct ContentSearchPattern {
 }
 
 impl ContentSearchPattern {
-    fn ffgrep_pattern(&self) -> String {
+    fn grep_pattern(&self) -> String {
         match self.mode {
             ContentSearchMode::Plain => regex::escape(&self.text),
             ContentSearchMode::Regex => self.text.clone(),
@@ -1131,7 +1131,7 @@ impl ContentSearchBenchConfig {
             ContentSearchMode::Plain,
             &[
                 "ToolRuntime",
-                "ffgrep",
+                "grep",
                 "serde_json",
                 "ProfileResult",
                 "content_search",
@@ -1339,7 +1339,7 @@ struct ContentSearchObservation {
     diagnostic_kind_counts: BTreeMap<&'static str, u64>,
 }
 
-fn run_ffgrep_content_observation(
+fn run_grep_content_observation(
     runtime: &ToolRuntime,
     pattern: &str,
     path: Option<&str>,
@@ -1369,10 +1369,10 @@ fn run_ffgrep_content_observation(
             None => json!({"pattern": pattern, "limit": limit, "context": context}),
         };
         let started = Instant::now();
-        let result = runtime.dispatch("ffgrep", arguments);
+        let result = runtime.dispatch("grep", arguments);
         elapsed.push(started.elapsed());
         let cleanup_warning_after_successful_rg =
-            ffgrep_cleanup_warning_after_successful_rg(&result.metadata);
+            grep_cleanup_warning_after_successful_rg(&result.metadata);
         if cleanup_warning_after_successful_rg {
             increment_failure_kind(
                 &mut diagnostic_kind_counts,
@@ -1386,7 +1386,7 @@ fn run_ffgrep_content_observation(
             failures += 1;
             increment_failure_kind(
                 &mut failure_kind_counts,
-                classify_ffgrep_failure(&result.metadata),
+                classify_grep_failure(&result.metadata),
             );
         }
         engine = match result.metadata.get("engine").and_then(Value::as_str) {
@@ -1404,7 +1404,7 @@ fn run_ffgrep_content_observation(
         limit_truncation_observed |=
             current_truncated && benchmark_success && matches_returned >= limit as u64;
         pipe_output_truncation_observed |=
-            ffgrep_pipe_output_truncation_observed(&result.metadata, benchmark_success);
+            grep_pipe_output_truncation_observed(&result.metadata, benchmark_success);
     }
 
     ContentSearchObservation {
@@ -1443,7 +1443,7 @@ fn increment_failure_kind(
     *failure_kind_counts.entry(kind).or_default() += 1;
 }
 
-fn classify_ffgrep_failure(metadata: &Value) -> &'static str {
+fn classify_grep_failure(metadata: &Value) -> &'static str {
     if metadata_bool(metadata, "timed_out") {
         return "timed_out";
     }
@@ -1465,7 +1465,7 @@ fn classify_ffgrep_failure(metadata: &Value) -> &'static str {
     }
 }
 
-fn ffgrep_cleanup_warning_after_successful_rg(metadata: &Value) -> bool {
+fn grep_cleanup_warning_after_successful_rg(metadata: &Value) -> bool {
     metadata.get("engine").and_then(Value::as_str) == Some("rg")
         && metadata.get("exit_code").and_then(Value::as_i64) == Some(0)
         && !metadata_bool(metadata, "timed_out")
@@ -1476,7 +1476,7 @@ fn ffgrep_cleanup_warning_after_successful_rg(metadata: &Value) -> bool {
             .is_some_and(|warning| !warning.is_empty())
 }
 
-fn ffgrep_pipe_output_truncation_observed(metadata: &Value, success: bool) -> bool {
+fn grep_pipe_output_truncation_observed(metadata: &Value, success: bool) -> bool {
     metadata_bool(metadata, "stdout_truncated")
         || metadata_bool(metadata, "stderr_truncated")
         || (!success
@@ -1496,7 +1496,7 @@ fn run_candidate_content_observation(
         ContentSearchMode::Plain => regex::escape(pattern),
         ContentSearchMode::Regex => pattern.to_string(),
     };
-    let mut observation = run_ffgrep_content_observation(
+    let mut observation = run_grep_content_observation(
         &picker.runtime,
         &search_pattern,
         None,
@@ -1659,21 +1659,21 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     assert_eq!(sanitize_content_benchmark_path("./src")?, "src");
     assert!(sanitize_content_benchmark_path("/tmp").is_err());
     assert!(sanitize_content_benchmark_path("../outside").is_err());
-    assert!(ffgrep_cleanup_warning_after_successful_rg(&json!({
+    assert!(grep_cleanup_warning_after_successful_rg(&json!({
         "engine": "rg",
         "exit_code": 0,
         "timed_out": false,
         "matches_returned": 1,
         "cleanup_warning": "redacted diagnostic",
     })));
-    assert!(!ffgrep_cleanup_warning_after_successful_rg(&json!({
+    assert!(!grep_cleanup_warning_after_successful_rg(&json!({
         "engine": "rg",
         "exit_code": 2,
         "timed_out": false,
         "matches_returned": 1,
         "cleanup_warning": "redacted diagnostic",
     })));
-    assert!(!ffgrep_cleanup_warning_after_successful_rg(&json!({
+    assert!(!grep_cleanup_warning_after_successful_rg(&json!({
         "engine": "rg",
         "exit_code": 0,
         "timed_out": false,
@@ -1698,9 +1698,8 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     let runtime = ToolRuntime::new(temp.path())?;
     let picker = ContentCandidatePicker::new(temp.path(), true)?;
 
-    let ffgrep_plain =
-        run_ffgrep_content_observation(&runtime, "needle_plain", Some("src"), 10, 0, 1);
-    assert_content_sentinel_observation("ffgrep_plain", &ffgrep_plain, 2);
+    let grep_plain = run_grep_content_observation(&runtime, "needle_plain", Some("src"), 10, 0, 1);
+    assert_content_sentinel_observation("grep_plain", &grep_plain, 2);
     let candidate_plain = run_candidate_content_observation(
         &picker,
         "needle_plain",
@@ -1711,9 +1710,9 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     )?;
     assert_content_sentinel_observation("candidate_plain", &candidate_plain, 2);
 
-    let ffgrep_regex =
-        run_ffgrep_content_observation(&runtime, "fn sentinel_func", Some("src"), 10, 0, 1);
-    assert_content_sentinel_observation("ffgrep_regex", &ffgrep_regex, 1);
+    let grep_regex =
+        run_grep_content_observation(&runtime, "fn sentinel_func", Some("src"), 10, 0, 1);
+    assert_content_sentinel_observation("grep_regex", &grep_regex, 1);
     let candidate_regex = run_candidate_content_observation(
         &picker,
         "fn sentinel_func",
@@ -1724,15 +1723,14 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     )?;
     assert_content_sentinel_observation("candidate_regex", &candidate_regex, 1);
 
-    let ffgrep_limit =
-        run_ffgrep_content_observation(&runtime, "limit_token", Some("src"), 1, 0, 1);
+    let grep_limit = run_grep_content_observation(&runtime, "limit_token", Some("src"), 1, 0, 1);
     assert_eq!(
-        ffgrep_limit.matches_returned, 1,
-        "content benchmark sentinel ffgrep limit failed: {ffgrep_limit:?}"
+        grep_limit.matches_returned, 1,
+        "content benchmark sentinel grep limit failed: {grep_limit:?}"
     );
     assert!(
-        ffgrep_limit.limit_truncation_observed,
-        "content benchmark sentinel ffgrep limit truncation flag failed: {ffgrep_limit:?}"
+        grep_limit.limit_truncation_observed,
+        "content benchmark sentinel grep limit truncation flag failed: {grep_limit:?}"
     );
     let candidate_limit = run_candidate_content_observation(
         &picker,
@@ -1761,9 +1759,9 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
         "content benchmark sentinel candidate adapter-visible limit mismatch failed: {candidate_limit:?}"
     );
 
-    let ffgrep_context =
-        run_ffgrep_content_observation(&runtime, "needle_plain", Some("src"), 10, 1, 1);
-    assert_content_sentinel_observation("ffgrep_context", &ffgrep_context, 2);
+    let grep_context =
+        run_grep_content_observation(&runtime, "needle_plain", Some("src"), 10, 1, 1);
+    assert_content_sentinel_observation("grep_context", &grep_context, 2);
     let candidate_context = run_candidate_content_observation(
         &picker,
         "needle_plain",
@@ -1774,11 +1772,11 @@ fn run_content_search_benchmark_sentinel() -> anyhow::Result<()> {
     )?;
     assert_content_sentinel_observation("candidate_context", &candidate_context, 2);
 
-    let ffgrep_case_sensitive =
-        run_ffgrep_content_observation(&runtime, "case_needle", Some("src"), 10, 0, 1);
+    let grep_case_sensitive =
+        run_grep_content_observation(&runtime, "case_needle", Some("src"), 10, 0, 1);
     assert_eq!(
-        ffgrep_case_sensitive.matches_returned, 0,
-        "content benchmark sentinel ffgrep case parity failed: {ffgrep_case_sensitive:?}"
+        grep_case_sensitive.matches_returned, 0,
+        "content benchmark sentinel grep case parity failed: {grep_case_sensitive:?}"
     );
     let candidate_case_sensitive = run_candidate_content_observation(
         &picker,
@@ -1807,20 +1805,20 @@ fn run_content_search_engine_pair(
     scenario: &str,
     pattern: &ContentSearchPattern,
     path_label: Option<&str>,
-    ffgrep_path: Option<&str>,
-    ffgrep_runtime: &ToolRuntime,
+    grep_path: Option<&str>,
+    grep_runtime: &ToolRuntime,
     candidate_picker: Option<&ContentCandidatePicker>,
     limit: usize,
     context: usize,
     iterations: usize,
 ) -> anyhow::Result<()> {
-    if cfg.baseline.includes_ffgrep() {
+    if cfg.baseline.includes_grep() {
         let before = ResourceSnapshot::capture();
-        let ffgrep_pattern = pattern.ffgrep_pattern();
-        let observation = run_ffgrep_content_observation(
-            ffgrep_runtime,
-            &ffgrep_pattern,
-            ffgrep_path,
+        let grep_pattern = pattern.grep_pattern();
+        let observation = run_grep_content_observation(
+            grep_runtime,
+            &grep_pattern,
+            grep_path,
             limit,
             context,
             iterations,
@@ -1889,13 +1887,13 @@ fn content_search_benchmark_compares_ffgrep_rg_and_candidate_engine() {
     if let Some(cold_pattern) = cfg.plain_patterns.first() {
         for limit in &cfg.limits {
             for context in &cfg.contexts {
-                if cfg.baseline.includes_ffgrep() {
-                    let cold_runtime = ToolRuntime::new(&cfg.root).expect("cold ffgrep runtime");
+                if cfg.baseline.includes_grep() {
+                    let cold_runtime = ToolRuntime::new(&cfg.root).expect("cold grep runtime");
                     let before = ResourceSnapshot::capture();
-                    let ffgrep_pattern = cold_pattern.ffgrep_pattern();
-                    let observation = run_ffgrep_content_observation(
+                    let grep_pattern = cold_pattern.grep_pattern();
+                    let observation = run_grep_content_observation(
                         &cold_runtime,
-                        &ffgrep_pattern,
+                        &grep_pattern,
                         None,
                         *limit,
                         *context,
@@ -2049,7 +2047,7 @@ fn content_search_benchmark_compares_ffgrep_rg_and_candidate_engine() {
     print_content_search_benchmark_summary(&cfg, scenario_count, &observed_values);
 }
 
-fn print_fffind_summary(cfg: &FffindBenchConfig, scenario_count: usize, observed_values: &[Value]) {
+fn print_find_summary(cfg: &FindBenchConfig, scenario_count: usize, observed_values: &[Value]) {
     let max_warm_p95_ms = observed_values
         .iter()
         .filter(|value| {
@@ -2076,7 +2074,7 @@ fn print_fffind_summary(cfg: &FffindBenchConfig, scenario_count: usize, observed
                 .is_some_and(|delta| delta > 16)
     });
 
-    print_fffind_benchmark_line(json!({
+    print_find_benchmark_line(json!({
         "schema": 1,
         "scenario": "summary",
         "root_label": cfg.root_label,
@@ -2086,8 +2084,8 @@ fn print_fffind_summary(cfg: &FffindBenchConfig, scenario_count: usize, observed
         "repetitions": cfg.repetitions,
         "limit": cfg.limit,
         "baseline": match cfg.baseline {
-            FffindBenchBaseline::IgnoreWalk => "ignore_walk",
-            FffindBenchBaseline::None => "none",
+            FindBenchBaseline::IgnoreWalk => "ignore_walk",
+            FindBenchBaseline::None => "none",
         },
         "cwd_churn": cfg.cwd_churn,
         "scenario_lines": scenario_count,
@@ -2096,7 +2094,7 @@ fn print_fffind_summary(cfg: &FffindBenchConfig, scenario_count: usize, observed
         "resource_growth_observed": resource_growth_observed,
         "step4_exploration": {
             "recommended": baseline_speedup_observed && !resource_growth_observed,
-            "caveat": "fffind path benchmark does not prove ffgrep content-search compatibility"
+            "caveat": "fffind path benchmark does not prove grep content-search compatibility"
         },
         "step5_exploration": {
             "recommended": max_warm_p95_ms.is_some_and(|p95| p95 <= 50.0) && !resource_growth_observed,
@@ -3103,8 +3101,8 @@ fn timeout_cleanup_once() -> anyhow::Result<u64> {
 
 #[test]
 #[ignore = "diagnostic-only fffind benchmark; run explicitly with --ignored --nocapture"]
-fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
-    let cfg = FffindBenchConfig::from_env().expect("fffind benchmark config");
+fn find_benchmark_measures_cold_warm_filtered_and_baseline() {
+    let cfg = FindBenchConfig::from_env().expect("fffind benchmark config");
     let runtime = ToolRuntime::new(&cfg.root).expect("fffind benchmark runtime");
     let existing_paths = cfg.existing_filter_paths();
     let cold_query = cfg.queries.first().expect("at least one query").clone();
@@ -3112,7 +3110,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
     let mut observed_values = Vec::new();
 
     let before = ResourceSnapshot::capture();
-    let cold = run_fffind_observation(
+    let cold = run_find_observation(
         &runtime,
         &cold_query,
         "files",
@@ -3124,7 +3122,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
     .expect("cold fffind benchmark");
     let resources = before.delta(ResourceSnapshot::capture());
     let baseline = baseline_for_file_scenario(&cfg, &cold_query, None, 1).expect("cold baseline");
-    let value = fffind_benchmark_line(
+    let value = find_benchmark_line(
         &cfg,
         "cold_unfiltered_files",
         Some(&cold_query),
@@ -3134,13 +3132,13 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
         resources,
         baseline,
     );
-    print_fffind_benchmark_line(value.clone());
+    print_find_benchmark_line(value.clone());
     observed_values.push(value);
     scenario_count += 1;
 
     for query in &cfg.queries {
         let before = ResourceSnapshot::capture();
-        let observation = run_fffind_observation(
+        let observation = run_find_observation(
             &runtime,
             query,
             "files",
@@ -3153,7 +3151,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
         let resources = before.delta(ResourceSnapshot::capture());
         let baseline = baseline_for_file_scenario(&cfg, query, None, cfg.repetitions)
             .expect("warm unfiltered baseline");
-        let value = fffind_benchmark_line(
+        let value = find_benchmark_line(
             &cfg,
             "warm_unfiltered_files",
             Some(query),
@@ -3163,7 +3161,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
             resources,
             baseline,
         );
-        print_fffind_benchmark_line(value.clone());
+        print_find_benchmark_line(value.clone());
         observed_values.push(value);
         scenario_count += 1;
     }
@@ -3171,7 +3169,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
     for path in &existing_paths {
         for query in &cfg.queries {
             let before = ResourceSnapshot::capture();
-            let observation = run_fffind_observation(
+            let observation = run_find_observation(
                 &runtime,
                 query,
                 "files",
@@ -3184,7 +3182,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
             let resources = before.delta(ResourceSnapshot::capture());
             let baseline = baseline_for_file_scenario(&cfg, query, Some(path), cfg.repetitions)
                 .expect("warm filtered baseline");
-            let value = fffind_benchmark_line(
+            let value = find_benchmark_line(
                 &cfg,
                 "warm_filtered_files",
                 Some(query),
@@ -3194,7 +3192,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
                 resources,
                 baseline,
             );
-            print_fffind_benchmark_line(value.clone());
+            print_find_benchmark_line(value.clone());
             observed_values.push(value);
             scenario_count += 1;
         }
@@ -3203,7 +3201,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
     for (scenario, kind) in [("warm_directories", "directories"), ("warm_mixed", "mixed")] {
         for query in &cfg.queries {
             let before = ResourceSnapshot::capture();
-            let observation = run_fffind_observation(
+            let observation = run_find_observation(
                 &runtime,
                 query,
                 kind,
@@ -3214,7 +3212,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
             )
             .expect("warm kind fffind benchmark");
             let resources = before.delta(ResourceSnapshot::capture());
-            let value = fffind_benchmark_line(
+            let value = find_benchmark_line(
                 &cfg,
                 scenario,
                 Some(query),
@@ -3224,14 +3222,14 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
                 resources,
                 None,
             );
-            print_fffind_benchmark_line(value.clone());
+            print_find_benchmark_line(value.clone());
             observed_values.push(value);
             scenario_count += 1;
         }
     }
 
     let before = ResourceSnapshot::capture();
-    let repeated = run_fffind_observation(
+    let repeated = run_find_observation(
         &runtime,
         &cold_query,
         "files",
@@ -3244,7 +3242,7 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
     let resources = before.delta(ResourceSnapshot::capture());
     let baseline = baseline_for_file_scenario(&cfg, &cold_query, None, cfg.repetitions)
         .expect("repeated same query baseline");
-    let value = fffind_benchmark_line(
+    let value = find_benchmark_line(
         &cfg,
         "repeated_same_query",
         Some(&cold_query),
@@ -3254,17 +3252,17 @@ fn fffind_benchmark_measures_cold_warm_filtered_and_baseline() {
         resources,
         baseline,
     );
-    print_fffind_benchmark_line(value.clone());
+    print_find_benchmark_line(value.clone());
     observed_values.push(value);
     scenario_count += 1;
 
     if let Some(value) = run_cwd_churn_scenario(&cfg, &runtime, &cold_query).expect("cwd churn") {
-        print_fffind_benchmark_line(value.clone());
+        print_find_benchmark_line(value.clone());
         observed_values.push(value);
         scenario_count += 1;
     }
 
-    print_fffind_summary(&cfg, scenario_count, &observed_values);
+    print_find_summary(&cfg, scenario_count, &observed_values);
 }
 
 #[test]

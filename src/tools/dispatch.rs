@@ -1,7 +1,7 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        AstGrepArgs, BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs,
+        AstGrepArgs, BrowserArgs, CodeSearchArgs, FindArgs, GrepArgs, ParallelSubagentsArgs,
         ReadArgs, SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
@@ -73,12 +73,12 @@ impl ToolRuntime {
             ),
             ToolCapability::Edit => self.edit(serde_json::from_value(arguments)?),
             ToolCapability::Write => self.write_file(serde_json::from_value(arguments)?),
-            ToolCapability::Ffgrep => self.ffgrep(
-                serde_json::from_value::<FfgrepArgs>(arguments)?.validate()?,
+            ToolCapability::Grep => self.grep(
+                serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Fffind => {
-                self.fffind(serde_json::from_value::<FffindArgs>(arguments)?.validate()?)
+            ToolCapability::Find => {
+                self.find(serde_json::from_value::<FindArgs>(arguments)?.validate()?)
             }
             ToolCapability::Skill => {
                 self.skill(serde_json::from_value::<SkillArgs>(arguments)?.validate()?)
@@ -202,6 +202,23 @@ mod tests {
         collections::HashSet,
         sync::{Arc, Mutex},
     };
+
+    #[test]
+    fn legacy_grep_and_find_dispatch_aliases_still_execute() {
+        let temp = tempfile::TempDir::new().unwrap();
+        std::fs::write(temp.path().join("needle.txt"), "needle\n").unwrap();
+        let runtime = ToolRuntime::new(temp.path()).unwrap();
+
+        let grep = runtime.dispatch("ffgrep", json!({"pattern":"needle", "path":"."}));
+        assert!(grep.success, "{}", grep.content);
+        assert_eq!(grep.tool_name, "grep");
+        assert!(grep.content.contains("needle.txt"));
+
+        let find = runtime.dispatch("fffind", json!({"query":"needle", "kind":"files"}));
+        assert!(find.success, "{}", find.content);
+        assert_eq!(find.tool_name, "find");
+        assert!(find.content.contains("needle.txt"));
+    }
 
     #[test]
     fn disabled_builtin_and_alias_are_rejected_before_execution() {

@@ -2,8 +2,8 @@ use super::*;
 
 #[cfg(unix)]
 #[test]
-fn ffgrep_rg_with_fake_binary_reports_cleanup_warning_as_failure() {
-    let success = super::grep::ffgrep_rg_success(
+fn grep_rg_with_fake_binary_reports_cleanup_warning_as_failure() {
+    let success = super::grep::grep_rg_success(
         false,
         false,
         false,
@@ -18,13 +18,13 @@ fn ffgrep_rg_with_fake_binary_reports_cleanup_warning_as_failure() {
 
 #[cfg(unix)]
 #[test]
-fn ffgrep_rg_with_fake_binary_times_out() {
+fn grep_rg_with_fake_binary_times_out() {
     let (temp, runtime) = runtime();
     let fake = temp.path().join("fake-rg-sleep");
     fs::write(&fake, "#!/bin/sh\necho file:1:match\nsleep 10\n").unwrap();
     make_executable(&fake);
     let result = runtime
-        .ffgrep_rg_with_bin(
+        .grep_rg_with_bin(
             "match",
             temp.path(),
             Some(10),
@@ -40,11 +40,11 @@ fn ffgrep_rg_with_fake_binary_times_out() {
 }
 
 #[test]
-fn ffgrep_fallback_preserves_context_output() {
+fn grep_fallback_preserves_context_output() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "one\nmatch\nthree\n").unwrap();
     let result = runtime
-        .ffgrep_fallback("match", temp.path(), 10, 1, &AgentCancellation::default())
+        .grep_fallback("match", temp.path(), 10, 1, &AgentCancellation::default())
         .unwrap();
     assert!(result.content.contains("a.txt:1:one"));
     assert!(result.content.contains("a.txt:2:match"));
@@ -52,7 +52,7 @@ fn ffgrep_fallback_preserves_context_output() {
 }
 
 #[test]
-fn ffgrep_fallback_caps_single_line_before_allocating_full_line() {
+fn grep_fallback_caps_single_line_before_allocating_full_line() {
     let (temp, runtime) = runtime();
     fs::write(
         temp.path().join("huge-line.txt"),
@@ -61,12 +61,12 @@ fn ffgrep_fallback_caps_single_line_before_allocating_full_line() {
     .unwrap();
 
     let result = runtime
-        .ffgrep_fallback_with_limits(
+        .grep_fallback_with_limits(
             "match",
             &temp.path().join("huge-line.txt"),
             100,
             0,
-            FfgrepFallbackLimits {
+            GrepFallbackLimits {
                 max_elapsed: Duration::from_secs(5),
                 max_files: 100,
                 max_bytes: 1024 * 1024,
@@ -83,11 +83,11 @@ fn ffgrep_fallback_caps_single_line_before_allocating_full_line() {
 }
 
 #[test]
-fn ffgrep_fallback_stops_at_limit_without_scanning_all_matches() {
+fn grep_fallback_stops_at_limit_without_scanning_all_matches() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), b"match\nmatch\n\0later match\n").unwrap();
     let result = runtime
-        .ffgrep_fallback("match", temp.path(), 2, 0, &AgentCancellation::default())
+        .grep_fallback("match", temp.path(), 2, 0, &AgentCancellation::default())
         .unwrap();
     assert_eq!(result.content.lines().count(), 2);
     assert_eq!(result.metadata["engine"], "rust");
@@ -102,18 +102,18 @@ fn ffgrep_fallback_stops_at_limit_without_scanning_all_matches() {
 }
 
 #[test]
-fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
+fn grep_fallback_reports_file_byte_and_elapsed_bounds() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "match a\n").unwrap();
     fs::write(temp.path().join("b.txt"), "match b\n").unwrap();
 
     let file_bound = runtime
-        .ffgrep_fallback_with_limits(
+        .grep_fallback_with_limits(
             "match",
             temp.path(),
             100,
             0,
-            FfgrepFallbackLimits {
+            GrepFallbackLimits {
                 max_elapsed: Duration::from_secs(5),
                 max_files: 1,
                 max_bytes: 1024,
@@ -128,12 +128,12 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
     assert_eq!(file_bound.metadata["limit_reason"], "files");
 
     let byte_bound = runtime
-        .ffgrep_fallback_with_limits(
+        .grep_fallback_with_limits(
             "match",
             temp.path(),
             100,
             0,
-            FfgrepFallbackLimits {
+            GrepFallbackLimits {
                 max_elapsed: Duration::from_secs(5),
                 max_files: 100,
                 max_bytes: 1,
@@ -147,12 +147,12 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
     assert!(byte_bound.metadata["bytes_scanned"].as_u64().unwrap() > 1);
 
     let elapsed_bound = runtime
-        .ffgrep_fallback_with_limits(
+        .grep_fallback_with_limits(
             "match",
             temp.path(),
             100,
             0,
-            FfgrepFallbackLimits {
+            GrepFallbackLimits {
                 max_elapsed: Duration::ZERO,
                 max_files: 100,
                 max_bytes: 1024,
@@ -172,12 +172,12 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
     )
     .unwrap();
     let line_bound = runtime
-        .ffgrep_fallback_with_limits(
+        .grep_fallback_with_limits(
             "match",
             &temp.path().join("long.txt"),
             100,
             0,
-            FfgrepFallbackLimits {
+            GrepFallbackLimits {
                 max_elapsed: Duration::from_secs(5),
                 max_files: 100,
                 max_bytes: 1024,
@@ -191,12 +191,12 @@ fn ffgrep_fallback_reports_file_byte_and_elapsed_bounds() {
 }
 
 #[test]
-fn ffgrep_fallback_skips_binary_and_unreadable_files() {
+fn grep_fallback_skips_binary_and_unreadable_files() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("bin.dat"), b"early match\n\0hidden").unwrap();
     fs::write(temp.path().join("a.txt"), "visible match\n").unwrap();
     let result = runtime
-        .ffgrep_fallback("match", temp.path(), 10, 0, &AgentCancellation::default())
+        .grep_fallback("match", temp.path(), 10, 0, &AgentCancellation::default())
         .unwrap();
     assert!(result.content.contains("visible match"));
     assert!(!result.content.contains("early match"));
@@ -204,10 +204,10 @@ fn ffgrep_fallback_skips_binary_and_unreadable_files() {
 }
 
 #[test]
-fn ffgrep_finds_matching_lines_without_legacy_search() {
+fn grep_finds_matching_lines_without_legacy_search() {
     let (temp, runtime) = runtime();
     fs::write(temp.path().join("a.txt"), "alpha\nbeta\n").unwrap();
-    let result = runtime.dispatch("ffgrep", json!({"pattern":"beta","path":".","limit":10}));
+    let result = runtime.dispatch("grep", json!({"pattern":"beta","path":".","limit":10}));
     assert!(result.success, "{}", result.content);
     assert!(result.content.contains("beta"));
     assert!(matches!(
@@ -217,33 +217,33 @@ fn ffgrep_finds_matching_lines_without_legacy_search() {
 }
 
 #[test]
-fn fffind_rejects_empty_query_and_invalid_limit() {
+fn find_rejects_empty_query_and_invalid_limit() {
     let (_temp, runtime) = runtime();
     for args in [
         json!({"query":""}),
         json!({"query":"   "}),
         json!({"query":"lib", "limit":0}),
-        json!({"query":"lib", "limit":crate::tools::args::FFFIND_MAX_LIMIT + 1}),
+        json!({"query":"lib", "limit":crate::tools::args::FIND_MAX_LIMIT + 1}),
         json!({"query":"lib", "unknown":true}),
     ] {
-        let result = runtime.dispatch("fffind", args);
+        let result = runtime.dispatch("find", args);
         assert!(
             !result.success,
-            "accepted invalid fffind args: {}",
+            "accepted invalid find args: {}",
             result.content
         );
     }
 }
 
 #[test]
-fn fffind_returns_fuzzy_relative_file_paths() {
+fn find_returns_fuzzy_relative_file_paths() {
     let (temp, runtime) = runtime();
     fs::create_dir_all(temp.path().join("src")).unwrap();
     fs::create_dir_all(temp.path().join("docs")).unwrap();
     fs::write(temp.path().join("src/lib.rs"), "").unwrap();
     fs::write(temp.path().join("docs/readme.md"), "").unwrap();
 
-    let result = runtime.dispatch("fffind", json!({"query":"lib", "limit":10}));
+    let result = runtime.dispatch("find", json!({"query":"lib", "limit":10}));
 
     assert!(result.success, "{}", result.content);
     assert!(
@@ -264,13 +264,13 @@ fn fffind_returns_fuzzy_relative_file_paths() {
 }
 
 #[test]
-fn fffind_directory_kind_returns_directory_paths_with_slash() {
+fn find_directory_kind_returns_directory_paths_with_slash() {
     let (temp, runtime) = runtime();
     fs::create_dir_all(temp.path().join("src/components")).unwrap();
     fs::write(temp.path().join("src/components/button.rs"), "").unwrap();
 
     let result = runtime.dispatch(
-        "fffind",
+        "find",
         json!({"query":"components", "kind":"directories", "limit":10}),
     );
 
@@ -283,14 +283,14 @@ fn fffind_directory_kind_returns_directory_paths_with_slash() {
 }
 
 #[test]
-fn fffind_mixed_kind_returns_files_and_directories() {
+fn find_mixed_kind_returns_files_and_directories() {
     let (temp, runtime) = runtime();
     fs::create_dir_all(temp.path().join("src/widget")).unwrap();
     fs::write(temp.path().join("src/widget.rs"), "").unwrap();
     fs::write(temp.path().join("src/widget/mod.rs"), "").unwrap();
 
     let result = runtime.dispatch(
-        "fffind",
+        "find",
         json!({"query":"widget", "kind":"mixed", "limit":20}),
     );
 
@@ -308,14 +308,14 @@ fn fffind_mixed_kind_returns_files_and_directories() {
 }
 
 #[test]
-fn fffind_path_filter_scopes_results_to_directory() {
+fn find_path_filter_scopes_results_to_directory() {
     let (temp, runtime) = runtime();
     fs::create_dir_all(temp.path().join("src")).unwrap();
     fs::create_dir_all(temp.path().join("docs")).unwrap();
     fs::write(temp.path().join("src/main.rs"), "").unwrap();
     fs::write(temp.path().join("docs/main.md"), "").unwrap();
 
-    let result = runtime.dispatch("fffind", json!({"query":"main", "path":"src", "limit":20}));
+    let result = runtime.dispatch("find", json!({"query":"main", "path":"src", "limit":20}));
 
     assert!(result.success, "{}", result.content);
     assert!(
@@ -331,7 +331,7 @@ fn fffind_path_filter_scopes_results_to_directory() {
 }
 
 #[test]
-fn fffind_path_filter_searches_filtered_universe_before_limit() {
+fn find_path_filter_searches_filtered_universe_before_limit() {
     let (temp, runtime) = runtime();
     fs::create_dir_all(temp.path().join("scoped/deep/nested")).unwrap();
     for index in 0..25 {
@@ -340,7 +340,7 @@ fn fffind_path_filter_searches_filtered_universe_before_limit() {
     fs::write(temp.path().join("scoped/deep/nested/needle_target.rs"), "").unwrap();
 
     let result = runtime.dispatch(
-        "fffind",
+        "find",
         json!({"query":"needle", "path":"scoped", "limit":1}),
     );
 
@@ -355,7 +355,7 @@ fn fffind_path_filter_searches_filtered_universe_before_limit() {
 }
 
 #[test]
-fn fffind_path_filter_offset_pages_filtered_results() {
+fn find_path_filter_offset_pages_filtered_results() {
     let (temp, runtime) = runtime();
     fs::create_dir_all(temp.path().join("scoped")).unwrap();
     for index in 0..25 {
@@ -366,7 +366,7 @@ fn fffind_path_filter_offset_pages_filtered_results() {
     }
 
     let first_page = runtime.dispatch(
-        "fffind",
+        "find",
         json!({"query":"needle", "path":"scoped", "limit":3}),
     );
     assert!(first_page.success, "{}", first_page.content);
@@ -375,7 +375,7 @@ fn fffind_path_filter_offset_pages_filtered_results() {
     assert_eq!(first_page.metadata["total_matched"], 3);
 
     let offset_page = runtime.dispatch(
-        "fffind",
+        "find",
         json!({"query":"needle", "path":"scoped", "limit":1, "offset":1}),
     );
 
@@ -390,7 +390,7 @@ fn fffind_path_filter_offset_pages_filtered_results() {
 }
 
 #[test]
-fn fffind_rejects_file_path_and_outside_absolute_path_when_disabled() {
+fn find_rejects_file_path_and_outside_absolute_path_when_disabled() {
     let (temp, _runtime) = runtime();
     fs::write(temp.path().join("file.txt"), "").unwrap();
     let outside = TempDir::new().unwrap();
@@ -398,7 +398,7 @@ fn fffind_rejects_file_path_and_outside_absolute_path_when_disabled() {
     let restricted = ToolRuntime::new_with_settings(
         temp.path(),
         ToolSettings {
-            fffind: FffindToolSettings {
+            find: FindToolSettings {
                 absolute_paths: false,
             },
             ..ToolSettings::default()
@@ -406,16 +406,16 @@ fn fffind_rejects_file_path_and_outside_absolute_path_when_disabled() {
     )
     .unwrap();
 
-    let file_result = restricted.dispatch("fffind", json!({"query":"file", "path":"file.txt"}));
+    let file_result = restricted.dispatch("find", json!({"query":"file", "path":"file.txt"}));
     assert!(!file_result.success);
     assert!(
         file_result
             .content
-            .contains("fffind path must be a directory")
+            .contains("find path must be a directory")
     );
 
     let outside_result =
-        restricted.dispatch("fffind", json!({"query":"outside", "path": outside.path()}));
+        restricted.dispatch("find", json!({"query":"outside", "path": outside.path()}));
     assert!(!outside_result.success);
     assert!(
         outside_result.content.contains("escapes cwd"),

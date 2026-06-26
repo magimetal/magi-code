@@ -779,7 +779,8 @@ mod tests {
         }
         assert!(tools.contains("**Tool Name**: `read`"), "{tools}");
         assert!(tools.contains("paths"), "{tools}");
-        assert!(tools.contains("ffgrep"), "{tools}");
+        assert!(tools.contains("grep"), "{tools}");
+        assert!(!tools.contains("ffgrep"), "{tools}");
         assert!(tools.contains("**Tool Name**: `bash`"), "{tools}");
         assert!(tools.contains("cwd-scope preflight"), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");

@@ -430,10 +430,10 @@ pub struct ToolSettings {
     pub edit: EditToolSettings,
     #[serde(default)]
     pub write: WriteToolSettings,
-    #[serde(default)]
-    pub ffgrep: FfgrepToolSettings,
-    #[serde(default)]
-    pub fffind: FffindToolSettings,
+    #[serde(default, alias = "ffgrep")]
+    pub grep: GrepToolSettings,
+    #[serde(default, alias = "fffind")]
+    pub find: FindToolSettings,
     #[serde(default)]
     pub ast_grep: AstGrepToolSettings,
     #[serde(default)]
@@ -474,8 +474,8 @@ absolute_path_tool_settings!(
     ReadToolSettings,
     EditToolSettings,
     WriteToolSettings,
-    FfgrepToolSettings,
-    FffindToolSettings,
+    GrepToolSettings,
+    FindToolSettings,
     AstGrepToolSettings,
 );
 
@@ -1608,6 +1608,23 @@ mod tests {
         );
         assert!(conflict.skills.disabled.is_empty());
         assert!(!conflict.integrations.herdr.enabled);
+    }
+
+    #[test]
+    fn tool_settings_accept_canonical_and_legacy_search_tool_keys() {
+        let canonical: Settings = serde_json::from_str(
+            r#"{"tools":{"grep":{"absolute_paths":false},"find":{"absolute_paths":false}}}"#,
+        )
+        .unwrap();
+        assert!(!canonical.tools.grep.absolute_paths);
+        assert!(!canonical.tools.find.absolute_paths);
+
+        let legacy: Settings = serde_json::from_str(
+            r#"{"tools":{"ffgrep":{"absolute_paths":false},"fffind":{"absolute_paths":false}}}"#,
+        )
+        .unwrap();
+        assert!(!legacy.tools.grep.absolute_paths);
+        assert!(!legacy.tools.find.absolute_paths);
     }
 
     #[test]

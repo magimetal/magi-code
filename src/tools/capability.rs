@@ -4,13 +4,14 @@ use super::{
         AST_GREP_STDOUT_MAX_BYTES, AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
         BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
         BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
-        CODE_SEARCH_MIN_MAX_TOKENS, FFFIND_DEFAULT_LIMIT, FFFIND_MAX_LIMIT, FILE_EDIT_MAX_COUNT,
-        FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
-        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
-        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
-        WEB_SEARCH_MAX_RESULTS,
+        CODE_SEARCH_MIN_MAX_TOKENS, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
+        FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT, VIEW_IMAGE_RESPONSE_MAX_BYTES,
+        WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
     },
-    contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
+    contract::{
+        BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
+    },
     descriptions,
 };
 use serde_json::{Value, json};
@@ -23,8 +24,8 @@ pub enum ToolCapability {
     Bash,
     Edit,
     Write,
-    Ffgrep,
-    Fffind,
+    Grep,
+    Find,
     Skill,
     ParallelSubagents,
     Browser,
@@ -41,8 +42,8 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
     ToolCapability::Browser,
     ToolCapability::Edit,
     ToolCapability::Write,
-    ToolCapability::Ffgrep,
-    ToolCapability::Fffind,
+    ToolCapability::Grep,
+    ToolCapability::Find,
     ToolCapability::Skill,
     ToolCapability::ParallelSubagents,
     ToolCapability::WebFetch,
@@ -60,8 +61,8 @@ impl ToolCapability {
             Self::Browser => tool_name::BROWSER,
             Self::Edit => tool_name::EDIT,
             Self::Write => tool_name::WRITE,
-            Self::Ffgrep => tool_name::FFGREP,
-            Self::Fffind => tool_name::FFFIND,
+            Self::Grep => tool_name::GREP,
+            Self::Find => tool_name::FIND,
             Self::Skill => tool_name::SKILL,
             Self::ParallelSubagents => tool_name::PARALLEL_SUBAGENTS,
             Self::WebFetch => tool_name::WEB_FETCH,
@@ -74,6 +75,8 @@ impl ToolCapability {
     pub fn aliases(self) -> &'static [&'static str] {
         match self {
             Self::Bash => BASH_DISPATCH_ALIASES,
+            Self::Grep => GREP_DISPATCH_ALIASES,
+            Self::Find => FIND_DISPATCH_ALIASES,
             _ => &[],
         }
     }
@@ -181,7 +184,7 @@ impl ToolCapability {
                 "required": [arg_key::PATH, arg_key::CONTENT],
                 "additionalProperties": false
             }),
-            Self::Ffgrep => json!({
+            Self::Grep => json!({
                 "type": "object",
                 "properties": {
                     (arg_key::PATTERN): {"type": "string"},
@@ -192,18 +195,18 @@ impl ToolCapability {
                 "required": [arg_key::PATTERN],
                 "additionalProperties": false
             }),
-            Self::Fffind => json!({
+            Self::Find => json!({
                 "type": "object",
                 "properties": {
                     (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512},
                     (arg_key::PATH): {"type": "string"},
                     (arg_key::KIND): {"type": "string", "enum": ["files", "directories", "mixed"]},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FFFIND_MAX_LIMIT},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FIND_MAX_LIMIT},
                     (arg_key::OFFSET): {"type": "integer", "minimum": 0}
                 },
                 "required": [arg_key::QUERY],
                 "additionalProperties": false,
-                "x-defaultLimit": FFFIND_DEFAULT_LIMIT
+                "x-defaultLimit": FIND_DEFAULT_LIMIT
             }),
             Self::Skill => json!({
                 "type": "object",
@@ -382,8 +385,8 @@ mod tests {
             ToolCapability::Browser => include_str!("../../prompts/tools/browser.md").trim(),
             ToolCapability::Edit => include_str!("../../prompts/tools/edit.md").trim(),
             ToolCapability::Write => include_str!("../../prompts/tools/write.md").trim(),
-            ToolCapability::Ffgrep => include_str!("../../prompts/tools/ffgrep.md").trim(),
-            ToolCapability::Fffind => include_str!("../../prompts/tools/fffind.md").trim(),
+            ToolCapability::Grep => include_str!("../../prompts/tools/grep.md").trim(),
+            ToolCapability::Find => include_str!("../../prompts/tools/find.md").trim(),
             ToolCapability::Skill => include_str!("../../prompts/tools/skill.md").trim(),
             ToolCapability::ParallelSubagents => {
                 include_str!("../../prompts/tools/parallel_subagents.md").trim()
@@ -499,6 +502,26 @@ mod tests {
         assert_eq!(
             parameters["x-defaultMaxTokens"],
             CODE_SEARCH_DEFAULT_MAX_TOKENS
+        );
+    }
+
+    #[test]
+    fn grep_and_find_dispatch_aliases_map_to_canonical_capabilities() {
+        assert_eq!(
+            ToolCapability::from_dispatch_name("grep"),
+            Some(ToolCapability::Grep)
+        );
+        assert_eq!(
+            ToolCapability::from_dispatch_name("ffgrep"),
+            Some(ToolCapability::Grep)
+        );
+        assert_eq!(
+            ToolCapability::from_dispatch_name("find"),
+            Some(ToolCapability::Find)
+        );
+        assert_eq!(
+            ToolCapability::from_dispatch_name("fffind"),
+            Some(ToolCapability::Find)
         );
     }
 

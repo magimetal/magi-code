@@ -14,8 +14,8 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
             contract::tool_name::BROWSER,
             contract::tool_name::EDIT,
             contract::tool_name::WRITE,
-            contract::tool_name::FFGREP,
-            contract::tool_name::FFFIND,
+            contract::tool_name::GREP,
+            contract::tool_name::FIND,
             contract::tool_name::SKILL,
             contract::tool_name::PARALLEL_SUBAGENTS,
             contract::tool_name::WEB_FETCH,
@@ -64,8 +64,8 @@ fn cloned_runtimes_share_path_search_service() {
         .clone_for_cwd_with_subagent_depth(temp.path(), 1)
         .unwrap();
 
-    let first = runtime.dispatch("fffind", json!({"query":"lib"}));
-    let second = cloned.dispatch("fffind", json!({"query":"lib"}));
+    let first = runtime.dispatch("find", json!({"query":"lib"}));
+    let second = cloned.dispatch("find", json!({"query":"lib"}));
 
     assert!(first.success, "{}", first.content);
     assert!(second.success, "{}", second.content);

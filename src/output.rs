@@ -1698,7 +1698,7 @@ mod tests {
     }
 
     #[test]
-    fn write_and_ffgrep_summaries_use_safe_metadata() {
+    fn write_and_grep_summaries_use_safe_metadata() {
         let write = tool_display_summary(
             &call("write", json!({"path":"src/lib.rs","content":"secret"})),
             &result("write", true, "wrote", json!({"bytes":6})),
@@ -1707,15 +1707,15 @@ mod tests {
         assert_eq!(write.metadata, vec![("bytes".to_string(), "6".to_string())]);
 
         let grep = tool_display_summary(
-            &call("ffgrep", json!({"pattern":"TODO","path":"src","limit":5})),
+            &call("grep", json!({"pattern":"TODO","path":"src","limit":5})),
             &result(
-                "ffgrep",
+                "grep",
                 true,
                 "src/lib.rs:1:TODO\n",
                 json!({"matches_returned":1}),
             ),
         );
-        assert_eq!(grep.label, "ffgrep TODO");
+        assert_eq!(grep.label, "grep TODO");
         assert_eq!(
             grep.metadata,
             vec![
@@ -1728,17 +1728,12 @@ mod tests {
 
         let find = tool_display_summary(
             &call(
-                "fffind",
+                "find",
                 json!({"query":"sk-testSecret123456","path":"src","limit":5}),
             ),
-            &result(
-                "fffind",
-                true,
-                "src/lib.rs\n",
-                json!({"matches_returned":1}),
-            ),
+            &result("find", true, "src/lib.rs\n", json!({"matches_returned":1})),
         );
-        assert_eq!(find.label, "fffind <redacted>");
+        assert_eq!(find.label, "find <redacted>");
         assert_eq!(
             find.metadata,
             vec![

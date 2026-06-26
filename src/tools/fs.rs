@@ -44,17 +44,17 @@ impl ExistingPathPolicy {
         }
     }
 
-    pub(super) fn ffgrep(allow_absolute_paths: bool) -> Self {
+    pub(super) fn grep(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,
-            setting_name: "tools.ffgrep.absolute_paths",
+            setting_name: "tools.grep.absolute_paths",
         }
     }
 
-    pub(super) fn fffind(allow_absolute_paths: bool) -> Self {
+    pub(super) fn find(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,
-            setting_name: "tools.fffind.absolute_paths",
+            setting_name: "tools.find.absolute_paths",
         }
     }
 

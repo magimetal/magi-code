@@ -175,8 +175,8 @@ pub(crate) mod tool_name {
     pub(crate) const BASH: &str = "bash";
     pub(crate) const EDIT: &str = "edit";
     pub(crate) const WRITE: &str = "write";
-    pub(crate) const FFGREP: &str = "ffgrep";
-    pub(crate) const FFFIND: &str = "fffind";
+    pub(crate) const GREP: &str = "grep";
+    pub(crate) const FIND: &str = "find";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const PARALLEL_SUBAGENTS: &str = "parallel_subagents";
     pub(crate) const WEB_FETCH: &str = "web_fetch";
@@ -187,6 +187,8 @@ pub(crate) mod tool_name {
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];
+pub(crate) const GREP_DISPATCH_ALIASES: &[&str] = &["ffgrep"];
+pub(crate) const FIND_DISPATCH_ALIASES: &[&str] = &["fffind"];
 pub(crate) const BASH_COMMAND_ARG_KEYS: &[&str] = &[arg_key::COMMAND, arg_key::CMD];
 pub(crate) const REDACTED_METADATA_KEYS: &[&str] = &[
     arg_key::CONTENT,

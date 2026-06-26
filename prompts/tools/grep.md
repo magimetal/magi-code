@@ -1,5 +1,5 @@
-### Ffgrep Tool
-**Tool Name**: `ffgrep`
+### Grep Tool
+**Tool Name**: `grep`
 **Tool Description**: Best for searching file contents for text or code. Relative paths are resolved under cwd. Absolute paths are likely allowed
 **Tool Arguments**:
 - `pattern`: required, string, example: `TODO|FIXME`

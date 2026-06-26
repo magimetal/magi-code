@@ -586,18 +586,18 @@ fn affected_path_source(tool_name: &str, policies: HookPathPolicies) -> Option<A
                 allow_absolute_paths: policies.read_absolute_paths,
             },
         }),
-        "ffgrep" => Some(AffectedPathSource {
+        "grep" | "ffgrep" => Some(AffectedPathSource {
             kind: "read_target",
             source: "request.path",
             resolution: AffectedPathResolution::Existing {
-                allow_absolute_paths: policies.ffgrep_absolute_paths,
+                allow_absolute_paths: policies.grep_absolute_paths,
             },
         }),
-        "fffind" => Some(AffectedPathSource {
+        "find" | "fffind" => Some(AffectedPathSource {
             kind: "read_target",
             source: "request.path",
             resolution: AffectedPathResolution::Existing {
-                allow_absolute_paths: policies.fffind_absolute_paths,
+                allow_absolute_paths: policies.find_absolute_paths,
             },
         }),
         "write" => Some(AffectedPathSource {

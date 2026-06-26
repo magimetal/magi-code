@@ -9,8 +9,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     assert!(defaults.view_image.vision_model.is_none());
     assert!(defaults.edit.absolute_paths);
     assert!(defaults.write.absolute_paths);
-    assert!(defaults.ffgrep.absolute_paths);
-    assert!(defaults.fffind.absolute_paths);
+    assert!(defaults.grep.absolute_paths);
+    assert!(defaults.find.absolute_paths);
     assert!(defaults.bash.absolute_paths);
     assert!(defaults.bash.shell_expansion);
     assert!(defaults.parallel_subagents.absolute_paths);
@@ -25,8 +25,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "view_image": {},
         "edit": {},
         "write": {},
-        "ffgrep": {},
-        "fffind": {},
+        "grep": {},
+        "find": {},
         "bash": {},
         "parallel_subagents": {},
         "output_compression": {}
@@ -39,8 +39,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
         "view_image": {"absolute_paths": false, "max_image_bytes": 1234, "vision_model": {"provider":"vision-provider","model":"vision-model"}},
         "edit": {"absolute_paths": false},
         "write": {"absolute_paths": false},
-        "ffgrep": {"absolute_paths": false},
-        "fffind": {"absolute_paths": false},
+        "grep": {"absolute_paths": false},
+        "find": {"absolute_paths": false},
         "bash": {"absolute_paths": false, "shell_expansion": false},
         "parallel_subagents": {"absolute_paths": false, "max_depth": 1},
         "output_compression": {"enabled": true}
@@ -60,8 +60,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     );
     assert!(!false_values.edit.absolute_paths);
     assert!(!false_values.write.absolute_paths);
-    assert!(!false_values.ffgrep.absolute_paths);
-    assert!(!false_values.fffind.absolute_paths);
+    assert!(!false_values.grep.absolute_paths);
+    assert!(!false_values.find.absolute_paths);
     assert!(!false_values.bash.absolute_paths);
     assert!(!false_values.bash.shell_expansion);
     assert!(!false_values.parallel_subagents.absolute_paths);
@@ -82,8 +82,8 @@ fn tool_settings_absolute_paths_default_omitted_and_false_values() {
     );
     assert!(!runtime.edit_absolute_paths);
     assert!(!runtime.write_absolute_paths);
-    assert!(!runtime.ffgrep_absolute_paths);
-    assert!(!runtime.fffind_absolute_paths);
+    assert!(!runtime.grep_absolute_paths);
+    assert!(!runtime.find_absolute_paths);
     assert!(!runtime.bash_absolute_paths);
     assert!(!runtime.bash_shell_expansion);
     assert!(!runtime.parallel_subagents_absolute_paths);
@@ -112,7 +112,7 @@ fn read_argument_validation_rejects_invalid_path_shapes() {
 }
 
 #[test]
-fn absolute_paths_default_for_edit_write_ffgrep_and_false_rejects_outside() {
+fn absolute_paths_default_for_edit_write_grep_and_false_rejects_outside() {
     let (temp, runtime) = runtime();
     let outside = TempDir::new().unwrap();
     let outside_edit = outside.path().join("edit.txt");
@@ -141,7 +141,7 @@ fn absolute_paths_default_for_edit_write_ffgrep_and_false_rejects_outside() {
         "outside write"
     );
 
-    let grep = runtime.dispatch("ffgrep", json!({"pattern":"find", "path": outside.path()}));
+    let grep = runtime.dispatch("grep", json!({"pattern":"find", "path": outside.path()}));
     assert!(grep.success, "{}", grep.content);
     assert!(grep.content.contains("find me"));
 
@@ -154,7 +154,7 @@ fn absolute_paths_default_for_edit_write_ffgrep_and_false_rejects_outside() {
             write: WriteToolSettings {
                 absolute_paths: false,
             },
-            ffgrep: FfgrepToolSettings {
+            grep: GrepToolSettings {
                 absolute_paths: false,
             },
             ..ToolSettings::default()
@@ -172,7 +172,7 @@ fn absolute_paths_default_for_edit_write_ffgrep_and_false_rejects_outside() {
     );
     assert!(
         !restricted
-            .dispatch("ffgrep", json!({"pattern":"find", "path": outside.path()}))
+            .dispatch("grep", json!({"pattern":"find", "path": outside.path()}))
             .success
     );
     assert!(
@@ -204,7 +204,7 @@ fn existing_path_policy_covers_relative_absolute_and_out_of_root_paths() {
     let allowed = runtime
         .resolve_existing_path(
             outside_file.to_str().unwrap(),
-            crate::tools::fs::ExistingPathPolicy::ffgrep(true),
+            crate::tools::fs::ExistingPathPolicy::grep(true),
         )
         .unwrap();
     assert_eq!(allowed, outside_file.canonicalize().unwrap());
@@ -212,46 +212,43 @@ fn existing_path_policy_covers_relative_absolute_and_out_of_root_paths() {
     let blocked = runtime
         .resolve_existing_path(
             outside_file.to_str().unwrap(),
-            crate::tools::fs::ExistingPathPolicy::ffgrep(false),
+            crate::tools::fs::ExistingPathPolicy::grep(false),
         )
         .unwrap_err()
         .to_string();
-    assert!(blocked.contains("tools.ffgrep.absolute_paths"), "{blocked}");
+    assert!(blocked.contains("tools.grep.absolute_paths"), "{blocked}");
     assert!(blocked.contains("escapes cwd"), "{blocked}");
 }
 
 #[test]
-fn search_tools_preserve_fffind_cwd_policy_and_ffgrep_absolute_policy() {
+fn search_tools_preserve_find_cwd_policy_and_grep_absolute_policy() {
     let (temp, runtime) = runtime();
     fs::create_dir(temp.path().join("src")).unwrap();
     fs::write(temp.path().join("src/inside.txt"), "needle inside\n").unwrap();
     let outside = TempDir::new().unwrap();
     fs::write(outside.path().join("outside.txt"), "needle outside\n").unwrap();
 
-    let fffind_relative = runtime.dispatch("fffind", json!({"query":"inside", "path":"src"}));
-    assert!(fffind_relative.success, "{}", fffind_relative.content);
+    let find_relative = runtime.dispatch("find", json!({"query":"inside", "path":"src"}));
+    assert!(find_relative.success, "{}", find_relative.content);
 
-    let fffind_outside =
-        runtime.dispatch("fffind", json!({"query":"outside", "path": outside.path()}));
-    assert!(!fffind_outside.success);
+    let find_outside = runtime.dispatch("find", json!({"query":"outside", "path": outside.path()}));
+    assert!(!find_outside.success);
     assert!(
-        fffind_outside
-            .content
-            .contains("fffind path must be under cwd"),
+        find_outside.content.contains("find path must be under cwd"),
         "{}",
-        fffind_outside.content
+        find_outside.content
     );
 
-    let ffgrep_outside = runtime.dispatch(
-        "ffgrep",
+    let grep_outside = runtime.dispatch(
+        "grep",
         json!({"pattern":"needle", "path": outside.path(), "limit": 1}),
     );
-    assert!(ffgrep_outside.success, "{}", ffgrep_outside.content);
+    assert!(grep_outside.success, "{}", grep_outside.content);
 
     let restricted = ToolRuntime::new_with_settings(
         temp.path(),
         ToolSettings {
-            ffgrep: FfgrepToolSettings {
+            grep: GrepToolSettings {
                 absolute_paths: false,
             },
             ..ToolSettings::default()
@@ -259,11 +256,11 @@ fn search_tools_preserve_fffind_cwd_policy_and_ffgrep_absolute_policy() {
     )
     .unwrap();
     let blocked = restricted.dispatch(
-        "ffgrep",
+        "grep",
         json!({"pattern":"needle", "path": outside.path(), "limit": 1}),
     );
     assert!(!blocked.success);
-    assert!(blocked.content.contains("tools.ffgrep.absolute_paths"));
+    assert!(blocked.content.contains("tools.grep.absolute_paths"));
 }
 
 #[test]

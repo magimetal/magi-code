@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
+## [Unreleased]
+
+## [0.43.0] - 2026-06-26
+
+### Changed
+
+- Renamed built-in search tools from `ffgrep` to `grep` and `fffind` to `find` to remove vestigial `fff-search` branding. Legacy tool names remain accepted as dispatch aliases for backwards JSONL session replay compatibility, and old `settings.json` keys (`ffgrep`, `fffind`) remain accepted via serde aliases.
+
 ## [0.41.0] - 2026-06-26
 
 ### Added
@@ -11,8 +19,6 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added `web_fetch` built-in tool that performs HTTP GET requests to public URLs and returns clean extracted markdown content. Uses `dom_smoothie` (Mozilla Readability port) for main-content extraction with `fast_html2md` fallback for non-article pages. Enforces SSRF safety: blocks private/loopback IPs (including IPv4-mapped IPv6), disables redirects, caps downloads at 512 KiB and output at 48 KiB, applies secret redaction, and supports cancellation.
 - Added `/mcp` slash command to Mission Control TUI that opens a modal for enabling/disabling configured MCP servers. Toggle persists to `settings.json` and takes effect next agent run.
 - Added `/tools` slash command to Mission Control TUI that opens a toggle-list modal for session-level enable/disable of all available tools, including built-in tools and MCP server tools. Disabled tools are hidden from provider schemas, removed from system prompt tool docs, and rejected at dispatch.
-
-## [Unreleased]
 
 ## [0.42.0] - 2026-06-26
 

@@ -87,8 +87,8 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "browser",
             "edit",
             "write",
-            "ffgrep",
-            "fffind",
+            "grep",
+            "find",
             "skill",
             "parallel_subagents",
             "web_fetch",
@@ -142,29 +142,26 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert!(read_description.contains("**Tool Name**: `read`"));
     assert!(read_description.contains("**Tool Arguments**"));
 
-    let fffind = definitions
+    let find = definitions
         .iter()
-        .find(|definition| definition["name"] == "fffind")
+        .find(|definition| definition["name"] == "find")
         .unwrap();
-    assert_eq!(fffind["parameters"]["required"], json!(["query"]));
-    assert_eq!(fffind["parameters"]["additionalProperties"], false);
+    assert_eq!(find["parameters"]["required"], json!(["query"]));
+    assert_eq!(find["parameters"]["additionalProperties"], false);
+    assert_eq!(find["parameters"]["properties"]["query"]["maxLength"], 512);
     assert_eq!(
-        fffind["parameters"]["properties"]["query"]["maxLength"],
-        512
-    );
-    assert_eq!(
-        fffind["parameters"]["properties"]["kind"]["enum"],
+        find["parameters"]["properties"]["kind"]["enum"],
         json!(["files", "directories", "mixed"])
     );
     assert_eq!(
-        fffind["parameters"]["properties"]["limit"]["maximum"],
-        crate::tools::args::FFFIND_MAX_LIMIT
+        find["parameters"]["properties"]["limit"]["maximum"],
+        crate::tools::args::FIND_MAX_LIMIT
     );
     assert!(
-        fffind["description"]
+        find["description"]
             .as_str()
             .unwrap()
-            .contains("**Tool Name**: `fffind`")
+            .contains("**Tool Name**: `find`")
     );
 
     let skill = definitions
@@ -440,7 +437,7 @@ fn bash_allows_safe_relative_commands() {
 
 #[cfg(unix)]
 #[test]
-fn ffgrep_rg_with_fake_binary_stderr_flood_is_bounded_and_fails() {
+fn grep_rg_with_fake_binary_stderr_flood_is_bounded_and_fails() {
     let (temp, runtime) = runtime();
     let fake = temp.path().join("fake-rg-stderr");
     fs::write(
@@ -451,7 +448,7 @@ fn ffgrep_rg_with_fake_binary_stderr_flood_is_bounded_and_fails() {
     make_executable(&fake);
 
     let result = runtime
-        .ffgrep_rg_with_bin(
+        .grep_rg_with_bin(
             "match",
             temp.path(),
             Some(10),

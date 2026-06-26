@@ -671,8 +671,8 @@ fn affected_paths_omit_disallowed_absolute_tool_paths() {
         read_absolute_paths: false,
         edit_absolute_paths: false,
         write_absolute_paths: false,
-        ffgrep_absolute_paths: false,
-        fffind_absolute_paths: false,
+        grep_absolute_paths: false,
+        find_absolute_paths: false,
     };
 
     assert!(affected_path_values(&cwd, "read", &read_target, policies)[0].is_null());

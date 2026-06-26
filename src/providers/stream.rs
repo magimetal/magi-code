@@ -2035,7 +2035,7 @@ mod tests {
         let mut parser = StreamParser::default();
         let events = parser
             .push_chunk(concat!(
-                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:fffind{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
+                r#"data: {"choices":[{"delta":{"content":"<|tool_call>call:find{query:<|\"|>smoke_test<|\"|>}<tool_call|>"}}]}"#,
                 "\n\n",
                 "data: [DONE]\n\n"
             ))
@@ -2049,7 +2049,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].name, "fffind");
+        assert_eq!(calls[0].name, "find");
         assert_eq!(calls[0].arguments, json!({"query": "smoke_test"}));
         assert!(calls[0].id.starts_with("gemma_inline_"));
         assert!(!events.iter().any(|event| match event {
@@ -2091,7 +2091,7 @@ mod tests {
             .push_chunk(concat!(
                 r#"data: {"choices":[{"delta":{"content":"<|tool_call>"}}]}"#,
                 "\n\n",
-                r#"data: {"choices":[{"delta":{"content":"call:fffind{query:<|\"|>test<|\"|>"}}]}"#,
+                r#"data: {"choices":[{"delta":{"content":"call:find{query:<|\"|>test<|\"|>"}}]}"#,
                 "\n\n",
                 r#"data: {"choices":[{"delta":{"content":"}<tool_call|>"}}]}"#,
                 "\n\n",
@@ -2107,7 +2107,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].name, "fffind");
+        assert_eq!(calls[0].name, "find");
         assert_eq!(calls[0].arguments, json!({"query": "test"}));
     }
 
@@ -2195,7 +2195,7 @@ mod tests {
         let mut parser = StreamParser::default();
         let events = parser
             .push_chunk(concat!(
-                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-trailing-empty","type":"function","function":{"name":"ffgrep","arguments":"{\"query\": \"\\\"rust reqwest blocking example\\\"\"}"}}]}}]}"#,
+                r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-trailing-empty","type":"function","function":{"name":"grep","arguments":"{\"query\": \"\\\"rust reqwest blocking example\\\"\"}"}}]}}]}"#,
                 "\n\n",
                 r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"chatcmpl-tool-trailing-empty","type":"function","function":{"name":null,"arguments":"{}"}}]}}]}"#,
                 "\n\n",
@@ -2213,7 +2213,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].name, "ffgrep");
+        assert_eq!(calls[0].name, "grep");
         assert_eq!(
             calls[0].arguments,
             json!({"query": "rust reqwest blocking example"})
@@ -2224,7 +2224,7 @@ mod tests {
     fn normal_text_with_quoted_gemma_marker_does_not_execute_tool() {
         let mut parser = StreamParser::default();
         let text =
-            r#"The model format is <|tool_call>call:fffind{query:<|\"|>test<|\"|>}<tool_call|>."#;
+            r#"The model format is <|tool_call>call:find{query:<|\"|>test<|\"|>}<tool_call|>."#;
         let event = format!(
             r#"data: {{"choices":[{{"delta":{{"content":{}}}}}]}}"#,
             json!(text)

@@ -821,11 +821,11 @@ mod tests {
     fn anthropic_request_failed_tool_result_empty_output_uses_fallback() {
         let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
             .with_response_items(vec![
-                json!({"type":"function_call","call_id":"call_1","name":"ffgrep","arguments":"{}"}),
+                json!({"type":"function_call","call_id":"call_1","name":"grep","arguments":"{}"}),
             ])
             .with_tool_results(vec![ProviderToolResult {
                 call_id: "call_1".into(),
-                tool_name: "ffgrep".into(),
+                tool_name: "grep".into(),
                 success: false,
                 output: "".into(),
             }]);
@@ -843,11 +843,11 @@ mod tests {
     fn anthropic_request_successful_tool_result_empty_output_stays_empty() {
         let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
             .with_response_items(vec![
-                json!({"type":"function_call","call_id":"call_1","name":"ffgrep","arguments":"{}"}),
+                json!({"type":"function_call","call_id":"call_1","name":"grep","arguments":"{}"}),
             ])
             .with_tool_results(vec![ProviderToolResult {
                 call_id: "call_1".into(),
-                tool_name: "ffgrep".into(),
+                tool_name: "grep".into(),
                 success: true,
                 output: "".into(),
             }]);

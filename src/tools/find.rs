@@ -1,6 +1,6 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{FFFIND_DEFAULT_LIMIT, FffindArgs, FffindKindArg},
+    args::{FIND_DEFAULT_LIMIT, FindArgs, FindKindArg},
     contract::{metadata_key as meta, tool_name},
 };
 use ignore::WalkBuilder;
@@ -8,22 +8,22 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default)]
-pub(super) struct FffSearchService;
+pub(super) struct FindSearchService;
 
-impl FffSearchService {
+impl FindSearchService {
     pub(super) fn path_search(
         &self,
-        request: FffPathSearchRequest,
-    ) -> anyhow::Result<FffPathSearchResult> {
+        request: FindPathSearchRequest,
+    ) -> anyhow::Result<FindPathSearchResult> {
         let cwd = request.cwd.canonicalize()?;
         let (search_root, output_prefix) = match request.path_filter.as_ref() {
             Some(path_filter) => {
                 let resolved = cwd.join(path_filter).canonicalize()?;
                 if !resolved.starts_with(&cwd) {
-                    anyhow::bail!("fffind path search path must be under cwd");
+                    anyhow::bail!("find path search path must be under cwd");
                 }
                 if !resolved.is_dir() {
-                    anyhow::bail!("fffind path search path must be a directory");
+                    anyhow::bail!("find path search path must be a directory");
                 }
                 let prefix =
                     normalize_filter_prefix(resolved.strip_prefix(&cwd).unwrap_or(&resolved));
@@ -61,7 +61,7 @@ impl FffSearchService {
             .collect::<Vec<_>>();
         let truncated = request.offset.saturating_add(items.len()) < total_matched;
 
-        Ok(FffPathSearchResult {
+        Ok(FindPathSearchResult {
             items,
             total_matched,
             truncated,
@@ -75,23 +75,23 @@ impl FffSearchService {
 }
 
 #[derive(Debug)]
-pub(super) struct FffPathSearchRequest {
+pub(super) struct FindPathSearchRequest {
     pub(super) cwd: PathBuf,
     pub(super) query: String,
     pub(super) path_filter: Option<PathBuf>,
-    pub(super) kind: FffFindKind,
+    pub(super) kind: FindKind,
     pub(super) offset: usize,
     pub(super) limit: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FffFindKind {
+pub(super) enum FindKind {
     Files,
     Directories,
     Mixed,
 }
 
-impl FffFindKind {
+impl FindKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Files => "files",
@@ -102,47 +102,47 @@ impl FffFindKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct FffPathSearchResult {
-    pub(super) items: Vec<FffPathMatch>,
+pub(super) struct FindPathSearchResult {
+    pub(super) items: Vec<FindPathMatch>,
     pub(super) total_matched: usize,
     pub(super) truncated: bool,
     pub(super) index_ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct FffPathMatch {
+pub(super) struct FindPathMatch {
     pub(super) relative_path: String,
-    pub(super) kind: FffPathKind,
+    pub(super) kind: FindPathKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FffPathKind {
+pub(super) enum FindPathKind {
     File,
     Directory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ScoredPathMatch {
-    item: FffPathMatch,
+    item: FindPathMatch,
     score: usize,
 }
 
 impl ToolRuntime {
-    pub(super) fn fffind(&self, args: FffindArgs) -> anyhow::Result<ToolResult> {
-        let kind = match args.kind.unwrap_or(FffindKindArg::Files) {
-            FffindKindArg::Files => FffFindKind::Files,
-            FffindKindArg::Directories => FffFindKind::Directories,
-            FffindKindArg::Mixed => FffFindKind::Mixed,
+    pub(super) fn find(&self, args: FindArgs) -> anyhow::Result<ToolResult> {
+        let kind = match args.kind.unwrap_or(FindKindArg::Files) {
+            FindKindArg::Files => FindKind::Files,
+            FindKindArg::Directories => FindKind::Directories,
+            FindKindArg::Mixed => FindKind::Mixed,
         };
-        let limit = args.limit.unwrap_or(FFFIND_DEFAULT_LIMIT);
+        let limit = args.limit.unwrap_or(FIND_DEFAULT_LIMIT);
         let offset = args.offset.unwrap_or(0);
         let path_filter = args
             .path
             .as_deref()
-            .map(|path| self.fffind_path_filter(path))
+            .map(|path| self.find_path_filter(path))
             .transpose()?;
 
-        let result = self.path_search.path_search(FffPathSearchRequest {
+        let result = self.path_search.path_search(FindPathSearchRequest {
             cwd: self.cwd_canonical.clone(),
             query: args.query.clone(),
             path_filter,
@@ -154,14 +154,14 @@ impl ToolRuntime {
             .items
             .iter()
             .map(|item| match item.kind {
-                FffPathKind::File => item.relative_path.clone(),
-                FffPathKind::Directory => format!("{}/", item.relative_path),
+                FindPathKind::File => item.relative_path.clone(),
+                FindPathKind::Directory => format!("{}/", item.relative_path),
             })
             .collect::<Vec<_>>()
             .join("\n");
 
         Ok(ToolResult {
-            tool_name: tool_name::FFFIND.to_string(),
+            tool_name: tool_name::FIND.to_string(),
             success: true,
             content: output,
             metadata: json!({
@@ -180,16 +180,16 @@ impl ToolRuntime {
         })
     }
 
-    fn fffind_path_filter(&self, path: &str) -> anyhow::Result<PathBuf> {
+    fn find_path_filter(&self, path: &str) -> anyhow::Result<PathBuf> {
         let resolved = self.resolve_existing_path(
             path,
-            super::fs::ExistingPathPolicy::fffind(self.fffind_absolute_paths),
+            super::fs::ExistingPathPolicy::find(self.find_absolute_paths),
         )?;
         if !resolved.is_dir() {
-            anyhow::bail!("fffind path must be a directory");
+            anyhow::bail!("find path must be a directory");
         }
         if !resolved.starts_with(&self.cwd_canonical) {
-            anyhow::bail!("fffind path must be under cwd");
+            anyhow::bail!("find path must be under cwd");
         }
         Ok(resolved
             .strip_prefix(&self.cwd_canonical)
@@ -203,7 +203,7 @@ fn collect_path_matches(
     search_root: &Path,
     output_prefix: &str,
     query: &str,
-    kind: FffFindKind,
+    kind: FindKind,
 ) -> anyhow::Result<Vec<ScoredPathMatch>> {
     let mut matches = Vec::new();
     let walker = WalkBuilder::new(search_root)
@@ -226,9 +226,9 @@ fn collect_path_matches(
             continue;
         }
         let item_kind = if file_type.is_file() {
-            FffPathKind::File
+            FindPathKind::File
         } else if file_type.is_dir() {
-            FffPathKind::Directory
+            FindPathKind::Directory
         } else {
             continue;
         };
@@ -246,7 +246,7 @@ fn collect_path_matches(
             continue;
         };
         matches.push(ScoredPathMatch {
-            item: FffPathMatch {
+            item: FindPathMatch {
                 relative_path: relative,
                 kind: item_kind,
             },
@@ -257,19 +257,19 @@ fn collect_path_matches(
     Ok(matches)
 }
 
-fn kind_includes(kind: FffFindKind, item_kind: FffPathKind) -> bool {
+fn kind_includes(kind: FindKind, item_kind: FindPathKind) -> bool {
     matches!(
         (kind, item_kind),
-        (FffFindKind::Files, FffPathKind::File)
-            | (FffFindKind::Directories, FffPathKind::Directory)
-            | (FffFindKind::Mixed, _)
+        (FindKind::Files, FindPathKind::File)
+            | (FindKind::Directories, FindPathKind::Directory)
+            | (FindKind::Mixed, _)
     )
 }
 
-fn path_kind_rank(kind: FffPathKind) -> u8 {
+fn path_kind_rank(kind: FindPathKind) -> u8 {
     match kind {
-        FffPathKind::File => 0,
-        FffPathKind::Directory => 1,
+        FindPathKind::File => 0,
+        FindPathKind::Directory => 1,
     }
 }
 
@@ -357,7 +357,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn fffind_path_filter_uses_scoped_search_before_broad_root() {
+    fn find_path_filter_uses_scoped_search_before_broad_root() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::create_dir_all(temp.path().join("aaa_scoped/deep")).unwrap();
         fs::write(temp.path().join("aaa_scoped/deep/target.txt"), "").unwrap();
@@ -369,14 +369,14 @@ mod tests {
             )
             .unwrap();
         }
-        let service = FffSearchService;
+        let service = FindSearchService;
 
         let scoped = service
-            .path_search(FffPathSearchRequest {
+            .path_search(FindPathSearchRequest {
                 cwd: temp.path().to_path_buf(),
                 query: "target".to_string(),
                 path_filter: Some(PathBuf::from("aaa_scoped")),
-                kind: FffFindKind::Files,
+                kind: FindKind::Files,
                 offset: 0,
                 limit: 2,
             })
@@ -384,9 +384,9 @@ mod tests {
 
         assert_eq!(
             scoped.items,
-            vec![FffPathMatch {
+            vec![FindPathMatch {
                 relative_path: "aaa_scoped/deep/target.txt".to_string(),
-                kind: FffPathKind::File,
+                kind: FindPathKind::File,
             }]
         );
         assert_eq!(scoped.total_matched, 1);
@@ -394,18 +394,18 @@ mod tests {
     }
 
     #[test]
-    fn fffind_scoped_query_prefix_is_removed_for_matching() {
+    fn find_scoped_query_prefix_is_removed_for_matching() {
         let temp = tempfile::TempDir::new().unwrap();
         fs::create_dir_all(temp.path().join("src/target_dir")).unwrap();
         fs::write(temp.path().join("src/target_file.txt"), "").unwrap();
-        let service = FffSearchService;
+        let service = FindSearchService;
 
         let result = service
-            .path_search(FffPathSearchRequest {
+            .path_search(FindPathSearchRequest {
                 cwd: temp.path().to_path_buf(),
                 query: "src target_file".to_string(),
                 path_filter: Some(PathBuf::from("src")),
-                kind: FffFindKind::Files,
+                kind: FindKind::Files,
                 offset: 0,
                 limit: 10,
             })

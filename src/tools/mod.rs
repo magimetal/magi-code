@@ -1,6 +1,6 @@
 #[cfg(test)]
 pub(crate) use crate::config::{
-    BashToolSettings, EditToolSettings, FffindToolSettings, FfgrepToolSettings,
+    BashToolSettings, EditToolSettings, FindToolSettings, GrepToolSettings,
     ParallelSubagentsToolSettings, ReadToolSettings, WriteToolSettings,
 };
 pub(crate) use crate::config::{ToolOutputCompressionSettings, ToolSettings};
@@ -14,7 +14,7 @@ pub(crate) mod contract;
 mod descriptions;
 mod dispatch;
 mod exa;
-mod fff;
+mod find;
 mod fs;
 mod grep;
 pub(crate) mod process;

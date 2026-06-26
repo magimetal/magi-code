@@ -310,7 +310,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
                 push_meta_value(lines, label::CONTENT_BYTES, &result.metadata, meta::BYTES);
             }
         }
-        Some(ToolCapability::Ffgrep) => {
+        Some(ToolCapability::Grep) => {
             push_arg_string(lines, label::PATTERN, &call.arguments, arg_key::PATTERN);
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             push_arg_or_meta_usize(
@@ -350,7 +350,7 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             );
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
         }
-        Some(ToolCapability::Fffind) => {
+        Some(ToolCapability::Find) => {
             push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             push_arg_or_meta_usize(
@@ -655,12 +655,12 @@ fn tool_label(call: &ToolCall) -> String {
                 })
                 .unwrap_or_else(|| call.name.clone())
         }
-        Some(ToolCapability::Ffgrep | ToolCapability::AstGrep) => {
+        Some(ToolCapability::Grep | ToolCapability::AstGrep) => {
             string_arg(&call.arguments, arg_key::PATTERN)
                 .map(|pattern| format!("{} {pattern}", call.name))
                 .unwrap_or_else(|| call.name.clone())
         }
-        Some(ToolCapability::Fffind) => string_arg(&call.arguments, arg_key::QUERY)
+        Some(ToolCapability::Find) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
             .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Skill) => string_arg(&call.arguments, arg_key::NAME)
@@ -696,7 +696,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
             ToolCapability::Write
             | ToolCapability::Edit
             | ToolCapability::ViewImage
-            | ToolCapability::Fffind
+            | ToolCapability::Find
             | ToolCapability::WebFetch
             | ToolCapability::WebSearch
             | ToolCapability::CodeSearch
@@ -764,7 +764,7 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 metadata.push((meta::MODE.to_string(), mode));
             }
         }
-        Some(ToolCapability::Fffind) => {
+        Some(ToolCapability::Find) => {
             if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
                 metadata.push((summary_label::PATH.to_string(), path));
             }
@@ -886,7 +886,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TRUNCATED,
             );
         }
-        Some(ToolCapability::Ffgrep | ToolCapability::AstGrep) => {
+        Some(ToolCapability::Grep | ToolCapability::AstGrep) => {
             push_summary_arg_or_meta(
                 &mut metadata,
                 summary_label::PATH,
@@ -930,7 +930,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 line_count(&result.content).to_string(),
             ));
         }
-        Some(ToolCapability::Fffind) => {
+        Some(ToolCapability::Find) => {
             push_summary_arg_or_meta(
                 &mut metadata,
                 summary_label::PATH,
@@ -1527,14 +1527,14 @@ mod tests {
     }
 
     #[test]
-    fn formats_ffgrep_skill_and_parallel_subagents_metadata() {
+    fn formats_grep_skill_and_parallel_subagents_metadata() {
         let grep = format_tool_block(
             &call(
-                "ffgrep",
+                "grep",
                 json!({"pattern":"fn main","path":"src","limit":5,"context":2}),
             ),
             &result(
-                "ffgrep",
+                "grep",
                 true,
                 "src/main.rs:1:fn main",
                 json!({"engine":"rg","exit_code":0}),
@@ -1545,11 +1545,11 @@ mod tests {
         assert!(grep.contains("ENGINE: rg"));
         let find = format_tool_block(
             &call(
-                "fffind",
+                "find",
                 json!({"query":"lib","path":"src","kind":"mixed","limit":5,"offset":1}),
             ),
             &result(
-                "fffind",
+                "find",
                 true,
                 "src/lib.rs",
                 json!({"engine":"fff","total_matched":7,"truncated":true,"index_ready":true}),

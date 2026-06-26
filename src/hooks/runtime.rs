@@ -55,8 +55,8 @@ pub(super) struct HookPathPolicies {
     pub(super) read_absolute_paths: bool,
     pub(super) edit_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
-    pub(super) ffgrep_absolute_paths: bool,
-    pub(super) fffind_absolute_paths: bool,
+    pub(super) grep_absolute_paths: bool,
+    pub(super) find_absolute_paths: bool,
 }
 
 impl HookPathPolicies {
@@ -65,8 +65,8 @@ impl HookPathPolicies {
             read_absolute_paths: settings.read.absolute_paths,
             edit_absolute_paths: settings.edit.absolute_paths,
             write_absolute_paths: settings.write.absolute_paths,
-            ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
-            fffind_absolute_paths: settings.fffind.absolute_paths,
+            grep_absolute_paths: settings.grep.absolute_paths,
+            find_absolute_paths: settings.find.absolute_paths,
         }
     }
 }
@@ -77,8 +77,8 @@ impl Default for HookPathPolicies {
             read_absolute_paths: true,
             edit_absolute_paths: true,
             write_absolute_paths: true,
-            ffgrep_absolute_paths: true,
-            fffind_absolute_paths: true,
+            grep_absolute_paths: true,
+            find_absolute_paths: true,
         }
     }
 }

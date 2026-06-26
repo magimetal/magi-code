@@ -23,8 +23,8 @@ pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
 pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
-pub(crate) const FFFIND_DEFAULT_LIMIT: usize = 50;
-pub(crate) const FFFIND_MAX_LIMIT: usize = 200;
+pub(crate) const FIND_DEFAULT_LIMIT: usize = 50;
+pub(crate) const FIND_MAX_LIMIT: usize = 200;
 pub(crate) const AST_GREP_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const AST_GREP_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const AST_GREP_TIMEOUT_SECS: u64 = 30;
@@ -234,14 +234,14 @@ pub(crate) struct TextEdit {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FfgrepArgs {
+pub(crate) struct GrepArgs {
     pub(crate) pattern: String,
     pub(crate) path: Option<String>,
     pub(crate) limit: Option<usize>,
     pub(crate) context: Option<usize>,
 }
 
-impl FfgrepArgs {
+impl GrepArgs {
     pub(crate) fn validate(self) -> anyhow::Result<Self> {
         if self.limit == Some(0) {
             anyhow::bail!("limit must be at least 1");
@@ -290,15 +290,15 @@ impl AstGrepArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FffindArgs {
+pub(crate) struct FindArgs {
     pub(crate) query: String,
     pub(crate) path: Option<String>,
-    pub(crate) kind: Option<FffindKindArg>,
+    pub(crate) kind: Option<FindKindArg>,
     pub(crate) limit: Option<usize>,
     pub(crate) offset: Option<usize>,
 }
 
-impl FffindArgs {
+impl FindArgs {
     pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
         self.query = self.query.trim().to_string();
         if self.query.is_empty() {
@@ -310,8 +310,8 @@ impl FffindArgs {
         if self.limit == Some(0) {
             anyhow::bail!("limit must be at least 1");
         }
-        if self.limit.is_some_and(|limit| limit > FFFIND_MAX_LIMIT) {
-            anyhow::bail!("limit must be at most {FFFIND_MAX_LIMIT}");
+        if self.limit.is_some_and(|limit| limit > FIND_MAX_LIMIT) {
+            anyhow::bail!("limit must be at most {FIND_MAX_LIMIT}");
         }
         Ok(self)
     }
@@ -319,7 +319,7 @@ impl FffindArgs {
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum FffindKindArg {
+pub(crate) enum FindKindArg {
     Files,
     Directories,
     Mixed,
@@ -671,14 +671,14 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct FfgrepFallbackLimits {
+pub(crate) struct GrepFallbackLimits {
     pub(crate) max_elapsed: Duration,
     pub(crate) max_files: usize,
     pub(crate) max_bytes: u64,
     pub(crate) max_line_bytes: usize,
 }
 
-pub(crate) const DEFAULT_FFGREP_FALLBACK_LIMITS: FfgrepFallbackLimits = FfgrepFallbackLimits {
+pub(crate) const DEFAULT_GREP_FALLBACK_LIMITS: GrepFallbackLimits = GrepFallbackLimits {
     max_elapsed: Duration::from_secs(5),
     max_files: 10_000,
     max_bytes: 64 * 1024 * 1024,

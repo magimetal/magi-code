@@ -1,6 +1,6 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{DEFAULT_FFGREP_FALLBACK_LIMITS, FfgrepArgs, FfgrepFallbackLimits},
+    args::{DEFAULT_GREP_FALLBACK_LIMITS, GrepArgs, GrepFallbackLimits},
     contract::{metadata_key as meta, tool_name},
     process::{
         CleanupOutcome, combine_cleanup_warning, recv_pipe_reader_with_timeout,
@@ -29,23 +29,23 @@ use walkdir::WalkDir;
 use std::os::unix::process::CommandExt;
 
 impl ToolRuntime {
-    pub(super) fn ffgrep(
+    pub(super) fn grep(
         &self,
-        args: FfgrepArgs,
+        args: GrepArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
         let path = self.resolve_existing_path(
             &path_arg,
-            super::fs::ExistingPathPolicy::ffgrep(self.ffgrep_absolute_paths),
+            super::fs::ExistingPathPolicy::grep(self.grep_absolute_paths),
         )?;
         cancellation.check()?;
         if let Some(result) =
-            self.ffgrep_rg(&args.pattern, &path, args.limit, args.context, cancellation)?
+            self.grep_rg(&args.pattern, &path, args.limit, args.context, cancellation)?
         {
             return Ok(result);
         }
-        self.ffgrep_fallback(
+        self.grep_fallback(
             &args.pattern,
             &path,
             args.limit.unwrap_or(100),
@@ -54,7 +54,7 @@ impl ToolRuntime {
         )
     }
 
-    pub(super) fn ffgrep_rg(
+    pub(super) fn grep_rg(
         &self,
         pattern: &str,
         path: &Path,
@@ -62,10 +62,10 @@ impl ToolRuntime {
         context: Option<usize>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<Option<ToolResult>> {
-        self.ffgrep_rg_with_bin(pattern, path, limit, context, Path::new("rg"), cancellation)
+        self.grep_rg_with_bin(pattern, path, limit, context, Path::new("rg"), cancellation)
     }
 
-    pub(super) fn ffgrep_rg_with_bin(
+    pub(super) fn grep_rg_with_bin(
         &self,
         pattern: &str,
         path: &Path,
@@ -147,7 +147,7 @@ impl ToolRuntime {
         let stderr_locally_truncated = stderr_truncated.load(Ordering::Relaxed);
         let truncated = stdout.lines().count() > returned_lines || locally_truncated;
         let intentional_local_truncation = locally_truncated && returned_lines > 0;
-        let success = ffgrep_rg_success(
+        let success = grep_rg_success(
             timed_out,
             stdout_reader_timed_out,
             stderr_reader_timed_out,
@@ -160,7 +160,7 @@ impl ToolRuntime {
             intentional_local_truncation,
         ) && !stderr_locally_truncated;
         Ok(Some(ToolResult {
-            tool_name: tool_name::FFGREP.to_string(),
+            tool_name: tool_name::GREP.to_string(),
             success,
             content,
             metadata: json!({(meta::ENGINE): "rg", (meta::EXIT_CODE): cleanup.status.as_ref().and_then(|status| status.code()), (meta::MATCHES_RETURNED): returned_lines, (meta::TRUNCATED): truncated, (meta::TIMED_OUT): timed_out, (meta::STDERR): stderr, "stderr_truncated": stderr_locally_truncated, (meta::CLEANUP_WARNING): cleanup_warning}),
@@ -168,7 +168,7 @@ impl ToolRuntime {
         }))
     }
 
-    pub(super) fn ffgrep_fallback(
+    pub(super) fn grep_fallback(
         &self,
         pattern: &str,
         path: &Path,
@@ -176,32 +176,32 @@ impl ToolRuntime {
         context: usize,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
-        self.ffgrep_fallback_with_limits(
+        self.grep_fallback_with_limits(
             pattern,
             path,
             limit,
             context,
-            DEFAULT_FFGREP_FALLBACK_LIMITS,
+            DEFAULT_GREP_FALLBACK_LIMITS,
             cancellation,
         )
     }
 
-    pub(super) fn ffgrep_fallback_with_limits(
+    pub(super) fn grep_fallback_with_limits(
         &self,
         pattern: &str,
         path: &Path,
         limit: usize,
         context: usize,
-        limits: FfgrepFallbackLimits,
+        limits: GrepFallbackLimits,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let regex = Regex::new(pattern)?;
         let start = Instant::now();
-        let mut scan = FfgrepFallbackScan::default();
+        let mut scan = GrepFallbackScan::default();
 
         if path.is_file() {
-            process_ffgrep_fallback_file(
-                FfgrepFallbackFileRequest {
+            process_grep_fallback_file(
+                GrepFallbackFileRequest {
                     regex: &regex,
                     cwd: &self.cwd_canonical,
                     file: path.to_path_buf(),
@@ -234,8 +234,8 @@ impl ToolRuntime {
                     continue;
                 };
                 if entry.file_type().is_file() {
-                    process_ffgrep_fallback_file(
-                        FfgrepFallbackFileRequest {
+                    process_grep_fallback_file(
+                        GrepFallbackFileRequest {
                             regex: &regex,
                             cwd: &self.cwd_canonical,
                             file: entry.into_path(),
@@ -254,7 +254,7 @@ impl ToolRuntime {
             }
         }
         Ok(ToolResult {
-            tool_name: tool_name::FFGREP.to_string(),
+            tool_name: tool_name::GREP.to_string(),
             success: !scan.timed_out,
             content: scan.matches.join("\n"),
             metadata: json!({
@@ -272,7 +272,7 @@ impl ToolRuntime {
 }
 
 #[derive(Default)]
-struct FfgrepFallbackScan {
+struct GrepFallbackScan {
     matches: Vec<String>,
     files_scanned: usize,
     bytes_scanned: u64,
@@ -281,20 +281,20 @@ struct FfgrepFallbackScan {
     limit_reason: Option<&'static str>,
 }
 
-struct FfgrepFallbackFileRequest<'a> {
+struct GrepFallbackFileRequest<'a> {
     regex: &'a Regex,
     cwd: &'a Path,
     file: PathBuf,
     limit: usize,
     context: usize,
-    limits: FfgrepFallbackLimits,
+    limits: GrepFallbackLimits,
     start: Instant,
     cancellation: &'a AgentCancellation,
 }
 
-fn process_ffgrep_fallback_file(
-    request: FfgrepFallbackFileRequest<'_>,
-    scan: &mut FfgrepFallbackScan,
+fn process_grep_fallback_file(
+    request: GrepFallbackFileRequest<'_>,
+    scan: &mut GrepFallbackScan,
 ) -> anyhow::Result<()> {
     if scan.truncated || scan.timed_out {
         return Ok(());
@@ -321,11 +321,11 @@ fn process_ffgrep_fallback_file(
     let mut reader = BufReader::new(handle);
     let mut index = 0usize;
     loop {
-        let line = read_ffgrep_fallback_line(&mut reader, request.limits.max_line_bytes)?;
+        let line = read_grep_fallback_line(&mut reader, request.limits.max_line_bytes)?;
         let (mut raw_line, read) = match line {
-            FfgrepFallbackLine::Eof => break,
-            FfgrepFallbackLine::Line { bytes, bytes_read } => (bytes, bytes_read),
-            FfgrepFallbackLine::TooLong { bytes_read } => {
+            GrepFallbackLine::Eof => break,
+            GrepFallbackLine::Line { bytes, bytes_read } => (bytes, bytes_read),
+            GrepFallbackLine::TooLong { bytes_read } => {
                 scan.bytes_scanned = scan.bytes_scanned.saturating_add(bytes_read as u64);
                 scan.truncated = true;
                 scan.limit_reason = Some("line_bytes");
@@ -363,7 +363,7 @@ fn process_ffgrep_fallback_file(
         let line_no = index;
         if request.regex.is_match(&line) {
             for (ctx_no, ctx_line) in &previous {
-                push_ffgrep_match(
+                push_grep_match(
                     &mut scan.matches,
                     request.cwd,
                     &request.file,
@@ -376,7 +376,7 @@ fn process_ffgrep_fallback_file(
                     return Ok(());
                 }
             }
-            push_ffgrep_match(
+            push_grep_match(
                 &mut scan.matches,
                 request.cwd,
                 &request.file,
@@ -390,7 +390,7 @@ fn process_ffgrep_fallback_file(
             }
             after_remaining = request.context;
         } else if after_remaining > 0 {
-            push_ffgrep_match(
+            push_grep_match(
                 &mut scan.matches,
                 request.cwd,
                 &request.file,
@@ -412,25 +412,25 @@ fn process_ffgrep_fallback_file(
     Ok(())
 }
 
-enum FfgrepFallbackLine {
+enum GrepFallbackLine {
     Eof,
     Line { bytes: Vec<u8>, bytes_read: usize },
     TooLong { bytes_read: usize },
 }
 
-fn read_ffgrep_fallback_line(
+fn read_grep_fallback_line(
     reader: &mut impl BufRead,
     max_line_bytes: usize,
-) -> std::io::Result<FfgrepFallbackLine> {
+) -> std::io::Result<GrepFallbackLine> {
     let mut bytes = Vec::new();
     let mut bytes_read = 0usize;
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
             return if bytes.is_empty() {
-                Ok(FfgrepFallbackLine::Eof)
+                Ok(GrepFallbackLine::Eof)
             } else {
-                Ok(FfgrepFallbackLine::Line { bytes, bytes_read })
+                Ok(GrepFallbackLine::Line { bytes, bytes_read })
             };
         }
         let newline = available.iter().position(|byte| *byte == b'\n');
@@ -438,17 +438,17 @@ fn read_ffgrep_fallback_line(
         bytes_read = bytes_read.saturating_add(take);
         if bytes.len().saturating_add(take) > max_line_bytes {
             reader.consume(take);
-            return Ok(FfgrepFallbackLine::TooLong { bytes_read });
+            return Ok(GrepFallbackLine::TooLong { bytes_read });
         }
         bytes.extend_from_slice(&available[..take]);
         reader.consume(take);
         if newline.is_some() {
-            return Ok(FfgrepFallbackLine::Line { bytes, bytes_read });
+            return Ok(GrepFallbackLine::Line { bytes, bytes_read });
         }
     }
 }
 
-pub(super) fn ffgrep_rg_success(
+pub(super) fn grep_rg_success(
     timed_out: bool,
     stdout_reader_timed_out: bool,
     stderr_reader_timed_out: bool,
@@ -464,13 +464,7 @@ pub(super) fn ffgrep_rg_success(
         && (status_success || status_code == Some(1) || intentional_local_truncation)
 }
 
-fn push_ffgrep_match(
-    matches: &mut Vec<String>,
-    cwd: &Path,
-    file: &Path,
-    line_no: usize,
-    line: &str,
-) {
+fn push_grep_match(matches: &mut Vec<String>, cwd: &Path, file: &Path, line_no: usize, line: &str) {
     matches.push(format!(
         "{}:{}:{}",
         file.strip_prefix(cwd).unwrap_or(file).display(),
@@ -481,11 +475,11 @@ fn push_ffgrep_match(
 
 #[cfg(test)]
 mod tests {
-    use super::ffgrep_rg_success;
+    use super::grep_rg_success;
 
     #[test]
     fn rg_cleanup_warning_fails_even_when_local_truncation_intentional() {
-        let success = ffgrep_rg_success(
+        let success = grep_rg_success(
             false,
             false,
             false,
