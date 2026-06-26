@@ -24,6 +24,7 @@ pub struct ToolRuntime {
     pub(super) write_absolute_paths: bool,
     pub(super) ffgrep_absolute_paths: bool,
     pub(super) fffind_absolute_paths: bool,
+    pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
     pub(super) parallel_subagents_absolute_paths: bool,
@@ -69,6 +70,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("write_absolute_paths", &self.write_absolute_paths)
             .field("ffgrep_absolute_paths", &self.ffgrep_absolute_paths)
             .field("fffind_absolute_paths", &self.fffind_absolute_paths)
+            .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
             .field("bash_absolute_paths", &self.bash_absolute_paths)
             .field("bash_shell_expansion", &self.bash_shell_expansion)
             .field(
@@ -119,6 +121,7 @@ impl ToolRuntime {
             write_absolute_paths: settings.write.absolute_paths,
             ffgrep_absolute_paths: settings.ffgrep.absolute_paths,
             fffind_absolute_paths: settings.fffind.absolute_paths,
+            ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
             parallel_subagents_absolute_paths: settings.parallel_subagents.absolute_paths,
@@ -249,6 +252,7 @@ impl ToolRuntime {
             write_absolute_paths: self.write_absolute_paths,
             ffgrep_absolute_paths: self.ffgrep_absolute_paths,
             fffind_absolute_paths: self.fffind_absolute_paths,
+            ast_grep_absolute_paths: self.ast_grep_absolute_paths,
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
             parallel_subagents_absolute_paths: self.parallel_subagents_absolute_paths,

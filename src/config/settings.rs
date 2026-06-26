@@ -435,6 +435,8 @@ pub struct ToolSettings {
     #[serde(default)]
     pub fffind: FffindToolSettings,
     #[serde(default)]
+    pub ast_grep: AstGrepToolSettings,
+    #[serde(default)]
     pub bash: BashToolSettings,
     #[serde(default)]
     pub parallel_subagents: ParallelSubagentsToolSettings,
@@ -474,6 +476,7 @@ absolute_path_tool_settings!(
     WriteToolSettings,
     FfgrepToolSettings,
     FffindToolSettings,
+    AstGrepToolSettings,
 );
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

@@ -1,8 +1,8 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
     args::{
-        BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs, ReadArgs,
-        SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
+        AstGrepArgs, BrowserArgs, CodeSearchArgs, FffindArgs, FfgrepArgs, ParallelSubagentsArgs,
+        ReadArgs, SkillArgs, ViewImageArgs, WebFetchArgs, WebSearchArgs,
     },
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext};
@@ -102,6 +102,10 @@ impl ToolRuntime {
             ),
             ToolCapability::CodeSearch => self.code_search(
                 serde_json::from_value::<CodeSearchArgs>(arguments)?.validate()?,
+                &context.cancellation,
+            ),
+            ToolCapability::AstGrep => self.ast_grep(
+                serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
         }

@@ -13,6 +13,7 @@ const PARALLEL_SUBAGENTS: &str = include_str!("../../prompts/tools/parallel_suba
 const WEB_FETCH: &str = include_str!("../../prompts/tools/web_fetch.md");
 const WEB_SEARCH: &str = include_str!("../../prompts/tools/web_search.md");
 const CODE_SEARCH: &str = include_str!("../../prompts/tools/code_search.md");
+const AST_GREP: &str = include_str!("../../prompts/tools/ast_grep.md");
 
 pub(super) fn get(tool: ToolCapability) -> &'static str {
     match tool {
@@ -29,5 +30,6 @@ pub(super) fn get(tool: ToolCapability) -> &'static str {
         ToolCapability::WebFetch => WEB_FETCH.trim(),
         ToolCapability::WebSearch => WEB_SEARCH.trim(),
         ToolCapability::CodeSearch => CODE_SEARCH.trim(),
+        ToolCapability::AstGrep => AST_GREP.trim(),
     }
 }

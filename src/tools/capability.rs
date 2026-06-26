@@ -1,12 +1,14 @@
 use super::{
     args::{
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES,
-        BROWSER_STDOUT_MAX_BYTES, BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS,
-        CODE_SEARCH_MAX_MAX_TOKENS, CODE_SEARCH_MIN_MAX_TOKENS, FFFIND_DEFAULT_LIMIT,
-        FFFIND_MAX_LIMIT, FILE_EDIT_MAX_COUNT, FILE_EDIT_TARGET_MAX_BYTES,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_READ_MAX_LINES,
-        FILE_WRITE_MAX_BYTES, VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS,
-        WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS,
+        AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDERR_MAX_BYTES,
+        AST_GREP_STDOUT_MAX_BYTES, AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
+        BASH_STDOUT_MAX_BYTES, BROWSER_STDERR_MAX_BYTES, BROWSER_STDOUT_MAX_BYTES,
+        BROWSER_TIMEOUT_SECS, CODE_SEARCH_DEFAULT_MAX_TOKENS, CODE_SEARCH_MAX_MAX_TOKENS,
+        CODE_SEARCH_MIN_MAX_TOKENS, FFFIND_DEFAULT_LIMIT, FFFIND_MAX_LIMIT, FILE_EDIT_MAX_COUNT,
+        FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_BYTES,
+        FILE_READ_MAX_FILES, FILE_READ_MAX_LINES, FILE_WRITE_MAX_BYTES,
+        VIEW_IMAGE_RESPONSE_MAX_BYTES, WEB_SEARCH_MAX_DOMAINS, WEB_SEARCH_MAX_QUERIES,
+        WEB_SEARCH_MAX_RESULTS,
     },
     contract::{BASH_DISPATCH_ALIASES, arg_key, tool_name},
     descriptions,
@@ -29,9 +31,10 @@ pub enum ToolCapability {
     WebFetch,
     WebSearch,
     CodeSearch,
+    AstGrep,
 }
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 14] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -45,6 +48,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
     ToolCapability::WebFetch,
     ToolCapability::WebSearch,
     ToolCapability::CodeSearch,
+    ToolCapability::AstGrep,
 ];
 
 impl ToolCapability {
@@ -63,6 +67,7 @@ impl ToolCapability {
             Self::WebFetch => tool_name::WEB_FETCH,
             Self::WebSearch => tool_name::WEB_SEARCH,
             Self::CodeSearch => tool_name::CODE_SEARCH,
+            Self::AstGrep => tool_name::AST_GREP,
         }
     }
 
@@ -272,6 +277,22 @@ impl ToolCapability {
                 "x-defaultMaxTokens": CODE_SEARCH_DEFAULT_MAX_TOKENS,
                 "x-outputMaxBytes": 49152
             }),
+            Self::AstGrep => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::PATTERN): {"type": "string", "minLength": 1},
+                    (arg_key::LANGUAGE): {"type": "string", "description": "Optional language hint. If omitted, ast-grep auto-detects from file extension. Examples: rust, ts, js, python, go, java, c, cpp"},
+                    (arg_key::PATH): {"type": "string"},
+                    (arg_key::REWRITE): {"type": "string", "description": "Optional rewrite pattern using $METAVAR wildcards. Shows diff preview without modifying files."},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": AST_GREP_MAX_LIMIT}
+                },
+                "required": [arg_key::PATTERN],
+                "additionalProperties": false,
+                "x-defaultLimit": AST_GREP_DEFAULT_LIMIT,
+                "x-timeoutSeconds": AST_GREP_TIMEOUT_SECS,
+                "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES,
+                "x-stderrMaxBytes": AST_GREP_STDERR_MAX_BYTES
+            }),
         }
     }
 
@@ -370,6 +391,7 @@ mod tests {
             ToolCapability::WebFetch => include_str!("../../prompts/tools/web_fetch.md").trim(),
             ToolCapability::WebSearch => include_str!("../../prompts/tools/web_search.md").trim(),
             ToolCapability::CodeSearch => include_str!("../../prompts/tools/code_search.md").trim(),
+            ToolCapability::AstGrep => include_str!("../../prompts/tools/ast_grep.md").trim(),
         }
     }
 

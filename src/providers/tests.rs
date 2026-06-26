@@ -790,7 +790,7 @@ fn request_construction_targets_custom_chat_completions_streaming() {
 
 fn assert_tool_schema_contract(tools: &Value) {
     let tools = tools.as_array().unwrap();
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 14);
     assert_eq!(
         tools
             .iter()
@@ -809,7 +809,8 @@ fn assert_tool_schema_contract(tools: &Value) {
             "parallel_subagents",
             "web_fetch",
             "web_search",
-            "code_search"
+            "code_search",
+            "ast_grep"
         ]
     );
     for tool in tools {

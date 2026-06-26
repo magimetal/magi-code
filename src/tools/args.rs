@@ -25,6 +25,11 @@ pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
 pub(crate) const FILE_EDIT_MAX_COUNT: usize = 64;
 pub(crate) const FFFIND_DEFAULT_LIMIT: usize = 50;
 pub(crate) const FFFIND_MAX_LIMIT: usize = 200;
+pub(crate) const AST_GREP_STDOUT_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const AST_GREP_STDERR_MAX_BYTES: usize = 16 * 1024;
+pub(crate) const AST_GREP_TIMEOUT_SECS: u64 = 30;
+pub(crate) const AST_GREP_DEFAULT_LIMIT: usize = 100;
+pub(crate) const AST_GREP_MAX_LIMIT: usize = 500;
 
 pub(crate) const VIEW_IMAGE_RESPONSE_MAX_BYTES: usize = 64 * 1024;
 
@@ -240,6 +245,44 @@ impl FfgrepArgs {
     pub(crate) fn validate(self) -> anyhow::Result<Self> {
         if self.limit == Some(0) {
             anyhow::bail!("limit must be at least 1");
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AstGrepArgs {
+    pub(crate) pattern: String,
+    pub(crate) language: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) rewrite: Option<String>,
+    pub(crate) limit: Option<usize>,
+}
+
+impl AstGrepArgs {
+    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
+        self.pattern = self.pattern.trim().to_string();
+        if self.pattern.is_empty() {
+            anyhow::bail!("pattern must not be empty");
+        }
+        if let Some(limit) = self.limit {
+            if limit == 0 {
+                anyhow::bail!("limit must be at least 1");
+            }
+            if limit > AST_GREP_MAX_LIMIT {
+                anyhow::bail!("limit must be at most {AST_GREP_MAX_LIMIT}");
+            }
+        }
+        if let Some(language) = &self.language
+            && language.trim().is_empty()
+        {
+            anyhow::bail!("language must not be empty when provided");
+        }
+        if let Some(rewrite) = &self.rewrite
+            && rewrite.trim().is_empty()
+        {
+            anyhow::bail!("rewrite must not be empty when provided");
         }
         Ok(self)
     }

@@ -57,6 +57,13 @@ impl ExistingPathPolicy {
             setting_name: "tools.fffind.absolute_paths",
         }
     }
+
+    pub(super) fn ast_grep(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.ast_grep.absolute_paths",
+        }
+    }
 }
 
 impl ToolRuntime {

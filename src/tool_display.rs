@@ -330,6 +330,26 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::ENGINE, &result.metadata, meta::ENGINE);
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
         }
+        Some(ToolCapability::AstGrep) => {
+            push_arg_string(lines, label::PATTERN, &call.arguments, arg_key::PATTERN);
+            push_arg_string(lines, label::LANGUAGE, &call.arguments, arg_key::LANGUAGE);
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_arg_or_meta_string(
+                lines,
+                label::REWRITE,
+                &call.arguments,
+                &result.metadata,
+                meta::REWRITE,
+            );
+            push_arg_or_meta_usize(
+                lines,
+                label::LIMIT,
+                &call.arguments,
+                &result.metadata,
+                meta::LIMIT,
+            );
+            push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
+        }
         Some(ToolCapability::Fffind) => {
             push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
@@ -635,9 +655,11 @@ fn tool_label(call: &ToolCall) -> String {
                 })
                 .unwrap_or_else(|| call.name.clone())
         }
-        Some(ToolCapability::Ffgrep) => string_arg(&call.arguments, arg_key::PATTERN)
-            .map(|pattern| format!("{} {pattern}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::Ffgrep | ToolCapability::AstGrep) => {
+            string_arg(&call.arguments, arg_key::PATTERN)
+                .map(|pattern| format!("{} {pattern}", call.name))
+                .unwrap_or_else(|| call.name.clone())
+        }
         Some(ToolCapability::Fffind) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
             .unwrap_or_else(|| call.name.clone()),
@@ -864,7 +886,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TRUNCATED,
             );
         }
-        Some(ToolCapability::Ffgrep) => {
+        Some(ToolCapability::Ffgrep | ToolCapability::AstGrep) => {
             push_summary_arg_or_meta(
                 &mut metadata,
                 summary_label::PATH,
@@ -879,6 +901,18 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 &result.metadata,
                 meta::LIMIT,
             );
+            if matches!(
+                ToolCapability::from_dispatch_name(&call.name),
+                Some(ToolCapability::AstGrep)
+            ) {
+                push_summary_arg_or_meta(
+                    &mut metadata,
+                    summary_label::LANGUAGE,
+                    &call.arguments,
+                    &result.metadata,
+                    meta::LANGUAGE,
+                );
+            }
             push_summary_meta(
                 &mut metadata,
                 summary_label::MATCHES_RETURNED,

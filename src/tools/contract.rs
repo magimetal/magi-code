@@ -12,6 +12,8 @@ pub(crate) mod arg_key {
     pub(crate) const ALLOW_MULTIPLE_MATCHES: &str = "allow_multiple_matches";
     pub(crate) const CONTENT: &str = "content";
     pub(crate) const PATTERN: &str = "pattern";
+    pub(crate) const LANGUAGE: &str = "language";
+    pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const CONTEXT: &str = "context";
     pub(crate) const KIND: &str = "kind";
     pub(crate) const NAME: &str = "name";
@@ -50,6 +52,8 @@ pub(crate) mod display_label {
     pub(crate) const REPLACEMENTS: &str = "REPLACEMENTS";
     pub(crate) const CONTENT_BYTES: &str = "CONTENT_BYTES";
     pub(crate) const PATTERN: &str = "PATTERN";
+    pub(crate) const LANGUAGE: &str = "LANGUAGE";
+    pub(crate) const REWRITE: &str = "REWRITE";
     pub(crate) const CONTEXT: &str = "CONTEXT";
     pub(crate) const ENGINE: &str = "ENGINE";
     pub(crate) const KIND: &str = "KIND";
@@ -108,6 +112,8 @@ pub(crate) mod metadata_key {
     pub(crate) const STDERR_LIMIT_BYTES: &str = "stderr_limit_bytes";
     pub(crate) const CLEANUP_WARNING: &str = "cleanup_warning";
     pub(crate) const ENGINE: &str = "engine";
+    pub(crate) const LANGUAGE: &str = "language";
+    pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const TOTAL_MATCHED: &str = "total_matched";
     pub(crate) const INDEX_READY: &str = "index_ready";
@@ -150,6 +156,7 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const IDENTITIES: &str = "identities";
     pub(crate) const LIMIT: &str = "limit";
+    pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const OUTPUT_LINES: &str = "output_lines";
@@ -175,6 +182,7 @@ pub(crate) mod tool_name {
     pub(crate) const WEB_FETCH: &str = "web_fetch";
     pub(crate) const WEB_SEARCH: &str = "web_search";
     pub(crate) const CODE_SEARCH: &str = "code_search";
+    pub(crate) const AST_GREP: &str = "ast_grep";
     pub(crate) const BROWSER: &str = "browser";
 }
 

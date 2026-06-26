@@ -14,6 +14,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added `ast_grep` built-in tool for structural code search using AST pattern matching via the `ast-grep` binary. Matches code structure, not text — eliminates false positives in comments and strings. Supports `$METAVAR` wildcards for pattern variables, optional language hint with auto-detection fallback, optional rewrite pattern for diff preview without modifying files, bounded output, timeout, and cancellation.
+
 ## [0.40.6] - 2026-06-25
 
 ## [0.40.5] - 2026-06-24
