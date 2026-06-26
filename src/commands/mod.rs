@@ -11,6 +11,7 @@ pub enum BuiltInCommand {
     New,
     Model,
     Mcp,
+    Tools,
     SystemPrompt,
     Skills,
     Sessions,
@@ -19,7 +20,7 @@ pub enum BuiltInCommand {
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Help,
         Self::Login,
         Self::Logout,
@@ -27,6 +28,7 @@ impl BuiltInCommand {
         Self::New,
         Self::Model,
         Self::Mcp,
+        Self::Tools,
         Self::SystemPrompt,
         Self::Skills,
         Self::Sessions,
@@ -43,6 +45,7 @@ impl BuiltInCommand {
             Self::New => "new",
             Self::Model => "model",
             Self::Mcp => "mcp",
+            Self::Tools => "tools",
             Self::SystemPrompt => "system-prompt",
             Self::Skills => "skills",
             Self::Sessions => "sessions",
@@ -60,6 +63,7 @@ impl BuiltInCommand {
             Self::New => "start a new session",
             Self::Model => "select a provider-qualified model",
             Self::Mcp => "manage MCP server availability",
+            Self::Tools => "manage session tool availability",
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Skills => "manage assistant skill availability",
             Self::Sessions => "switch active Mission Control session",
@@ -235,7 +239,8 @@ mod tests {
                 "quit",
                 "sessions",
                 "skills",
-                "system-prompt"
+                "system-prompt",
+                "tools"
             ]
         );
         assert_eq!(
@@ -285,6 +290,10 @@ mod tests {
                 .get("/prune-sessions")
                 .map(|command| command.command),
             Some(BuiltInCommand::PruneSessions)
+        );
+        assert_eq!(
+            registry.get("/tools").map(|command| command.command),
+            Some(BuiltInCommand::Tools)
         );
         assert_eq!(
             registry.get("/quit").map(|command| command.command),

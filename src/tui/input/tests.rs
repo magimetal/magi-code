@@ -3000,6 +3000,49 @@ fn skills_modal_keys_toggle_and_do_not_edit_prompt() {
 }
 
 #[test]
+fn tools_modal_keys_toggle_and_do_not_edit_prompt() {
+    let mut state = MissionControlState {
+        input: "keep".to_string(),
+        transcript_scroll: 3,
+        ..Default::default()
+    };
+    state.open_tools_modal(
+        vec![
+            crate::tui::state::ToolToggleRow {
+                name: "bash".to_string(),
+                kind: "built-in".to_string(),
+                enabled: true,
+            },
+            crate::tui::state::ToolToggleRow {
+                name: "mcp__mock__echo".to_string(),
+                kind: "mcp:mock".to_string(),
+                enabled: true,
+            },
+        ],
+        DEFAULT_PICKER_VISIBLE_ROWS as usize,
+    );
+    assert!(matches!(
+        handle_key(key(KeyCode::Down), &mut state),
+        InputAction::None
+    ));
+    match handle_key(key(KeyCode::Enter), &mut state) {
+        InputAction::SetToolEnabled { name, enabled } => {
+            assert_eq!(name, "mcp__mock__echo");
+            assert!(!enabled);
+        }
+        other => panic!("unexpected action: {other:?}"),
+    }
+    assert_eq!(state.input, "keep");
+    assert_eq!(state.transcript_scroll, 3);
+    assert!(state.tools_modal_visible());
+    assert!(matches!(
+        handle_key(key(KeyCode::Esc), &mut state),
+        InputAction::None
+    ));
+    assert!(!state.tools_modal_visible());
+}
+
+#[test]
 fn skills_modal_uses_actual_viewport_to_keep_selection_visible() {
     let mut state = MissionControlState::default();
     state.open_skills_modal(

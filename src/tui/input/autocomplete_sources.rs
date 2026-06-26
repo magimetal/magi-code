@@ -245,6 +245,7 @@ mod tests {
                 "sessions",
                 "skills",
                 "system-prompt",
+                "tools",
                 "tree",
                 "git-status"
             ]

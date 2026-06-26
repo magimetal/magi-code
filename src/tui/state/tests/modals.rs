@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn tools_modal_open_toggle_clamp_and_close() {
+    let mut state = MissionControlState::default();
+    state.open_tools_modal(
+        vec![
+            ToolToggleRow {
+                name: "bash".to_string(),
+                kind: "built-in".to_string(),
+                enabled: true,
+            },
+            ToolToggleRow {
+                name: "mcp__mock__echo".to_string(),
+                kind: "mcp:mock".to_string(),
+                enabled: false,
+            },
+        ],
+        1,
+    );
+
+    assert!(state.tools_modal_visible());
+    assert!(state.tools_modal_down(1));
+    assert_eq!(
+        state.toggle_selected_tool(),
+        Some(("mcp__mock__echo".to_string(), true))
+    );
+    state.set_tool_row_enabled("mcp__mock__echo", false);
+    assert!(!state.modals.tools_modal.as_ref().unwrap().rows[1].enabled);
+    assert!(state.close_tools_modal());
+
+    state.open_tools_modal(Vec::new(), 1);
+    assert_eq!(state.toggle_selected_tool(), None);
+    assert_eq!(state.modals.tools_modal.as_ref().unwrap().selected, 0);
+}
+
+#[test]
 fn system_prompt_modal_open_scroll_and_close_preserves_unrelated_state() {
     let mut state = MissionControlState {
         input: "draft".to_string(),

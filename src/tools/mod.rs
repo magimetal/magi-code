@@ -22,13 +22,13 @@ mod runtime;
 mod skill;
 mod view_image;
 
+pub(crate) use capability::MVP_TOOL_CAPABILITIES;
 pub use capability::ToolCapability;
 #[cfg(test)]
 pub(crate) use capability::mvp_tool_definitions_json;
-pub(crate) use capability::{
-    MVP_TOOL_CAPABILITIES, mvp_tool_definitions_json_with_parallel_subagents,
-    tool_definitions_json_with_dynamic,
-};
+#[cfg(test)]
+pub(crate) use capability::mvp_tool_definitions_json_with_parallel_subagents;
+pub(crate) use capability::tool_definitions_json_with_dynamic;
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;
 

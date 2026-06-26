@@ -55,7 +55,7 @@ use modal::ModalState;
 pub(crate) use modal::{
     AuthPickerMode, CustomProviderSetupStep, LoginProviderEntry, McpServerToggleRow,
     PreviewMessage, SessionPickerFocus, SessionPickerRow, SessionPickerState, SessionPreview,
-    SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
+    SessionPreviewPartial, SessionPreviewState, SkillToggleRow, ToolToggleRow,
 };
 #[cfg(test)]
 pub(crate) use modal::{LoginPickerState, ModelPickerState, SkillsModalState};

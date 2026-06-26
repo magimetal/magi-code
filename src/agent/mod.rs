@@ -16,7 +16,7 @@ mod util;
 #[cfg(test)]
 use self::util::AssistantOnlySink;
 use self::{
-    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents},
+    prompt::{build_system_prompt, build_system_prompt_with_prompt_dir_and_subagents_and_disabled},
     provider_stream::{ProviderEventCollector, ProviderStreamResult, collect_provider_events},
     session_persistence::{SessionPersistence, emit_replay_diagnostics},
     steering::AgentSteering,
@@ -386,6 +386,31 @@ impl RequestTokenProjectionCache {
     }
 }
 
+fn disabled_tool_names_for_request(
+    tools: Option<&ToolRuntime>,
+) -> std::collections::HashSet<String> {
+    let Some(tools) = tools else {
+        return Default::default();
+    };
+    tools.disabled_tool_names().unwrap_or_else(|_| {
+        crate::tools::MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| tool.canonical_name().to_string())
+            .chain(
+                tools
+                    .dynamic_provider_tool_definitions()
+                    .into_iter()
+                    .filter_map(|definition| {
+                        definition
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                    }),
+            )
+            .collect()
+    })
+}
+
 impl AgentSession {
     #[cfg(test)]
     pub fn new(
@@ -406,6 +431,7 @@ impl AgentSession {
         Self::new_with_prompt_dir(model, None, instructions, skills)
     }
 
+    #[cfg(test)]
     pub fn new_with_prompt_dir(
         model: impl Into<String>,
         prompt_dir: Option<&Path>,
@@ -422,22 +448,44 @@ impl AgentSession {
         skills: &SkillDiscovery,
         subagents_section: Option<&str>,
     ) -> anyhow::Result<Self> {
+        Self::new_with_prompt_dir_and_subagents_and_disabled(
+            model,
+            prompt_dir,
+            instructions,
+            skills,
+            subagents_section,
+            &std::collections::HashSet::new(),
+        )
+    }
+
+    pub(crate) fn new_with_prompt_dir_and_subagents_and_disabled(
+        model: impl Into<String>,
+        prompt_dir: Option<&Path>,
+        instructions: &[InstructionFile],
+        skills: &SkillDiscovery,
+        subagents_section: Option<&str>,
+        disabled_tools: &std::collections::HashSet<String>,
+    ) -> anyhow::Result<Self> {
         let system_prompt = match (prompt_dir, subagents_section) {
             (Some(prompt_dir), subagents_section) => {
-                build_system_prompt_with_prompt_dir_and_subagents(
+                build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
                     Some(prompt_dir),
                     instructions,
                     skills,
                     subagents_section,
+                    disabled_tools,
                 )?
             }
-            (None, None) => build_system_prompt(instructions, skills)?,
-            (None, Some(subagents_section)) => build_system_prompt_with_prompt_dir_and_subagents(
-                None,
-                instructions,
-                skills,
-                Some(subagents_section),
-            )?,
+            (None, None) if disabled_tools.is_empty() => build_system_prompt(instructions, skills)?,
+            (None, subagents_section) => {
+                build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
+                    None,
+                    instructions,
+                    skills,
+                    subagents_section,
+                    disabled_tools,
+                )?
+            }
         };
         Ok(Self::from_system_prompt(
             system_prompt,
@@ -1120,6 +1168,7 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tools: Option<&ToolRuntime>,
     ) -> ProviderRequest {
+        let disabled_tool_names = disabled_tool_names_for_request(tools);
         let parallel_subagents_tool_enabled = tools
             .map(ToolRuntime::parallel_subagents_schema_enabled)
             .unwrap_or(true);
@@ -1127,6 +1176,7 @@ impl AgentSession {
             .with_thinking_level(self.thinking_level)
             .with_default_reasoning_summary(self.send_default_reasoning_summary)
             .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled)
+            .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
             .with_dynamic_tool_definitions(
                 tools
                     .map(ToolRuntime::dynamic_provider_tool_definitions)
@@ -1149,6 +1199,7 @@ impl AgentSession {
         prompt_cache_key: Option<&str>,
         tools: Option<&ToolRuntime>,
     ) -> ProviderRequest {
+        let disabled_tool_names = disabled_tool_names_for_request(tools);
         let parallel_subagents_tool_enabled = tools
             .map(ToolRuntime::parallel_subagents_schema_enabled)
             .unwrap_or(true);
@@ -1160,6 +1211,7 @@ impl AgentSession {
         .with_thinking_level(self.thinking_level)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
         .with_parallel_subagents_tool_enabled(parallel_subagents_tool_enabled)
+        .with_disabled_tool_names(disabled_tool_names.into_iter().collect())
         .with_dynamic_tool_definitions(
             tools
                 .map(ToolRuntime::dynamic_provider_tool_definitions)

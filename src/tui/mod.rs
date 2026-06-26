@@ -50,8 +50,7 @@ use self::{
 use crate::commands::BuiltInCommand;
 use crate::{
     agent::runner::{
-        ProviderRunOptions, append_primary_agent_to_main_prompt,
-        new_parent_agent_with_subagent_profiles, run_bash_mode_once,
+        ProviderRunOptions, append_primary_agent_to_main_prompt, run_bash_mode_once,
         run_provider_once_streaming_with_steering,
     },
     commands::CommandRegistry,

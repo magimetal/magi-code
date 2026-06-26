@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Added `/mcp` slash command to Mission Control TUI that opens a modal for enabling/disabling configured MCP servers. Toggle persists to `settings.json` and takes effect next agent run.
+- Added `/tools` slash command to Mission Control TUI that opens a toggle-list modal for session-level enable/disable of all available tools, including built-in tools and MCP server tools. Disabled tools are hidden from provider schemas, removed from system prompt tool docs, and rejected at dispatch.
 
 ## [0.40.6] - 2026-06-25
 

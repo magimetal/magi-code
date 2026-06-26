@@ -12,7 +12,7 @@ use super::{
     descriptions,
 };
 use serde_json::{Value, json};
-use std::sync::OnceLock;
+use std::{collections::HashSet, sync::OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCapability {
@@ -272,12 +272,16 @@ impl ToolCapability {
 static MVP_TOOL_DEFINITIONS_JSON: OnceLock<Value> = OnceLock::new();
 static MVP_TOOL_DEFINITIONS_WITHOUT_PARALLEL_SUBAGENTS_JSON: OnceLock<Value> = OnceLock::new();
 
-fn build_tool_definitions_json(include_parallel_subagents: bool) -> Value {
+fn build_tool_definitions_json(
+    include_parallel_subagents: bool,
+    disabled_tools: &HashSet<String>,
+) -> Value {
     Value::Array(
         MVP_TOOL_CAPABILITIES
             .iter()
             .filter(|tool| {
-                include_parallel_subagents || **tool != ToolCapability::ParallelSubagents
+                (include_parallel_subagents || **tool != ToolCapability::ParallelSubagents)
+                    && !disabled_tools.contains(tool.canonical_name())
             })
             .map(|tool| tool.provider_definition_json())
             .collect(),
@@ -285,11 +289,11 @@ fn build_tool_definitions_json(include_parallel_subagents: bool) -> Value {
 }
 
 fn build_mvp_tool_definitions_json() -> Value {
-    build_tool_definitions_json(true)
+    build_tool_definitions_json(true, &HashSet::new())
 }
 
 fn build_mvp_tool_definitions_without_parallel_subagents_json() -> Value {
-    build_tool_definitions_json(false)
+    build_tool_definitions_json(false, &HashSet::new())
 }
 
 pub(crate) fn mvp_tool_definitions_json() -> Value {
@@ -313,16 +317,19 @@ pub(crate) fn mvp_tool_definitions_json_with_parallel_subagents(
 pub(crate) fn tool_definitions_json_with_dynamic(
     include_parallel_subagents: bool,
     dynamic_definitions: &[Value],
+    disabled_tools: &HashSet<String>,
 ) -> Value {
-    if dynamic_definitions.is_empty() {
+    if dynamic_definitions.is_empty() && disabled_tools.is_empty() {
         return mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents);
     }
-    let mut definitions =
-        mvp_tool_definitions_json_with_parallel_subagents(include_parallel_subagents)
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-    definitions.extend(dynamic_definitions.iter().cloned());
+    let mut definitions = build_tool_definitions_json(include_parallel_subagents, disabled_tools)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    definitions.extend(dynamic_definitions.iter().filter_map(|definition| {
+        let name = definition.get("name")?.as_str()?;
+        (!disabled_tools.contains(name)).then(|| definition.clone())
+    }));
     Value::Array(definitions)
 }
 

@@ -165,6 +165,7 @@ pub(crate) enum InputAction {
     SelectSession(String),
     SetSkillEnabled { name: String, enabled: bool },
     SetMcpServerEnabled { name: String, enabled: bool },
+    SetToolEnabled { name: String, enabled: bool },
     PrimaryAgentSelectionChanged(Option<String>),
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
     SelectLoginProvider(String),
@@ -217,6 +218,7 @@ pub(crate) struct KeyViewports {
     pub(crate) sessions_modal: Option<SessionPickerViewport>,
     pub(crate) skills_modal: Option<PickerViewport>,
     pub(crate) mcp_modal: Option<PickerViewport>,
+    pub(crate) tools_modal: Option<PickerViewport>,
 }
 
 pub(crate) fn handle_key_with_all_viewports(
@@ -305,6 +307,7 @@ fn prompt_accepts_paste(state: &MissionControlState) -> bool {
         && !state.session_picker_visible()
         && !state.skills_modal_visible()
         && !state.mcp_modal_visible()
+        && !state.tools_modal_visible()
         && !state.system_prompt_modal_visible()
         && state.modals.logout_confirmation.is_none()
         && state
@@ -363,6 +366,10 @@ fn handle_key_inner_at(
         .mcp_modal
         .unwrap_or(DEFAULT_PICKER_VIEWPORT)
         .safe();
+    let tools_modal_viewport = viewports
+        .tools_modal
+        .unwrap_or(DEFAULT_PICKER_VIEWPORT)
+        .safe();
 
     if standalone_ctrl {
         handle_standalone_ctrl_key(key, state, now);
@@ -376,6 +383,7 @@ fn handle_key_inner_at(
         sessions_modal: sessions_modal_viewport,
         skills_modal: skills_modal_viewport,
         mcp_modal: mcp_modal_viewport,
+        tools_modal: tools_modal_viewport,
     };
     if let Some(action) = modal::handle_modal_key(key, state, modal_viewports) {
         clear_standalone_ctrl_after_non_standalone_key(key, state);

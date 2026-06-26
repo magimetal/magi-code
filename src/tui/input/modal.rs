@@ -13,6 +13,7 @@ pub(super) struct ModalKeyViewports {
     pub(super) sessions_modal: SessionPickerViewport,
     pub(super) skills_modal: PickerViewport,
     pub(super) mcp_modal: PickerViewport,
+    pub(super) tools_modal: PickerViewport,
 }
 
 pub(super) fn handle_modal_key(
@@ -34,6 +35,10 @@ pub(super) fn handle_modal_key(
 
     if state.mcp_modal_visible() {
         return Some(handle_mcp_modal_key(key, state, viewports.mcp_modal));
+    }
+
+    if state.tools_modal_visible() {
+        return Some(handle_tools_modal_key(key, state, viewports.tools_modal));
     }
 
     if state.system_prompt_modal_visible() {
@@ -234,6 +239,35 @@ fn handle_mcp_modal_key(
         }
         (KeyCode::Esc, KeyModifiers::NONE) => {
             state.close_mcp_modal();
+            InputAction::None
+        }
+        _ => InputAction::None,
+    }
+}
+
+fn handle_tools_modal_key(
+    key: KeyEvent,
+    state: &mut MissionControlState,
+    viewport: PickerViewport,
+) -> InputAction {
+    match (key.code, key.modifiers) {
+        (KeyCode::Up, KeyModifiers::NONE) => {
+            state.tools_modal_up(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Down, KeyModifiers::NONE) => {
+            state.tools_modal_down(viewport.visible_rows as usize);
+            InputAction::None
+        }
+        (KeyCode::Enter, KeyModifiers::NONE) => {
+            if let Some((name, enabled)) = state.toggle_selected_tool() {
+                InputAction::SetToolEnabled { name, enabled }
+            } else {
+                InputAction::None
+            }
+        }
+        (KeyCode::Esc, KeyModifiers::NONE) => {
+            state.close_tools_modal();
             InputAction::None
         }
         _ => InputAction::None,

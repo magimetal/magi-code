@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::Context;
 use std::{
+    collections::HashSet,
     env, fs,
     path::Path,
     process::{Command, Stdio},
@@ -46,6 +47,22 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
 ) -> anyhow::Result<String> {
+    build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
+        prompt_dir,
+        instructions,
+        skills,
+        subagents_section,
+        &HashSet::new(),
+    )
+}
+
+pub(super) fn build_system_prompt_with_prompt_dir_and_subagents_and_disabled(
+    prompt_dir: Option<&Path>,
+    instructions: &[InstructionFile],
+    skills: &SkillDiscovery,
+    subagents_section: Option<&str>,
+    disabled_tools: &HashSet<String>,
+) -> anyhow::Result<String> {
     let defaults = PromptTemplateDefaults::bundled();
     build_system_prompt_from_templates(
         prompt_dir,
@@ -53,6 +70,7 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
         instructions,
         skills,
         subagents_section,
+        disabled_tools,
     )
 }
 
@@ -74,8 +92,9 @@ fn build_system_prompt_from_templates(
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
+    disabled_tools: &HashSet<String>,
 ) -> anyhow::Result<String> {
-    let values = TemplateValues::from_skills(skills);
+    let values = TemplateValues::from_skills(skills, disabled_tools);
     build_system_prompt_from_templates_with_values(
         prompt_dir,
         defaults,
@@ -240,9 +259,10 @@ fn join_prompt_sections(sections: impl IntoIterator<Item = String>) -> String {
     prompt
 }
 
-fn render_tools_list() -> String {
+fn render_tools_list(disabled_tools: &HashSet<String>) -> String {
     MVP_TOOL_CAPABILITIES
         .iter()
+        .filter(|tool| !disabled_tools.contains(tool.canonical_name()))
         .map(|tool| format!("\n{}", tool.description()))
         .collect::<Vec<_>>()
         .join("\n")
@@ -411,9 +431,9 @@ struct TemplateValues {
 }
 
 impl TemplateValues {
-    fn from_skills(skills: &SkillDiscovery) -> Self {
+    fn from_skills(skills: &SkillDiscovery, disabled_tools: &HashSet<String>) -> Self {
         Self {
-            tools_list: render_tools_list(),
+            tools_list: render_tools_list(disabled_tools),
             skills_list: render_skills_list(skills),
             runtime_facts: RuntimePromptFacts::detect(),
         }
@@ -545,6 +565,7 @@ mod tests {
             &instructions,
             &skills,
             Some("SUBAGENTS"),
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -624,6 +645,7 @@ mod tests {
             &[],
             &SkillDiscovery::default(),
             None,
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -645,6 +667,7 @@ mod tests {
             &[],
             &SkillDiscovery::default(),
             None,
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -664,6 +687,7 @@ mod tests {
             &[],
             &SkillDiscovery::default(),
             None,
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -681,6 +705,7 @@ mod tests {
             &[],
             &SkillDiscovery::default(),
             None,
+            &HashSet::new(),
         )
         .unwrap();
 
@@ -729,8 +754,15 @@ mod tests {
             &BTreeSet::from(["disabled".to_string(), "unknown".to_string()]),
         );
 
-        let prompt =
-            build_system_prompt_from_templates(None, &defaults(), &[], &enabled, None).unwrap();
+        let prompt = build_system_prompt_from_templates(
+            None,
+            &defaults(),
+            &[],
+            &enabled,
+            None,
+            &HashSet::new(),
+        )
+        .unwrap();
 
         assert!(prompt.contains("- enabled"), "{prompt}");
         assert!(!prompt.contains("- disabled"), "{prompt}");
@@ -738,7 +770,7 @@ mod tests {
 
     #[test]
     fn tools_list_contains_canonical_tool_names_and_descriptions() {
-        let tools = render_tools_list();
+        let tools = render_tools_list(&HashSet::new());
         for capability in crate::tools::MVP_TOOL_CAPABILITIES {
             assert!(
                 tools.contains(&format!("**Tool Name**: `{}`", capability.canonical_name())),
@@ -751,6 +783,19 @@ mod tests {
         assert!(tools.contains("**Tool Name**: `bash`"), "{tools}");
         assert!(tools.contains("cwd-scope preflight"), "{tools}");
         assert!(!tools.contains("bash/shell"), "{tools}");
+    }
+
+    #[test]
+    fn tools_list_omits_disabled_builtin_tools() {
+        let disabled = HashSet::from(["bash".to_string(), "parallel_subagents".to_string()]);
+        let tools = render_tools_list(&disabled);
+
+        assert!(!tools.contains("**Tool Name**: `bash`"), "{tools}");
+        assert!(
+            !tools.contains("**Tool Name**: `parallel_subagents`"),
+            "{tools}"
+        );
+        assert!(tools.contains("**Tool Name**: `read`"), "{tools}");
     }
 
     #[test]
@@ -871,7 +916,7 @@ mod tests {
         };
         let error = render_fragment(
             &fragment,
-            &TemplateValues::from_skills(&SkillDiscovery::default()),
+            &TemplateValues::from_skills(&SkillDiscovery::default(), &HashSet::new()),
         )
         .unwrap_err()
         .to_string();
@@ -893,7 +938,7 @@ mod tests {
         };
         let error = render_fragment(
             &fragment,
-            &TemplateValues::from_skills(&SkillDiscovery::default()),
+            &TemplateValues::from_skills(&SkillDiscovery::default(), &HashSet::new()),
         )
         .unwrap_err()
         .to_string();
@@ -907,7 +952,7 @@ mod tests {
         };
         let error = render_fragment(
             &fragment,
-            &TemplateValues::from_skills(&SkillDiscovery::default()),
+            &TemplateValues::from_skills(&SkillDiscovery::default(), &HashSet::new()),
         )
         .unwrap_err()
         .to_string();
@@ -928,6 +973,7 @@ mod tests {
             &[],
             &SkillDiscovery::default(),
             None,
+            &HashSet::new(),
         )
         .unwrap_err()
         .to_string();
@@ -947,6 +993,7 @@ mod tests {
             &[],
             &SkillDiscovery::default(),
             None,
+            &HashSet::new(),
         )
         .unwrap();
 

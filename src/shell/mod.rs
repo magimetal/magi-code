@@ -363,6 +363,9 @@ pub fn handle_builtin(
         BuiltInCommand::Skills => {
             anyhow::bail!("/skills is only available in Mission Control TUI")
         }
+        BuiltInCommand::Tools => {
+            anyhow::bail!("/tools is only available in Mission Control TUI")
+        }
         BuiltInCommand::Mcp => {
             anyhow::bail!("/mcp is only available in Mission Control TUI")
         }
@@ -552,6 +555,13 @@ mod tests {
             handle_line("/mcp", &commands),
             ShellAction::BuiltIn {
                 command: BuiltInCommand::Mcp,
+                arg: None
+            }
+        );
+        assert_eq!(
+            handle_line("/tools", &commands),
+            ShellAction::BuiltIn {
+                command: BuiltInCommand::Tools,
                 arg: None
             }
         );
@@ -827,6 +837,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(error, "/mcp is only available in Mission Control TUI");
+    }
+
+    #[test]
+    fn shell_tools_command_reports_tui_only() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let error = handle_builtin(BuiltInCommand::Tools, None, &mut state)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "/tools is only available in Mission Control TUI");
     }
 
     #[test]

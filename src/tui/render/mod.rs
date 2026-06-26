@@ -46,6 +46,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, state: &MissionControlState) {
     draw_sessions_modal(frame, frame.area(), state);
     draw_skills_modal(frame, frame.area(), state);
     draw_mcp_modal(frame, frame.area(), state);
+    draw_tools_modal(frame, frame.area(), state);
     draw_model_picker(frame, frame.area(), state);
     draw_login_picker(frame, frame.area(), state);
     draw_logout_confirmation(frame, frame.area(), state);
@@ -327,6 +328,10 @@ pub(crate) fn mcp_modal_list_area(area: Rect) -> Option<Rect> {
     picker_modal_list_area(area, "MCP Servers", 1)
 }
 
+pub(crate) fn tools_modal_list_area(area: Rect) -> Option<Rect> {
+    picker_modal_list_area(area, "Tools", 1)
+}
+
 pub(crate) fn model_picker_list_area(area: Rect, has_notice: bool) -> Option<Rect> {
     let header_rows = 1 + u16::from(has_notice);
     picker_modal_list_area(area, "Model Picker", header_rows)
@@ -565,6 +570,65 @@ fn draw_mcp_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState
     if modal_state.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No MCP servers configured").style(MATRIX_GREEN.pane()),
+            Rect::new(text_area.x, list_y, text_area.width, list_height),
+        );
+        return;
+    }
+    let visible = modal_state
+        .rows
+        .iter()
+        .skip(modal_state.scroll)
+        .take(list_height as usize)
+        .map(|row| {
+            let mark = if row.enabled { "[x]" } else { "[ ]" };
+            ListItem::new(Line::from(vec![Span::raw(format!(
+                "{mark} {} ({})",
+                row.name, row.kind
+            ))]))
+        })
+        .collect::<Vec<_>>();
+    let mut list_state = ListState::default().with_selected(Some(
+        modal_state.selected.saturating_sub(modal_state.scroll),
+    ));
+    frame.render_stateful_widget(
+        List::new(visible)
+            .style(MATRIX_GREEN.pane())
+            .highlight_style(MATRIX_GREEN.selection())
+            .highlight_symbol("> "),
+        Rect::new(text_area.x, list_y, text_area.width, list_height),
+        &mut list_state,
+    );
+}
+
+fn draw_tools_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(modal_state) = &state.modals.tools_modal else {
+        return;
+    };
+    let Some(text_area) = draw_modal_panel(frame, area, "Tools", PICKER_MODAL) else {
+        return;
+    };
+    if text_area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new(hotkey_line(
+            "[Up]/[Down] move • [Enter] toggle • [Esc] close",
+            MATRIX_GREEN.muted(false),
+        ))
+        .style(MATRIX_GREEN.muted(false)),
+        Rect::new(text_area.x, text_area.y, text_area.width, 1),
+    );
+    let list_y = text_area.y.saturating_add(1);
+    let list_height = text_area
+        .y
+        .saturating_add(text_area.height)
+        .saturating_sub(list_y);
+    if list_height == 0 {
+        return;
+    }
+    if modal_state.rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No tools available").style(MATRIX_GREEN.pane()),
             Rect::new(text_area.x, list_y, text_area.width, list_height),
         );
         return;

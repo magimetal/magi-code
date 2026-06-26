@@ -36,6 +36,8 @@ pub(crate) struct MissionControlApp {
     pub(crate) next_model_catalog_request_id: u64,
     pub(crate) git_refresh: GitRefreshCoordinator,
     pub(crate) steering: crate::agent::steering::AgentSteering,
+    pub(crate) disabled_tools: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    pub(crate) mcp: Option<std::sync::Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>,
 }
 
 mod auth;
@@ -61,6 +63,18 @@ impl MissionControlApp {
             config.config.auth_state(),
         )
         .with_config(config.config.clone());
+        let mcp = crate::config::read_settings(&config.config.paths)
+            .ok()
+            .and_then(|settings| {
+                (!settings.mcp_servers.is_empty()).then(|| {
+                    std::sync::Arc::new(std::sync::Mutex::new(
+                        crate::mcp::manager::McpManager::from_settings_with_paths(
+                            &settings.mcp_servers,
+                            Some(&config.config.paths.root),
+                        ),
+                    ))
+                })
+            });
         Self {
             config: config.config,
             instructions: config.instructions,
@@ -76,6 +90,10 @@ impl MissionControlApp {
             next_model_catalog_request_id: 0,
             git_refresh: GitRefreshCoordinator::default(),
             steering: crate::agent::steering::AgentSteering::new(),
+            disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashSet::new(),
+            )),
+            mcp,
         }
     }
 
@@ -327,6 +345,9 @@ impl MissionControlApp {
                         }
                         input::InputAction::SetMcpServerEnabled { name, enabled } => {
                             self.set_mcp_server_enabled(&name, enabled, &mut state);
+                        }
+                        input::InputAction::SetToolEnabled { name, enabled } => {
+                            self.set_tool_enabled(&name, enabled, &mut state);
                         }
                         input::InputAction::PrimaryAgentSelectionChanged(selected_id) => {
                             self.persist_primary_agent_selection(
