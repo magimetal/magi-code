@@ -44,6 +44,26 @@ cargo install --git ssh://git@github.com/magimetal/magi-code.git --branch main -
 - Major releases are for breaking CLI flags, configuration formats, session compatibility, or behavior contracts.
 - Every stable release must have a matching `CHANGELOG.md` entry and GitHub Release notes.
 
+## Release `v0.41.0`
+
+`v0.41.0` is a minor release adding the `web_fetch` built-in tool and Mission Control TUI `/mcp` and `/tools` slash commands for session-level tool and MCP server enable/disable.
+
+Before tagging `v0.41.0`:
+
+1. Confirm `Cargo.toml` has `version = "0.41.0"` and README badges or version references match.
+2. Move the current `CHANGELOG.md` `Unreleased` entries into a `## [0.41.0] - YYYY-MM-DD` section.
+3. Confirm the `v0.41.0` changelog calls out:
+   - Added `web_fetch` built-in tool for HTTP content extraction.
+   - Added `/mcp` slash command with MCP server enable/disable modal.
+   - Added `/tools` slash command with tool enable/disable modal.
+4. Verify locally: `cargo fmt --check`, `cargo check`, `cargo test --quiet`, `cargo clippy -- -D warnings`, `cargo run --bin magi-code -- --version`.
+5. Confirm `magi-code --version` prints `magi-code 0.41.0`.
+6. Commit with subject `release: v0.41.0`.
+7. Create and push the immutable annotated tag `v0.41.0`.
+8. Publish a GitHub Release for `v0.41.0` using the changelog notes.
+
+Do not tag `v0.41.0` while its shipped changes remain only under `Unreleased`, while Cargo/README versions still report an older version, or from a dirty working tree.
+
 ## Release `v0.40.6`
 
 `v0.40.6` is a patch release adding Mission Control TUI transcript items for `/compact` so users can see when compaction starts and completes.
