@@ -1,6 +1,6 @@
 ### Find Tool
 **Tool Name**: `find`
-**Tool Description**: Search cwd-relative file and directory paths. Best for path discovery before `read`, `edit`, `write` if path is unknown. Relative paths are resolved under cwd.
+**Tool Description**: Search cwd-relative file and directory paths by name/glob. Use for path discovery before `read`, `edit`, `write`. Does not search file contents — use `grep` (text) or `ast_grep` (code structure) for that. Relative paths are resolved under cwd.
 **Tool Arguments**:
 - `query`: required, string, min: 1, max: 512
 - `path`: optional, string, example: `src/tests`
