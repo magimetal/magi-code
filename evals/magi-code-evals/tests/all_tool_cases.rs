@@ -7,29 +7,35 @@ use std::sync::Mutex;
 
 static RUN_CASES_LOCK: Mutex<()> = Mutex::new(());
 
-const ALL_TOOL_DIRS: [&str; 11] = [
+const ALL_TOOL_DIRS: [&str; 14] = [
     "read",
     "bash",
     "web_search",
     "browser",
     "edit",
     "write",
-    "ffgrep",
-    "fffind",
+    "grep",
+    "find",
     "skill",
     "parallel_subagents",
     "code_search",
+    "view_image",
+    "web_fetch",
+    "ast_grep",
 ];
 
-const NEW_TOOL_DIRS: [&str; 8] = [
+const NEW_TOOL_DIRS: [&str; 11] = [
     "browser",
     "edit",
     "write",
-    "ffgrep",
-    "fffind",
+    "grep",
+    "find",
     "skill",
     "parallel_subagents",
     "code_search",
+    "view_image",
+    "web_fetch",
+    "ast_grep",
 ];
 
 fn cases_dir(tool: &str) -> PathBuf {
@@ -44,11 +50,14 @@ fn remaining_tool_case_dirs_parse() {
         ("browser", 4),
         ("edit", 4),
         ("write", 3),
-        ("ffgrep", 4),
-        ("fffind", 4),
+        ("grep", 4),
+        ("find", 4),
         ("skill", 3),
         ("parallel_subagents", 4),
         ("code_search", 4),
+        ("view_image", 3),
+        ("web_fetch", 3),
+        ("ast_grep", 4),
     ];
 
     for (tool, expected_count) in expected_counts {
@@ -84,7 +93,7 @@ fn synthetic_artifacts_pass_all_remaining_tool_cases() {
         total += summary.total;
     }
 
-    assert_eq!(total, 30);
+    assert_eq!(total, 40);
 }
 
 #[test]
@@ -120,7 +129,7 @@ fn wrong_tool_artifacts_fail_remaining_tool_scoring() {
 }
 
 #[test]
-fn all_eleven_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
+fn all_fourteen_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
     let _guard = RUN_CASES_LOCK.lock().expect("run cases lock");
     let temp = tempfile::tempdir().expect("tempdir");
     let agent = SyntheticAllToolAgent;
@@ -145,7 +154,7 @@ fn all_eleven_tool_case_dirs_parse_and_score_with_synthetic_artifacts() {
         total += summary.total;
     }
 
-    assert_eq!(total, 44);
+    assert_eq!(total, 54);
 }
 
 struct SyntheticAllToolAgent;
@@ -231,7 +240,7 @@ fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
     } else if instruction.contains("existing browser") {
         (
             "browser",
-            json!({"command": "snapshot", "mode": "connect", "connectUrl": "http://127.0.0.1:9222", "ignoreHttpsErrors": true}),
+            json!({"command": "snapshot", "mode": "connect", "connectUrl": "http://127.0.0.1:9222"}),
         )
     } else if instruction.contains("real browser automation") {
         ("browser", json!({"command": "open https://example.com"}))
@@ -271,31 +280,31 @@ fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
             json!({"path": "docs/checklist.md", "content": "# Checklist\n- done"}),
         )
     } else if instruction.contains("AgentSession") {
-        ("ffgrep", json!({"pattern": "AgentSession"}))
+        ("grep", json!({"pattern": "AgentSession"}))
     } else if instruction.contains("ToolRuntime") {
-        ("ffgrep", json!({"pattern": "ToolRuntime"}))
+        ("grep", json!({"pattern": "ToolRuntime"}))
     } else if instruction.contains("ProviderEvent") {
         (
-            "ffgrep",
+            "grep",
             json!({"pattern": "ProviderEvent", "path": "src", "limit": 5, "context": 2}),
         )
     } else if instruction.contains("NoError") {
         (
-            "ffgrep",
+            "grep",
             json!({"pattern": "NoError", "path": "tests", "limit": 1, "context": 0}),
         )
     } else if instruction.contains("matching settings") {
-        ("fffind", json!({"query": "settings"}))
+        ("find", json!({"query": "settings"}))
     } else if instruction.contains("matching runner") {
-        ("fffind", json!({"query": "runner"}))
+        ("find", json!({"query": "runner"}))
     } else if instruction.contains("query rs") {
         (
-            "fffind",
+            "find",
             json!({"query": "rs", "path": "src", "kind": "files", "limit": 20}),
         )
     } else if instruction.contains("matching adr") {
         (
-            "fffind",
+            "find",
             json!({"query": "adr", "path": "docs", "kind": "mixed", "limit": 10, "offset": 5}),
         )
     } else if instruction.contains("rust-dev") {
@@ -344,6 +353,50 @@ fn synthetic_call_for_instruction(instruction: &str) -> (&'static str, Value) {
             "code_search",
             json!({"query": "clap derive subcommand examples", "maxTokens": 10000}),
         )
+    } else if instruction.contains("/tmp/dashboard.png") {
+        (
+            "view_image",
+            json!({"path": "/tmp/dashboard.png", "prompt": "Describe the image"}),
+        )
+    } else if instruction.contains("/tmp/error.png") {
+        (
+            "view_image",
+            json!({"path": "/tmp/error.png", "prompt": "stack traces or error messages"}),
+        )
+    } else if instruction.contains("/home/user/design.png") {
+        (
+            "view_image",
+            json!({"path": "/home/user/design.png", "prompt": "Describe the layout and color scheme"}),
+        )
+    } else if instruction.contains("doc.rust-lang.org") {
+        (
+            "web_fetch",
+            json!({"url": "https://doc.rust-lang.org/book/ch04-00-understanding-ownership.html"}),
+        )
+    } else if instruction.contains("serde.rs") {
+        ("web_fetch", json!({"url": "https://serde.rs/derive.html"}))
+    } else if instruction.contains("maxTokens 5000") {
+        (
+            "web_fetch",
+            json!({"url": "https://docs.rs/reqwest/latest/reqwest/blocking/struct.Client.html", "maxTokens": 5000}),
+        )
+    } else if instruction.contains("unwrap() calls") && instruction.contains("limit 50") {
+        (
+            "ast_grep",
+            json!({"pattern": "unwrap()", "language": "rust", "path": "src", "limit": 50}),
+        )
+    } else if instruction.contains("console.log") {
+        (
+            "ast_grep",
+            json!({"pattern": "console.log($$$)", "language": "ts"}),
+        )
+    } else if instruction.contains("unwrap_or_default") {
+        (
+            "ast_grep",
+            json!({"pattern": "unwrap()", "rewrite": "unwrap_or_default()"}),
+        )
+    } else if instruction.contains("unwrap()") {
+        ("ast_grep", json!({"pattern": "unwrap()"}))
     } else {
         panic!("unhandled instruction: {instruction}");
     }

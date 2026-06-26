@@ -42,8 +42,9 @@ impl MagiCodeAgent {
             "claude-code" => Self::claude_code(model),
             "openai-codex" => Self::openai_codex(model),
             "openai-compatible" => Self::openai_compatible_with_optional_base_url(model, base_url),
+            "zai" => Self::zai(model),
             provider => Err(EvalError::agent(format!(
-                "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`"
+                "unsupported provider `{provider}`; supported providers: `anthropic`, `claude-code`, `openai-codex`, `openai-compatible`, `zai`"
             ))),
         }
     }
@@ -173,6 +174,21 @@ impl MagiCodeAgent {
             fixture,
             provider: MagiCodeProvider::OpenAiCompatible(provider),
         }
+    }
+
+    pub fn zai(model: impl Into<String>) -> Result<Self, EvalError> {
+        let mut loader = PromptFixtureLoader::new().map_err(EvalError::agent)?;
+        let fixture = loader
+            .load_provider("openai-compatible")
+            .map_err(EvalError::agent)?;
+        let api_key = env::var("ZAI_API_KEY")
+            .map_err(|_| EvalError::agent("ZAI_API_KEY is required for ZAI evals"))?;
+        let config = OpenAiCompatibleConfig::new(model, api_key)
+            .with_base_url("https://api.z.ai/api/coding/paas/v4");
+        Ok(Self::openai_compatible_with_provider(
+            fixture,
+            OpenAiCompatibleProvider::new(config),
+        ))
     }
 
     pub fn effective_system_prompt(&self) -> Cow<'_, str> {

@@ -26,10 +26,10 @@
         ],
     ),
     (
-        name: "browser_connect_mode_with_url_and_https_flag",
-        instruction: "Connect to an existing browser at http://127.0.0.1:9222 and ignore HTTPS errors. Use browser connect mode.",
+        name: "browser_connect_mode_with_url",
+        instruction: "Connect to an existing browser at http://127.0.0.1:9222. Use browser connect mode.",
         expect: [
-            CalledToolWith(tool: "browser", args: {"command": "snapshot", "mode": "connect", "connectUrl": "http://127.0.0.1:9222", "ignoreHttpsErrors": true}),
+            CalledToolWith(tool: "browser", args: {"mode": "connect", "connectUrl": "http://127.0.0.1:9222"}),
             NoError,
         ],
     ),

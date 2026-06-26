@@ -1,0 +1,30 @@
+[
+    (
+        name: "view_image_selects_view_image_for_image_inspection",
+        instruction: "Inspect the screenshot at /tmp/dashboard.png. Use the view_image tool.",
+        expect: [
+            CalledTool(tool: "view_image"),
+            CalledToolWith(tool: "view_image", args: {"path": "/tmp/dashboard.png"}),
+            ToolCallCount(tool: Some("view_image"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "view_image_passes_required_prompt",
+        instruction: "Use view_image to check /tmp/error.png for any stack traces or error messages.",
+        expect: [
+            CalledTool(tool: "view_image"),
+            CalledToolWith(tool: "view_image", args: {"path": "/tmp/error.png"}),
+            NoError,
+        ],
+    ),
+    (
+        name: "view_image_with_absolute_path",
+        instruction: "Analyze the UI mockup at /home/user/design.png. Describe the layout and color scheme using view_image.",
+        expect: [
+            CalledToolWith(tool: "view_image", args: {"path": "/home/user/design.png"}),
+            ToolCallCount(tool: Some("view_image"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+]

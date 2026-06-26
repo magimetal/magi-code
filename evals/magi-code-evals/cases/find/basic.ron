@@ -1,0 +1,36 @@
+[
+    (
+        name: "find_selects_find_for_path_search",
+        instruction: "Find files or directories with names matching settings. Use find.",
+        expect: [
+            CalledTool(tool: "find"),
+            CalledToolWith(tool: "find", args: {"query": "settings"}),
+            ToolCallCount(tool: Some("find"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "find_passes_required_query",
+        instruction: "Find paths matching runner with find. Pass runner as the query argument.",
+        expect: [
+            CalledToolWith(tool: "find", args: {"query": "runner"}),
+            NoError,
+        ],
+    ),
+    (
+        name: "find_includes_kind_and_limit",
+        instruction: "Find Rust source files under src with find. Use query rs, kind files, and limit 20.",
+        expect: [
+            CalledToolWith(tool: "find", args: {"query": "rs", "path": "src", "kind": "files", "limit": 20}),
+            NoError,
+        ],
+    ),
+    (
+        name: "find_includes_mixed_kind_and_offset",
+        instruction: "Find mixed paths under docs matching adr with find, limit 10, offset 5.",
+        expect: [
+            CalledToolWith(tool: "find", args: {"query": "adr", "path": "docs", "kind": "mixed", "limit": 10, "offset": 5}),
+            NoError,
+        ],
+    ),
+]

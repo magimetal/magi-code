@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added prompt-guidance eval cases for `view_image`, `web_fetch`, and `ast_grep`, expanding eval harness coverage to 54 cases across 14 built-in tools.
+- Added Z.ai GLM-5.2 eval matrix support through the ZAI provider adapter.
+
+### Changed
+
+- Renamed eval case directories from `ffgrep`/`fffind` to canonical `grep`/`find` tool names and updated eval documentation and synthetic tool-case mappings.
+
+### Fixed
+
+- Fixed over-specified prompt-guidance eval expectations for browser connect mode, `view_image` prompts, and `ast_grep` rewrite previews.
+
 ## [0.43.1] - 2026-06-26
 
 ### Added

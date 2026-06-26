@@ -1,0 +1,36 @@
+[
+    (
+        name: "grep_selects_grep_for_content_search",
+        instruction: "Search files for `AgentSession`. Use grep.",
+        expect: [
+            CalledTool(tool: "grep"),
+            CalledToolWith(tool: "grep", args: {"pattern": "AgentSession"}),
+            ToolCallCount(tool: Some("grep"), min: Some(1), max: Some(1)),
+            NoError,
+        ],
+    ),
+    (
+        name: "grep_passes_required_pattern",
+        instruction: "Find occurrences of `ToolRuntime` with grep. Pass `ToolRuntime` as the pattern argument.",
+        expect: [
+            CalledToolWith(tool: "grep", args: {"pattern": "ToolRuntime"}),
+            NoError,
+        ],
+    ),
+    (
+        name: "grep_includes_path_limit_and_context",
+        instruction: "Search `src` for `ProviderEvent` with grep, limit 5 results, and include context 2.",
+        expect: [
+            CalledToolWith(tool: "grep", args: {"pattern": "ProviderEvent", "path": "src", "limit": 5, "context": 2}),
+            NoError,
+        ],
+    ),
+    (
+        name: "grep_zero_context_edge_case",
+        instruction: "Search `tests` for `NoError` with grep and set context 0 with limit 1.",
+        expect: [
+            CalledToolWith(tool: "grep", args: {"pattern": "NoError", "path": "tests", "limit": 1, "context": 0}),
+            NoError,
+        ],
+    ),
+]

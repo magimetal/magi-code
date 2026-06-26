@@ -6,3 +6,8 @@ model = "gpt-5.5"
 provider = "openai-compatible"
 model = "Qwen/Qwen3.6-35B-A3B-FP8"
 base_url = "https://foundry.teragontechnologies.com/api/v1"
+
+[[models]]
+provider = "zai"
+model = "glm-5.2"
+

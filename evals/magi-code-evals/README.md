@@ -154,7 +154,7 @@ cargo run --manifest-path evals/magi-code-evals/Cargo.toml -- \
 
 ### Design guidelines for instructions
 
-- **Deliberately ambiguous instructions test prompt clarity.** If the instruction says "use the file-reading tool" without naming `read`, a model picking `fffind` reveals the system prompt doesn't steer strongly enough. That's a finding, not a bug.
+- **Deliberately ambiguous instructions test prompt clarity.** If the instruction says "use the file-reading tool" without naming `read`, a model picking `find` reveals the system prompt doesn't steer strongly enough. That's a finding, not a bug.
 - **Explicit instructions test arg matching.** If the instruction says "use the `read` tool with offset 10 and limit 25," you're testing whether the model parameterizes correctly.
 - **Use realistic phrasing** models will encounter in production.
 - **2-6 cases per tool** covering: basic tool selection, required args, optional args, edge cases.
@@ -238,7 +238,7 @@ All assertions live in the `expect` array of each case. A case passes iff **all*
 | `DidNotCallTool(tool: "name")` | Tool NOT called | `DidNotCallTool(tool: "bash")` |
 | `CalledToolWith(tool: "name", args: {...})` | Tool called with args that are a **subset** of actual args | `CalledToolWith(tool: "read", args: {"paths": ["README.md"]})` |
 | `ToolCallCount(tool: Some("name"), min: Some(1), max: Some(1))` | Call count within bounds (all fields optional) | `ToolCallCount(tool: Some("read"), min: Some(1), max: Some(1))` |
-| `CalledToolsInOrder(tools: ["a", "b"])` | Tools called in this relative order (subsequence, not contiguous) | `CalledToolsInOrder(tools: ["fffind", "read"])` |
+| `CalledToolsInOrder(tools: ["a", "b"])` | Tools called in this relative order (subsequence, not contiguous) | `CalledToolsInOrder(tools: ["find", "read"])` |
 | `NoToolCalls` | No tool calls at all | `NoToolCalls` |
 
 **Subset matching rule for `CalledToolWith`:** expected args must be a subset of actual args. Objects recurse key-by-key; scalars and arrays must match exactly. So `{"paths": ["README.md"]}` matches `{"paths": ["README.md"], "offset": 1}` but NOT `{"paths": ["Cargo.toml"]}`.
@@ -366,14 +366,17 @@ magi-code-evals  →  MagiCodeAgent implements eval_core::Agent
 | `browser` | 4 | Tool selection, `command` arg, `mode` |
 | `edit` | 4 | Direct `edit` selection, `path` + `edits` with `oldText`/`newText`, `allow_multiple_matches` |
 | `write` | 3 | Tool selection and `path`; `content` is intentionally not exact-matched because models often add conventional trailing newlines |
-| `ffgrep` | 4 | Tool selection, `pattern`, `path`/`limit`/`context` |
-| `fffind` | 4 | Tool selection, `query`, `kind`/`limit` |
+| `grep` | 4 | Tool selection, `pattern`, `path`/`limit`/`context` |
+| `find` | 4 | Tool selection, `query`, `kind`/`limit` |
 | `skill` | 3 | Tool selection, `name`, `reference` |
 | `web_search` | 6 | Tool selection, `queries[]`, `numResults`, `recencyFilter`, `domainFilter`; exact `query` strings are intentionally not scored |
 | `code_search` | 4 | Tool selection and `maxTokens`; exact `query` strings are intentionally not scored |
 | `parallel_subagents` | 4 | Tool selection, call count, `concurrency`; exact `tasks[]` arrays are intentionally not scored because valid task objects often include extra fields |
+| `view_image` | 3 | Tool selection, `path` (absolute), `prompt` |
+| `web_fetch` | 3 | Tool selection and `maxTokens`; exact `url` strings are intentionally not scored |
+| `ast_grep` | 4 | Tool selection, `pattern`, `language`, `path`/`limit`, `rewrite` preview |
 
-**Total: 44 cases across 11 tools.**
+**Total: 54 cases across 14 tools.**
 
 ## Security
 
