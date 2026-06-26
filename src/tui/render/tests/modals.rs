@@ -161,6 +161,57 @@ fn skills_modal_small_viewports_do_not_panic_or_overflow() {
 }
 
 #[test]
+fn tools_modal_renders_title_toggles_kind_help_selection_and_empty_state() {
+    let mut state = MissionControlState::default();
+    state.open_tools_modal(
+        vec![
+            crate::tui::state::ToolToggleRow {
+                name: "bash".to_string(),
+                kind: "built-in".to_string(),
+                enabled: true,
+            },
+            crate::tui::state::ToolToggleRow {
+                name: "mcp__mock__echo".to_string(),
+                kind: "mcp:mock".to_string(),
+                enabled: false,
+            },
+        ],
+        TEST_PICKER_VISIBLE_ROWS,
+    );
+    state.modals.tools_modal.as_mut().unwrap().selected = 1;
+    let backend = TestBackend::new(90, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("Tools"), "{rendered}");
+    assert!(rendered.contains("[x] bash (built-in)"), "{rendered}");
+    assert!(
+        rendered.contains("[ ] mcp__mock__echo (mcp:mock)"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("> [ ] mcp__mock__echo"), "{rendered}");
+
+    state.open_tools_modal(Vec::new(), TEST_PICKER_VISIBLE_ROWS);
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let rendered = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(rendered.contains("No tools available"), "{rendered}");
+}
+
+#[test]
 fn active_login_modal_wraps_long_oauth_url_and_shows_keyboard_actions() {
     let mut state = MissionControlState::default();
     state.start_active_login("openai-codex".to_string());

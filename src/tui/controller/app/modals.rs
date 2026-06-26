@@ -1,5 +1,6 @@
 use super::super::*;
 use super::MissionControlApp;
+use crate::tools::{MVP_TOOL_CAPABILITIES, ToolRuntime};
 
 fn mcp_server_kind(config: &crate::config::McpServerConfig) -> &'static str {
     match config {
@@ -57,6 +58,61 @@ impl MissionControlApp {
             .collect();
         ui_state.open_mcp_modal(rows, mcp_modal_visible_rows(terminal_area));
         ui_state.status = "showing MCP servers".to_string();
+    }
+
+    pub(crate) fn open_tools_modal(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+        terminal_area: ratatui::layout::Rect,
+    ) {
+        let disabled = match self.disabled_tools.lock() {
+            Ok(disabled) => disabled.clone(),
+            Err(_) => {
+                ui_state.status =
+                    "failed to read disabled tools: disabled tools lock poisoned".to_string();
+                return;
+            }
+        };
+        let mut rows = MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| state::ToolToggleRow {
+                name: tool.canonical_name().to_string(),
+                kind: "built-in".to_string(),
+                enabled: !disabled.contains(tool.canonical_name()),
+            })
+            .collect::<Vec<_>>();
+        if let Some(manager) = &self.mcp {
+            match manager.lock() {
+                Ok(manager) => {
+                    rows.extend(
+                        manager
+                            .list_tool_definitions()
+                            .into_iter()
+                            .map(|(name, _)| {
+                                let server = name
+                                    .strip_prefix("mcp__")
+                                    .and_then(|rest| rest.split("__").next())
+                                    .unwrap_or("unknown");
+                                let kind = format!("mcp:{server}");
+                                state::ToolToggleRow {
+                                    enabled: !disabled.contains(&name),
+                                    name,
+                                    kind,
+                                }
+                            }),
+                    );
+                }
+                Err(_) => {
+                    ui_state.status =
+                        "showing built-in tools; MCP tool runtime lock poisoned".to_string()
+                }
+            }
+        }
+        rows.sort_by(|left, right| left.name.cmp(&right.name));
+        ui_state.open_tools_modal(rows, tools_modal_visible_rows(terminal_area));
+        if ui_state.status.is_empty() || ui_state.status.starts_with("showing") {
+            ui_state.status = "showing tools".to_string();
+        }
     }
 
     pub(crate) fn open_sessions_modal(
@@ -120,15 +176,59 @@ impl MissionControlApp {
     ) {
         match crate::config::set_mcp_server_enabled(&self.config.paths, name, enabled) {
             Ok(()) => {
+                self.mcp = crate::config::read_settings(&self.config.paths)
+                    .ok()
+                    .and_then(|settings| {
+                        (!settings.mcp_servers.is_empty()).then(|| {
+                            std::sync::Arc::new(std::sync::Mutex::new(
+                                crate::mcp::manager::McpManager::from_settings_with_paths(
+                                    &settings.mcp_servers,
+                                    Some(&self.config.paths.root),
+                                ),
+                            ))
+                        })
+                    });
                 ui_state.status = if enabled {
-                    format!("MCP server enabled: {name}; takes effect next run")
+                    format!("MCP server enabled: {name}; takes effect now")
                 } else {
-                    format!("MCP server disabled: {name}; takes effect next run")
+                    format!("MCP server disabled: {name}; takes effect now")
                 };
             }
             Err(error) => {
                 ui_state.set_mcp_server_row_enabled(name, !enabled);
                 ui_state.status = format!("failed to save MCP server setting: {error}");
+            }
+        }
+    }
+
+    pub(crate) fn set_tool_enabled(
+        &mut self,
+        name: &str,
+        enabled: bool,
+        ui_state: &mut state::MissionControlState,
+    ) {
+        let runtime = match ToolRuntime::new_with_settings(
+            &self.state.cwd,
+            crate::config::ToolSettings::default(),
+        ) {
+            Ok(runtime) => runtime.with_disabled_tools(std::sync::Arc::clone(&self.disabled_tools)),
+            Err(error) => {
+                ui_state.set_tool_row_enabled(name, !enabled);
+                ui_state.status = format!("failed to update tool setting: {error}");
+                return;
+            }
+        };
+        match runtime.set_tool_enabled(name, enabled) {
+            Ok(()) => {
+                ui_state.status = if enabled {
+                    format!("tool enabled: {name}")
+                } else {
+                    format!("tool disabled: {name}")
+                };
+            }
+            Err(error) => {
+                ui_state.set_tool_row_enabled(name, !enabled);
+                ui_state.status = format!("failed to update tool setting: {error}");
             }
         }
     }

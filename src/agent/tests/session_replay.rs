@@ -1219,6 +1219,8 @@ fn bash_mode_runner_emits_transient_tool_events_without_auth_or_session_persiste
             cancellation: None,
             session_title_notifier: None,
             invocation_mode: crate::output::InvocationMode::Shell,
+            disabled_tools: None,
+            mcp: None,
         },
     )
     .unwrap();
@@ -1282,6 +1284,8 @@ fn bash_mode_runner_failure_stays_transient_to_session() {
             cancellation: None,
             session_title_notifier: None,
             invocation_mode: crate::output::InvocationMode::Shell,
+            disabled_tools: None,
+            mcp: None,
         },
     )
     .unwrap();
@@ -1339,6 +1343,8 @@ fn bash_mode_hook_diagnostic_stays_transient_to_session() {
             cancellation: None,
             session_title_notifier: None,
             invocation_mode: crate::output::InvocationMode::Shell,
+            disabled_tools: None,
+            mcp: None,
         },
     )
     .unwrap();

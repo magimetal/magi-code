@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
-use std::{borrow::Cow, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::HashSet, sync::Arc, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -167,6 +167,7 @@ pub struct ProviderRequest {
     prompt_cache_key: Option<String>,
     parallel_subagents_tool_enabled: bool,
     dynamic_tool_definitions: Arc<[Value]>,
+    disabled_tool_names: Arc<[String]>,
 }
 
 impl ProviderRequest {
@@ -234,6 +235,7 @@ impl ProviderRequest {
         .with_thinking_level(self.thinking_level)
         .with_default_reasoning_summary(self.send_default_reasoning_summary)
         .with_parallel_subagents_tool_enabled(self.parallel_subagents_tool_enabled)
+        .with_disabled_tool_names(self.disabled_tool_names.to_vec())
         .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
         request.stream = self.stream;
         request.semantic_progress_timeout = self.semantic_progress_timeout;
@@ -364,6 +366,7 @@ impl ProviderRequest {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn parallel_subagents_tool_enabled(&self) -> bool {
         self.parallel_subagents_tool_enabled
     }
@@ -373,15 +376,30 @@ impl ProviderRequest {
         self
     }
 
+    pub(crate) fn with_disabled_tool_names(mut self, names: Vec<String>) -> Self {
+        self.disabled_tool_names = Arc::from(names.into_boxed_slice());
+        self
+    }
+
+    pub(crate) fn has_tool_definitions(&self) -> bool {
+        self.tools_enabled()
+            && self
+                .tool_definitions_json()
+                .as_array()
+                .is_some_and(|definitions| !definitions.is_empty())
+    }
+
     pub(crate) fn tool_definitions_json(&self) -> Value {
+        let disabled = self
+            .disabled_tool_names
+            .iter()
+            .cloned()
+            .collect::<HashSet<_>>();
         tool_definitions_json_with_dynamic(
             self.parallel_subagents_tool_enabled,
             &self.dynamic_tool_definitions,
+            &disabled,
         )
-    }
-
-    pub(crate) fn dynamic_tool_definitions(&self) -> &[Value] {
-        &self.dynamic_tool_definitions
     }
 
     fn from_messages(
@@ -424,6 +442,7 @@ impl ProviderRequest {
             prompt_cache_key: None,
             parallel_subagents_tool_enabled: true,
             dynamic_tool_definitions: Arc::from(Vec::<Value>::new().into_boxed_slice()),
+            disabled_tool_names: Arc::from(Vec::<String>::new().into_boxed_slice()),
         }
     }
 

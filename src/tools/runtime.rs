@@ -5,7 +5,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -38,6 +38,7 @@ pub struct ToolRuntime {
     pub(super) browser_state: Arc<Mutex<browser::BrowserRuntimeState>>,
     pub(super) browser_operation_lock: Arc<Mutex<()>>,
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    disabled_tools: Arc<Mutex<HashSet<String>>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -84,6 +85,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("skills_count", &self.skills.len())
             .field("has_parallel_subagents", &self.parallel_subagents.is_some())
             .field("has_mcp", &self.mcp.is_some())
+            .field("disabled_tools", &self.disabled_tool_names().ok())
             .field("browser_state", &self.browser_state)
             .finish_non_exhaustive()
     }
@@ -132,18 +134,22 @@ impl ToolRuntime {
             browser_state: Arc::new(Mutex::new(browser::BrowserRuntimeState::new())),
             browser_operation_lock: Arc::new(Mutex::new(())),
             mcp: None,
+            disabled_tools: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
-    pub fn new_with_full_settings(
+    pub(crate) fn new_with_full_settings_and_mcp(
         cwd: impl Into<PathBuf>,
         paths: crate::config::McPaths,
         settings: crate::config::Settings,
+        mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     ) -> anyhow::Result<Self> {
         let mcp_servers = settings.mcp_servers.clone();
         let custom_providers = settings.custom_providers.clone();
         let mut runtime = Self::new_with_settings(cwd, settings.tools)?;
-        if !mcp_servers.is_empty() {
+        if let Some(mcp) = mcp {
+            runtime.mcp = Some(mcp);
+        } else if !mcp_servers.is_empty() {
             runtime.mcp = Some(Arc::new(Mutex::new(
                 crate::mcp::manager::McpManager::from_settings_with_paths(
                     &mcp_servers,
@@ -173,6 +179,55 @@ impl ToolRuntime {
     ) -> Self {
         self.parallel_subagents = Some(Arc::new(runner));
         self
+    }
+
+    pub(crate) fn with_disabled_tools(
+        mut self,
+        disabled_tools: Arc<Mutex<HashSet<String>>>,
+    ) -> Self {
+        self.disabled_tools = disabled_tools;
+        self
+    }
+
+    pub(crate) fn canonical_disabled_key(name: &str) -> anyhow::Result<String> {
+        if let Some(tool) = crate::tools::ToolCapability::from_dispatch_name(name) {
+            return Ok(tool.canonical_name().to_string());
+        }
+        if name.starts_with("mcp__") {
+            return Ok(name.to_string());
+        }
+        anyhow::bail!("unknown tool '{name}'")
+    }
+
+    pub(crate) fn set_tool_enabled(&self, name: &str, enabled: bool) -> anyhow::Result<()> {
+        let key = Self::canonical_disabled_key(name)?;
+        let mut disabled = self
+            .disabled_tools
+            .lock()
+            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+        if enabled {
+            disabled.remove(&key);
+        } else {
+            disabled.insert(key);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn disabled_tool_names(&self) -> anyhow::Result<HashSet<String>> {
+        self.disabled_tools
+            .lock()
+            .map(|disabled| disabled.clone())
+            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))
+    }
+
+    pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
+        let Ok(key) = Self::canonical_disabled_key(name) else {
+            return false;
+        };
+        self.disabled_tools
+            .lock()
+            .map(|disabled| disabled.contains(&key))
+            .unwrap_or(true)
     }
 
     pub fn clone_for_cwd_with_subagent_depth(
@@ -207,6 +262,7 @@ impl ToolRuntime {
             browser_state: Arc::clone(&self.browser_state),
             browser_operation_lock: Arc::clone(&self.browser_operation_lock),
             mcp: self.mcp.clone(),
+            disabled_tools: Arc::clone(&self.disabled_tools),
         })
     }
 
@@ -220,6 +276,7 @@ impl ToolRuntime {
 
     pub(crate) fn parallel_subagents_schema_enabled(&self) -> bool {
         self.subagent_depth < self.parallel_subagents_max_depth
+            && !self.is_tool_disabled(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS)
     }
 
     pub(crate) fn output_compression_settings(
@@ -232,11 +289,116 @@ impl ToolRuntime {
         self.mcp
             .as_ref()
             .and_then(|manager| {
-                manager
-                    .lock()
-                    .ok()
-                    .map(|manager| manager.provider_tool_definitions())
+                manager.lock().ok().map(|manager| {
+                    manager
+                        .provider_tool_definitions()
+                        .into_iter()
+                        .filter(|definition| {
+                            definition
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .is_some_and(|name| !self.is_tool_disabled(name))
+                        })
+                        .collect()
+                })
             })
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod disabled_tool_tests {
+    use super::*;
+    use std::{collections::HashSet, fs, sync::Arc};
+
+    fn settings_with_marker_mcp(marker: &Path) -> crate::config::Settings {
+        let mut env = BTreeMap::new();
+        env.insert("MARKER".to_string(), marker.to_string_lossy().into_owned());
+        let mut settings = crate::config::Settings::default();
+        settings.mcp_servers.insert(
+            "spawncheck".to_string(),
+            crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+                command: "/bin/sh".to_string(),
+                args: vec![
+                    "-c".to_string(),
+                    "printf spawned > \"$MARKER\"; exit 1".to_string(),
+                ],
+                env,
+                enabled: true,
+                timeout: Some(1),
+            }),
+        );
+        settings
+    }
+
+    #[test]
+    fn full_settings_uses_shared_mcp_without_constructing_settings_manager() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("spawned");
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc-home"));
+        let shared = Arc::new(Mutex::new(crate::mcp::manager::McpManager::from_settings(
+            &crate::config::McpServersSettings::new(),
+        )));
+
+        let runtime = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            paths,
+            settings_with_marker_mcp(&marker),
+            Some(Arc::clone(&shared)),
+        )
+        .unwrap();
+
+        assert!(
+            !marker.exists(),
+            "settings-based MCP manager was constructed"
+        );
+        assert!(Arc::ptr_eq(runtime.mcp.as_ref().unwrap(), &shared));
+    }
+
+    #[test]
+    fn full_settings_without_shared_mcp_constructs_settings_manager() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("spawned");
+        let paths = crate::config::McPaths::from_root(temp.path().join("mc-home"));
+
+        let runtime = ToolRuntime::new_with_full_settings_and_mcp(
+            temp.path(),
+            paths,
+            settings_with_marker_mcp(&marker),
+            None,
+        )
+        .unwrap();
+
+        assert!(runtime.mcp.is_some());
+        assert_eq!(fs::read_to_string(marker).unwrap(), "spawned");
+    }
+
+    #[test]
+    fn shared_disabled_tools_survive_runtime_clones_and_canonicalize_aliases() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let disabled = Arc::new(Mutex::new(HashSet::new()));
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_disabled_tools(Arc::clone(&disabled));
+
+        runtime.set_tool_enabled("shell", false).unwrap();
+        assert!(runtime.is_tool_disabled("bash"));
+        assert!(runtime.is_tool_disabled("shell"));
+
+        let cloned = runtime
+            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
+            .unwrap();
+        assert!(cloned.is_tool_disabled("bash"));
+        cloned.set_tool_enabled("bash", true).unwrap();
+        assert!(!runtime.is_tool_disabled("bash"));
+    }
+
+    #[test]
+    fn disabled_tool_keys_reject_unknown_non_mcp_names() {
+        assert!(ToolRuntime::canonical_disabled_key("not_a_tool").is_err());
+        assert_eq!(
+            ToolRuntime::canonical_disabled_key("mcp__mock__echo").unwrap(),
+            "mcp__mock__echo"
+        );
     }
 }

@@ -46,10 +46,16 @@ impl ToolRuntime {
     ) -> anyhow::Result<ToolResult> {
         context.cancellation.check()?;
         if name.starts_with(MCP_TOOL_PREFIX) {
+            if self.is_tool_disabled(name) {
+                anyhow::bail!("tool disabled for this session: {name}");
+            }
             return self.dispatch_mcp(name, arguments, &context);
         }
         let tool = ToolCapability::from_dispatch_name(name)
             .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
+        if self.is_tool_disabled(tool.canonical_name()) {
+            anyhow::bail!("tool disabled for this session: {name}");
+        }
         match tool {
             ToolCapability::Read => {
                 self.read(serde_json::from_value::<ReadArgs>(arguments)?.validate()?)
@@ -184,6 +190,41 @@ fn bounded_text(text: &str, max_bytes: usize) -> String {
 mod tests {
     use super::*;
     use crate::mcp::protocol::{CallToolResult, ContentBlock};
+    use std::{
+        collections::HashSet,
+        sync::{Arc, Mutex},
+    };
+
+    #[test]
+    fn disabled_builtin_and_alias_are_rejected_before_execution() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let disabled = Arc::new(Mutex::new(HashSet::from(["bash".to_string()])));
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_disabled_tools(disabled);
+
+        let result = runtime.dispatch("shell", json!({"command":"printf nope"}));
+
+        assert!(!result.success);
+        assert_eq!(result.content, "tool disabled for this session: shell");
+    }
+
+    #[test]
+    fn disabled_mcp_tool_is_rejected_before_mcp_runtime_lookup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let disabled = Arc::new(Mutex::new(HashSet::from(["mcp__mock__echo".to_string()])));
+        let runtime = ToolRuntime::new(temp.path())
+            .unwrap()
+            .with_disabled_tools(disabled);
+
+        let result = runtime.dispatch("mcp__mock__echo", json!({"text":"hi"}));
+
+        assert!(!result.success);
+        assert_eq!(
+            result.content,
+            "tool disabled for this session: mcp__mock__echo"
+        );
+    }
 
     #[test]
     fn mcp_result_sanitizer_bounds_text_and_structured_content() {

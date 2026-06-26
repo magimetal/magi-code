@@ -100,6 +100,8 @@ impl InteractivePromptContext<'_> {
                     cancellation: None,
                     session_title_notifier: None,
                     invocation_mode: crate::output::InvocationMode::Shell,
+                    disabled_tools: None,
+                    mcp: None,
                 },
             )
         } else {
@@ -129,6 +131,8 @@ impl InteractivePromptContext<'_> {
                     cancellation: None,
                     session_title_notifier: None,
                     invocation_mode: crate::output::InvocationMode::Shell,
+                    disabled_tools: None,
+                    mcp: None,
                 },
             )
         };

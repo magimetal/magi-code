@@ -151,7 +151,7 @@ pub(crate) fn anthropic_messages_body_with_system_prefix(
     if !system.is_empty() {
         body["system"] = json!(system);
     }
-    if request.tools_enabled() {
+    if request.has_tool_definitions() {
         body["tools"] = anthropic_tools_json(request.tool_definitions_json());
     }
     body
@@ -864,6 +864,19 @@ mod tests {
             "claude-test",
             &ProviderRequest::new_without_tools("ignored", vec![ChatMessage::user("hello")]),
         );
+        assert!(body.get("tools").is_none());
+    }
+
+    #[test]
+    fn anthropic_request_omits_tools_when_all_tools_filtered() {
+        let disabled = crate::tools::MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| tool.canonical_name().to_string())
+            .collect::<Vec<_>>();
+        let request = ProviderRequest::new("ignored", vec![ChatMessage::user("hello")])
+            .with_disabled_tool_names(disabled);
+        let body = anthropic_messages_body("claude-test", &request);
+
         assert!(body.get("tools").is_none());
     }
 

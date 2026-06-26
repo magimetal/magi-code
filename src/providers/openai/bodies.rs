@@ -1,11 +1,12 @@
-use crate::{
-    providers::{
-        ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
-    },
-    tools::mvp_tool_definitions_json_with_parallel_subagents,
+use crate::providers::{
+    ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
 };
+#[cfg(test)]
+use crate::tools::mvp_tool_definitions_json_with_parallel_subagents;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::OnceLock};
+use std::collections::HashSet;
+#[cfg(test)]
+use std::sync::OnceLock;
 
 pub(crate) fn openai_compatible_chat_completions_body(
     model: &str,
@@ -23,7 +24,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
     if request.stream {
         body["stream_options"] = json!({"include_usage": true});
     }
-    if request.tools_enabled() {
+    if request.has_tool_definitions() {
         body["tools"] = chat_completion_tools_for_request(request);
         body["tool_choice"] = json!("auto");
     }
@@ -52,7 +53,7 @@ pub(crate) fn openai_compatible_responses_body(model: &str, request: &ProviderRe
     if let Some(prompt_cache_key) = request.prompt_cache_key() {
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
-    if request.tools_enabled() {
+    if request.has_tool_definitions() {
         body["tools"] = request.tool_definitions_json();
         body["tool_choice"] = json!("auto");
     }
@@ -170,8 +171,10 @@ fn chat_completion_message_json(message: &ChatMessage) -> Value {
     })
 }
 
+#[cfg(test)]
 static CHAT_COMPLETION_TOOLS_JSON: OnceLock<Value> = OnceLock::new();
 
+#[cfg(test)]
 pub(crate) fn chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
     if include_parallel_subagents {
         CHAT_COMPLETION_TOOLS_JSON
@@ -182,6 +185,7 @@ pub(crate) fn chat_completion_tools_json(include_parallel_subagents: bool) -> Va
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_chat_completion_tools_json(include_parallel_subagents: bool) -> Value {
     chat_completion_tools_from_definitions(mvp_tool_definitions_json_with_parallel_subagents(
         include_parallel_subagents,
@@ -189,11 +193,7 @@ pub(crate) fn build_chat_completion_tools_json(include_parallel_subagents: bool)
 }
 
 fn chat_completion_tools_for_request(request: &ProviderRequest) -> Value {
-    if request.dynamic_tool_definitions().is_empty() {
-        chat_completion_tools_json(request.parallel_subagents_tool_enabled())
-    } else {
-        chat_completion_tools_from_definitions(request.tool_definitions_json())
-    }
+    chat_completion_tools_from_definitions(request.tool_definitions_json())
 }
 
 fn chat_completion_tools_from_definitions(tool_definitions: Value) -> Value {
@@ -289,7 +289,7 @@ pub(crate) fn codex_responses_body(model: &str, request: &ProviderRequest) -> Va
     if let Some(prompt_cache_key) = request.prompt_cache_key() {
         body["prompt_cache_key"] = json!(prompt_cache_key);
     }
-    if request.tools_enabled() {
+    if request.has_tool_definitions() {
         body["tools"] = request.tool_definitions_json();
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(true);
@@ -524,6 +524,29 @@ mod tests {
             codex_body["tools"].as_array().unwrap().last().unwrap()["name"],
             "mcp__mock__echo"
         );
+    }
+
+    #[test]
+    fn all_disabled_tools_omit_openai_tool_fields() {
+        let disabled = crate::tools::MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| tool.canonical_name().to_string())
+            .collect::<Vec<_>>();
+        let request = ProviderRequest::new("model-a", vec![ChatMessage::user("inspect")])
+            .with_disabled_tool_names(disabled);
+
+        let responses_body = openai_compatible_responses_body("model-a", &request);
+        assert!(responses_body.get("tools").is_none());
+        assert!(responses_body.get("tool_choice").is_none());
+
+        let chat_body = openai_compatible_chat_completions_body("model-a", &request);
+        assert!(chat_body.get("tools").is_none());
+        assert!(chat_body.get("tool_choice").is_none());
+
+        let codex_body = codex_responses_body("model-a", &request);
+        assert!(codex_body.get("tools").is_none());
+        assert!(codex_body.get("tool_choice").is_none());
+        assert!(codex_body.get("parallel_tool_calls").is_none());
     }
 
     #[test]

@@ -15,7 +15,11 @@ use crate::{
 };
 use anyhow::Result;
 use serde_json::json;
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) settings: Option<Settings>,
@@ -27,6 +31,8 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) session_title_notifier: Option<crate::sessions::titles::SessionTitleNotifier>,
     pub(crate) invocation_mode: InvocationMode,
+    pub(crate) disabled_tools: Option<Arc<Mutex<HashSet<String>>>>,
+    pub(crate) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
 }
 
 pub(crate) fn new_parent_agent_with_subagent_profiles(
@@ -267,11 +273,18 @@ pub(crate) fn run_bash_mode_once(
 
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let tools = crate::tools::ToolRuntime::new_with_full_settings(
+    let tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp(
         options.cwd,
         config.paths.clone(),
         settings.clone(),
+        options.mcp.clone(),
     )?
+    .with_disabled_tools(
+        options
+            .disabled_tools
+            .clone()
+            .unwrap_or_else(|| Arc::new(Mutex::new(HashSet::new()))),
+    )
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
@@ -393,6 +406,14 @@ fn run_provider_once_streaming_inner(
         .take()
         .map(Ok)
         .unwrap_or_else(|| crate::config::read_settings(&config.paths))?;
+    let disabled_tools = options
+        .disabled_tools
+        .clone()
+        .unwrap_or_else(|| Arc::new(Mutex::new(HashSet::new())));
+    let disabled_tool_names = disabled_tools
+        .lock()
+        .map(|disabled| disabled.clone())
+        .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
     let herdr_reporter = crate::herdr::HerdrReporter::from_env(&settings.integrations.herdr);
     let mut context_budget = settings.context.clone().unwrap_or_default();
     apply_cached_context_window_if_eligible(
@@ -417,29 +438,37 @@ fn run_provider_once_streaming_inner(
     let send_default_reasoning_summary = thinking_levels.len() > 1;
     let subagent_profile_discovery =
         crate::subagents::profiles::discover_subagent_profiles(&config.paths.subagents);
-    let subagent_profiles_prompt = crate::subagents::profiles::render_subagent_profiles_prompt(
-        Some(&config.paths.prompts),
-        &subagent_profile_discovery,
-    )?;
+    let subagent_profiles_prompt =
+        if disabled_tool_names.contains(crate::tools::contract::tool_name::PARALLEL_SUBAGENTS) {
+            None
+        } else {
+            crate::subagents::profiles::render_subagent_profiles_prompt(
+                Some(&config.paths.prompts),
+                &subagent_profile_discovery,
+            )?
+        };
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
         .with_thinking_level(thinking_level)
         .with_thinking_levels(thinking_levels)
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget)
         .with_context_cache_dir(config.paths.cache.clone());
-    let agent = AgentSession::new_with_prompt_dir(
+    let agent = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
         model.clone(),
         Some(&config.paths.prompts),
         instructions,
         skills,
+        None,
+        &disabled_tool_names,
     )?
     .with_config(agent_config.clone());
-    let parent_agent_for_provider = new_parent_agent_with_rendered_subagent_profiles(
+    let parent_agent_for_provider = AgentSession::new_with_prompt_dir_and_subagents_and_disabled(
         model.clone(),
         Some(&config.paths.prompts),
         instructions,
         skills,
         subagent_profiles_prompt.as_deref(),
+        &disabled_tool_names,
     )?
     .with_config(agent_config);
     let parent_agent_for_provider = append_primary_agent_to_main_prompt(
@@ -497,11 +526,13 @@ fn run_provider_once_streaming_inner(
     };
     let hook_settings = settings.hooks.clone();
     let tool_settings = settings.tools.clone();
-    let base_tools = crate::tools::ToolRuntime::new_with_full_settings(
+    let base_tools = crate::tools::ToolRuntime::new_with_full_settings_and_mcp(
         options.cwd,
         config.paths.clone(),
         settings.clone(),
+        options.mcp.clone(),
     )?
+    .with_disabled_tools(Arc::clone(&disabled_tools))
     .with_skills(skills);
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,

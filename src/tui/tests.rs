@@ -2057,7 +2057,7 @@ fn set_mcp_server_enabled_persists_setting() {
 
     assert_eq!(
         ui_state.status,
-        "MCP server disabled: alpha; takes effect next run"
+        "MCP server disabled: alpha; takes effect now"
     );
     let settings = crate::config::read_settings(&app.config.paths).unwrap();
     assert!(!settings.mcp_servers.get("alpha").unwrap().enabled());

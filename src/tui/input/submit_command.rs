@@ -15,6 +15,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
     Mcp(Option<&'a str>),
+    Tools(Option<&'a str>),
     Skills,
     Sessions(Option<&'a str>),
     SystemPrompt,
@@ -34,6 +35,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Logout(_)
                 | Self::Model(_)
                 | Self::Mcp(_)
+                | Self::Tools(_)
                 | Self::Skills
                 | Self::Sessions(_)
                 | Self::PruneSessions(_)
@@ -48,6 +50,7 @@ impl TuiSubmitCommand<'_> {
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
             Self::Model(_) => Some("cannot change model while a prompt is running"),
             Self::Mcp(_) => Some("cannot manage MCP servers while a prompt is running"),
+            Self::Tools(_) => Some("cannot manage tools while a prompt is running"),
             Self::Skills => Some("cannot manage skills while a prompt is running"),
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
@@ -74,6 +77,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::New => TuiSubmitCommand::New,
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
             BuiltInCommand::Mcp => TuiSubmitCommand::Mcp(arg),
+            BuiltInCommand::Tools => TuiSubmitCommand::Tools(arg),
             BuiltInCommand::SystemPrompt => TuiSubmitCommand::SystemPrompt,
             BuiltInCommand::Skills => TuiSubmitCommand::Skills,
             BuiltInCommand::Sessions => TuiSubmitCommand::Sessions(arg),
@@ -104,6 +108,7 @@ pub(in crate::tui) fn slash_command_token(prompt: &str) -> Option<&str> {
             BuiltInCommand::New => "/new",
             BuiltInCommand::Model => "/model",
             BuiltInCommand::Mcp => "/mcp",
+            BuiltInCommand::Tools => "/tools",
             BuiltInCommand::SystemPrompt => "/system-prompt",
             BuiltInCommand::Skills => "/skills",
             BuiltInCommand::Sessions => "/sessions",
@@ -141,6 +146,7 @@ pub(in crate::tui) fn unsupported_slash_command(prompt: &str) -> Option<&str> {
         | TuiSubmitCommand::Logout(_)
         | TuiSubmitCommand::Model(_)
         | TuiSubmitCommand::Mcp(_)
+        | TuiSubmitCommand::Tools(_)
         | TuiSubmitCommand::Skills
         | TuiSubmitCommand::Sessions(_)
         | TuiSubmitCommand::PruneSessions(_)
