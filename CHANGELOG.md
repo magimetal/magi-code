@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Updated `grep`, `ast_grep`, and `find` tool prompt descriptions with bidirectional cross-references to steer agents toward the correct search tool (text vs structural vs path).
+
 ## [0.43.2] - 2026-06-26
 
 ### Added
