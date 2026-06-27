@@ -175,6 +175,7 @@ fn herdr_primary_lifecycle_reports_thinking_tool_done_in_order() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "read file",
                 tools: Some(&tools),
                 hooks: None,
@@ -228,6 +229,7 @@ fn herdr_subagent_invocation_reports_nothing_even_with_parent_reporter() {
         .run_print_with_tools_streaming_output_cancellable(
             &provider,
             AgentRunRequest {
+                initial_instructions: &[],
                 prompt: "child task",
                 tools: Some(&tools),
                 hooks: None,

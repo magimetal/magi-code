@@ -36,6 +36,7 @@
     "disabled": ["example-skill-name"]
   },
   "instructions": {
+    "subdir_discovery": true,
     "additional_markdown_paths": [
       "/Users/example/.magi-code/prompt-packs/team-rules.md",
       "/Users/example/Dev/shared-instructions/review-checklist.md"

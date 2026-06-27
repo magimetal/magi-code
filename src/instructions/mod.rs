@@ -1,3 +1,5 @@
+pub(crate) mod subdir;
+
 use anyhow::Context;
 use std::{
     fs,

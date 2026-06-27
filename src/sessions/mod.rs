@@ -36,6 +36,7 @@ pub(crate) enum SessionEventKind {
     SessionTitle,
     Compaction,
     Diagnostic,
+    SubdirInstructionLoad,
 }
 
 impl SessionEventKind {
@@ -57,6 +58,7 @@ impl SessionEventKind {
             Self::SessionTitle => "session_title",
             Self::Compaction => "compaction",
             Self::Diagnostic => "diagnostic",
+            Self::SubdirInstructionLoad => "subdir_instruction_load",
         }
     }
 
@@ -78,6 +80,7 @@ impl SessionEventKind {
             "session_title" => Some(Self::SessionTitle),
             "compaction" => Some(Self::Compaction),
             "diagnostic" => Some(Self::Diagnostic),
+            "subdir_instruction_load" => Some(Self::SubdirInstructionLoad),
             _ => None,
         }
     }
@@ -92,6 +95,7 @@ impl SessionEventKind {
                 | Self::ContextCache
                 | Self::SessionTitle
                 | Self::Diagnostic
+                | Self::SubdirInstructionLoad
         )
     }
 }

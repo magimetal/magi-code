@@ -322,6 +322,7 @@ pub(crate) fn run_bash_mode_once(
         Some(&hooks),
         &mut session_persistence,
         &mut options.output_sink,
+        None,
         call.clone(),
         dispatch_context,
     )?;
@@ -620,6 +621,7 @@ fn run_provider_once_streaming_inner(
             .selected_primary_agent
             .as_ref()
             .map(|profile| profile.id.clone()),
+        initial_instructions: instructions,
         herdr_reporter,
     };
     match steering {

@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Added `/subagents` slash command in Mission Control TUI that opens a modal for enabling/disabling discovered subagent profiles for the current session.
 - Added realistic synthetic tool results in eval continuation, using per-file mock content so read-before-edit models can proceed to mutation calls.
 - Added failure analysis documentation for eval matrix results.
+- Added cascading instruction discovery: when `instructions.subdir_discovery` is enabled (default `false`), built-in tools touching subdirectory paths automatically discover `AGENTS.md` files by walking ancestor directories toward root (nearest-first, stops before root). Discovered files are injected as provider-visible context items, visible in transcript and activity tree, deduped per-session. Symlink-safe, 256KB bounded, subagent-isolated.
 
 ### Changed
 

@@ -146,10 +146,18 @@ Feature docs index: [docs/features/](docs/features/)
 - Runtime state defaults to `~/.magi-code`.
 - Existing `~/.mc` auto-migrates on first launch only when `MC_HOME` is unset and `~/.magi-code` does not exist. If both directories exist, no migration occurs and `~/.magi-code` is used.
 - Set `MC_HOME` to isolate runs, profiles, or tests.
-- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
+- `~/.magi-code/settings.json` stores non-secret configuration only, includes generated `$schema` editor metadata pointing to `~/.magi-code/state/settings.schema.json`, and supports optional `instructions.additional_markdown_paths`, opt-in `instructions.subdir_discovery`, `mcp_servers` stdio/HTTP tool servers, per-model `context.model_overrides`, plus custom-provider `extra_models` catalog overrides such as `zai` + `glm-5.2`.
 - `~/.magi-code/auth.json` stores provider-keyed credentials; keep it private.
 - Precedence: CLI flags > environment variables > `settings.json`/`auth.json` > defaults.
 - Full schema, paths, examples, hooks, custom providers, skills, prompt variables, and TUI settings live in [Configuration](docs/features/configuration.md). Hook provider context injection display uses `hooks.injected_content.*` for Mission Control transcript/activity visibility; these settings do not enable injection itself.
+
+Opt-in subdirectory `AGENTS.md` discovery:
+
+```json
+{"instructions": {"subdir_discovery": true}}
+```
+
+Default false. When enabled, path-aware built-in tools (`read`, `view_image`, `edit`, `write`, `list_files`, plus explicit-path `grep`, `find`, and `ast_grep`) load newly discovered subdirectory `AGENTS.md` files as provider-visible context, nearest ancestor first. Walk stays inside active project root, stops before root `AGENTS.md`, is symlink-safe, caps files at 256KB, and dedupes per session. Excludes `bash`, browser, web/code search, MCP, skills, and subagents.
 
 Example MCP server settings:
 

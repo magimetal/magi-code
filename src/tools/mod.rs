@@ -12,7 +12,7 @@ mod browser;
 mod capability;
 pub(crate) mod contract;
 mod descriptions;
-mod dispatch;
+pub(crate) mod dispatch;
 mod exa;
 mod find;
 mod fs;

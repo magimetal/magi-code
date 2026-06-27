@@ -173,6 +173,14 @@ pub(crate) fn hydrate_session_history(
                     &tool_activity_ids,
                 );
             }
+            Some(SessionEventKind::SubdirInstructionLoad) => {
+                flush_pending_assistant_history(
+                    ui_state,
+                    &mut pending_assistant_text,
+                    &mut flushed_assistant_text,
+                );
+                hydrate_subdir_instruction_load_event(ui_state, event, &tool_activity_ids);
+            }
             _ => {}
         }
     }
@@ -200,6 +208,13 @@ fn provider_context_content_pairs(
     let provider_items = events
         .iter()
         .filter(|event| event.kind() == Some(SessionEventKind::ProviderContextItem))
+        .filter(|event| {
+            event
+                .payload
+                .get("source")
+                .and_then(serde_json::Value::as_str)
+                != Some("subdir_agents")
+        })
         .filter_map(provider_context_item_content)
         .collect::<Vec<_>>();
 
@@ -504,6 +519,65 @@ fn session_event_tool_result(
             arguments: serde_json::json!({}),
         });
     Ok((call, result))
+}
+
+fn hydrate_subdir_instruction_load_event(
+    ui_state: &mut state::MissionControlState,
+    event: &SessionEvent,
+    tool_activity_ids: &std::collections::HashMap<String, ActivityId>,
+) {
+    let payload = &event.payload;
+    if payload.get("source").and_then(serde_json::Value::as_str) != Some("subdir_agents") {
+        return;
+    }
+    if payload.get("status").and_then(serde_json::Value::as_str) != Some("success") {
+        return;
+    }
+    let Some(path) = sanitized_payload_str(payload, "path") else {
+        return;
+    };
+    let bytes = payload
+        .get("bytes")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as usize;
+    let parent_activity_id = payload
+        .get("tool_call_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|call_id| tool_activity_ids.get(call_id))
+        .map(|id| id.as_str().to_string());
+    ui_state.apply_output_event(&OutputEvent::SubdirInstructionInjection {
+        path: std::path::PathBuf::from(&path),
+        bytes,
+        parent_activity_id: parent_activity_id.clone(),
+    });
+    let id = ActivityId::new(format!(
+        "history/subdir-instruction-load/{}",
+        event.timestamp.timestamp_micros()
+    ));
+    let metadata = ActivityMetadata {
+        label: format!("Loaded subdirectory instructions: {path}"),
+        detail: Some(format!(
+            "Loaded subdirectory instructions: {path} ({bytes} bytes)"
+        )),
+        fields: vec![
+            ("source".to_string(), "subdir_agents".to_string()),
+            ("path".to_string(), path),
+            ("status".to_string(), "success".to_string()),
+            ("bytes".to_string(), bytes.to_string()),
+        ],
+    };
+    ui_state.apply_activity_event(ActivityEvent::Started {
+        id: id.clone(),
+        parent_id: parent_activity_id.map(ActivityId::new),
+        kind: ActivityKind::ProviderContextInjection,
+        status: ActivityStatus::Running,
+        metadata: metadata.clone(),
+    });
+    ui_state.apply_activity_event(ActivityEvent::Finished {
+        id,
+        status: ActivityStatus::Success,
+        metadata: Some(metadata),
+    });
 }
 
 fn hydrate_hook_lifecycle_event(
@@ -1154,6 +1228,49 @@ mod tests {
 
         assert!(ui_state.transcript.is_empty());
         assert!(ui_state.nodes.is_empty());
+    }
+
+    #[test]
+    fn hydrate_session_history_replays_subdir_instruction_load() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("nested/AGENTS.md");
+        let events = vec![crate::sessions::SessionEvent::new(
+            "subdir_instruction_load",
+            "subdir-session".to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({
+                "source":"subdir_agents",
+                "path":path,
+                "status":"success",
+                "bytes":1234
+            }),
+        )];
+        let mut ui_state = state::MissionControlState::default();
+
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+
+        let expected_label = format!(
+            "Loaded subdirectory instructions: {}",
+            temp.path().join("nested/AGENTS.md").display()
+        );
+        assert_eq!(ui_state.transcript, vec![expected_label.clone()]);
+        assert_eq!(ui_state.roots.len(), 1);
+        let node = ui_state.nodes.get(&ui_state.roots[0]).unwrap();
+        assert_eq!(node.kind, ActivityKind::ProviderContextInjection);
+        assert_eq!(node.status, ActivityStatus::Success);
+        assert_eq!(node.metadata.label, expected_label);
+        assert_eq!(
+            node.metadata.fields,
+            vec![
+                ("source".to_string(), "subdir_agents".to_string()),
+                (
+                    "path".to_string(),
+                    temp.path().join("nested/AGENTS.md").display().to_string()
+                ),
+                ("status".to_string(), "success".to_string()),
+                ("bytes".to_string(), "1234".to_string()),
+            ]
+        );
     }
 
     fn provider_context_injection_event(

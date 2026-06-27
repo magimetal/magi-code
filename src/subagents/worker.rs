@@ -200,6 +200,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             invocation_mode: crate::output::InvocationMode::Subagent,
             agent_id: task.identity.clone().or_else(|| task.agent.clone()),
             herdr_reporter: None,
+            initial_instructions: &[],
         },
     );
     match run_result {

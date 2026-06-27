@@ -264,6 +264,11 @@ pub(crate) enum OutputEvent {
     ProviderContextInjection {
         metadata: ProviderContextInjectionDisplay,
     },
+    SubdirInstructionInjection {
+        path: PathBuf,
+        bytes: usize,
+        parent_activity_id: Option<String>,
+    },
     ToolResult {
         call: Box<ToolCall>,
         result: Box<ToolResult>,
@@ -688,6 +693,12 @@ impl<W: Write> OutputRenderer for PlainOutputRenderer<'_, W> {
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::AssistantComplete { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
+            OutputEvent::SubdirInstructionInjection { path, .. } => {
+                self.render_tool_block(&format!(
+                    "Loaded subdirectory instructions: {}\n",
+                    redact_sensitive_text(&path.display().to_string())
+                ))
+            }
             OutputEvent::ThinkingSummaryDelta { text } => self.render_thinking_delta(text),
             OutputEvent::ThinkingSummaryComplete { text } => self.render_thinking_complete(text),
             OutputEvent::ToolStarted { call, .. } => {
@@ -1018,6 +1029,17 @@ impl<W: Write> OutputRenderer for RichTranscriptRenderer<'_, W> {
             OutputEvent::AssistantComplete { .. }
             | OutputEvent::ContextUsage { .. }
             | OutputEvent::ProviderContextInjection { .. } => Ok(()),
+            OutputEvent::SubdirInstructionInjection { path, .. } => {
+                self.flush_assistant()?;
+                self.begin_section(RichSection::Tool, "Instructions")?;
+                writeln!(
+                    self.writer,
+                    "  Loaded subdirectory instructions: {}",
+                    redact_sensitive_text(&path.display().to_string())
+                )?;
+                self.writer.flush()?;
+                Ok(())
+            }
             OutputEvent::Diagnostic { level, message } => {
                 self.flush_assistant()?;
                 self.begin_section(RichSection::Tool, level)?;
